@@ -97,6 +97,16 @@ def generate_launch_description():
                 description="ground_truth, or wheels: from the wheels and the gyro (#43)",
             ),
             DeclareLaunchArgument(
+                "wheel_gain",
+                default_value="1.0",
+                description="odom:=wheels: the wheels read this times the real speed (slip)",
+            ),
+            DeclareLaunchArgument(
+                "wheel_gain_from_s",
+                default_value="0.0",
+                description="simulation time from which wheel_gain applies",
+            ),
+            DeclareLaunchArgument(
                 "driver",
                 default_value="false",
                 description="follow cmd_vel (forward and turn) from a driver, capped by MANA",
@@ -177,7 +187,18 @@ def generate_launch_description():
                 package="mana_sim",
                 executable="sensors_node",
                 output="screen",
-                parameters=[{"use_sim_time": True, "odom_from": LaunchConfiguration("odom")}],
+                parameters=[
+                    {
+                        "use_sim_time": True,
+                        "odom_from": LaunchConfiguration("odom"),
+                        "wheel_gain": ParameterValue(
+                            LaunchConfiguration("wheel_gain"), value_type=float
+                        ),
+                        "wheel_gain_from_s": ParameterValue(
+                            LaunchConfiguration("wheel_gain_from_s"), value_type=float
+                        ),
+                    }
+                ],
             ),
             # MANA's own position source (GPS, then the lidar map) and alert link. The simulated GPS
             # gives no covariance, so its error is the 1.5 m of a good fix
