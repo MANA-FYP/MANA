@@ -3,7 +3,10 @@
 A second odometry that does not share the first one's errors (KISS-ICP, from the lidar alone,
 beside the wheels or slam_toolbox) is a check on where the chair thinks it is: when the two
 disagree about how far the chair moved in the last few seconds, the position is not to be
-trusted. The frames of the two sources differ, so each one's motion over the window is taken in
+trusted, and stays so until it is reset (a relocalisation): the windowed signal alone forgets a
+slip after one window, while the poses stay apart.
+
+The frames of the two sources differ, so each one's motion over the window is taken in
 the body frame at the window's start; only that motion is compared, never the poses.
 
 A lidar scan in a long corridor fixes the chair across the corridor but not along it, and the
@@ -41,22 +44,51 @@ def delta_gap(a: Pose, b: Pose) -> tuple[float, float]:
 class Verdict:
     gap_m: float  # how far the two sources' motions over the window are apart
     gap_yaw_rad: float
-    trusted: bool
+    trusted: bool  # latched: False from the first disagreement until reset(), and while stale
+    agree_recently: bool = True  # the windowed signal: the motions over the window agree now
+    stale: bool = False  # a source has not been heard from for stale_s
 
 
 class OdomCheck:
-    """Compares two sources over a sliding window of window_s seconds. Untrusted when the motions
-    are more than limit_m apart, trusted again once they are within half of it (so the flag does
-    not flicker at the limit). Under min_span_s of history there is nothing to compare."""
+    """Compares two sources over a sliding window of window_s seconds.
+
+    Two outputs, because they answer different questions:
+      agree_recently  the windowed signal. False when the motions over the window are more than
+                      limit_m apart, True again once they are within half of it (so it does not
+                      flicker at the limit). It forgets: ten seconds after a slip it reads True.
+      trusted         the position. Latched: it goes False with the first disagreement and stays
+                      False until reset() (a relocalisation), because after a slip the two poses
+                      differ for good though the motions over the window agree again. It is also
+                      False while either source is older than stale_s (not latched: it returns when
+                      both are fresh).
+    Under min_span_s of history there is nothing to compare."""
 
     def __init__(
-        self, window_s: float = 10.0, limit_m: float = 0.3, min_span_s: float = 1.0
+        self,
+        window_s: float = 10.0,
+        limit_m: float = 0.3,
+        min_span_s: float = 1.0,
+        stale_s: float = 1.0,
     ) -> None:
         self.window_s, self.limit_m, self.min_span_s = window_s, limit_m, min_span_s
+        self.stale_s = stale_s
         self.history: deque[tuple[float, Pose, Pose]] = deque()
+        self.agree = True
         self.trusted = True
+        self.last_gap = (0.0, 0.0)
 
-    def update(self, t: float, a: Pose, b: Pose) -> Verdict:
+    def reset(self) -> None:
+        """The position has been fixed (relocalised): trust it again and compare afresh."""
+        self.history.clear()
+        self.agree = self.trusted = True
+        self.last_gap = (0.0, 0.0)
+
+    def update(
+        self, t: float, a: Pose, b: Pose, age_a_s: float = 0.0, age_b_s: float = 0.0
+    ) -> Verdict:
+        """a, b: the latest poses at time t; age_*_s: how long ago each source was heard."""
+        if max(age_a_s, age_b_s) > self.stale_s:  # a frozen pose against a moving one is no gap
+            return Verdict(*self.last_gap, False, self.agree, True)
         if self.history and t < self.history[-1][0]:
             self.history.clear()  # the clock went back
         self.history.append((t, a, b))
@@ -64,13 +96,16 @@ class OdomCheck:
             self.history.popleft()
         t0, a0, b0 = self.history[0]
         if t - t0 < self.min_span_s:
-            return Verdict(0.0, 0.0, self.trusted)
+            return Verdict(0.0, 0.0, self.trusted, self.agree)
         gap, gap_yaw = delta_gap(body_delta(a0, a), body_delta(b0, b))
-        if self.trusted and gap > self.limit_m:
+        self.last_gap = (gap, gap_yaw)
+        if self.agree and gap > self.limit_m:
+            self.agree = False
+        elif not self.agree and gap < self.limit_m / 2:
+            self.agree = True
+        if not self.agree:
             self.trusted = False
-        elif not self.trusted and gap < self.limit_m / 2:
-            self.trusted = True
-        return Verdict(gap, gap_yaw, self.trusted)
+        return Verdict(gap, gap_yaw, self.trusted, self.agree)
 
 
 def scan_points(scan) -> list[tuple[float, float] | None]:
@@ -144,9 +179,11 @@ def localisability(scan, degenerate_below: float = 0.05, min_points: int = 15) -
 
 
 def summarise(rows: list[dict], slip_from_s: float | None = None) -> dict:
-    """What a run's trace says. rows: t (s), gap_m, trusted (0/1), degenerate (0/1), in time order.
-    flagged_s: how long the position was called untrusted; false_alarm_s: of that, before the
-    slip began (slip_from_s); first_flag_delay_s: from the slip's start to the first flag."""
+    """What a run's trace says. rows: t (s), gap_m, trusted (0/1, latched), agree_recently (0/1,
+    optional), degenerate (0/1), in time order. flagged_s: how long the position was called
+    untrusted (latched, so to the end of the run once it flags); disagree_s: how long the windowed
+    motions disagreed; false_alarm_s: of flagged_s, before the slip began (slip_from_s);
+    first_flag_delay_s: from the slip's start to the first flag."""
     if not rows:
         return {}
     dt = [b["t"] - a["t"] for a, b in zip(rows, rows[1:], strict=False)] + [0.0]
@@ -160,6 +197,9 @@ def summarise(rows: list[dict], slip_from_s: float | None = None) -> dict:
         "flagged_s": sum(d for r, d in zip(rows, dt, strict=True) if not r["trusted"]),
         "false_alarm_s": sum(
             d for r, d in zip(rows, dt, strict=True) if not r["trusted"] and r["t"] < before
+        ),
+        "disagree_s": sum(
+            d for r, d in zip(rows, dt, strict=True) if not r.get("agree_recently", r["trusted"])
         ),
         "first_flag_t": flagged[0] if flagged else None,
         "first_flag_delay_s": after[0] - slip_from_s if after else None,

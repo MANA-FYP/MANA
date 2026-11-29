@@ -63,8 +63,7 @@ def test_nothing_to_compare_in_the_first_second():
     assert all(v.gap_m == 0.0 and v.trusted for _, v in first)
 
 
-def test_trusted_again_when_the_drift_stops_but_not_at_the_limit():
-    check = ol.OdomCheck(window_s=5.0, limit_m=0.3)
+def _slip_then_agree(check):
     states = []
     for i in range(400):
         t = i / 10
@@ -72,9 +71,35 @@ def test_trusted_again_when_the_drift_stops_but_not_at_the_limit():
         # slips between 5 s and 10 s only: the second source stands still for a while
         slip = min(max(t - 5.0, 0.0), 5.0) * 0.3
         b = (a[0] - slip * math.cos(a[2]), a[1] - slip * math.sin(a[2]), a[2])
-        states.append((t, check.update(t, a, b).trusted))
-    assert any(not ok for t, ok in states if 5.0 < t < 10.5)
-    assert all(ok for t, ok in states if t > 16.0)  # the window holds no slip any more
+        states.append((t, check.update(t, a, b)))
+    return states
+
+
+def test_untrusted_stays_untrusted_after_the_motions_agree_again():
+    """After a slip the poses differ for good, though the motions over the window agree again."""
+    states = _slip_then_agree(ol.OdomCheck(window_s=5.0, limit_m=0.3))
+    assert any(not v.trusted for t, v in states if 5.0 < t < 10.5)
+    assert all(not v.trusted for t, v in states if t > 10.5)  # latched
+    assert all(v.agree_recently for t, v in states if t > 16.0)  # the window holds no slip any more
+
+
+def test_reset_trusts_again_and_starts_the_window_over():
+    check = ol.OdomCheck(window_s=5.0, limit_m=0.3)
+    _slip_then_agree(check)
+    assert not check.trusted
+    check.reset()
+    assert check.trusted and not check.history
+    assert check.update(40.0, (0, 0, 0), (0, 0, 0)).trusted
+
+
+def test_a_source_that_has_gone_quiet_is_not_trusted_but_not_latched():
+    check = ol.OdomCheck(stale_s=1.0)
+    assert check.update(0.0, (0, 0, 0), (0, 0, 0)).trusted
+    v = check.update(0.1, (0, 0, 0), (0, 0, 0), age_a_s=1.5)
+    assert not v.trusted and v.stale
+    v = check.update(0.2, (0, 0, 0), (0, 0, 0), age_b_s=2.0)
+    assert not v.trusted
+    assert check.update(0.3, (0, 0, 0), (0, 0, 0)).trusted  # fresh again, and they never disagreed
 
 
 def test_a_clock_that_goes_back_starts_the_window_again():
@@ -206,3 +231,19 @@ def test_a_clean_run_is_never_flagged():
     s = ol.summarise(trace(flag_from=999, slip_from=30), slip_from_s=None)
     assert s["first_flag_t"] is None and s["flagged_s"] == 0 and s["first_flag_delay_s"] is None
     assert ol.summarise([]) == {}
+
+
+def test_the_summary_counts_the_windowed_disagreement_apart_from_the_latched_flag():
+    rows = [
+        {
+            "t": float(t),
+            "gap_m": 0.0,
+            "trusted": int(t < 10),
+            "agree_recently": int(not 10 <= t < 15),
+            "degenerate": 0,
+        }
+        for t in range(30)
+    ]
+    s = ol.summarise(rows)
+    assert s["flagged_s"] == 19  # the last row spans no time
+    assert s["disagree_s"] == 5
