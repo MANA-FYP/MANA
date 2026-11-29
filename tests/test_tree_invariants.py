@@ -22,7 +22,8 @@ from mana_core.decision import (
 from mana_core import decision as d
 from tools import verify_tree as vt
 
-# violations known on main, (mount, invariant): each has an xfail test below
+# violations known on main, (mount, invariant): each has an xfail test below.
+# TODO: remove KNOWN and make the xfail a plain test once #304 merges
 KNOWN = {
     ("chair", "no fresh trusted 3D-camera ground report (chair) => not faster than slow"),
 }
@@ -61,3 +62,14 @@ def test_manual_chair_with_no_3d_camera_yet_is_slowed():
     dec = c.tick(10.0)
     assert dec.speed_limit <= d.Limits().slow, dec
     assert isinstance(chair, Mount) and dec.mode in Mode
+
+
+def test_the_oracle_knows_the_waiting_and_bump_reasons():
+    """#304 makes the manual branch say "Waiting for ..."; #307 adds the bump slow-down."""
+    waiting = "Waiting for the ground sensors (1 of 2 up: the camera), slowing down"
+    assert vt.reason_owners(waiting) == {"manual", "waiting"}
+    assert vt.reason_names_one_branch(waiting)
+    bump = "Bumped something, slowing down"
+    assert vt.reason_owners(bump) == {"slow"}
+    assert vt.reason_names_one_branch(bump)
+    assert not vt.reason_names_one_branch("Manual mode, and something else")

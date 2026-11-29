@@ -18,12 +18,13 @@ Each combination builds a fresh DecisionCore, feeds the reports, ticks, and tick
 with the same reports (for the holds). The invariants are checked after both ticks.
 
     python tools/verify_tree.py                 # the whole run, about a minute per mount
-    python tools/verify_tree.py --src <worktree>/src/mana_core --cap 20000
+    VERIFY_TREE_SRC=<worktree>/src/mana_core python tools/verify_tree.py --cap 20000
 """
 
 import argparse
 import itertools
 import math
+import os
 import random
 import re
 import sys
@@ -31,10 +32,9 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, fields
 
-# --src must be read before the import: it points the checker at another checkout's decision.py
-for _i, _a in enumerate(sys.argv):
-    if _a == "--src" and _i + 1 < len(sys.argv):
-        sys.path.insert(0, sys.argv[_i + 1])
+# VERIFY_TREE_SRC is read before the import: it points the checker at another checkout's decision.py
+if os.environ.get("VERIFY_TREE_SRC"):
+    sys.path.insert(0, os.environ["VERIFY_TREE_SRC"])
 
 import py_trees  # noqa: E402
 
@@ -309,12 +309,21 @@ BRANCH_REASONS = {
     "lone step": [r"Step ahead, stopping"],
     "stairs down": [re.escape(d.ASK_DOWN)],
     "going down": [r"Going down the stairs on tracks"],
-    "manual": [r"Manual mode", re.escape(d.NO_GROUND), re.escape(d.NO_DEPTH)],
+    "manual": [
+        r"Manual mode",
+        re.escape(d.NO_GROUND),
+        re.escape(d.NO_DEPTH),
+        r"Waiting for the ground sensors.*, slowing down",  # manual waits for the ground too (#304)
+    ],
     "step": [r"(Curb|Stairs) ahead, changing to tracks"],
     "slip": [r"Wheel slip, changing to tracks"],
     "hold tracks": [r"On tracks until the ground is level"],
     "no ground": [re.escape(d.NO_GROUND)],
-    "slow": [r"(Obstacle|Drop|Ramp) ahead, slowing down", r"Possible step ahead, slowing down"],
+    "slow": [
+        r"(Obstacle|Drop|Ramp) ahead, slowing down",
+        r"Possible step ahead, slowing down",
+        r"Bumped something, slowing down",  # the bump slow-down (#307)
+    ],
     "someone near": [r"Someone may be near.*, slowing down"],
     "waiting": [r"Waiting for the ground sensors.*, slowing down"],
     "no depth": [re.escape(d.NO_DEPTH)],
@@ -323,7 +332,24 @@ BRANCH_REASONS = {
     "wheels": [r"Level ground"],
 }
 # two branches that say the same words: the manual branch slows down as the automatic ones do
-SHARED_REASONS = {d.NO_GROUND: {"manual", "no ground"}, d.NO_DEPTH: {"manual", "no depth"}}
+SHARED_REASONS = {
+    re.escape(d.NO_GROUND): {"manual", "no ground"},
+    re.escape(d.NO_DEPTH): {"manual", "no depth"},
+    r"Waiting for the ground sensors.*, slowing down": {"manual", "waiting"},
+}
+
+
+def reason_owners(reason):
+    return {b for b, ps in BRANCH_REASONS.items() if any(re.fullmatch(p, reason) for p in ps)}
+
+
+def reason_names_one_branch(reason):
+    owners = reason_owners(reason)
+    return len(owners) == 1 or any(
+        re.fullmatch(p, reason) and owners == o for p, o in SHARED_REASONS.items()
+    )
+
+
 STOP_BRANCHES = {"user stop", "drop", "obstacle", "lone step", "stairs down"}
 
 
@@ -397,10 +423,8 @@ def check(spec, mount, run_result):
             bad("exactly one branch decides", f"fired={fired}")
         elif not any(re.fullmatch(p, dec.reason) for p in BRANCH_REASONS[fired[0]]):
             bad("the reason belongs to the branch that fired", f"{fired[0]}: {dec.reason!r}")
-        owners = {
-            b for b, ps in BRANCH_REASONS.items() if any(re.fullmatch(p, dec.reason) for p in ps)
-        }
-        if len(owners) != 1 and owners != SHARED_REASONS.get(dec.reason):
+        if not reason_names_one_branch(dec.reason):
+            owners = reason_owners(dec.reason)
             bad("the reason text names one branch", f"{dec.reason!r} fits {sorted(owners)}")
         # I4 a drop at the edge
         for _, kind, dist, _ in grounds:
@@ -564,7 +588,6 @@ def report(total, violations, per_layer):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--src", help="another checkout's src/mana_core, to check its decision.py")
     ap.add_argument("--cap", type=int, default=2000, help="sample a layer above this many")
     ap.add_argument("--random", type=int, default=2000, help="random combinations per mount")
     ap.add_argument("--seed", type=int, default=1)
