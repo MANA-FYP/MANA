@@ -29,7 +29,7 @@ Three layers, each able to stop the chair without the one above it.
 
 | Layer | What it is | Depends on | Stops by |
 |---|---|---|---|
-| 1. Hardware e-stop loop | A mushroom button (latching) in series with an enable or safety relay in the motor power line. A relay or contactor that is normally open, so no coil power means no motor power. A second, small circuit: the microcontroller's `MOTORS_ON` pin holds a transistor that drives the same relay coil | Power and wiring only. No ROS, no PC, no Wi-Fi | Cutting motor power. In stage 1 it switches an LED instead |
+| 1. Hardware e-stop loop | A mushroom button (latching) in series with an enable or safety relay in the motor power line. A safety-rated relay or contactor (forcibly guided contacts), normally open, with the e-stop button in the coil circuit: the button breaks the coil supply itself, so no motor power without coil power and nothing in software can hold it closed. A second, small circuit: the microcontroller's `MOTORS_ON` pin holds a transistor in series with the same coil, so either the button or the pin opens it | Power and wiring only. No ROS, no PC, no Wi-Fi | Cutting motor power. In stage 1 it switches an LED instead |
 | 2. Microcontroller watchdog | The board's own timers: heartbeat timeout, command timeout, and its chip watchdog. Any trip drops `MOTORS_ON`. Re-arming needs good beats and zero commands | The board's firmware only. It does not need the PC to be well, only to be silent | Dropping `MOTORS_ON`; the driver then brakes or coasts (decided with the mechanical team) |
 | 3. MANA's stop, and the host watchdog | The core's `stop` in `drive_request`, and the host's 0.5 s watchdog | ROS 2, the core, the host node | Zero speed command. This is the normal way to stop, and the one to use first |
 
@@ -48,15 +48,17 @@ Principles used:
 |---|---|---|
 | Command rate from the host | 20 Hz (0.05 s tick, as `host_node`) | Unchanged |
 | Heartbeat rate | 20 Hz | One beat per command |
-| Heartbeat timeout on the board | 0.2 s (4 beats) | Shorter than the host's 0.5 s, so the hardware acts first; long enough for a few lost Wi-Fi packets |
-| Command timeout on the board | 0.2 s | Same |
-| Time from the last heartbeat to `MOTORS_ON` low | 0.20 s timeout plus at most 0.01 s; **at most 0.25 s** measured | Watchdog timer period is 5 ms |
+| Heartbeat timeout on the board | 0.25 s (5 beats) | Shorter than the host's 0.5 s, so the hardware acts first; long enough for a few lost Wi-Fi packets, with one beat of margin over the loss limit below |
+| Command timeout on the board | 0.2 s (4 beats) | Deliberately tight: the bridge itself stops the heartbeat when commands are 0.2 s old, so this is the stricter of the two |
+| Time from the last heartbeat to `MOTORS_ON` low | 0.25 s timeout plus at most 0.01 s; **at most 0.30 s** measured | Watchdog timer period is 5 ms |
 | Round-trip latency, command to echo | median at most 20 ms, 99th percentile at most 50 ms | Four times lower than the timeout. To be revised after the first measurement |
 | Jitter (99th percentile minus median) | at most 30 ms | Same |
-| Loss | under 1 % over 30 min at 20 Hz; no gap of more than 3 beats | A gap of 4 beats trips the watchdog, by design |
+| Loss | under 1 % over 30 min at 20 Hz; no gap of more than 3 beats (0.2 s of silence) | Silence of more than 0.25 s (5 beats) trips the watchdog, by design; the 3-beat limit leaves one beat of margin |
 | False trips | 0 in 30 min | A watchdog that trips by itself is a fault too |
 | Stage 2: e-stop button to motor power off | at most 50 ms, with the PC and board off | Layer 1 only |
-| Stage 2: heartbeat lost to motor stopped | at most 0.5 s, from a speed of 0.3 m/s equivalent | 0.2 s timeout plus the driver's braking |
+| Stage 2: heartbeat lost to motor stopped | at most 0.5 s, from a speed of 0.3 m/s equivalent | 0.25 s timeout plus the driver's braking |
+| Stage 2: MANA's `stop` to speed zero | within 0.3 s of the command, encoder speed | Layer 3; as the stop tests in stage 2 |
+| Stage 2: speed step 0 to 0.3 m/s equivalent | settling within 5 % in at most 1 s, overshoot at most 10 %, no oscillation over 60 s | The board's PID alone |
 | Stage 3: stopping distance | measured, compared with `tools/stopping_distance.py`, no fixed limit yet | Depends on the real chair |
 
 ## Stage 1: an ESP32 as the motor controller, no motors
@@ -121,7 +123,7 @@ core_node -> drive_request -> host_node --/hil/wheels_cmd, /hil/tracks_cmd--> [h
 5. Encoder fault: the encoder unplugged or stuck while the command is non-zero. The board stops the motor within 0.5 s (no speed seen under a driven command). Reported in `/hil/status`.
 6. Fault tests of the table below, all with the expected outcome.
 
-**Hardware to buy or borrow.** One motor driver matched to the motor (brushed H-bridge, or a brushless driver), one motor with an encoder (a geared DC motor with a quadrature encoder is enough, for bench use), a bench power supply with a current limit, a mushroom e-stop button with a latching contact, a relay or contactor rated above the motor current (normally open), a flyback and fuse, wire and a breadboard or a small PCB, an ESP32 board dedicated to this (not the Wi-Fi sensing ones), a logic analyser, and a USB-serial cable. The final motor power is not known until the mechanical team picks the motors, so the bench parts are for the method, not for the chair.
+**Hardware to buy or borrow.** One motor driver matched to the motor (brushed H-bridge, or a brushless driver), one motor with an encoder (a geared DC motor with a quadrature encoder is enough, for bench use), a bench power supply with a current limit, a mushroom e-stop button with a latching contact, a safety-rated relay or contactor (forcibly guided contacts, normally open) rated above the motor current, with the e-stop button in its coil circuit, a flyback and fuse, wire and a breadboard or a small PCB, an ESP32 board dedicated to this (not the Wi-Fi sensing ones), a logic analyser, and a USB-serial cable. The final motor power is not known until the mechanical team picks the motors, so the bench parts are for the method, not for the chair.
 
 ## Stage 3: the built robot, with ballast
 
@@ -199,5 +201,5 @@ The firmware to flash is in `firmware/esp32_hil/` and is flashed from the lab PC
 - ESP-IDF watchdogs (interrupt, task, main system): https://docs.espressif.com/projects/esp-idf/en/stable/esp32c6/api-reference/system/wdts.html
 - ISO 13482:2014, personal care robots (scope and normative references; text not read): https://www.iso.org/standard/53820.html
 - ISO/TR 23482-2:2019, application guidelines for ISO 13482 (not read): https://standards.iteh.ai/catalog/standards/iso/00ff81ad-e508-48ad-8eff-b7d76b5abe6e/iso-tr-23482-2-2019
-- HIL with Gazebo Harmonic and simulated sensors for a field robot (WetExplorer): https://arxiv.org/pdf/2511.10864
+- WetExplorer, a containerised ROS 2 field robot (Docker images, Gazebo model with simulated sensors; the paper names hardware-in-the-loop testing as the purpose of the simulation, and reports field trials only): https://arxiv.org/pdf/2511.10864
 - ROSflight 2.0, the same firmware and autonomy stack in simulation and on the vehicle: https://arxiv.org/pdf/2510.00995
