@@ -1545,3 +1545,13 @@ def test_level_at_the_top_after_a_yes_does_not_end_it():
     for k in range(int(LIM.level_hold_s * 10) + 5):
         d = fed(c, stairs_down(), NOW + 0.2 + k / 10)
     assert c.down_ok and d.mode == Mode.TRACKS and d.reason == "Going down the stairs on tracks"
+
+
+def test_a_way_report_is_measured_from_the_chairs_furthest_point():
+    """The glass door in Gazebo was 1.62 m from the 3D camera when the chair stopped: 0.87 m from
+    its lifted tracks' tip, so the way ahead was blocked and the user is told so."""
+    c = DecisionCore(mount=Mount(front_wheels_m=0.47, front_tracks_m=1.1, depth_camera_m=0.35))
+    assert c.from_front_m(Source.DEPTH_CAMERA, 1.62) == pytest.approx(0.87)
+    assert c.from_front_m(Source.DEPTH_CAMERA, math.inf) == math.inf
+    assert math.isnan(c.from_front_m(Source.DEPTH_CAMERA, math.nan))
+    assert c.from_front_m(Source.DEPTH_CAMERA, 0.5) == 0.0
