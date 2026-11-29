@@ -60,6 +60,7 @@ from demo import (  # noqa: E402
     csi,
     doorsign,
     floors,
+    glassdoor,
     navigation,
     places,
     recording,
@@ -148,6 +149,9 @@ def build_app(
         "door_read_at": None,  # when a door's sign was last read: at most once a second
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
+        "glass_kind": (None, 0),  # what the glass looked like, and for how many frames in a row
+        "sign": (None, None),  # the last PUSH or PULL read, and when
+        "people": [],  # the last frame's people boxes, for who moves across the glass
     }
     app["frame"] = {"seq": 0, "jpeg": b"", "boxes": [], "w": 0, "h": 0}
     app["recorder"] = recorder  # keeps what the phone sends (#89), or None
@@ -562,6 +566,7 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         mw.on_detections([(d.label, nearest.get(d.label)) for d in detections], now)
         stairs_seen(app, detections, w, h, now)
         door_sign(app, jpeg, detections, now)
+        glass_kind(app, jpeg, detections, glass, w, h, now)
         frame["boxes"] = [
             {"label": d.label, "confidence": round(d.confidence, 2), "x1": d.x1, "y1": d.y1,
              "x2": d.x2, "y2": d.y2,
@@ -725,6 +730,8 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
                 side, _ = reader.read(jpeg)
             # with a door boxed it is a door's sign, even when found beside its box; with none,
             # the text may be on anything, so only what it says is told
+            if side is not None:
+                live["sign"] = (side, now)  # glass_kind: a sign read lately, near glass
             if side is not None and loop is not None:
                 loop.call_soon_threadsafe(app["mw"].on_door_sign, side, None, box is not None)
             elif side is not None:
@@ -735,6 +742,42 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
             live["door_reading"] = False
 
     threading.Thread(target=read, daemon=True).start()
+
+
+GLASS_KIND_FRAMES = 3  # frames in a row with the same verdict before it is said
+SIGN_FRESH_S = 5.0  # a PUSH or PULL read this lately counts for the glass in view
+
+
+def glass_kind(app: web.Application, jpeg: bytes, detections, glass, w: int, h: int, now: float):
+    """After glass in the path stops the user, say a glass door or a glass wall when the cues
+    agree (demo/glassdoor.py); unknown says nothing. The stop itself is not touched."""
+    live = app["live"]
+    people = [(d.x1, d.y1, d.x2, d.y2) for d in detections if d.label == "person"]
+    moved = glassdoor.moving_people(live["people"], people, w)
+    live["people"] = people
+    mask = app["glass"].mask if glass is not None else None
+    if mask is None:
+        live["glass_kind"] = (None, 0)
+        return
+    from PIL import Image
+
+    with Image.open(io.BytesIO(jpeg)) as im:
+        gray = np.asarray(im.convert("L").resize(mask.shape[::-1]))
+    sx = w / mask.shape[1]
+    box = glassdoor.panel(mask)
+    edges = []
+    if box is not None:
+        edges = [x * sx for x in glassdoor.vertical_edges(gray, box[1], box[3])]
+    side, seen = live["sign"]
+    fresh = side if seen is not None and now - seen <= SIGN_FRESH_S else None
+    doors = [(d.x1, d.y1, d.x2, d.y2, d.confidence) for d in detections if d.label in DOORS]
+    v = glassdoor.classify(
+        mask, w, h, glass.distance_m, app["mount"].camera(w, h, 0.0).fx, doors, fresh, edges, moved
+    )
+    kind, n = live["glass_kind"]
+    live["glass_kind"] = (v.kind, n + 1 if v.kind == kind else 1)
+    if v.kind is not None and live["glass_kind"][1] >= GLASS_KIND_FRAMES:
+        app["mw"].on_glass_kind(v.kind, v.side, now)
 
 
 STAIRS_CONFIDENCE = 0.3  # YOLOE's stairs: no false alarm on 16 real level and ramp frames
