@@ -22,8 +22,25 @@ from dataclasses import dataclass
 
 from mana_sim import campus as cp
 
-GATE_M = 2.0  # a report this far from every true hazard of its kind is a false report
+# A report this far from every true hazard of its kind is a false report. The gate is wide on
+# purpose: a narrow one (it was 2 m) drops the worst over-reads as "false" and leaves them out of
+# the error distribution, so the conformal margins come out too small (selection bias). A report
+# with a compatible real hazard inside the gate is that hazard's report, however large its error.
+GATE_M = 6.0
+LARGE_ERROR_M = 2.0  # an error beyond this is counted and printed (Tally), the old gate
 MAX_RANGE_M = 10.0  # hazards further than this along the heading are not candidates
+
+# Reports are distances from the SENSOR (the core subtracts Mount.ahead_of_sensor), so the truth is
+# measured from the sensor's origin too: the chair's centre plus these, metres ahead
+# (config/core.yaml camera_m, depth_camera_m and lidar_m; a test checks them). The classifier and
+# the detector run on the camera's image.
+SENSOR_M = {
+    "CAMERA": 0.35,
+    "CLASSIFIER": 0.35,
+    "DETECTOR": 0.35,
+    "DEPTH_CAMERA": 0.35,
+    "LIDAR": 0.4,
+}
 FACING_DEG = 60.0  # the edge's near side must be within this of facing the chair's heading
 SETTLED_M = 0.335  # the chair's centre above the ground it stands on, settled (route_check)
 
@@ -121,6 +138,36 @@ def ray_rect(px, py, dx, dy, r: Rect) -> float | None:
 def front_xy(x: float, y: float, yaw: float, front_m: float) -> tuple[float, float]:
     """Where the chair's front is, for its centre at (x, y) facing yaw."""
     return x + front_m * math.cos(yaw), y + front_m * math.sin(yaw)
+
+
+def sensor_xy(x: float, y: float, yaw: float, sensor: str) -> tuple[float, float]:
+    """Where this sensor is, for the chair's centre at (x, y) facing yaw: the point a report from
+    it measures its distance from."""
+    return front_xy(x, y, yaw, SENSOR_M[sensor])
+
+
+class Tally:
+    """How each sensor's reports of each kind were matched: to a hazard, to one with an error over
+    LARGE_ERROR_M (still logged, as an error), or to none within the gate (false)."""
+
+    def __init__(self, large_m: float = LARGE_ERROR_M):
+        self.large_m = large_m
+        self.n: dict[tuple[str, str], list[int]] = {}
+
+    def add(self, sensor: str, kind: str, reported_m: float, true_m: float | None) -> None:
+        row = self.n.setdefault((sensor, kind), [0, 0, 0])
+        if true_m is None:
+            row[2] += 1
+        else:
+            row[0] += 1
+            row[1] += abs(reported_m - true_m) > self.large_m
+
+    def lines(self) -> list[str]:
+        large = f"> {self.large_m} m"
+        out = [f"{'sensor':14}{'kind':13}{'matched':>8}{large:>8}{'false':>7}"]
+        for (sensor, kind), (ok, large, false) in sorted(self.n.items()):
+            out.append(f"{sensor:14}{kind:13}{ok:8}{large:8}{false:7}")
+        return out
 
 
 def distance_to_hazard(px, py, yaw, h: Hazard) -> float | None:

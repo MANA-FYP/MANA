@@ -2,13 +2,17 @@
 
     ros2 run mana_sim truth_probe --ros-args -p use_sim_time:=true -p out:=truth_0.csv -p run:=0
 
-Subscribes to ground and obstacle (all the sources), the chair's true pose
-(/model/mana_chair/ground_truth, bridged by config/bridge.yaml) and the drive request (the mode:
-where the chair's front is). For each report it finds the true distance from the chair's front to
-the hazard the report names (mana_sim.truth_geometry, the world's hazard table) and writes a row
+Subscribes to ground and obstacle (all the sources) and the chair's true pose
+(/model/mana_chair/ground_truth, bridged by config/bridge.yaml). A report's distance is from its
+SENSOR (the core subtracts Mount.ahead_of_sensor), so for each report it finds the true distance
+from that sensor's origin (the chair's centre plus camera_m, depth_camera_m or lidar_m of
+config/core.yaml, keyed by the report's source) to the hazard the report names
+(mana_sim.truth_geometry, the world's hazard table) and writes a row
 run,t,sensor,kind,reported_m,true_m,trust, the columns tools/calibrate.py reads. A report with no
-true hazard of its kind within the gate is a false report: its true_m is empty. Ground reports
-with no distance (the ground does not change) and level ground are not logged.
+compatible hazard within the gate (6 m of the reported distance) is a false report: its true_m is
+empty. One with a hazard inside the gate is logged with its error, however large; the table of
+matched, large-error (over 2 m) and false reports per sensor and kind is printed at the end. Ground
+reports with no distance (the ground does not change) and level ground are not logged.
 
 Parameters: out (CSV path), run (the integer run id: calibrate.py holds out whole runs), world
 (campus, route or indoor), seed (campus variation, -1 for the default), gate_m, skip_sensors (for
@@ -19,20 +23,19 @@ import csv
 import math
 
 import rclpy
-from mana_core.decision import Mode
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 
-from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
+from mana_msgs.msg import GroundReport, ObstacleReport
 from mana_sim import campus as cp
-from mana_sim.gazebo_scenarios import FRONT_M
 from mana_sim.truth_geometry import (
     GATE_M,
     SETTLED_M,
-    front_xy,
+    Tally,
     match_ground,
     match_obstacle,
     obstacle_rects,
+    sensor_xy,
     world_hazards,
 )
 
@@ -57,14 +60,12 @@ class TruthProbe(Node):
         self.skip = set(p("skip_sensors", [""]).value)
         self.campus = cp.build(cp.Variation.from_seed(seed) if seed >= 0 else None)
         self.hazards = world_hazards(self.world, self.campus)
-        self.mode = Mode.WHEELS
         self.pose: tuple[float, float, float, float] | None = None  # x, y, z, yaw
         self.file = open(out, "w", newline="")
         self.csv = csv.writer(self.file)
         self.csv.writerow(COLUMNS)
-        self.n = {"matched": 0, "false": 0}
+        self.tally = Tally()
         self.create_subscription(Odometry, "/model/mana_chair/ground_truth", self.on_pose, 10)
-        self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         self.create_subscription(GroundReport, "ground", self.on_ground, 50)
         self.create_subscription(ObstacleReport, "obstacle", self.on_obstacle, 50)
         self.get_logger().info(
@@ -75,9 +76,6 @@ class TruthProbe(Node):
     def on_pose(self, m: Odometry) -> None:
         q, o = m.pose.pose.orientation, m.pose.pose.position
         self.pose = (o.x, o.y, o.z, yaw_of(q))
-
-    def on_request(self, m: DriveRequest) -> None:
-        self.mode = Mode(m.mode) if m.mode in (0, 1) else self.mode
 
     def stamp(self, m) -> float:
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
@@ -96,7 +94,7 @@ class TruthProbe(Node):
             ]
         )
         self.file.flush()
-        self.n["false" if true is None else "matched"] += 1
+        self.tally.add(sensor, kind, reported, true)
 
     def on_ground(self, m: GroundReport) -> None:
         kind, sensor = GROUNDS.get(m.ground), SENSORS.get(m.source)
@@ -105,7 +103,7 @@ class TruthProbe(Node):
         if not math.isfinite(m.distance_m):
             return
         x, y, _, yaw = self.pose
-        fx, fy = front_xy(x, y, yaw, FRONT_M[self.mode])
+        fx, fy = sensor_xy(x, y, yaw, sensor)  # a report's distance is from its sensor
         hit = match_ground(self.hazards, fx, fy, yaw, kind, m.distance_m, self.gate)
         self.write(m, sensor, kind, m.distance_m, hit[1] if hit else None, m.trust)
 
@@ -116,13 +114,14 @@ class TruthProbe(Node):
         if not math.isfinite(m.distance_m):
             return
         x, y, z, yaw = self.pose
-        fx, fy = front_xy(x, y, yaw, FRONT_M[self.mode])
+        fx, fy = sensor_xy(x, y, yaw, sensor)
         rects = obstacle_rects(self.campus, z - SETTLED_M, sensor) if self.world == "campus" else []
         hit = match_obstacle(rects, fx, fy, yaw, m.bearing_rad, m.distance_m, self.gate)
         self.write(m, sensor, "OBSTACLE", m.distance_m, hit[1] if hit else None, m.trust)
 
     def close(self) -> None:
-        self.get_logger().info(f"truth_probe: {self.n['matched']} matched, {self.n['false']} false")
+        report = "\n".join(self.tally.lines())
+        self.get_logger().info(f"truth_probe: reports per sensor and kind\n{report}")
         self.file.close()
 
 

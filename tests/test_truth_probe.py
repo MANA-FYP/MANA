@@ -81,6 +81,55 @@ def test_false_report_when_nothing_of_its_kind_is_within_the_gate():
     assert tg.match_ground(hs, 2, 0, NORTH, "STAIRS_UP", 9.0, gate_m=5.0) is not None  # the gate
 
 
+def test_a_big_over_read_is_a_large_error_not_a_false_report():
+    """The old 2 m gate dropped the worst over-reads as false and left them out of the margins."""
+    hs = [edge_y(5.0)]
+    got = tg.match_ground(hs, 2, 0, NORTH, "STAIRS_UP", 5.0 + 4.5)  # over-read by 4.5 m
+    assert got is not None and got[1] == pytest.approx(5.0)
+    assert 5.0 + 4.5 - got[1] > tg.LARGE_ERROR_M
+
+
+def test_the_tally_counts_matched_large_and_false_reports_per_sensor_and_kind():
+    t = tg.Tally()
+    t.add("LIDAR", "DROP", 3.1, 3.0)  # matched
+    t.add("LIDAR", "DROP", 6.0, 3.0)  # matched, a 3 m error
+    t.add("LIDAR", "DROP", 3.0, None)  # false
+    t.add("CAMERA", "DROP", 1.0, 1.1)
+    assert t.n[("LIDAR", "DROP")] == [2, 1, 1] and t.n[("CAMERA", "DROP")] == [1, 0, 0]
+    text = "\n".join(t.lines())
+    assert "LIDAR" in text and "false" in text
+
+
+# ---- the truth is measured from the sensor, as the reports are
+
+
+def test_the_sensor_offsets_are_the_cores_own():
+    cfg = (ROOT / "src" / "mana_sim" / "config" / "core.yaml").read_text()
+    got = {k: float(re.search(rf"^\s*{k}: ([\d.]+)", cfg, re.M).group(1)) for k in
+           ("camera_m", "depth_camera_m", "lidar_m")}  # fmt: skip
+    assert tg.SENSOR_M["CAMERA"] == tg.SENSOR_M["CLASSIFIER"] == tg.SENSOR_M["DETECTOR"]
+    assert tg.SENSOR_M["CAMERA"] == got["camera_m"]
+    assert tg.SENSOR_M["DEPTH_CAMERA"] == got["depth_camera_m"]
+    assert tg.SENSOR_M["LIDAR"] == got["lidar_m"]
+
+
+def test_true_distance_is_from_each_sensors_origin_not_from_the_chairs_front():
+    """A chair at (2, 0) facing north, an edge at y = 5. The core turns a report's distance (from
+    its sensor) into one from the front by subtracting Mount.ahead_of_sensor, so the truth must be
+    from the sensor too: the front (wheels 0.47 m, tracks 1.1 m) built in a +0.12 m / +0.75 m
+    bias on the unsafe side (the true distance came out too short against what was reported)."""
+    hs = [edge_y(5.0)]
+    for sensor, ahead in (("CAMERA", 0.35), ("DEPTH_CAMERA", 0.35), ("LIDAR", 0.4)):
+        sx, sy = tg.sensor_xy(2.0, 0.0, NORTH, sensor)
+        assert (sx, sy) == pytest.approx((2.0, ahead))
+        h, d = tg.match_ground(hs, sx, sy, NORTH, "STAIRS_UP", 4.6)
+        assert d == pytest.approx(5.0 - ahead), sensor
+    assert tg.match_ground(hs, *tg.sensor_xy(2.0, 0.0, NORTH, "LIDAR"), NORTH, "STAIRS_UP", 4.6)[
+        1
+    ] != pytest.approx(5.0 - 0.47)  # not from the wheels' front
+    assert tg.sensor_xy(2.0, 0.0, NORTH, "DETECTOR") == tg.sensor_xy(2.0, 0.0, NORTH, "CAMERA")
+
+
 # ---- obstacles
 
 
@@ -91,8 +140,11 @@ def test_obstacle_is_the_first_box_along_the_heading_and_bearing():
     assert (h.name, d) == ("near", pytest.approx(4.0))
     # a bearing to the left (REP 103: positive) turns the ray west, off the box
     assert tg.match_obstacle([near], 2, 0, NORTH, math.radians(40), 4.0) is None
-    # a report of the far box while the near one is first is a false report (outside the gate)
-    assert tg.match_obstacle([far, near], 2, 0, NORTH, 0.0, 8.0) is None
+    # a report of the far box while the near one is first is the near one's, over-read by 4 m: a
+    # large error, logged, not dropped as false (the gate is wide: selection bias, see GATE_M)
+    h, d = tg.match_obstacle([far, near], 2, 0, NORTH, 0.0, 8.0)
+    assert (h.name, d) == ("near", pytest.approx(4.0))
+    assert tg.match_obstacle([far, near], 2, 0, NORTH, 0.0, 4.0 + tg.GATE_M + 0.1) is None
 
 
 def test_a_box_the_ray_starts_inside_is_not_hit():

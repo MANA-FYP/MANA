@@ -51,3 +51,20 @@ def test_separate_runs_are_still_held_out_whole(tmp_path):
         rows += calibrate.csv_rows(drive_csv(tmp_path / f"t{k}.csv", n=6, run=k))
     cal, held = calibrate.split(rows)
     assert {r.run for r in cal} == {0, 1} and {r.run for r in held} == {2}
+
+
+def test_scripted_noise_rows_are_not_pooled_with_a_folder_of_real_logs(
+    tmp_path, monkeypatch, capsys
+):
+    fake = [calibrate.Row(k % 6, "LIDAR", "DROP", 0.9, 0.0, True, "scripted") for k in range(60)]
+    monkeypatch.setattr(calibrate, "scripted_rows", lambda runs, seed: fake)
+    drive_csv(tmp_path / "truth_0.csv")
+    assert calibrate.main([str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    tables = [x for x in out.splitlines() if x.startswith("LIDAR") and "DROP" in x]
+    margins = [x for x in tables if x.split()[2:4] != ["0", "0"]]
+    assert len(margins) >= 2  # one table row for the scripted world, one for the folder
+    assert "n cal" in out and out.count("== ") == 2  # a heading for each origin
+    assert [r.origin for r in calibrate.csv_rows(tmp_path / "truth_0.csv", str(tmp_path))] == [
+        str(tmp_path)
+    ] * 30

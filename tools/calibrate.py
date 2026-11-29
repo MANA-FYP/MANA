@@ -8,10 +8,15 @@ runs held out of the calibration (the last third), then each sensor's reliabilit
 expected calibration error, raw and after isotonic calibration, also on held-out runs.
 
 Where the truth is:
-- The scripted world, with the noise of docs/results.md (mana_core.repeat.Noise), is always run
-  here: every report is paired with the exact report the world made before the noise. The noise
-  is an assumption, so these numbers show the method, not our sensors. A report with no clean
-  twin is a false report and counts as wrong for the trust table.
+- The scripted world, with the noise of docs/results.md (mana_core.repeat.Noise), is run here
+  unless --no-scripted, and has its own tables: never pooled with the folders' (its noise is
+  assumed, theirs is measured), and each folder has its own tables too. Every report is paired
+  with the exact report the world made before the noise. The noise is an assumption, so these
+  numbers show the method, not our sensors. A report with no clean twin is a false report and
+  counts as wrong for the trust table.
+- A log with a single run id (one drive) is cut in time order: the first two thirds calibrate,
+  the rest are held out. Where the margin is infinite (too few errors for the alpha) no coverage
+  is printed.
 - Folders: a CSV with the columns sensor,kind,reported_m,true_m and optionally trust (and run)
   is a log with ground truth, for example from a Gazebo probe that logs the world's pose of the
   hazard. Other files are looked at and skipped, with the reason:
@@ -27,7 +32,7 @@ import math
 import random
 import sys
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from mana_core.calibration import (
@@ -54,6 +59,7 @@ class Row:
     trust: float
     error_m: float  # reported - true; NaN when the report has no distance
     right: bool
+    origin: str = ""  # where it came from: "scripted", or the folder; each origin has its own table
 
 
 def _key(r):
@@ -93,10 +99,10 @@ def scripted_rows(runs: int, seed: int) -> list[Row]:
             s = moved(SCENARIOS[name], rng, noise)
             run(s, controller=DecisionCore, world=PairWorld(s.route, rng, noise, k, rows))
             i += 1
-    return rows
+    return [replace(r, origin="scripted") for r in rows]
 
 
-def csv_rows(path: Path) -> list[Row] | None:
+def csv_rows(path: Path, origin: str = "") -> list[Row] | None:
     with path.open(newline="") as f:
         reader = csv.DictReader(f)
         need = {"sensor", "kind", "reported_m", "true_m"}
@@ -115,7 +121,7 @@ def csv_rows(path: Path) -> list[Row] | None:
         trust = float(d["trust"]) if d.get("trust") else math.nan
         run_id = int(d["run"]) if d.get("run") else i * 12 // max(len(data), 1)
         right = bool(d["true_m"]) and abs(err) <= RIGHT_M
-        rows.append(Row(run_id, d["sensor"], d["kind"], trust, err, right))
+        rows.append(Row(run_id, d["sensor"], d["kind"], trust, err, right, origin))
     return rows
 
 
@@ -123,7 +129,7 @@ def folder_rows(folder: Path) -> tuple[list[Row], list[str]]:
     rows, skipped = [], []
     for p in sorted(folder.rglob("*")):
         if p.suffix == ".csv":
-            got = csv_rows(p)
+            got = csv_rows(p, str(folder))
             if got is None:
                 skipped.append(f"{p}: no true distance (not a sensor,kind,reported_m,true_m log)")
             else:
@@ -227,9 +233,13 @@ def main(argv=None) -> int:
     if not rows:
         print("nothing with ground truth")
         return 1
-    print()
-    margin_report(rows)
-    trust_report(rows)
+    # the scripted world's assumed noise is not pooled with real logs, nor one folder with another:
+    # a table for each origin
+    for origin in dict.fromkeys(r.origin for r in rows):
+        print(f"\n== {origin}")
+        mine = [r for r in rows if r.origin == origin]
+        margin_report(mine)
+        trust_report(mine)
     return 0
 
 
