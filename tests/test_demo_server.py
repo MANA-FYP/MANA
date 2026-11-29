@@ -610,12 +610,14 @@ def test_a_stairs_model_that_takes_depth_is_asked_with_the_frames_depth():
     run(with_clients(go, classifier=DepthSegmenter()))
 
 
-def test_a_page_that_takes_no_message_is_dropped_and_holds_up_no_one():
+def test_a_page_that_takes_no_message_is_dropped_and_holds_up_no_one(monkeypatch):
     """A dashboard left with a dead connection: its send never ends. The tick still ends within
     about SEND_TIMEOUT_S, the page is dropped, and the next tick does not wait for it (26 Nov)."""
     import time
 
     from demo import server
+
+    monkeypatch.setattr(server, "DASHBOARD_SEND_TIMEOUT_S", server.SEND_TIMEOUT_S)  # quick
 
     class Stuck:
         closed = False
@@ -650,3 +652,39 @@ def test_a_page_that_takes_no_message_is_dropped_and_holds_up_no_one():
     assert first < server.SEND_TIMEOUT_S + 0.4 and second < 0.3, (first, second)
     assert stuck not in app["dashboards"] and stuck.closed
     assert fine.got == ["snapshot", "snapshot"]
+
+
+def test_a_stuck_dashboard_does_not_delay_the_phone(monkeypatch):
+    """The phone gets its state at once while a dashboard's send never ends, and the dashboard
+    gets a longer wait than the phone before it is dropped."""
+    import time
+
+    from demo import server
+
+    assert server.DASHBOARD_SEND_TIMEOUT_S > server.SEND_TIMEOUT_S
+
+    class Stuck:
+        async def send_json(self, message):
+            await asyncio.sleep(3600)
+
+        async def close(self):
+            pass
+
+    class Phone:
+        got_at = None
+
+        async def send_json(self, message):
+            self.got_at = time.monotonic()
+
+    async def go():
+        app = build_app()
+        phone = Phone()
+        app["dashboards"].add(Stuck())
+        app["phones"].add(phone)
+        start = time.monotonic()
+        await server.broadcast(app)
+        return phone.got_at - start
+
+    monkeypatch.setattr(server, "DASHBOARD_SEND_TIMEOUT_S", 0.6)
+    delay = run(go())
+    assert delay < 0.2, delay
