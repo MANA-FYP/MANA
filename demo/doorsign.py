@@ -63,8 +63,9 @@ class DoorSign:
         result, _ = self.engine(image)
         return [(text, float(score)) for _, text, score in result or []]
 
-    def read(self, jpeg: bytes, box=None) -> tuple[str | None, float]:
-        """push or pull from the frame; box (x1, y1, x2, y2 in pixels): only around the door."""
+    def read(self, jpeg: bytes, box=None, turn=None) -> tuple[str | None, float]:
+        """push or pull from the frame; box (x1, y1, x2, y2 in pixels): only around the door.
+        turn: read it turned as well (default: self.turn)."""
         import numpy as np
         from PIL import Image
 
@@ -82,14 +83,14 @@ class DoorSign:
                     )
                 )
             image = np.asarray(im)
-        return self.read_array(image)
+        return self.read_array(image, turn)
 
-    def read_array(self, image) -> tuple[str | None, float]:
+    def read_array(self, image, turn=None) -> tuple[str | None, float]:
         """push or pull from an image (H x W x 3 array): upright, then turned a quarter."""
         import numpy as np
 
         side, score = way(self.words(image))
-        if side is None and self.turn:
+        if side is None and (self.turn if turn is None else turn):
             # a sign printed along a narrow door frame reads top to bottom: on our route's glass
             # doors the PULL signs are vertical, read upright in 3 of 14 frames and turned in 11
             for k in (3, 1):  # a quarter turn clockwise, then anticlockwise

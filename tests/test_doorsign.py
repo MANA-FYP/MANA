@@ -66,7 +66,7 @@ class Reader:
     def __init__(self):
         self.boxes = []
 
-    def read(self, jpeg, box=None):
+    def read(self, jpeg, box=None, turn=None):
         self.boxes.append(box)
         return "push", 0.9
 
@@ -147,9 +147,11 @@ class SignBesideTheDoor:
 
     def __init__(self):
         self.boxes = []
+        self.turns = []
 
-    def read(self, jpeg, box=None):
+    def read(self, jpeg, box=None, turn=None):
         self.boxes.append(box)
+        self.turns.append(turn)
         return (None, 0.0) if box is not None else ("pull", 0.9)
 
 
@@ -167,6 +169,7 @@ def test_a_sign_outside_the_boxed_door_is_read_from_the_whole_frame():
             break
         time.sleep(0.01)
     assert reader.boxes == [(10, 10, 100, 200), None]
+    assert reader.turns[1] is False  # the whole-frame retry is never turned: 3 + 1 passes at most
     assert [d["text"] for d in app["mw"].decisions if d["kind"] == "door"] == [
         "Door ahead. It opens towards you: pull. You may need help."
     ]
@@ -203,3 +206,45 @@ def test_a_vertical_sign_is_read_with_the_picture_turned_a_quarter():
     assert [s[:2] for s in engine.shapes] == [(300, 400), (400, 300)]
     sign.turn = False
     assert sign.read(jpeg(400, 300)) == (None, 0.0)
+
+
+class Marked(Engine):
+    """Says what `words` gives for a picture whose top-left pixel is marked: after a quarter turn
+    anticlockwise (np.rot90 k=1) the mark that was top-right is top-left."""
+
+    def __init__(self, marked, unmarked):
+        super().__init__()
+        self.marked, self.unmarked = marked, unmarked
+
+    def __call__(self, image):
+        self.shapes.append(image.shape)
+        words = (
+            self.marked
+            if image[0, 0, 0] == 255 and image.shape[0] > image.shape[1]
+            else self.unmarked
+        )
+        return [[[[0, 0], [1, 0], [1, 1], [0, 1]], w, 0.9] for w in words], 0.01
+
+
+def marked_picture():
+    import numpy as np
+
+    image = np.zeros((300, 400, 3), np.uint8)
+    image[0, 399] = 255  # top-right: top-left only when turned anticlockwise
+    return image
+
+
+def test_a_sign_read_only_when_turned_anticlockwise_is_found():
+    engine = Marked(["PULL"], ["EXIT"])
+    assert DoorSign(engine).read_array(marked_picture()) == ("pull", 0.9)
+    assert len(engine.shapes) == 3  # upright, clockwise, anticlockwise
+    assert DoorSign(Marked(["PULL"], ["EXIT"])).read_array(marked_picture(), turn=False) == (
+        None,
+        0.0,
+    )
+
+
+def test_a_turn_that_shows_both_words_says_nothing():
+    engine = Marked(["PUSH", "PULL"], ["PUSH", "PULL"])
+    assert DoorSign(engine).read_array(marked_picture()) == (None, 0.0)
+    assert len(engine.shapes) == 3
