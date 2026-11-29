@@ -6,7 +6,8 @@ core's rules: the speed limit is an upper bound, and a stop (limit 0) always win
 Model: the chair's speed follows its command with a first-order lag, v' = (u - v) / tau.
 The problem is condensed to a QP in the horizon's commands u and solved by accelerated
 projected gradient (box 0 <= u <= v_max). The acceleration limit and the stop are applied to
-the command that is sent, so they hold whatever the solver returns.
+the command that is sent, so they hold whatever the solver returns. The acceleration limit
+applies to rises only: when the core's limit drops, the command drops to it at once (safe).
 """
 
 import numpy as np
