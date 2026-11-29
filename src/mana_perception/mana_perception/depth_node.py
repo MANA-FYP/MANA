@@ -41,7 +41,7 @@ from sensor_msgs.msg import CameraInfo, Image
 
 from mana_msgs.msg import GroundReport, MotionReport, ObstacleReport
 from mana_perception import depth as dp
-from mana_perception import structure
+from mana_perception import stairs_geometry, structure
 
 
 class DepthNode(Node):
@@ -133,6 +133,15 @@ class DepthNode(Node):
         # a frame stamped 0 (1970) would make the core drop every report as stale
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
+        if r.ground in (dp.STAIRS_UP, dp.STAIRS_DOWN):  # log only; the core does not use it
+            g = stairs_geometry.stair_geometry(image, self.cam, self.settings, pitch)
+            if g is not None:
+                self.get_logger().info(
+                    f"stairs {'up' if g.up else 'down'}: riser {g.riser_height_m:.3f} m, "
+                    f"tread {g.tread_depth_m:.3f} m, {g.steps} steps, first at "
+                    f"{g.distance_m:.2f} m, confidence {g.confidence:.2f}",
+                    throttle_duration_sec=2.0,
+                )
         found = structure.find(image, self.cam, self.structure, pitch, self.roll_now(now))
         if found is not None:
             block = ObstacleReport(

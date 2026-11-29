@@ -1442,6 +1442,31 @@ python3 tools/train_stair_seg.py --root datasets/sanpo --val-walks --arch pretra
 python3 tools/train_stair_seg.py --root datasets/sanpo --split test --arch pretrained --eval runs/pre_aug.pt
 ```
 
+## Stair geometry from one depth frame (synthetic)
+
+`mana_perception.stairs_geometry.stair_geometry` measures a flight from one depth frame: riser
+height, tread depth, steps seen, slope, up or down and the distance to the first riser. It needs
+two risers that are plausible stairs (risers 0.10 to 0.22 m, treads 0.22 to 0.40 m, from building
+codes), and gives None for a level floor, a curb, a ramp, a wall or two curbs far apart. The
+decision core does not use it yet.
+
+Largest error over 8 noise seeds (1 % of the depth, 10 % of pixels missing), rendered for the
+planned camera (1.0 m up, tilted 0.6 rad down), risers 0.17 and 0.15 m, treads 0.28 and 0.32 m:
+
+| Flight | First riser at | Riser error | Tread error | Distance error | Steps seen |
+|---|---|---|---|---|---|
+| Up | 0.8 m | 0.1 cm | 0.2 cm | 0.1 cm | 4 to 5 |
+| Up | 1.2 m | 0.1 cm | 0.2 cm | 0.2 cm | 4 |
+| Up | 1.6 m | 0.1 cm | 0.2 cm | 0.4 cm | 3 to 4 |
+| Up | 2.0 m | 0.2 cm | 0.3 cm | 0.4 cm | 3 |
+| Down | 0.6 m | 0.1 cm | 0.2 cm | 0.7 cm | 5 |
+| Down | 1.0 m | 0.1 cm | 0.3 cm | 0.5 cm | 2 to 3 |
+
+Going down the camera sees the treads only when it is close: from 1 m up, the sight line to the
+first nosing runs along the stairs' slope (31 degrees), so the treads below it are hidden. Past
+about 1.0 to 1.4 m from the first nosing the reader gives None, not a wrong number. These are
+rendered frames; real depth, carpet and worn nosings are for the lab check.
+
 ## How early a walking person must be stopped for a drop (26 November 2026)
 
 On a chair, the core slows the chair before it stops it, and its stop distance allows for how far
