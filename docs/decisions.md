@@ -382,10 +382,14 @@ margin is the least of the four. Level and centred it is atan(half the rectangle
 A rule "tipping" sits after the stairs-down question and the way down and before manual mode, so
 a driving command does not tip the device over. Below `margin_slow_deg` (15) the core slows to
 30 % with "Tilting, slowing down"; below `margin_stop_deg` (8) it stops with "Tipping risk,
-stopping", and the stop holds until the margin is `margin_release_deg` (2) above it. **On tracks
-and tilted, or with a step in sight, it does not stop:** it holds the slow speed and says "Tipping
-risk on the stairs, holding the slow speed". This is a judgement for the team to review: a stop on
-the nosings leaves the device tilted with the rider on it and the way down or up is the way out.
+stopping", and the stop holds until the margin is `margin_release_deg` (2) above it. **On tracks,
+level across and tilted along, or with a step in sight, it does not stop:** it holds the slow speed
+and says "Tipping risk on the stairs, holding the slow speed". Rolled is never a flight: stairs
+tilt along, so a roll below the stop margin always stops. This is a judgement for the team to
+review: a stop on the nosings leaves the device tilted with the rider on it and the way down or up
+is the way out. Only the stop is above "step" and "slip": the slow-down gives way to a confirmed
+step or wheel slip on wheels, which change to tracks (at the slow speed too), so a ramp does not
+keep the device on wheels in front of stairs. A tipping stop is held while the IMU is lost.
 Unknown geometry (`com_height_m` or the support at 0, as in the scripted world and on the phone)
 turns the rule off.
 

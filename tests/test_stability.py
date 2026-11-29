@@ -168,3 +168,101 @@ def test_the_rule_never_fires_in_the_scripted_scenarios():
     for name, scenario in SCENARIOS.items():
         reasons = {s.reason for s in run(scenario).samples}
         assert not reasons & {TIP_SLOW, TIP_STOP, TIP_STAIRS}, name
+
+
+# ---- the review of #282: a confirmed step or slip changes to tracks on a ramp, roll on tracks is
+# no flight, an IMU dropout does not release a stop, and the scenarios run with the chair's mount
+
+
+def with_slip(core, pitch_deg, at):
+    core.on_motion(MotionReport(at, 0.9, RAD(pitch_deg), 0.0, wheel_slip=True))
+    return core.tick(at)
+
+
+def test_on_a_ramp_confirmed_stairs_still_change_to_tracks():
+    # 12 degrees of pitch on wheels leaves 13 of margin: between slow and stop
+    d = decide(pitch_deg=12.0, ground=STAIRS)[1]
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Stairs ahead, changing to tracks")
+
+
+def test_on_a_ramp_wheel_slip_still_changes_to_tracks():
+    core = DecisionCore(mount=CHAIR)
+    for g in FLAT:
+        core.on_ground(g)
+    d = with_slip(core, 12.0, NOW)
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Wheel slip, changing to tracks")
+
+
+def test_on_a_ramp_with_no_step_or_slip_it_still_slows_down_on_wheels():
+    d = decide(pitch_deg=12.0)[1]
+    assert (d.mode, d.reason) == (Mode.WHEELS, TIP_SLOW)
+
+
+def test_below_the_stop_margin_a_step_or_slip_on_wheels_still_stops():
+    assert decide(pitch_deg=-20.0, ground=STAIRS)[1].reason == TIP_STOP
+    core = DecisionCore(mount=CHAIR)
+    for g in FLAT:
+        core.on_ground(g)
+    assert with_slip(core, -20.0, NOW).reason == TIP_STOP
+
+
+@pytest.mark.parametrize("roll_deg", [12.0, 20.0, 25.0, -20.0])
+def test_rolled_on_tracks_below_the_stop_margin_stops_with_no_stairs_in_sight(roll_deg):
+    core = DecisionCore(mount=CHAIR)
+    core.mode = Mode.TRACKS
+    d = decide(roll_deg=roll_deg, core=core)[1]
+    assert (d.stop, d.reason) == (True, TIP_STOP)
+
+
+def test_rolled_on_tracks_with_stairs_in_sight_stops_too():
+    core = DecisionCore(mount=CHAIR)
+    decide(ground=STAIRS, core=core)
+    assert core.decision.mode == Mode.TRACKS
+    d = decide(roll_deg=20.0, ground=STAIRS, core=core, at=NOW + 0.1)[1]
+    assert (d.stop, d.reason) == (True, TIP_STOP)
+
+
+def test_a_tipping_stop_is_not_released_when_the_imu_drops_out():
+    core, d = decide(pitch_deg=-20.0)
+    assert d.reason == TIP_STOP
+    for k in range(1, 20):  # the motion report goes stale after max_age_s, and no new one comes
+        core.on_ground(GroundReport(NOW + k / 10, 0.9, CAM, Ground.FLAT, math.nan))
+        core.on_ground(GroundReport(NOW + k / 10, 0.9, DEPTH, Ground.FLAT, math.nan))
+        d = core.tick(NOW + k / 10)
+        assert (d.stop, d.reason) == (True, TIP_STOP), k
+    d = decide(pitch_deg=0.0, core=core, at=NOW + 2.0)[1]  # the IMU is back and level
+    assert not d.stop
+
+
+def test_an_imu_dropout_with_no_tipping_stop_does_not_stop():
+    core, _ = decide()
+    for k in range(1, 20):
+        core.on_ground(GroundReport(NOW + k / 10, 0.9, CAM, Ground.FLAT, math.nan))
+        core.on_ground(GroundReport(NOW + k / 10, 0.9, DEPTH, Ground.FLAT, math.nan))
+        assert core.tick(NOW + k / 10).reason != TIP_STOP
+
+
+def test_the_rule_is_armed_and_silent_in_the_scripted_scenarios_with_the_chairs_geometry():
+    cores = []
+
+    def chair(limits):
+        cores.append(DecisionCore(limits, mount=CHAIR))
+        return cores[-1]
+
+    for name, scenario in SCENARIOS.items():
+        reasons = {s.reason for s in run(scenario, controller=chair).samples}
+        assert not reasons & {TIP_SLOW, TIP_STOP, TIP_STAIRS}, name
+        core = cores[-1]
+        core.on_motion(MotionReport(core.now, 0.9, 0.0, 0.0))
+        assert math.isfinite(core._tip_margin_deg()), name  # the rule had the geometry
+
+
+def test_a_tipping_stop_on_tracks_is_not_turned_into_a_flight_by_an_imu_dropout():
+    core = DecisionCore(mount=CHAIR)
+    core.mode = Mode.TRACKS
+    d = decide(roll_deg=20.0, core=core)[1]
+    assert d.reason == TIP_STOP
+    for k in range(1, 12):
+        core.on_ground(GroundReport(NOW + k / 10, 0.9, CAM, Ground.FLAT, math.nan))
+        core.on_ground(GroundReport(NOW + k / 10, 0.9, DEPTH, Ground.FLAT, math.nan))
+        assert core.tick(NOW + k / 10).reason == TIP_STOP, k

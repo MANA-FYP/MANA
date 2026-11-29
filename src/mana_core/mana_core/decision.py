@@ -817,16 +817,30 @@ class DecisionCore:
         ).least_deg
 
     def _on_flight(self) -> bool:
-        """On tracks and tilted, or with a step in sight: mid-flight, where a stop is the worse."""
+        """On tracks, level across and tilted along, or with a step in sight: mid-flight, where a
+        stop is the worse. Rolled is never a flight: stairs go up and down, not sideways (review
+        of #282)."""
         mode = self.mode if self.automatic else self.user_mode
-        return mode == Mode.TRACKS and (
-            self.level_since is None or self._confirmed_step() is not None
-        )
+        m = self.motion if self._ok(self.motion) else None
+        if mode != Mode.TRACKS or (m is not None and abs(m.roll_rad) >= self.limits.level_rad):
+            return False
+        return self.level_since is None or self._confirmed_step() is not None
 
     def _tipping(self) -> bool:
         held = self.decision.reason == TIP_STOP  # a stop holds until the margin is back up
-        release = self.limits.margin_release_deg if held else 0.0
-        return self._tip_margin_deg() < self.limits.margin_slow_deg + release
+        if held and not self._ok(self.motion):
+            return True  # the IMU dropped out: a stop is not released by what it cannot see
+        lim = self.limits
+        margin = self._tip_margin_deg()
+        release = lim.margin_release_deg if held else 0.0
+        if margin < lim.margin_stop_deg + release:
+            return True
+        # only slowing down gives way to a step or slip on wheels, which change to tracks (and
+        # slow down too): tipping stays above them for a stop, not for a slow-down (review)
+        changing = self.automatic and self.mode != Mode.TRACKS
+        return margin < lim.margin_slow_deg + release and not (
+            changing and (self._confirmed_step() is not None or self._slipping())
+        )
 
     def _tip(self):
         """Slow down below margin_slow_deg, stop below margin_stop_deg. On a flight of stairs a
@@ -837,8 +851,10 @@ class DecisionCore:
         mode = self.mode if self.automatic else self.user_mode
         speed = lim.slow if self.automatic else min(lim.slow, self.user_speed)
         held = self.decision.reason == TIP_STOP
-        if self._tip_margin_deg() < lim.margin_stop_deg + (lim.margin_release_deg if held else 0.0):
-            if self._on_flight():
+        margin = self._tip_margin_deg()
+        lost = held and not self._ok(self.motion)  # the IMU dropped out: keep stopping
+        if lost or margin < lim.margin_stop_deg + (lim.margin_release_deg if held else 0.0):
+            if self._on_flight() and not lost:
                 self._set(mode, False, speed, TIP_STAIRS, Priority.WARNING)
             else:
                 self._set(mode, True, 0.0, TIP_STOP, Priority.URGENT)
