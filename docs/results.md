@@ -1449,16 +1449,25 @@ frames), so a segmentation model was tried, as for stairs (#223): LR-ASPP Mobile
 augmented, 30 epochs, whole SANPO walks held out (`tools/train_stair_seg.py --class-id`). One seed
 each, on the lab GPU. `tools/eval_curb_in_path.py` then asks the question the phone needs: is there
 a curb in the walking path ahead, frame by frame and per approach, on 8 held-out walks (4,118
-frames). "Share" is the part of the path that must be marked.
+frames). "Share" is the part of the path that must be marked. A frame with no clear answer (a
+sliver, a far curb, no depth) is left out and breaks a row and an approach, so frames are never
+joined across a gap. An approach is caught when 3 hit frames in a row lie inside it, so one of 1 or
+2 frames cannot be caught. "False calls" counts each run of clear frames with the 3-in-a-row signal
+on once. The held-out walks also picked the saved epoch (best val IoU), so the numbers are a little
+kinder than walks chosen after training would give.
 
-| model (SANPO classes) | val IoU | share | curb-ahead frames found | false on clear frames | approaches caught |
-|---|---|---|---|---|---|
-| curb (2) | 0.157 | 0.01 | 37.8% of 74 | 1.2% of 3,298 | 2 of 4 |
-| curb (2) | 0.157 | 0.02 | 32.4% of 74 | 0.9% of 3,298 | 2 of 4 |
-| road or curb (1, 2) | 0.301 | 0.01 | 10.1% of 139 | 4.5% of 2,990 | 1 of 8 |
-| road or curb (1, 2) | 0.301 | 0.02 | 5.0% of 139 | 3.6% of 2,990 | 1 of 8 |
+| model (SANPO classes) | val IoU | share | curb-ahead frames found | false on clear frames | approaches caught | false calls |
+|---|---|---|---|---|---|---|
+| curb (2) | 0.157 | 0.01 | 37.8% of 74 | 1.2% of 3,298 | 2 of 4 | to rerun |
+| curb (2) | 0.157 | 0.02 | 32.4% of 74 | 0.9% of 3,298 | 2 of 4 | to rerun |
+| curb (2), 3 frames in a row | 0.157 | 0.005 to 0.01 | 29.7% of 74 | 0.8 to 1.0% | to rerun | to rerun |
+| road or curb (1, 2) | 0.301 | 0.01 | 10.1% of 139 | 4.5% of 2,990 | 1 of 8 | to rerun |
+| road or curb (1, 2) | 0.301 | 0.02 | 5.0% of 139 | 3.6% of 2,990 | 1 of 8 | to rerun |
 
-With 3 frames in a row required, the curb model found 29.7% with 0.8 to 1.0% false (share 0.005 to 0.01).
+The two models answer different questions: for the curb model a frame has a curb ahead when a
+curb is in the path; for road or curb it has one when road or curb is, so it counts 139 positives
+against 74 and the two rows are not the same test.
+
 The road-or-curb model has the higher pixel IoU but is worse at the question asked: the road is
 mostly beside or beyond the path, and marking it calls clear walkways. Neither model is used on
 the live demo: half the curb approaches missed is not a stop the user can rely on. On the phone, a
