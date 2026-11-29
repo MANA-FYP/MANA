@@ -37,8 +37,12 @@
 #include <std_msgs/msg/int32.h>
 #include "uros_network_interfaces.h"
 
-#define MOTORS_ON_GPIO GPIO_NUM_4
-#define HB_TIMEOUT_US 200000   /* no new heartbeat for this long: motors off */
+/* GPIO 2 is not a strapping pin of the ESP32-C6 (those are GPIO 4, 5, 8, 9 and 15: they are read at
+ * reset, so a pull-down or a driver on them can change how the chip boots). Not GPIO 12 and 13
+ * (USB), 16 and 17 (UART0, the console) or 24 to 30 (flash) either. */
+#define MOTORS_ON_GPIO GPIO_NUM_2
+#define HB_TIMEOUT_US 250000   /* no new heartbeat for this long: motors off. 5 beats at 20 Hz: a gap of
+                                  3 lost beats (0.2 s) leaves one beat of margin */
 #define CMD_TIMEOUT_US 200000  /* no new command for this long: motors off */
 #define REARM_BEATS 5          /* good heartbeats, with zero commands, before motors can come on */
 #define WD_PERIOD_US 5000
@@ -46,7 +50,11 @@
 
 enum { OFF_NO_HB = 0, OFF_STALE = 1, OFF_REARM = 2, ON = 3 };
 
-static volatile int64_t last_hb_us, last_cmd_us;
+/* The 64-bit stamps are written by the micro-ROS task and read by the watchdog timer task. On a
+ * 32-bit core a 64-bit access is two loads or stores, so a read could see half of a new value:
+ * both sides go through a spinlock. The 32-bit variables below are single accesses. */
+static portMUX_TYPE stamp_mux = portMUX_INITIALIZER_UNLOCKED;
+static int64_t last_hb_us, last_cmd_us;
 static volatile uint32_t last_hb, good_beats;
 static volatile uint32_t last_seq_wheels, last_seq_tracks;  /* highest accepted sequence numbers */
 static volatile int state = OFF_NO_HB;
@@ -55,6 +63,20 @@ static geometry_msgs__msg__Twist wheels_in, tracks_in, wheels_fb, tracks_fb;
 static std_msgs__msg__UInt32 hb_in;
 static std_msgs__msg__Int32 status_out;
 static rcl_publisher_t wheels_pub, tracks_pub, status_pub;
+
+static void stamp(int64_t *p) {
+  int64_t t = esp_timer_get_time();
+  portENTER_CRITICAL(&stamp_mux);
+  *p = t;
+  portEXIT_CRITICAL(&stamp_mux);
+}
+
+static int64_t read_stamp(const int64_t *p) {
+  portENTER_CRITICAL(&stamp_mux);
+  int64_t t = *p;
+  portEXIT_CRITICAL(&stamp_mux);
+  return t;
+}
 
 static void set_state(int s) {
   state = s;
@@ -69,10 +91,11 @@ static int is_zero(const geometry_msgs__msg__Twist *t) {
 /* Every 5 ms, on its own timer. A trip is immediate; coming back needs REARM_BEATS good beats. */
 static void watchdog(void *arg) {
   int64_t now = esp_timer_get_time();
-  if (now - last_hb_us > HB_TIMEOUT_US) {
+  int64_t hb_us = read_stamp(&last_hb_us), cmd_us = read_stamp(&last_cmd_us);
+  if (now - hb_us > HB_TIMEOUT_US) {
     good_beats = 0;
     if (state != OFF_NO_HB) set_state(OFF_NO_HB);
-  } else if (now - last_cmd_us > CMD_TIMEOUT_US) {
+  } else if (now - cmd_us > CMD_TIMEOUT_US) {
     good_beats = 0;
     if (state != OFF_STALE) set_state(OFF_STALE);
   } else if (state == OFF_NO_HB || state == OFF_STALE) {
@@ -86,7 +109,7 @@ static void on_hb(const void *msg) {
   const std_msgs__msg__UInt32 *m = msg;
   if (m->data != last_hb) good_beats++;  /* a repeated counter is not a beat */
   last_hb = m->data;
-  last_hb_us = esp_timer_get_time();
+  stamp(&last_hb_us);
 }
 
 static void echo(const geometry_msgs__msg__Twist *in, geometry_msgs__msg__Twist *out,
@@ -119,7 +142,7 @@ static void on_wheels(const void *msg) {
   if (!accept_seq(msg, &last_seq_wheels)) return;
   wheels_in = *(const geometry_msgs__msg__Twist *)msg;
   cmds_zero = is_zero(&wheels_in) && is_zero(&tracks_in);
-  last_cmd_us = esp_timer_get_time();
+  stamp(&last_cmd_us);
   echo(&wheels_in, &wheels_fb, &wheels_pub);
 }
 
@@ -127,7 +150,7 @@ static void on_tracks(const void *msg) {
   if (!accept_seq(msg, &last_seq_tracks)) return;
   tracks_in = *(const geometry_msgs__msg__Twist *)msg;
   cmds_zero = is_zero(&wheels_in) && is_zero(&tracks_in);
-  last_cmd_us = esp_timer_get_time();
+  stamp(&last_cmd_us);
   echo(&tracks_in, &tracks_fb, &tracks_pub);
 }
 

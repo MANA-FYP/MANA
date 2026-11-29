@@ -96,7 +96,7 @@ def test_with_a_pin_file_the_pin_gives_the_time_not_the_status():
     fault = BY_NAME["link_cut"]
     ok = hf.run_fault(fault, FakeEnv(delay=None, pin_delay=0.2), 1)[0]
     assert ok.passed and abs(ok.seconds - 0.2) < 1e-6
-    assert not hf.run_fault(fault, FakeEnv(delay=None, pin_delay=0.3), 1)[0].passed
+    assert not hf.run_fault(fault, FakeEnv(delay=None, pin_delay=0.35), 1)[0].passed
 
 
 def test_a_board_that_is_not_ready_stops_the_fault_at_once():
@@ -155,6 +155,6 @@ def test_faults_that_need_hardware_or_a_person_are_skipped_without_their_flags()
 
 
 def test_the_limits_are_the_plans():
-    assert hf.OFF_LIMIT_S == 0.25
+    assert hf.OFF_LIMIT_S == 0.30
     assert hf.HOST_STOP_S >= 0.5  # the host's watchdog is 0.5 s
-    assert all(f.limit_s == 0.25 for f in hf.FAULTS if f.check == "off")
+    assert all(f.limit_s == 0.30 for f in hf.FAULTS if f.check == "off")

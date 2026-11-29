@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field
 
 ON = 3  # /hil/status when the motors are on
-OFF_LIMIT_S = 0.25  # plan: last heartbeat to MOTORS_ON low
+OFF_LIMIT_S = 0.30  # plan: last heartbeat to MOTORS_ON low (0.25 s timeout plus the timer period)
 HOST_STOP_S = 0.5 + 0.3  # the host's watchdog, plus what its timers and a loaded PC may add
 HOLD_S = 2.0  # after the host stops the chair, the pin must stay high this long
 REARM_WAIT_S = 20.0

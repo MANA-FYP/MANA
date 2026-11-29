@@ -12,7 +12,7 @@ feedback, and switches a `MOTORS_ON` pin off when the heartbeat or the commands 
 - ESP-IDF v5.4 or v5.5 (the component's README names these), on a PC that is not the laptop:
   the lab PC, or a podman container with the Espressif IDF image.
 - The micro-ROS component for ROS 2 Jazzy: its `jazzy` branch, not `rolling`.
-- A 10 kohm pull-down from GPIO 4 to ground, so a reset or an unpowered board reads "off".
+- A 10 kohm pull-down from GPIO 2 to ground, so a reset or an unpowered board reads "off". GPIO 2 is not a strapping pin of the ESP32-C6 (GPIO 4, 5, 8, 9 and 15 are, per the ESP-IDF GPIO reference); if you move `MOTORS_ON`, avoid those, GPIO 12 and 13 (USB), 16 and 17 (UART0) and 24 to 30 (flash).
 
 ## Build and flash
 
