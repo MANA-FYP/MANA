@@ -188,6 +188,29 @@ class Limits:
     # an obstacle coming towards the device at least this fast (a person walking at it) counts
     # nearer, by how far it comes while the device stops; slower is taken for depth noise
     approach_mps: float = 0.3
+    # stopping-distance cap (stopping_cap_mps): the deceleration the cap plans for, and the
+    # distance it keeps spare. 0.5 m/s2 is gentle on purpose: a seated rider is not thrown at it,
+    # and it is below what a slow powered chair or a worn floor really gives, so the plan errs
+    # towards slower. margin_m covers distance error and the device's own length of stop.
+    # Next step: calibrate margin_m (conformal prediction) from distance errors in logged walks,
+    # as a quantile of measured-minus-true distance; until there are such logs it is a guess.
+    # brake_mps2 0: no cap. Only used when Mount.top_mps is known (speeds in m/s).
+    brake_mps2: float = 0.5
+    margin_m: float = 0.3
+
+
+def stopping_cap_mps(
+    d_free_m: float, t_react_s: float, brake_mps2: float, margin_m: float
+) -> float:
+    """The fastest forward speed v (m/s) with v*t_react + v^2/(2*brake) + margin <= d_free: the
+    device, reacting for t_react_s and then braking at brake_mps2, stands still before the margin.
+    0 when d_free does not leave room beyond the margin. Never negative, grows with d_free and
+    falls with t_react_s, so a late report only ever lowers it."""
+    room = d_free_m - margin_m
+    if not room > 0.0 or not brake_mps2 > 0.0:
+        return 0.0
+    t = max(0.0, t_react_s)
+    return brake_mps2 * (math.sqrt(t * t + 2.0 * room / brake_mps2) - t)
 
 
 @dataclass(frozen=True)
@@ -552,7 +575,8 @@ class DecisionCore:
         if self.decision.mode != self.mode:
             self.mode_changed_at = now
         if not self.decision.stop:
-            self.moving_speed = self.decision.speed_limit
+            self.moving_speed = self.decision.speed_limit  # the stop distances stay as before
+            self._cap_to_stop_in_time()
         elif not was_stop:
             self.stopped_at = now
         self.mode = self.decision.mode
@@ -560,6 +584,35 @@ class DecisionCore:
         if self.asking_down:
             self.asked_at = now
         return self.decision
+
+    def _cap_to_stop_in_time(self) -> None:
+        """A shield that only lowers the speed the tree chose (never the branch, mode or reason):
+        for each fresh, trusted hazard ahead, the device must be able to stop before it
+        (stopping_cap_mps), counting the reaction time plus how old that report is. A step or
+        stairs are no hazard on tracks, which go to them on purpose. Off without Mount.top_mps."""
+        lim, mount = self.limits, self.mount
+        if mount.top_mps <= 0.0 or lim.brake_mps2 <= 0.0:
+            return
+        hazards = [
+            (r.stamp, r.distance_m)
+            for r in self.obstacles.values()
+            if self._ok(r) and not self._lidar_on_steps(r)
+        ]
+        wheels = self.decision.mode == Mode.WHEELS
+        hazards += [
+            (r.stamp, r.distance_m)
+            for r in self._grounds()
+            if r.ground == Ground.DROP or (wheels and r.ground in (*STEPS, Ground.STAIRS_DOWN))
+        ]
+        caps = [
+            stopping_cap_mps(
+                d, mount.reaction_s + max(0.0, self.now - stamp), lim.brake_mps2, lim.margin_m
+            )
+            for stamp, d in hazards
+            if math.isfinite(d)
+        ]
+        if caps and min(caps) / mount.top_mps < self.decision.speed_limit:
+            self.decision = replace(self.decision, speed_limit=min(caps) / mount.top_mps)
 
     # ---- what the reports say
 
