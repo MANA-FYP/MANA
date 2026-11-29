@@ -237,3 +237,112 @@ def test_a_report_a_second_old_still_counts():
 
 def test_with_no_health_report_the_core_drives_as_before():
     assert decide().reason == "Level ground"
+
+
+# ---- a fault is held, and a stale report does not release it
+
+HELD = 2.0  # Limits.fault_hold_s
+
+
+def at(c, t, report=None, reports=FLAT, pitch=0.0):
+    """One tick at time t with fresh ground reports, the health report if given, and the pitch."""
+    for r in reports:
+        c.on_ground(GroundReport(t, r.trust, r.source, r.ground, r.distance_m))
+    c.on_motion(MotionReport(t, 0.9, pitch_rad=pitch))
+    if report is not None:
+        c.on_health(report)
+    return c.tick(t)
+
+
+@pytest.mark.parametrize("flag", ["actuator_fault", "overcurrent"])
+def test_a_one_report_fault_pulse_stays_stopped_for_the_hold(flag):
+    c = DecisionCore()
+    assert at(c, NOW, health(**{flag: True})).reason == DRIVE_FAULT
+    for dt in (0.1, 0.5, 1.0, HELD - 0.1):  # the next reports say all is well
+        d = at(c, NOW + dt, HealthReport(NOW + dt, 0.9, 1.0))
+        assert (d.stop, d.reason) == (True, DRIVE_FAULT), dt
+    assert not at(c, NOW + HELD + 0.1, HealthReport(NOW + HELD + 0.1, 0.9, 1.0)).stop
+
+
+@pytest.mark.parametrize("flag", ["actuator_fault", "overcurrent"])
+def test_a_report_that_goes_stale_during_a_held_fault_keeps_the_stop(flag):
+    c = DecisionCore()
+    at(c, NOW, health(**{flag: True}))
+    for dt in (1.0, LIM.health_max_age_s + 0.5, 30.0):  # no more health reports at all
+        d = at(c, NOW + dt)
+        assert (d.stop, d.reason) == (True, DRIVE_FAULT), dt
+    d = at(c, NOW + 31.0, HealthReport(NOW + 31.0, 0.9, 1.0))  # until a fresh one says all is well
+    assert not d.stop and d.reason == "Level ground"
+
+
+# ---- on a flight only an actuator fault stops; overcurrent slows
+
+
+def up(t):
+    return (
+        GroundReport(t, 0.9, CAM, Ground.STAIRS_UP),
+        GroundReport(t, 0.9, DEPTH, Ground.STAIRS_UP, 1.0),
+    )
+
+
+def on_a_flight():
+    """On tracks, pitched, as the core reads a flight."""
+    c = DecisionCore()
+    for i in range(5):
+        at(c, NOW + i * 0.1, reports=up(NOW + i * 0.1), pitch=0.4)
+    assert c.mode == Mode.TRACKS
+    return c, NOW + 0.5
+
+
+def test_overcurrent_on_a_flight_slows_down_and_says_so_instead_of_stopping():
+    c, t = on_a_flight()
+    d = at(c, t, HealthReport(t, 0.9, 1.0, overcurrent=True), reports=up(t), pitch=0.4)
+    assert (d.mode, d.stop, d.speed_limit) == (Mode.TRACKS, False, LIM.slow)
+    assert (d.reason, d.priority) == ("Motor overloaded, slowing down", Priority.WARNING)
+
+
+def test_overcurrent_on_a_flight_stays_slow_through_a_pulse():
+    c, t = on_a_flight()
+    at(c, t, HealthReport(t, 0.9, 1.0, overcurrent=True), reports=up(t), pitch=0.4)
+    d = at(c, t + 0.5, HealthReport(t + 0.5, 0.9, 1.0), reports=up(t + 0.5), pitch=0.4)
+    assert (d.stop, d.reason) == (False, "Motor overloaded, slowing down")
+
+
+def test_an_actuator_fault_on_a_flight_still_stops():
+    c, t = on_a_flight()
+    d = at(c, t, HealthReport(t, 0.9, 1.0, actuator_fault=True), reports=up(t), pitch=0.4)
+    assert (d.stop, d.reason) == (True, DRIVE_FAULT)
+
+
+def test_overcurrent_on_the_level_still_stops_on_tracks_too():
+    c = DecisionCore()
+    for i in range(3):
+        at(c, NOW + i * 0.1, reports=up(NOW + i * 0.1), pitch=0.0)
+    d = at(c, NOW + 0.3, health(overcurrent=True), reports=up(NOW + 0.3), pitch=0.0)
+    assert (d.stop, d.reason) == (True, DRIVE_FAULT)
+
+
+# ---- a battery that was not reported is not an empty one
+
+
+class Msg:
+    """What the ROS message carries: a publisher that sets only flags leaves battery at 0.0."""
+
+    def __init__(self, battery=0.0, battery_known=False, **flags):
+        self.trust, self.battery, self.battery_known = 0.9, battery, battery_known
+        self.actuator_fault = self.motor_hot = self.overcurrent = False
+        self.__dict__.update(flags)
+
+
+def from_msg(m):
+    return HealthReport.from_msg(NOW, m)
+
+
+def test_flags_only_do_not_read_as_a_critical_battery():
+    d = decide(from_msg(Msg(motor_hot=True)))
+    assert d.reason == MOTOR_HOT  # not BATTERY_CRITICAL
+    assert decide(from_msg(Msg())).reason == "Level ground"
+
+
+def test_a_reported_empty_battery_is_still_critical():
+    assert decide(from_msg(Msg(battery=0.0, battery_known=True))).reason == BATTERY_CRITICAL

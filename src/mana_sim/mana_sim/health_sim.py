@@ -29,7 +29,7 @@ class HealthSim(Node):
         flags = {
             f: self.get_parameter(f).value for f in ("actuator_fault", "motor_hot", "overcurrent")
         }
-        msg = HealthReport(trust=1.0, battery=float(self.battery), **flags)
+        msg = HealthReport(trust=1.0, battery=float(self.battery), battery_known=True, **flags)
         msg.header.stamp = self.get_clock().now().to_msg()
         self.pub.publish(msg)
 

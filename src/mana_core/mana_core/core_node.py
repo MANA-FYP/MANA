@@ -127,11 +127,7 @@ class CoreNode(Node):
         )
 
     def on_health(self, m: HealthReport) -> None:
-        self.core.on_health(
-            d.HealthReport(
-                self.measured(m), m.trust, m.battery, m.actuator_fault, m.motor_hot, m.overcurrent
-            )
-        )
+        self.core.on_health(d.HealthReport.from_msg(self.measured(m), m))
 
     def on_link(self, m: LinkReport) -> None:
         try:

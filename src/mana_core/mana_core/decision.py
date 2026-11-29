@@ -101,6 +101,7 @@ SENSOR_NAMES = {
     Source.LIDAR: "the lidar",
 }
 DRIVE_FAULT = "Drive fault, stopping"
+OVERLOAD_ON_FLIGHT = "Motor overloaded, slowing down"
 MOTOR_HOT = "Motor too hot, slowing down"
 BATTERY_CRITICAL = "Battery very low, slowing down"
 # no number, so that it is told once and not at each percent
@@ -178,6 +179,14 @@ class HealthReport:
     motor_hot: bool = False  # a motor is over its temperature limit
     overcurrent: bool = False  # a motor draws more than its limit (overload, a jam)
 
+    @classmethod
+    def from_msg(cls, stamp: float, m) -> "HealthReport":
+        """From a mana_msgs/HealthReport. A message cannot hold NaN by default (its battery is 0.0
+        until set), so the battery counts only when `battery_known` says it was measured: a
+        publisher that sets only flags is not reporting an empty battery."""
+        battery = m.battery if m.battery_known else math.nan
+        return cls(stamp, m.trust, battery, m.actuator_fault, m.motor_hot, m.overcurrent)
+
 
 @dataclass(frozen=True)
 class Limits:
@@ -207,6 +216,9 @@ class Limits:
     # nearer, by how far it comes while the device stops; slower is taken for depth noise
     approach_mps: float = 0.3
     health_max_age_s: float = 2.5  # health reports come about once a second
+    # a drive fault or overcurrent holds this long after it was last reported, and for good while
+    # the reports are stale or missing: a pulse of overcurrent must not stop and release by turns
+    fault_hold_s: float = 2.0
     battery_low: float = 0.2  # below this charge, tell the user once; nothing else changes
     battery_critical: float = 0.1  # below this, slow down so that what is left reaches a charger
 
@@ -368,6 +380,8 @@ class DecisionCore:
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
         self._seen_at: dict[str, float] = {}  # stop branch: when its hazard was last seen
+        self._fault_open: set[str] = set()  # drive faults reported and not yet reported clear
+        self.tilted = False  # motion known and not level: on tracks, a flight
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self.tree = self._build()
@@ -537,6 +551,7 @@ class DecisionCore:
         level = (
             motion is not None and max(abs(motion.pitch_rad), abs(motion.roll_rad)) < lim.level_rad
         )
+        self.tilted = motion is not None and not level
         self.level_since = (
             (now if self.level_since is None else self.level_since) if level else None
         )
@@ -559,7 +574,9 @@ class DecisionCore:
             self._seen_at.clear()
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self._slow_last = None
+            self._fault_open.clear()
         self._seen_at.update({name: now for name, s in seen.items() if s})
+        self._hold_drive_faults()
         if seen["stairs down"] and self._really_down():
             self.down_seen_at = now  # only a sensor's own stairs down keeps a yes alive
         elif self.down_ok and now - self.down_seen_at > lim.down_forget_s:
@@ -756,9 +773,33 @@ class DecisionCore:
         """The health report, if recent and trusted; otherwise it is ignored, as the others are."""
         return self.health if self._ok(self.health, self.limits.health_max_age_s) else None
 
+    def _hold_drive_faults(self) -> None:
+        """A fault reported fresh stays open for fault_hold_s after its last report, and is closed
+        only by a fresh report without it: a stale or missing report never releases it."""
+        h, hold = self._health(), self.limits.fault_hold_s
+        for name in ("actuator_fault", "overcurrent"):
+            if h is not None and getattr(h, name):
+                self._seen_at[name] = self.now
+                self._fault_open.add(name)
+            elif h is not None and self.now - self._seen_at.get(name, -math.inf) >= hold:
+                self._fault_open.discard(name)
+
+    def _on_flight(self) -> bool:
+        return self.mode == Mode.TRACKS and self.tilted
+
     def _drive_fault(self) -> bool:
-        h = self._health()
-        return h is not None and (h.actuator_fault or h.overcurrent)
+        """Stops: an actuator fault always; overcurrent too, except on a flight, where it is
+        normal under load and a stop on the nosings is worse (_overload_on_flight slows instead)."""
+        return "actuator_fault" in self._fault_open or (
+            "overcurrent" in self._fault_open and not self._on_flight()
+        )
+
+    def _overload_on_flight(self) -> bool:
+        return "overcurrent" in self._fault_open and self._on_flight()
+
+    def _overload_slow(self) -> None:
+        speed = self.limits.slow if self.automatic else min(self.user_speed, self.limits.slow)
+        self._set(Mode.TRACKS, False, speed, OVERLOAD_ON_FLIGHT, Priority.WARNING)
 
     def _battery_below(self, level: float) -> bool:
         h = self._health()
@@ -880,6 +921,11 @@ class DecisionCore:
                     "drive fault",  # above going down and manual: a faulty drive is not driven
                     self._drive_fault,
                     lambda: self._stop(DRIVE_FAULT),
+                ),
+                branch(  # on a flight: stay on tracks, slowly, and say why (not a stop)
+                    "overload on flight",
+                    self._overload_on_flight,
+                    self._overload_slow,
                 ),
                 branch(  # and after the yes, down on tracks whatever the mode
                     "going down",
