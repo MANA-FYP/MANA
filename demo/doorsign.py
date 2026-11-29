@@ -42,6 +42,7 @@ class DoorSign:
 
     def __init__(self, engine):
         self.engine = engine  # a RapidOCR(): image (H x W x 3 array) -> ([box, text, score]...)
+        self.turn = True  # also read the picture turned a quarter, when upright says nothing
 
     @classmethod
     def load(cls) -> DoorSign | None:
@@ -81,4 +82,12 @@ class DoorSign:
                     )
                 )
             image = np.asarray(im)
-        return way(self.words(image))
+        side, score = way(self.words(image))
+        if side is None and self.turn:
+            # a sign printed along a narrow door frame reads top to bottom: on our route's glass
+            # doors the PULL signs are vertical, read upright in 3 of 14 frames and turned in 11
+            for k in (3, 1):  # a quarter turn clockwise, then anticlockwise
+                side, score = way(self.words(np.ascontiguousarray(np.rot90(image, k))))
+                if side is not None:
+                    break
+        return side, score
