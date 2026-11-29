@@ -22,6 +22,7 @@ from mana_core import decision as d
 from mana_core.baseline import BaselineController
 from mana_core.messages import Message, MessageQueue, WayTeller, direction
 from mana_core.mobility import Supervisor
+from mana_msgs.msg import (
     DriveRequest,
     GroundReport,
     LinkReport,
