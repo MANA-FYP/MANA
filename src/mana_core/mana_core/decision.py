@@ -194,7 +194,11 @@ class Limits:
     # towards slower. margin_m covers distance error and the device's own length of stop.
     # Next step: calibrate margin_m (conformal prediction) from distance errors in logged walks,
     # as a quantile of measured-minus-true distance; until there are such logs it is a guess.
-    # brake_mps2 0: no cap. Only used when Mount.top_mps is known (speeds in m/s).
+    # brake_mps2 0: no cap. Only used when Mount.top_mps is known (speeds in m/s): with no top_mps
+    # (the phone, the scripted world) the cap is off. Honest limit: on the real chair mount
+    # (core.yaml: top 1.2 m/s, reaction 0.5 s, 3 m/s2) it is mostly inert. Nearer than about
+    # 2.7 m the tree has already slowed or stopped, further than about 3.4 m the stop fits at full
+    # speed, so it binds only for a lidar obstacle between (tests/test_stopping_cap.py pins it).
     brake_mps2: float = 0.5
     margin_m: float = 0.3
 

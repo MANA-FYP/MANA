@@ -2,7 +2,9 @@
 only ever lowers the tree's speed, and it never changes which branch fires."""
 
 import math
+import re
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from mana_core.decision import (
@@ -128,3 +130,34 @@ def test_with_a_top_speed_the_cap_only_slows_and_the_stops_still_come(name):
     cap, none = drive(A), drive(0.0)
     assert {s.reason for s in cap.samples if s.stop} == {s.reason for s in none.samples if s.stop}
     assert not cap.mishaps or none.mishaps
+
+
+def core_yaml_mount():
+    """The chair's mount, read from the Gazebo config the core runs with."""
+    path = Path(__file__).resolve().parents[1] / "src" / "mana_sim" / "config" / "core.yaml"
+    keys = ("front_wheels_m", "front_tracks_m", "camera_m", "depth_camera_m", "lidar_m")
+    keys += ("top_mps", "reaction_s", "decel_mps2")
+    found = {k: float(re.search(rf"^\s*{k}:\s*([\d.]+)", path.read_text(), re.M)[1]) for k in keys}
+    return Mount(**found)
+
+
+def test_on_the_real_chair_mount_the_cap_binds_only_for_a_lidar_obstacle_about_3_m_away():
+    """Said plainly in the PR and in Limits.brake_mps2: with the core.yaml mount (top 1.2 m/s,
+    reaction 0.5 s, 3 m/s2) the cap is inert except for a lidar obstacle in a narrow band of
+    distances (the tree has already slowed or stopped nearer); with no top speed (phone,
+    scripted world) it is off."""
+    mount = core_yaml_mount()
+    assert (mount.top_mps, mount.reaction_s, mount.decel_mps2) == (1.2, 0.5, 3.0)
+    off, on = Limits(brake_mps2=0.0), Limits()
+    binds = []
+    for age in (0.0, 0.1, 0.3):
+        for k in range(0, 240):
+            d = round(0.3 + 0.05 * k, 2)
+            a, b = decide(off, d, age, mount=mount), decide(on, d, age, mount=mount)
+            if a.speed_limit != b.speed_limit:
+                binds.append(d)
+            if a.speed_limit == 0.0 or d < 2.5:  # stopped or inside the tree's own slow zone
+                assert b.speed_limit == a.speed_limit
+    print(f"the cap differs for lidar obstacles at {min(binds):.2f} to {max(binds):.2f} m")
+    assert binds and 2.5 <= min(binds) and max(binds) <= 3.6
+    assert decide(on, 3.0, mount=Mount()) == decide(off, 3.0, mount=Mount())  # no top_mps: off
