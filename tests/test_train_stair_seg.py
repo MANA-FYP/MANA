@@ -220,6 +220,22 @@ def test_two_steps_on_four_images_lower_the_loss():
     assert losses[2] < losses[0]
 
 
+def test_depth_source_defaults_to_dav2_what_a_phone_has(monkeypatch):
+    seen = {}
+
+    real = tss.DEPTH_SOURCES
+
+    class Spy(dict):
+        def __getitem__(self, k):  # main() looks the folder up from the parsed --depth-source
+            seen["src"] = k
+            raise SystemExit(0)
+
+    monkeypatch.setattr(tss, "DEPTH_SOURCES", Spy(real))
+    with pytest.raises(SystemExit):
+        tss.main(["--root", "x", "--depth-channel"])
+    assert seen["src"] == "dav2"
+
+
 def test_depth_channel_runs_end_to_end_on_the_datasets_own_depth(tmp_path, capsys):
     root = with_depth(sanpo_tree(tmp_path / "sanpo"))
     weights = tmp_path / "seg.pt"

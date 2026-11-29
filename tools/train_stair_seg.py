@@ -298,10 +298,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--depth-source",
         choices=tuple(DEPTH_SOURCES),
-        default="auto",
-        help="with --depth-channel. dav2: Depth Anything V2 on every frame, run once and cached "
-        "as depth_dav2 (what a phone has; the same for every dataset); dataset: depth_npy, "
-        "frames without it are left out; auto: depth_npy where there, else dav2",
+        default="dav2",
+        help="with --depth-channel. dav2 (default): Depth Anything V2 on every frame, run once "
+        "and cached as depth_dav2 (what a phone has; the same for every dataset); dataset: "
+        "depth_npy, frames without it are left out; auto: depth_npy where there, else dav2 "
+        "(mixes two depth sources: the phone only ever has dav2)",
     )
     ap.add_argument(
         "--extra-root",

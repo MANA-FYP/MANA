@@ -19,7 +19,14 @@ hold out): <out>/train/<session>/camera_mendeley/{video_frames,segmentation_mask
 Stairs are red channel 15 in the mask, as in SANPO. The page does not say how depth is encoded:
 16-bit images are read as millimetres, 8-bit ones as 0..255 over --depth-range metres; check the
 printed depth range and pass --depth-scale (metres per unit) if it is wrong. Training with
-`--depth-channel --depth-source dav2` does not use this depth at all.
+`--depth-channel --depth-source dav2` (the default) does not use this depth at all.
+
+Caveats. Depth holes (value 0) are written as NaN, not 0 m, so they are invalid, not a surface.
+The units of the 8-bit depth are unknown (the page does not say): the 0..255 over --depth-range
+reading is a guess. Riser (128) and tread (255) are merged into one stairs class here. The frames
+are close-ups of stairs, a domain shift from SANPO's walking views. The set is derived from
+"Stair dataset with depth maps" (Wang et al., 2023): that upstream licence must be checked
+before derived use, whatever Mendeley's CC BY 4.0 says.
 """
 
 from __future__ import annotations
@@ -92,7 +99,9 @@ def depth_metres(path: Path, scale: float | None, rng_m: float) -> np.ndarray | 
     a = np.asarray(im).astype(np.float32)
     if scale is None:
         scale = 0.001 if a.max() > 255 else rng_m / 255.0
-    return (a * scale).astype(np.float16)
+    m = a * scale
+    m[a == 0] = np.nan  # 0 is a hole (no reading), not a surface at 0 m
+    return m.astype(np.float16)
 
 
 def convert(rgb: Path, seg: Path, depth: Path | None, cam: Path, stem: str, scale, rng_m) -> bool:
@@ -179,10 +188,12 @@ def main(argv: list[str] | None = None) -> int:
     sample = sorted(a.out.glob("train/*/*/depth_npy/*.npy"))[:50]
     if sample:
         v = np.concatenate([np.load(p).ravel() for p in sample]).astype(np.float32)
-        print(
-            f"depth over 50 frames (metres): min {v.min():.2f} median {np.median(v):.2f} "
-            f"max {v.max():.2f}"
-        )
+        ok = v[np.isfinite(v)]  # holes (NaN) left out
+        if ok.size:
+            print(
+                f"depth over 50 frames (metres, {1 - ok.size / v.size:.1%} holes left out): "
+                f"min {ok.min():.2f} median {np.median(ok):.2f} max {ok.max():.2f}"
+            )
     return 0
 
 

@@ -72,6 +72,21 @@ def test_phrases_map_to_the_two_classes():
     assert al.class_of("person") is None
 
 
+def test_stairs_direction_comes_only_from_the_explicit_prompts():
+    assert al.class_of("stairs going down") == 1 and al.class_of("step down") == 1
+    for bare in ("stairs", "step", "stair", "stairs going", "stairs going up", "step up"):
+        assert al.class_of(bare) == al.NAMES.index("stairs_unknown")
+    assert al.class_of("curb") == 0
+
+
+def test_depth_holes_are_nan_not_zero_metres(tmp_path):
+    p = tmp_path / "d.png"
+    Image.fromarray(np.array([[0, 100], [200, 0]], np.uint8)).save(p)
+    m = pm.depth_metres(p, None, 10.0).astype(np.float32)
+    assert np.isnan(m).tolist() == [[True, False], [False, True]]
+    assert abs(float(m[0, 1]) - 100 * 10 / 255) < 0.01
+
+
 @pytest.mark.skipif(not HAVE_CV2, reason="needs cv2")
 def test_a_mask_becomes_a_normalised_polygon():
     mask = np.zeros((40, 80), bool)

@@ -8,7 +8,10 @@ segmenter, for a person to check a sample of.
 
 Grounding DINO is asked for "curb", "road edge", "stairs going down" and "step down"; each box
 it returns goes to SAM 2 as a prompt, and the mask becomes a YOLO-seg polygon. Classes: 0 curb
-("curb", "road edge"), 1 stairs_down ("stairs going down", "step down"). It writes
+("curb", "road edge"), 1 stairs_down ("stairs going down", "step down"), 2 stairs_unknown (a
+bare "stairs" or "step": the direction is not known, it may be stairs up, so it is not used for
+training until a person has checked it). No auto-label is trained on before the precision sample
+is scored, including a check for stairs-up frames labelled stairs_down. It writes
 <out>/labels/<frame>.txt (YOLO-seg), <out>/labels.csv (frame, class, score, the phrase),
 <out>/contact_sheet.jpg (a seeded random 50 labelled frames, numbered, masks drawn) and
 <out>/check.csv (one row per label of those 50: fill the last column with ok or bad). These are
@@ -38,17 +41,19 @@ from PIL import Image, ImageDraw
 DINO = ("IDEA-Research/grounding-dino-base", "12bdfa3120f3e7ec7b434d90674b3396eccf88eb")
 SAM = ("facebook/sam2.1-hiera-small", "ee5bba1d82bb8749febdf90f45e84b687142ba03")
 PROMPTS = ["curb", "road edge", "stairs going down", "step down"]
-NAMES = ["curb", "stairs_down"]
+NAMES = ["curb", "stairs_down", "stairs_unknown"]
 SHEET_N = 50
-COLS = (255, 160, 0), (0, 200, 255)
+COLS = (255, 160, 0), (0, 200, 255), (200, 200, 200)
 
 
 def class_of(phrase: str) -> int | None:
-    """Grounding DINO's phrase for a box -> 0 curb, 1 stairs_down (None: not one we asked for).
-    A phrase can be a merge of the prompts (it returns word spans), so look for the key words."""
+    """Grounding DINO's phrase for a box -> 0 curb, 1 stairs_down, 2 stairs_unknown (None: not one
+    we asked for). A phrase can be a merge of the prompts (it returns word spans), so look for the
+    key words. Direction comes only from the explicit prompts ("stairs going down", "step down"):
+    a bare "stairs" or "step" could be stairs up, so it is stairs_unknown."""
     p = phrase.lower()
     if "stair" in p or "step" in p:
-        return 1
+        return 1 if "down" in p else 2
     if "curb" in p or "edge" in p:
         return 0
     return None
@@ -69,6 +74,7 @@ def polygon(mask: np.ndarray, eps: float = 0.003) -> list[float] | None:
     return [float(v) for x, y in c for v in (x / w, y / h)]
 
 
+# TODO(#305): use the shared Wilson interval from mana_core.stats once it is on main.
 def wilson(ok: int, n: int, z: float = 1.96) -> tuple[float, float]:
     if n == 0:
         return 0.0, 1.0
