@@ -13,6 +13,7 @@ It decides nothing itself: the state is read from the core's own decision, branc
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -32,8 +33,7 @@ class State(Enum):
     RECOVERY = "recovery"  # the first recovery_s after a stop is released
 
 
-# stop branches of the core (decision.py): a stop for a hazard or by the user
-STOP_RULES = ("user stop", "drop", "obstacle", "lone step")
+HISTORY = 256  # changes kept: the recent ones; the count of illegal ones is kept for good
 ON_FLOOR = {State.IDLE, State.FLOOR, State.OBSTACLE, State.APPROACH}
 ON_STAIRS = {State.ASCENT, State.DESCENT}
 EVERY = set(State)
@@ -45,7 +45,8 @@ ALLOWED = {
     State.IDLE: ON_FLOOR | {State.FLOOR_TO_STAIR, State.STOP},
     State.FLOOR: ON_FLOOR | {State.FLOOR_TO_STAIR, State.STOP},
     State.OBSTACLE: ON_FLOOR | {State.FLOOR_TO_STAIR, State.STOP},
-    State.APPROACH: ON_FLOOR | {State.FLOOR_TO_STAIR, State.STOP},
+    # the yes while already on tracks: no switch to wait for, so straight onto the flight
+    State.APPROACH: ON_FLOOR | {State.FLOOR_TO_STAIR, State.DESCENT, State.STOP},
     # tracks down but no flight met: back onto wheels is still safe (a curb or stairs not taken)
     State.FLOOR_TO_STAIR: ON_FLOOR | ON_STAIRS | {State.FLOOR_TO_STAIR, State.STOP},
     State.ASCENT: {State.ASCENT, State.STAIR_TO_FLOOR, State.STOP},
@@ -67,7 +68,7 @@ def fired(core: DecisionCore) -> str:
 def read(core: DecisionCore) -> State:
     """The state the core's last decision puts the device in, without recovery (Supervisor)."""
     d, rule = core.decision, fired(core)
-    if d.stop and rule in STOP_RULES:
+    if d.stop and d.reason != ASK_DOWN:  # any stop but the question, whatever branch added it
         return State.STOP
     if d.reason == ASK_DOWN:
         return State.APPROACH
@@ -104,12 +105,14 @@ class Change:
 
 @dataclass
 class Supervisor:
-    """Call update(core) after each core.tick(now): the state now, every change kept, and the
-    changes not in ALLOWED in `illegal`."""
+    """Call update(core) after each core.tick(now): the state now, the recent changes kept, and
+    those not in ALLOWED in `illegal` (`illegal_count` counts them all)."""
 
     recovery_s: float = 1.0
     state: State = State.IDLE
-    changes: list[Change] = field(default_factory=list)
+    changes: deque[Change] = field(default_factory=lambda: deque(maxlen=HISTORY))
+    illegal: deque[Change] = field(default_factory=lambda: deque(maxlen=HISTORY))
+    illegal_count: int = 0
     _stop_ended: float = -math.inf
     _on_flight: bool = False  # tilted on a flight since the tracks came down
 
@@ -126,10 +129,10 @@ class Supervisor:
         if new != State.STOP and 0.0 <= now - self._stop_ended < self.recovery_s:
             new = State.RECOVERY
         if new != self.state:
-            self.changes.append(Change(now, self.state, new, core.decision.reason))
+            change = Change(now, self.state, new, core.decision.reason)
+            self.changes.append(change)
+            if not change.allowed:
+                self.illegal.append(change)
+                self.illegal_count += 1
             self.state = new
         return new
-
-    @property
-    def illegal(self) -> list[Change]:
-        return [c for c in self.changes if not c.allowed]
