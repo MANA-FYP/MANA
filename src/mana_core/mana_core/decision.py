@@ -6,6 +6,9 @@ user's control in manual mode, then MANA's own choice of wheels or tracks and sp
 position or the alert link also slows MANA down: without them a call for help could not say where
 the user is, or could not be sent.
 
+A fault in the drive or too much current stops it; a hot motor or a nearly flat battery
+slows it.
+
 Two rules from the design: a change of motion mode needs two independent sources to agree, and a
 stop needs none. Stairs going down are the one change MANA does not make on its own: it stops at
 the top and goes down on tracks only after the user says yes. Reports that are too old or not
@@ -97,6 +100,11 @@ SENSOR_NAMES = {
     Source.DEPTH_CAMERA: "the 3D camera",
     Source.LIDAR: "the lidar",
 }
+DRIVE_FAULT = "Drive fault, stopping"
+MOTOR_HOT = "Motor too hot, slowing down"
+BATTERY_CRITICAL = "Battery very low, slowing down"
+# no number, so that it is told once and not at each percent
+BATTERY_LOW = "Battery low, charge soon"
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
@@ -162,6 +170,16 @@ class PresenceReport:
 
 
 @dataclass(frozen=True)
+class HealthReport:
+    stamp: float
+    trust: float
+    battery: float = math.nan  # charge left, 0 to 1; NaN when unknown
+    actuator_fault: bool = False  # a motor or its driver reports a fault
+    motor_hot: bool = False  # a motor is over its temperature limit
+    overcurrent: bool = False  # a motor draws more than its limit (overload, a jam)
+
+
+@dataclass(frozen=True)
 class Limits:
     min_trust: float = 0.5  # reports below this trust are ignored
     max_age_s: float = 0.5  # reports older than this are ignored
@@ -188,6 +206,9 @@ class Limits:
     # an obstacle coming towards the device at least this fast (a person walking at it) counts
     # nearer, by how far it comes while the device stops; slower is taken for depth noise
     approach_mps: float = 0.3
+    health_max_age_s: float = 2.5  # health reports come about once a second
+    battery_low: float = 0.2  # below this charge, tell the user once; nothing else changes
+    battery_critical: float = 0.1  # below this, slow down so that what is left reaches a charger
 
 
 @dataclass(frozen=True)
@@ -334,6 +355,7 @@ class DecisionCore:
         self.positions: dict[PositionSource, PositionReport] = {}
         self.links: dict[Link, LinkReport] = {}
         self.presence: dict[PresenceSource, PresenceReport] = {}
+        self.health: HealthReport | None = None
         self.automatic = True
         self.stopped_by_user = False
         self.user_mode = Mode.WHEELS
@@ -465,6 +487,10 @@ class DecisionCore:
 
     def on_presence(self, report: PresenceReport) -> None:
         self._keep(self.presence, report.source, report)
+
+    def on_health(self, report: HealthReport) -> None:
+        if self._newer(self.health, report):
+            self.health = report
 
     def on_command(self, command: Command, trust: float) -> None:
         """A stop is obeyed at any trust; other commands need min_trust. A driving command hands
@@ -726,6 +752,28 @@ class DecisionCore:
         where = f" ({r.zone})" if r is not None and r.zone else ""
         return f"{SOMEONE_NEAR}{where}, slowing down"
 
+    def _health(self) -> HealthReport | None:
+        """The health report, if recent and trusted; otherwise it is ignored, as the others are."""
+        return self.health if self._ok(self.health, self.limits.health_max_age_s) else None
+
+    def _drive_fault(self) -> bool:
+        h = self._health()
+        return h is not None and (h.actuator_fault or h.overcurrent)
+
+    def _battery_below(self, level: float) -> bool:
+        h = self._health()
+        return h is not None and h.battery < level  # NaN (unknown) is never below
+
+    def _health_slow(self) -> str | None:
+        """Why the health says to slow down: a hot motor, or a battery nearly flat. Never a stop
+        for the battery: a stop on a flight of stairs, or going down, would leave the user there.
+        The battery only slows (the tracks already are) and says so; the low-battery warning sits
+        at the bottom of the tree and changes nothing but the words."""
+        h = self._health()
+        if h is not None and h.motor_hot:
+            return MOTOR_HOT
+        return BATTERY_CRITICAL if self._battery_below(self.limits.battery_critical) else None
+
     def _slipping(self) -> bool:
         return self._ok(self.motion) and self.motion.wheel_slip
 
@@ -774,7 +822,11 @@ class DecisionCore:
         3D camera now on a host that has one, MANA cannot see a drop, so it slows down as in
         automatic mode (#85)."""
         if self._grounds() and not self._depth_missing():
-            self._set(self.user_mode, False, self.user_speed, "Manual mode", Priority.INFO)
+            if (why := self._health_slow()) is None:
+                self._set(self.user_mode, False, self.user_speed, "Manual mode", Priority.INFO)
+            else:  # a hot motor or a flat battery limits the user too
+                speed = min(self.user_speed, self.limits.slow)
+                self._set(self.user_mode, False, speed, why, Priority.WARNING)
         else:
             speed = min(self.user_speed, self.limits.slow)
             reason = NO_DEPTH if self._grounds() else NO_GROUND
@@ -823,6 +875,11 @@ class DecisionCore:
                     "stairs down",  # a yes ends the question at once; a lost report does not
                     lambda: self._held("stairs down") and not self.down_ok,
                     lambda: self._stop(ASK_DOWN),
+                ),
+                branch(  # below every hazard stop, so a drop or an obstacle is still what is said;
+                    "drive fault",  # above going down and manual: a faulty drive is not driven
+                    self._drive_fault,
+                    lambda: self._stop(DRIVE_FAULT),
                 ),
                 branch(  # and after the yes, down on tracks whatever the mode
                     "going down",
@@ -875,6 +932,13 @@ class DecisionCore:
                         Mode.WHEELS, False, lim.slow, self._slow_held(), Priority.WARNING
                     ),
                 ),
+                branch(  # below the tracks and the other slow-downs: it only ever slows
+                    "health slow",
+                    lambda: self._health_slow() is not None,
+                    lambda: self._set(
+                        Mode.WHEELS, False, lim.slow, self._health_slow(), Priority.WARNING
+                    ),
+                ),
                 branch(  # below every hazard: it has no distance, and it never stops
                     "someone near",
                     lambda: self._someone_near() is not None,
@@ -915,6 +979,11 @@ class DecisionCore:
                         "Position unknown, slowing down",
                         Priority.WARNING,
                     ),
+                ),
+                branch(  # full speed and only a warning: it never masks a hazard or a stop
+                    "battery low",
+                    lambda: self._battery_below(lim.battery_low),
+                    lambda: self._set(Mode.WHEELS, False, 1.0, BATTERY_LOW, Priority.WARNING),
                 ),
                 _Act(
                     "wheels",

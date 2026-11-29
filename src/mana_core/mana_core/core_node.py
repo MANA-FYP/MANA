@@ -1,12 +1,12 @@
 """ROS 2 node for the decision core.
 
-Listens to the module reports (ground, obstacle, motion, position, link and presence) and the user's
-commands, decides at 10 Hz, and publishes a drive request for the host every tick. Messages for
-the user go through a queue (messages.py): one at a time, the most urgent first. With the parameter
-directions set, the node also says what is ahead, for a host with no chair such as a smart cane.
-The thresholds in Limits are ROS parameters with the same names. With the parameter controller set
-to baseline, the if-else baseline (baseline.py) decides instead, so a drive can be repeated and
-compared (#81).
+Listens to the module reports (ground, obstacle, motion, position, link, presence and health) and
+the user's commands, decides at 10 Hz, and publishes a drive request for the host every tick.
+Messages for the user go through a queue (messages.py): one at a time, the most urgent first.
+With the parameter directions set, the node also says what is ahead, for a host with no chair such
+as a smart cane. The thresholds in Limits are ROS parameters with the same names. With the
+parameter controller set to baseline, the if-else baseline (baseline.py) decides instead, so a
+drive can be repeated and compared (#81).
 """
 
 from dataclasses import fields
@@ -22,6 +22,7 @@ from mana_core.messages import Message, MessageQueue, direction
 from mana_msgs.msg import (
     DriveRequest,
     GroundReport,
+    HealthReport,
     LinkReport,
     MotionReport,
     ObstacleReport,
@@ -68,6 +69,7 @@ class CoreNode(Node):
         self.create_subscription(PositionReport, "position", self.on_position, 10)
         self.create_subscription(LinkReport, "link", self.on_link, 10)
         self.create_subscription(PresenceReport, "presence", self.on_presence, 10)
+        self.create_subscription(HealthReport, "health", self.on_health, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
@@ -122,6 +124,13 @@ class CoreNode(Node):
             return self.ignore("presence report", m)
         self.core.on_presence(
             d.PresenceReport(self.measured(m), m.trust, source, m.present, m.zone)
+        )
+
+    def on_health(self, m: HealthReport) -> None:
+        self.core.on_health(
+            d.HealthReport(
+                self.measured(m), m.trust, m.battery, m.actuator_fault, m.motor_hot, m.overcurrent
+            )
         )
 
     def on_link(self, m: LinkReport) -> None:
