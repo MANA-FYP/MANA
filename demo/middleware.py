@@ -36,6 +36,7 @@ from mana_core.messages import DECISION, NOTICE, Message, MessageQueue, directio
 from demo.floors import label as floor_label
 from demo.navigation import COMPASS, Fix, Navigator, route_text, way_text
 from demo.vision import camera_trust_factor  # shared with the ROS detector node
+from mana_core import assistant
 
 # ---- sensors the phone page lists
 
@@ -1107,6 +1108,11 @@ class Middleware:
             )
             self._decide(now, "floor", f"On {name}.", Priority.INFO)
             found.append(f"Floor {floor_label(floor)}")
+        elif sentence and assistant.is_question(text):
+            # a question only reads the core; it goes out as a notice, behind any urgent message
+            reply = assistant.answer(text, self.core, now, self._way, None, self.on_foot)
+            self._decide(now, "ask", reply, Priority.INFO)
+            found.append("Question")
         self.inputs.append(
             {"t": round(self._since_start(now), 1), "text": text, "command": ", ".join(found)}
         )

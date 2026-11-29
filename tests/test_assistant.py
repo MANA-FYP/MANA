@@ -1,0 +1,154 @@
+"""Tests for the offline questions (mana_core.assistant): intents, answers from the core's state,
+and that a question never changes a decision or holds back an urgent message."""
+
+import pytest
+from mana_core.decision import DecisionCore, Mode, ObstacleReport, Priority, Source
+from mana_core.messages import NOTICE, Message, MessageQueue
+
+from demo.middleware import Middleware
+from mana_core import assistant
+
+
+def core_with_obstacle(distance_m: float, now: float = 1.0) -> DecisionCore:
+    core = DecisionCore()
+    core.on_obstacle(ObstacleReport(now, 0.9, Source.LIDAR, distance_m, "person"))
+    core.tick(now)
+    return core
+
+
+def ask(text, core, now=1.0, **kw):
+    return assistant.answer(text, core, now, **kw)
+
+
+@pytest.mark.parametrize(
+    "text, intent",
+    [
+        ("why did you stop", "why"),
+        ("um why are we slowing down please", "why"),
+        ("mana tell me why you stopped", "why"),
+        ("whey did you stoped", "why"),
+        ("what is ahead", "ahead"),
+        ("what do you see", "ahead"),
+        ("hey is there anything in front of me", "ahead"),
+        ("is the way clear", "way"),
+        ("which way is open", "way"),
+        ("uh is the path free now", "way"),
+        ("what mode are we in", "mode"),
+        ("are we on tracks", "mode"),
+        ("is it on manual", "mode"),
+        ("how is the batery", "battery"),
+        ("what is the battery level", "battery"),
+        ("help", "help"),
+        ("what can I say", "help"),
+        ("please list the commands", "help"),
+    ],
+)
+def test_phrasings_pick_their_intent(text, intent):
+    assert assistant.intent_of(text) == intent
+
+
+def test_why_gives_the_decisions_reason():
+    core = core_with_obstacle(0.5)
+    assert core.decision.stop
+    out = ask("why did you stop", core)
+    assert out.startswith("I stopped. ") and core.decision.reason.rstrip(".") in out
+    assert ask("um why did we stop please", core) == out
+
+
+def test_why_when_nothing_is_wrong():
+    core = DecisionCore()
+    core.decision = type(core.decision)(Mode.WHEELS, False, 1.0, "Clear", Priority.INFO)
+    assert ask("why are we slowing", core) == "I am not stopping or slowing."
+    core.decision = type(core.decision)(Mode.WHEELS, False, 0.5, "Crowded", Priority.INFO)
+    assert ask("why are we slowing", core) == "I am slowing. Crowded."
+
+
+def test_why_after_the_user_said_stop():
+    core = DecisionCore()
+    core.stopped_by_user = True
+    assert "You told me to stop" in ask("why did you stop", core)
+
+
+def test_ahead_names_the_nearest_hazard_the_core_trusts():
+    core = core_with_obstacle(0.5)
+    assert "Person ahead" in ask("what is ahead", core)
+    assert ask("what do you see", DecisionCore()) == "I see nothing ahead that I trust."
+
+
+def test_way_uses_the_hosts_answer_or_says_it_does_not_know():
+    core = DecisionCore()
+    assert ask("is the way clear", core) == "I do not know which way is open."
+    assert ask("which way is open", core, way="Left is open") == "Left is open."
+
+
+def test_mode_reads_wheels_or_tracks_and_manual_or_automatic():
+    core = DecisionCore()
+    assert ask("what mode are we in", core) == "I am on wheels, in automatic mode."
+    core.automatic = False
+    core.decision = type(core.decision)(Mode.TRACKS, False, 0.5, "Rough ground", Priority.INFO)
+    assert ask("are we on tracks", core) == "I am on tracks, in manual mode."
+    assert ask("what mode", core, on_foot=True) == "You are on foot, in manual mode."
+
+
+def test_battery_is_unknown_without_a_health_report():
+    core = DecisionCore()
+    assert ask("battery", core) == "I do not know the battery level."
+    assert ask("battery level", core, battery=71.6) == "The battery is at 72 percent."
+
+
+def test_help_lists_commands_and_questions():
+    out = ask("what can I say", DecisionCore())
+    assert "stop" in out and "what is ahead" in out
+
+
+@pytest.mark.parametrize("text", ["banana split", "what is the capital of france", "tell a joke"])
+def test_unknown_questions_get_the_help_line(text):
+    assert ask(text, DecisionCore()) == assistant.HELP_LINE
+
+
+def test_a_question_never_changes_the_decision():
+    core = core_with_obstacle(0.5)
+    state = lambda: (  # noqa: E731
+        core.decision,
+        core.automatic,
+        core.user_mode,
+        core.user_speed,
+        core.stopped_by_user,
+    )
+    before = state()
+    for q in ["why did you stop", "what is ahead", "what mode", "manual", "go faster", "tracks"]:
+        ask(q, core)
+    assert state() == before
+    assert core.tick(1.0).stop == before[0].stop
+
+
+def test_an_answer_never_delays_an_urgent_message():
+    q = MessageQueue()
+    q.push(Message("Answer one.", Priority.INFO, True, 1.0, NOTICE), 1.0)
+    q.push(Message("Stop. Person ahead.", Priority.URGENT, True, 1.0), 1.0)
+    assert q.release(1.0).text == "Stop. Person ahead."
+
+
+def test_a_question_to_the_middleware_is_a_notice_line():
+    m = Middleware()
+    m.on_heard("why did you stop", now=1.0)
+    m.tick(1.0)
+    assert any(h["text"].startswith("I stopped.") for h in m.heard) or any(
+        d["kind"] == "ask" for d in m.decisions
+    )
+    assert m.inputs[-1]["command"].endswith("Question")
+
+
+def test_a_question_does_not_delay_a_stop_in_the_middleware():
+    m = Middleware()
+    m.on_heard("what do you see", now=1.0)
+    m.core.on_obstacle(ObstacleReport(1.0, 0.9, Source.LIDAR, 0.4, "person"))
+    out = m.tick(1.0)
+    assert out["decision"]["stop"] is True
+    assert m.heard[0]["priority"] == "URGENT"
+
+
+def test_chatter_that_is_not_a_question_is_ignored():
+    m = Middleware()
+    m.on_heard("banana", now=1.0)
+    assert m.inputs[-1]["command"] == ""
