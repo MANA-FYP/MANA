@@ -1,0 +1,26 @@
+name: manual_wheelchair
+kind: manual_wheelchair
+on_foot: false
+width_m: 0.65
+max_curb_up_m: 0.04
+max_curb_down_m: 0.04
+max_slope_deg: 4.8
+max_gap_m: 0.013
+min_door_width_m: 0.815
+top_speed_mps: 1.0
+braking_decel_mps2: 1.0
+reaction_s: 1.0
+can_climb_stairs: false
+needs_ask_stairs_down: false
+notes: Pushed by the user. Curb limit is the lowest height studied, kept cautious.
+sources:
+  width_m: 'standard: about 0.65 m (mana_perception structure.py comment)'
+  max_curb_up_m: 'literature: PLOS ONE 2022 review (10.1371/journal.pone.0269657) found curbs of 4 to
+    12 cm negotiated with momentum by trained users; lowest taken'
+  max_curb_down_m: 'estimate: same as up'
+  max_slope_deg: 'standard: 2010 ADA Standards 405.2: running slope 1:12 (4.76 degrees)'
+  max_gap_m: 'standard: 2010 ADA Standards 302.3: openings under 1/2 in (13 mm)'
+  min_door_width_m: 'standard: 2010 ADA Standards 404.2.3: clear opening 32 in (815 mm)'
+  top_speed_mps: estimate
+  braking_decel_mps2: estimate
+  reaction_s: 'estimate: a person, not a drive plugin'

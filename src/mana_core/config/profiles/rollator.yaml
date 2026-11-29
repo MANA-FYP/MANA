@@ -1,0 +1,27 @@
+name: rollator
+kind: rollator
+on_foot: true
+width_m: 0.65
+max_curb_up_m: 0.04
+max_curb_down_m: 0.04
+max_slope_deg: 4.8
+max_gap_m: 0.013
+min_door_width_m: 0.7
+top_speed_mps: 0.8
+braking_decel_mps2: 0.8
+reaction_s: 1.3
+can_climb_stairs: false
+needs_ask_stairs_down: true
+notes: A person walking behind a four-wheeled walker.
+sources:
+  width_m: estimate
+  max_curb_up_m: 'estimate: small front wheels; no study found'
+  max_curb_down_m: 'estimate: same as up'
+  max_slope_deg: 'standard: 2010 ADA Standards 405.2: running slope 1:12 (4.76 degrees)'
+  max_gap_m: 'standard: 2010 ADA Standards 302.3: openings under 1/2 in (13 mm)'
+  min_door_width_m: 'estimate: width plus hands (door must still meet ADA 815 mm)'
+  top_speed_mps: 'literature: 0.79 m/s walking uphill with a rollator (Eur Rev Aging Phys Act 2019, doi
+    10.1186/s11556-019-0222-5), taken for level too'
+  braking_decel_mps2: 'estimate: as the person on foot'
+  reaction_s: 'sim: decision.py walker comment, 1.3 s to hear and react'
+  needs_ask_stairs_down: 'estimate: a person walking is asked'
