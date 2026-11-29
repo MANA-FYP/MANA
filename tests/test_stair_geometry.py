@@ -53,6 +53,31 @@ def test_a_flight_down_is_measured(riser, tread, start, seed):
     assert g.distance_m == pytest.approx(start, abs=0.08)
 
 
+# docs/results.md: the worst of 8 seeds (0 to 7) over both flights (risers 0.17 and 0.15 m, treads
+# 0.28 and 0.32 m): (first riser at, riser, tread, distance error in cm, steps seen from, to)
+TABLE = [
+    (0.8, 0.1, 0.2, 0.1, 4, 6),
+    (1.2, 0.1, 0.2, 0.2, 4, 5),
+    (1.6, 0.1, 0.2, 0.4, 3, 4),
+    (2.0, 0.2, 0.3, 0.4, 3, 3),
+    (-0.6, 0.1, 0.2, 0.7, 5, 7),
+    (-1.0, 0.1, 0.3, 0.5, 2, 5),
+]
+
+
+@pytest.mark.parametrize("start, riser_cm, tread_cm, dist_cm, lo, hi", TABLE)
+def test_the_results_table_over_eight_seeds(start, riser_cm, tread_cm, dist_cm, lo, hi):
+    half = 0.05  # the table is rounded to 0.1 cm
+    for riser, tread in [(0.17, 0.28), (0.15, 0.32)]:
+        for seed in range(8):
+            g = geometry(stairs(abs(start), riser if start > 0 else -riser, tread), seed)
+            assert g is not None, (start, riser, seed)
+            assert abs(g.riser_height_m - riser) * 100 <= riser_cm + half
+            assert abs(g.tread_depth_m - tread) * 100 <= tread_cm + half
+            assert abs(g.distance_m - abs(start)) * 100 <= dist_cm + half
+            assert lo <= g.steps <= hi, (start, g.steps)
+
+
 def test_a_flight_down_far_off_is_out_of_sight_not_misread():
     # from 1 m up the sight line runs along the stairs' slope (31 degrees) and the treads below
     # the first nosing are hidden: only the nosing and the foot of the flight are seen

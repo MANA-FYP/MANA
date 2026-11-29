@@ -134,15 +134,6 @@ class DepthNode(Node):
         # a frame stamped 0 (1970) would make the core drop every report as stale
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
-        if r.ground in (dp.STAIRS_UP, dp.STAIRS_DOWN):  # log only; the core does not use it
-            g = stairs_geometry.stair_geometry(image, self.cam, self.settings, pitch)
-            if g is not None:
-                self.get_logger().info(
-                    f"stairs {'up' if g.up else 'down'}: riser {g.riser_height_m:.3f} m, "
-                    f"tread {g.tread_depth_m:.3f} m, {g.steps} steps, first at "
-                    f"{g.distance_m:.2f} m, confidence {g.confidence:.2f}",
-                    throttle_duration_sec=2.0,
-                )
         roll = self.roll_now(now)
         left, ahead, right = structure.way(image, self.cam, self.structure, pitch, roll)
         way = WayReport(trust=self.trust, left_m=left, ahead_m=ahead, right_m=right)
@@ -159,6 +150,20 @@ class DepthNode(Node):
             )
             block.header = msg.header
             self.obstacle.publish(block)
+        if r.ground in (dp.STAIRS_UP, dp.STAIRS_DOWN):  # log only, after the reports that matter
+            try:
+                g = stairs_geometry.stair_geometry(image, self.cam, self.settings, pitch)
+                if g is not None:
+                    self.get_logger().info(
+                        f"stairs {'up' if g.up else 'down'}: riser {g.riser_height_m:.3f} m, "
+                        f"tread {g.tread_depth_m:.3f} m, {g.steps} steps, first at "
+                        f"{g.distance_m:.2f} m, confidence {g.confidence:.2f}",
+                        throttle_duration_sec=2.0,
+                    )
+            except Exception as e:  # a log line must never cost a frame's reports
+                self.get_logger().warning(
+                    f"stair geometry failed: {e!r}", throttle_duration_sec=10.0
+                )
 
 
 def main(args=None):
