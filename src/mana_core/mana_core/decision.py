@@ -175,8 +175,11 @@ class Limits:
     obstacle_slow_m: float = 2.0
     step_m: float = 2.0  # react to a step, ramp or drop this close
     # a drop one cue alone says stops a walker this far beyond their own reach (walker_reach_m plus
-    # the travel at the speed): later than a confirmed drop, never inside the reach
-    unconfirmed_margin_m: float = 0.2
+    # the travel at the speed): later than a confirmed drop, never inside the reach. The guarantee
+    # is on the REPORTED distance and the phone's monocular depth is off by 10-15 per cent (0.3 m
+    # at 2.5 m), so the margin must cover that error: 0.4 m. Set it from the conformal margin for
+    # depth DROP error (#297) once the lab has numbers.
+    unconfirmed_margin_m: float = 0.4
     level_rad: float = 0.05  # about 3 degrees of tilt counts as level
     level_hold_s: float = 2.0  # level this long before going back to wheels
     down_forget_s: float = 1.5  # a yes to stairs down lapses once they are out of sight this long

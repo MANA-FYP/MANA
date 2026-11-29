@@ -65,18 +65,25 @@ def test_a_confirmed_drop_stops_the_walker_at_the_same_distance_as_before():
 
 
 def test_a_drop_the_depth_alone_says_still_stops_the_walker_inside_2_m():
-    assert first_stop(GRID, False) == pytest.approx(2.3)  # 2.1 m of reach and 0.2 m of margin
+    assert first_stop(GRID, False) == pytest.approx(2.5)  # 2.1 m of reach and 0.4 m of margin
     assert first_stop(GRID, False, DecisionCore) == pytest.approx(0.5)  # the chair: unchanged
 
 
-@pytest.mark.parametrize("distance", [0.0, 0.4, 1.0, 1.9, 2.2, 2.3, math.nan])
+def test_the_margin_covers_the_depths_own_error_at_the_stop_distance():
+    """The guarantee is on the reported distance, and monocular depth is off by 10-15 per cent:
+    0.3 m at 2.5 m. To be set from the conformal margin for depth DROP error (#297) once the lab
+    has numbers."""
+    assert DecisionCore().limits.unconfirmed_margin_m >= 0.4
+
+
+@pytest.mark.parametrize("distance", [0.0, 0.4, 1.0, 1.9, 2.2, 2.3, 2.4, 2.5, math.nan])
 def test_a_near_drop_the_depth_alone_says_stops_the_walker(distance):
     d = decide(walker(), distance, confirmed=False)
     assert d.stop and d.reason == STOP
 
 
 def test_farther_out_it_slows_the_walker_and_says_the_ground_is_uncertain():
-    for distance in (2.4, 2.5, 2.6):
+    for distance in (2.55, 2.6):
         d = decide(walker(), distance, confirmed=False)
         assert not d.stop and d.mode == Mode.WHEELS and d.reason == UNSURE
         assert decide(walker(), distance, confirmed=True).reason in (
@@ -137,6 +144,33 @@ def test_the_direction_does_not_tell_an_unconfirmed_drop_as_a_fact_when_it_is_on
     assert direction(sure, 100.0).text.startswith("Drop ahead")
 
 
+@pytest.mark.parametrize(
+    ("margin", "distance", "says"),
+    [
+        (0.4, 2.55, "Uncertain ground ahead"),  # slowed, not stopped: told
+        (0.2, 2.4, "Uncertain ground ahead"),  # the smaller margin's band
+        (0.2, 2.55, "Uncertain ground ahead"),
+        (0.4, 2.4, None),  # stopped by the core, as a confirmed one this far is not told
+        (0.4, 2.1, None),
+        (0.4, 2.8, None),  # past the walker's own stopping distance: nothing yet
+    ],
+)
+def test_a_walker_hears_uncertain_ground_in_the_band_where_it_only_slows_them(
+    margin, distance, says
+):
+    from mana_core.decision import Limits
+    from mana_core.messages import direction
+
+    core = DecisionCore(
+        Limits(unconfirmed_margin_m=margin),
+        Mount(unknown_drop_stops=True, walker_reach_m=WALKER_REACH_M),
+    )
+    d = decide(core, distance, confirmed=False)
+    said = direction(core, 100.0)
+    assert (said.text.split(",")[0] if said else None) == says, d.reason
+    assert said is None or said.text.endswith(". Slow.")
+
+
 # ---- the cues, on depth maps
 
 
@@ -163,6 +197,17 @@ def test_a_hole_in_the_floor_that_is_not_across_the_path_does_not_break_the_plan
     seen = r.read(img, PITCH)
     assert seen.reading.ground == dz.dp.DROP
     assert not tc.plane_break(seen.depth, seen.cam)
+
+
+def test_a_wide_mid_depth_reflection_across_the_path_breaks_the_plane_as_a_drop_would():
+    """Documents a limit: a mirror-like patch read 8-12 m far across most of the band, in several
+    rows, is the same to the plane cue as a drop, so it confirms and stops the walker (the same as
+    before the second cue). The cue costs about 84 ms per drop frame on a laptop."""
+    r = reader_on(scale=1.2)
+    img = scene(syn.flat, scale=1.2, noise=0.01)
+    img[60:120, 70:280] = np.linspace(8.0, 12.0, 60)[:, None]  # 60% of the band, 60 rows
+    seen = r.read(img, PITCH)
+    assert tc.plane_break(seen.depth, seen.cam)
 
 
 def test_a_bare_floor_with_no_depth_is_not_a_plane():
@@ -238,19 +283,27 @@ def drive(frames, check=True, stairs=None):
     return out
 
 
-def jitter(seed, rows, cols=(135, 215), depth=20.0):
+# an edge about 2.55 m off: just past where the walker is stopped for a drop the depth alone says
+# (2.5 m with the margin that covers the depth's own error), so the hole is slowed for, not stopped
+FAR = (50, 110)
+
+
+def jitter(seed, rows, cols=(135, 215), depth=20.0, wobble=3):
     """A level floor with a mirrored light: a hole the model reads far, in a different place and
     depth each frame."""
     rng = np.random.default_rng(seed)
     img = scene(syn.flat, scale=1.2, noise=0.03, seed=seed)
-    top, bottom = rows[0] + int(rng.integers(-6, 7)), rows[1] + int(rng.integers(-3, 4))
+    top, bottom = (
+        rows[0] + int(rng.integers(-6, 7)),
+        rows[1] + int(rng.integers(-wobble, wobble + 1)),
+    )
     left = cols[0] + int(rng.integers(-8, 9))
     img[top:bottom, left : left + cols[1] - cols[0]] = depth * (1 + 0.4 * rng.random())
     return img
 
 
 def test_a_flickering_hole_in_a_glossy_floor_slows_the_walker_and_does_not_stop_them():
-    frames = [jitter(s, rows=(50, 112)) for s in range(12)]  # an edge about 2.5 m off, moving
+    frames = [jitter(s, rows=FAR, wobble=1) for s in range(12)]  # an edge about 2.55 m off, moving
     after = drive(frames)
     before = drive(frames, check=False)
     assert any(d.stop for d in before)  # as it was: stopped for a hole that is not there
@@ -259,13 +312,15 @@ def test_a_flickering_hole_in_a_glossy_floor_slows_the_walker_and_does_not_stop_
 
 
 def test_a_flickering_hole_on_and_off_is_never_a_stop():
-    frames = [jitter(s, rows=(50, 112)) if s % 2 else scene(syn.flat, scale=1.2) for s in range(12)]
+    frames = [
+        jitter(s, rows=FAR, wobble=1) if s % 2 else scene(syn.flat, scale=1.2) for s in range(12)
+    ]
     assert not any(d.stop for d in drive(frames))
 
 
 def test_a_hole_that_comes_near_still_stops_the_walker():
     far, near = (
-        [jitter(s, rows=(50, 112)) for s in range(6)],
+        [jitter(s, rows=FAR, wobble=1) for s in range(6)],
         [jitter(s, rows=(60, 185)) for s in range(6, 12)],
     )
     out = drive(far + near)
@@ -293,7 +348,7 @@ def test_a_real_drop_stops_at_the_same_distance_with_the_check_as_without():
 
 
 def test_the_stairs_detector_confirms_a_drop_the_depth_alone_could_not():
-    frames = [jitter(s, rows=(50, 112)) for s in range(8)]
+    frames = [jitter(s, rows=FAR, wobble=1) for s in range(8)]
     assert not any(d.stop for d in drive(frames))
     box = GroundReport(
         0.4, 0.9, Source.DETECTOR, Ground.STAIRS_DOWN, 2.4
