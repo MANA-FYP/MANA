@@ -23,7 +23,10 @@ a run of clear frames, next to each other, on each of which the 3-in-a-row signa
 counts once.
 
 The held-out walks also picked the saved epoch (best val IoU), so these numbers are a little
-kinder than a walk chosen after training would give.
+kinder than a walk chosen after training would give. The share is swept over four values on these
+same walks (nothing was fixed beforehand), so the best of them is a little kinder again. Frame order
+is path order (the order of the file names), which is true time order only if SANPO's names sort by
+time.
 """
 
 from __future__ import annotations
@@ -147,13 +150,16 @@ def main(argv=None) -> int:
           f"clear {len(keep) - n_curb}, left out {len(frames) - len(keep)}",
           flush=True)  # fmt: skip
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    data = T.StairSeg([frames[i] for i in keep])
+    data = T.StairSeg([frames[i] for i in keep], target_ids=T.TARGET_IDS)
     s0, s1 = T.IMG // 2, (T.IMG // 3, 2 * (T.IMG // 3))
     walk = [T.walk_of(fp) + str(fp.parent.parent.name) for fp, _ in frames]
     is_curb = np.array([t == "curb" for t in labels])
     is_clear = np.array([t == "clear" for t in labels])
     runs = approaches(labels, walk)
     short = sum(e - k < 2 for k, e in runs)
+    walks_with = len(
+        {T.walk_of(frames[k][0]) for k, _ in runs}
+    )  # an approach is per walk and camera
     for wpath in wlist:
         model = T.Pretrained(pretrained=False).to(dev)
         model.load_state_dict(torch.load(wpath, map_location=dev))
@@ -172,7 +178,8 @@ def main(argv=None) -> int:
                   f"{is_curb.sum()} curb-ahead frames, false on {hit[is_clear].mean():.1%} of "
                   f"{is_clear.sum()} clear | 3 in a row: found {row[is_curb].mean():.1%}, false "
                   f"{row[is_clear].mean():.1%} | approaches caught "
-                  f"{caught_count(hit, walk, runs)} of {len(runs)} ({short} under 3 frames) | "
+                  f"{caught_count(hit, walk, runs)} of {len(runs)} ({short} under 3 frames, "
+                  f"from {walks_with} walks) | "
                   f"false calls {false_calls(row, labels)}", flush=True)  # fmt: skip
     return 0
 

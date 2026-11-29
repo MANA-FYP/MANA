@@ -181,12 +181,21 @@ class StairSeg(Dataset):
     """Frames and stair masks. low_light: a random dim version of each training frame half the
     time. dark: every frame darkened the same way (DARK, seeded by its index), to score with.
     depth: the folder beside video_frames that holds each frame's depth, as a fourth channel
-    (the darkening touches only the colour: a depth camera does not need light)."""
+    (the darkening touches only the colour: a depth camera does not need light).
+    target_ids: the mask's red-channel classes learnt as one (default TARGET_IDS, read when the
+    dataset is made, so a DataLoader worker started with spawn does not re-read the module)."""
 
     def __init__(
-        self, pairs: list[tuple[Path, Path]], low_light=False, dark=False, depth=None, aug=False
+        self,
+        pairs: list[tuple[Path, Path]],
+        low_light=False,
+        dark=False,
+        depth=None,
+        aug=False,
+        target_ids=None,
     ):
         self.pairs, self.low_light, self.dark, self.depth = pairs, low_light, dark, depth
+        self.target_ids = tuple(TARGET_IDS if target_ids is None else target_ids)
         self.aug = aug  # augment() each frame (training)
 
     def __len__(self) -> int:
@@ -196,7 +205,7 @@ class StairSeg(Dataset):
         fp, mp = self.pairs[i]
         rgb = np.array(Image.open(fp).convert("RGB").resize((IMG, IMG))) / 255.0
         m = np.array(Image.open(mp).convert("RGB").resize((IMG, IMG), Image.NEAREST))
-        seg = np.isin(m[..., 0], TARGET_IDS).astype(np.float32)
+        seg = np.isin(m[..., 0], self.target_ids).astype(np.float32)
         if self.dark:
             rgb = dim(rgb, np.random.default_rng(i), **DARK)
         elif self.low_light and np.random.random() < 0.5:
@@ -303,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     a = ap.parse_args(argv)
     global TARGET_IDS
-    TARGET_IDS = tuple(a.class_id)
+    TARGET_IDS = ids = tuple(a.class_id)
     only = a.only_with or a.depth
     if a.arch == "pretrained" and a.depth:
         ap.error("--arch pretrained takes colour only, not --depth")
@@ -339,8 +348,10 @@ def main(argv: list[str] | None = None) -> int:
         tr = [p for p in data if walk_of(p[0]) not in held]
     print(f"stair {len(stair)}  balanced {len(data)}  train {len(tr)} val {len(va)}", flush=True)
 
-    vl = DataLoader(StairSeg(va, depth=a.depth), batch_size=16, num_workers=4)
-    dark = DataLoader(StairSeg(va, dark=True, depth=a.depth), batch_size=16, num_workers=4)
+    vl = DataLoader(StairSeg(va, depth=a.depth, target_ids=ids), batch_size=16, num_workers=4)
+    dark = DataLoader(
+        StairSeg(va, dark=True, depth=a.depth, target_ids=ids), batch_size=16, num_workers=4
+    )
     if a.arch == "pretrained":
         model = Pretrained(pretrained=not a.eval).to(dev)
     else:
@@ -351,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
             p, r, i = score(model, dl, dev)
             print(f"{a.eval.name} {name}: precision {p:.3f} recall {r:.3f} IoU {i:.3f}")
         return 0
-    train = StairSeg(tr, low_light=a.low_light, depth=a.depth, aug=a.augment)
+    train = StairSeg(tr, low_light=a.low_light, depth=a.depth, aug=a.augment, target_ids=ids)
     tl = DataLoader(train, batch_size=16, shuffle=True, num_workers=8, drop_last=True)
     opt = torch.optim.Adam(model.parameters(), 1e-3)
     a.out.parent.mkdir(parents=True, exist_ok=True)
