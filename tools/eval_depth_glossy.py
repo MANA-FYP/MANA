@@ -1,7 +1,8 @@
 """Score a depth model (the demo's, or a fine-tuned one) on glossy floors, glass and plain scenes.
 
     python3 tools/eval_depth_glossy.py --model runs/depth_glossy/seed0/model --booster-cache C \\
-        --glossy ~/route/recordings --sanpo datasets/sanpo --out result.json
+        --glossy ~/route/glossy_eval --train-frames ~/route/glossy_train \\
+        --sanpo datasets/sanpo --out result.json
 
 Three scores, each skipped when its data is not given:
 
@@ -34,6 +35,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+
+from finetune_depth_glossy import check_disjoint  # noqa: E402
 
 from demo import depth as dz  # noqa: E402
 from demo import recording  # noqa: E402
@@ -160,10 +163,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--booster-cache", type=Path)
     ap.add_argument("--glossy", type=Path, help="recordings of ground with no drop in it")
+    ap.add_argument(
+        "--train-frames",
+        type=Path,
+        help="the --frames the model was fine-tuned on: refused if it shares a recording with "
+        "--glossy",
+    )
     ap.add_argument("--sanpo", type=Path)
     ap.add_argument("--sanpo-limit", type=int, default=300)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
+    if a.train_frames and a.glossy:
+        check_disjoint(a.train_frames, a.glossy)
 
     m = dz.DepthModel.load(a.model)
     if m is None:

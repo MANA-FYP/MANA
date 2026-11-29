@@ -2,7 +2,20 @@
 glass.
 
     python3 tools/finetune_depth_glossy.py --booster ~/depth_glossy/data/booster \\
-        --gsds datasets/gsds --frames ~/route/frames --out runs/depth_glossy --seed 0 --nll
+        --gsds datasets/gsds --frames ~/route/glossy_train --glossy ~/route/glossy_eval \\
+        --out runs/depth_glossy --seed 0 --nll
+
+LICENCE: the checkpoint this writes is derived from Booster (CC BY-NC 4.0) and GSD-S
+(non-commercial), so it inherits a non-commercial restriction: research and demo use only, not
+commercial use, whatever the licence of the base model (and the Depth Anything V2 base and large
+models are CC-BY-NC themselves; only the small one is Apache-2.0). A LICENSE-NOTE.txt saying so is
+written next to every saved checkpoint.
+
+--frames and the folder that false drops are scored on (--glossy here, and in
+tools/eval_depth_glossy.py) must be different walks: the tool refuses if the same recording is in
+both. What --frames does: self-distillation. The target is the frozen teacher's own depth, so it
+cannot fix the teacher's own glossy errors; any false-drop gain comes from Booster and the glass
+pseudo-labels.
 
 Why: on a real walk along a glossy corridor, ceiling-light reflections in the floor read as holes in
 the floor, and the ground reader called them drops. Glass is the other weak spot. Three sources:
@@ -55,6 +68,30 @@ MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"  # as demo/dep
 H, W = 266, 364  # multiples of 14
 MAX_M = 20.0
 MIN_M = 0.1
+
+LICENSE_NOTE = """This checkpoint is fine-tuned on Booster (CC BY-NC 4.0) and GSD-S (non-commercial
+licence), and so inherits a NON-COMMERCIAL restriction: research and demonstration use only.
+Do not use it commercially. Base model: Depth Anything V2 Metric Indoor Small (Apache-2.0); the
+base and large Depth Anything V2 models are CC-BY-NC.
+"""
+
+
+def recordings(folder: Path) -> set[str]:
+    """Names of the recordings in a folder: the directories that hold a session.jsonl, or the
+    folder itself when it has none (a folder of loose frames)."""
+    found = {p.parent.name for p in folder.rglob("session.jsonl")}
+    return found or {folder.resolve().name}
+
+
+def check_disjoint(frames: Path, glossy: Path) -> None:
+    """Refuse when the training frames and the false-drop test folder are the same walks: same
+    folder, one inside the other, or a recording of the same name in both."""
+    f, g = frames.resolve(), glossy.resolve()
+    if f == g or f in g.parents or g in f.parents:
+        raise SystemExit(f"--frames {frames} and --glossy {glossy} overlap: use different walks")
+    both = recordings(frames) & recordings(glossy)
+    if both:
+        raise SystemExit(f"the same recording is in --frames and --glossy: {sorted(both)}")
 
 
 # ---- pure pieces (tested on tiny tensors)
@@ -345,6 +382,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--frames", type=Path, help="a folder of the project's own frames (no labels), private"
     )
+    ap.add_argument(
+        "--glossy",
+        type=Path,
+        help="the folder false drops are scored on (tools/eval_depth_glossy.py): never trained on; "
+        "refused if it shares a recording with --frames",
+    )
     ap.add_argument("--model", default=MODEL, help="the model to start from (name or folder)")
     ap.add_argument("--out", type=Path, default=Path("runs/depth_glossy"))
     ap.add_argument("--seed", type=int, default=0)
@@ -361,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-gb", type=float, default=11.0, help="GPU memory cap for this process")
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args(argv)
+    if a.frames and a.glossy:
+        check_disjoint(a.frames, a.glossy)
 
     import torch
 
@@ -476,6 +521,7 @@ def main(argv: list[str] | None = None) -> int:
     save = a.out / f"seed{a.seed}"
     model.eval().save_pretrained(save / "model")
     proc.save_pretrained(save / "model")
+    (save / "model" / "LICENSE-NOTE.txt").write_text(LICENSE_NOTE)
     if lv is not None:
         torch.save(lv.state_dict(), save / "logvar_head.pt")
     print(f"saved {save / 'model'}", flush=True)

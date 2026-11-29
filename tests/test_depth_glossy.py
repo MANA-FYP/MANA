@@ -22,6 +22,23 @@ def ft():
     return m
 
 
+def test_training_frames_and_false_drop_folder_must_be_different_walks(tmp_path):
+    m = ft()
+    for d in ("train/walk_a", "eval/walk_b", "eval/walk_a"):
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "session.jsonl").write_text("")
+    with pytest.raises(SystemExit):
+        m.check_disjoint(tmp_path / "train", tmp_path / "train")
+    with pytest.raises(SystemExit):
+        m.check_disjoint(tmp_path / "train", tmp_path / "eval")  # walk_a in both
+    (tmp_path / "eval" / "walk_a" / "session.jsonl").unlink()
+    m.check_disjoint(tmp_path / "train", tmp_path / "eval")
+
+
+def test_the_licence_note_names_the_non_commercial_sources():
+    assert "NON-COMMERCIAL" in ft().LICENSE_NOTE and "Booster" in ft().LICENSE_NOTE
+
+
 @needs_torch
 def test_tone_map_keeps_range_shape_and_brightness_order():
     import torch
