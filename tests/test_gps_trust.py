@@ -104,3 +104,25 @@ def test_the_bound_is_larger_for_a_worse_fix_and_for_an_old_one():
     good = gt.update(0, 3.0).bound_m
     assert gt.update(1, 12.0).bound_m > good
     assert gt.update(2, 3.0, fix_age_s=3.0).bound_m > good
+
+
+def test_recovery_after_a_long_outage_takes_the_enter_dwell():
+    gt = GpsTrust()
+    run(gt, [4.0] * 10 + [None] * 30)
+    assert gt.state == UNSURE
+    _, changes = run(gt, [4.0] * 10, 40)
+    assert (45, OUT) in changes
+
+
+def test_a_negative_fix_age_is_zero():
+    a, b = GpsTrust(), GpsTrust()
+    ra, rb = a.update(0.0, 4.0, fix_age_s=-3.0), b.update(0.0, 4.0, fix_age_s=0.0)
+    assert ra == rb and ra.trust <= 1.0
+
+
+def test_a_clock_going_back_restarts_the_dwell_timers():
+    gt = GpsTrust()
+    run(gt, [4.0] * 5, 100)
+    run(gt, [30.0] * 2, 105)  # leave timer running from 105
+    _, changes = run(gt, [30.0] * 6, 0)  # the clock jumps back to 0
+    assert changes and changes[0][1] == IN and changes[0][0] <= 4

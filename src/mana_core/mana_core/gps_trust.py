@@ -88,6 +88,7 @@ class GpsTrust:
         self._bias = 0.0
         self._last_fix_t: float | None = None
         self._last_pos: tuple[float, float, float] | None = None  # x, y, t
+        self._now: float | None = None
 
     def _held(self, key: str, cond: bool, now: float, dwell: float) -> bool:
         """True once cond has been true without a break for dwell seconds."""
@@ -109,6 +110,10 @@ class GpsTrust:
         """accuracy_m is None when there is no fix. pos_m is the fix in local metres (east,
         north), only used to spot a jump."""
         p = self.p
+        if self._now is not None and now < self._now:
+            self._since.clear()  # the clock went back: dwell timers would never fire
+        self._now = now
+        fix_age_s = max(0.0, fix_age_s)
         fresh = accuracy_m is not None and fix_age_s < p.max_age_s
         if fresh:
             self._last_fix_t = now - fix_age_s
@@ -151,14 +156,14 @@ class GpsTrust:
         if self.state == S.OUTDOOR:
             if self._held("leave", t < p.exit_trust, now, p.exit_s):
                 self.state = S.INDOOR if fresh else S.UNSURE
-                self._since.clear()
+                self._since.pop("leave", None)
             return
         if self._held("back", t >= p.enter_trust, now, p.enter_s):
             self.state = S.OUTDOOR
-            self._since.clear()
+            self._since.pop("back", None)
         elif self.state == S.INDOOR and self._held("lost", not fresh, now, p.unsure_s):
             self.state = S.UNSURE
-            self._since.clear()
+            self._since.pop("lost", None)
         elif self.state == S.UNSURE and self._held("seen", fresh, now, p.exit_s):
             self.state = S.INDOOR
-            self._since.clear()
+            self._since.pop("seen", None)
