@@ -42,10 +42,6 @@ def accuracy(samples, truth, skip=0):
     return sum(ok) / len(ok), sum(ok_s) / len(ok_s), online, smooth
 
 
-def test_height_formula_is_about_8_4_m_per_hpa():
-    assert abs(pressure_to_height(P0 - 1.0, P0) - 8.5) < 0.2
-
-
 def test_no_false_change_in_30_min_with_weather_drift():
     s, truth = walk([(1800, 0.0, False, False)], drift_hpa_h=0.6)
     acc, acc_s, online, smooth = accuracy(s, truth)
@@ -132,3 +128,60 @@ def test_pressure_before_reference_is_start_floor_and_params_are_configurable():
     est = FloorEstimator(FloorParams(floor_h=3.5, start_floor=2))
     e = est.update(0.0, P0)
     assert e.floor == 2
+
+
+def test_height_formula_is_8_33_m_per_hpa():
+    assert abs(pressure_to_height(P0 - 1.0, P0) - 8.33) < 0.02
+
+
+def test_bad_readings_are_ignored():
+    s, _ = walk([(60, 0.0, False, False)])
+    est = FloorEstimator()
+    for k, x in enumerate(s):
+        if k == 60:
+            for bad in (float("nan"), 0.0, -5.0, float("inf"), 299.0, 1100.0):
+                e = est.update(x[0], bad)
+                assert e.floor == 0 and math.isfinite(e.height_m)
+        e = est.update(*x)
+    assert e.floor == 0 and not e.unsure and math.isfinite(e.height_m)
+    assert all(math.isfinite(b) for b in est.belief)
+    assert FloorEstimator().update(0.0, float("nan")).floor == 0
+
+
+def test_still_2h_with_drift_stays_right_and_sure():
+    for drift in (1.0, 1.5):
+        s, truth = walk([(7200, 0.0, False, False)], drift_hpa_h=drift)
+        online, _ = replay(s)
+        wrong = [o for o in online if o.floor != 0 and not o.unsure]
+        assert not wrong, drift
+        assert not any(o.unsure for o in online[40:]), drift
+
+
+def test_pressure_step_is_never_confidently_wrong():
+    for hold in (30, 120, 600):
+        s, _ = walk([(120, 0.0, False, False), (1, 2.5, False, False), (hold, 2.5, False, False)])
+        online, _ = replay(s)
+        assert not any(o.floor != 0 and not o.unsure for o in online[250:]), hold
+        assert online[-1].unsure
+
+
+def test_wrong_floor_height_never_confidently_wrong():
+    global FH
+    old = FH
+    try:
+        for fh, stairs in [(3.5, True), (4.5, True), (3.5, False), (4.5, False)]:
+            FH = fh
+            legs = [(30, 0.0, False, True)]
+            for k in range(1, 6):
+                legs += [(20, k * fh, stairs, stairs), (40, k * fh, False, False)]
+            s, truth = walk(legs)
+            online, _ = replay(s)  # estimator keeps floor_h = 4.0
+            bad = [
+                (k, o.floor, t)
+                for k, (o, t) in enumerate(zip(online, truth, strict=True))
+                if t is not None and not o.unsure and o.floor != t
+            ]
+            assert not bad, (fh, bad[:3])
+            assert online[-1].unsure or online[-1].floor == 5
+    finally:
+        FH = old
