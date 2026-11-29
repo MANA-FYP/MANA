@@ -130,25 +130,65 @@ def test_an_answer_never_delays_an_urgent_message():
 
 
 def test_a_question_to_the_middleware_is_a_notice_line():
+    """An urgent message pushed before the question goes out first; the answer follows at INFO."""
     m = Middleware()
+    m.queue.push(Message("Stop. Person ahead.", Priority.URGENT, True, 1.0), 1.0)
     m.on_heard("why did you stop", now=1.0)
-    m.tick(1.0)
-    assert any(h["text"].startswith("I stopped.") for h in m.heard) or any(
-        d["kind"] == "ask" for d in m.decisions
-    )
-    assert m.inputs[-1]["command"].endswith("Question")
+    first, second = m.queue.release(1.0), m.queue.release(4.0)
+    assert first.text == "Stop. Person ahead." and first.priority == Priority.URGENT
+    assert second.priority == Priority.INFO and second.kind == NOTICE
+    assert second.text.startswith("I stopped.")  # from the core's state before its first tick
+    assert m.inputs[-1]["command"] == "Question"
 
 
-def test_a_question_does_not_delay_a_stop_in_the_middleware():
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the tower is tall",  # not "power"
+        "clean the table",  # not "clear"
+        "I can see the sea",
+        "go ahead and help yourself",
+        "in front of the house",
+        "I love my mana",  # "mana" not first
+        "banana",
+    ],
+)
+def test_casual_speech_is_not_a_question(text):
+    assert not assistant.is_question(text)
     m = Middleware()
-    m.on_heard("what do you see", now=1.0)
-    m.core.on_obstacle(ObstacleReport(1.0, 0.9, Source.LIDAR, 0.4, "person"))
-    out = m.tick(1.0)
-    assert out["decision"]["stop"] is True
-    assert m.heard[0]["priority"] == "URGENT"
-
-
-def test_chatter_that_is_not_a_question_is_ignored():
-    m = Middleware()
-    m.on_heard("banana", now=1.0)
+    m.on_heard(text, now=1.0)
     assert m.inputs[-1]["command"] == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "why did you stop",
+        "hey what is ahead",
+        "what's ahead",
+        "mana help",
+        "mana battery",
+        "the way is clear",  # a whole intent phrase, spelt exactly
+        "is the path free",
+    ],
+)
+def test_real_questions_are_questions(text):
+    assert assistant.is_question(text)
+
+
+def test_the_fuzzy_match_is_stricter():
+    assert assistant.words_of("tower") == ["tower"]
+    assert assistant.words_of("clean") == ["clean"]
+    assert assistant.words_of("batery") == ["battery"]
+
+
+def test_a_stale_way_answer_is_not_given():
+    m = Middleware()
+    m.on_way(2.0, 0.3, 0.3, now=1.0)
+    m.on_way(2.0, 0.3, 0.3, now=1.5)
+    way = m._way
+    assert way
+    m.on_heard("is the way clear", now=3.0)
+    assert m.decisions[-1]["text"] == way
+    m.on_heard("is the way clear", now=20.0)
+    assert m.decisions[-1]["text"] == "I do not know which way is open."

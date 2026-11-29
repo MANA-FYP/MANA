@@ -19,7 +19,8 @@ from mana_core.messages import direction
 HELP_LINE = "I did not understand. Say help."
 HELP = (
     "You can say stop, go, faster, slower, wheels, tracks, manual or automatic. "
-    "You can ask: why did you stop, what is ahead, is the way clear, what mode, or battery."
+    "You can ask: why did you stop, what is ahead, is the way clear, what mode, "
+    "or how is the battery."
 )
 
 FILLER = {
@@ -52,16 +53,21 @@ HEARD_AS = {"whey": "why", "wide": "why", "wire": "why", "track": "tracks", "whe
 VOCAB = sorted(
     {w for pats in INTENTS.values() for p in pats for s in p for w in s} | FILLER | {"stop"}
 )
-QUESTION_STARTS = {"why", "what", "which", "where", "how", "is", "are", "can", "do", "does", "any"}
+QUESTION_STARTS = {
+    "why", "what", "which", "where", "how", "is", "are", "can", "do", "does", "any",
+    "what's", "where's", "how's", "whats",
+}  # fmt: skip
+LEADING = {"hey", "ok", "okay", "please", "um", "uh", "er"}
 
 
-def words_of(text: str) -> list[str]:
-    """The transcript's words, lower case, filler dropped, near-misses matched to known words."""
+def words_of(text: str, fuzzy: bool = True) -> list[str]:
+    """The transcript's words, lower case, filler dropped, near-misses matched to known words
+    (only when fuzzy; a cutoff of 0.85 keeps "tower" from being "power")."""
     out = []
     for w in re.findall(r"[a-z']+", text.lower()):
         w = HEARD_AS.get(w, w)
-        if w not in VOCAB and len(w) >= 4:
-            close = get_close_matches(w, VOCAB, n=1, cutoff=0.8)
+        if fuzzy and w not in VOCAB and len(w) >= 4:
+            close = get_close_matches(w, VOCAB, n=1, cutoff=0.85)
             w = close[0] if close else w
         if w not in FILLER:
             out.append(w)
@@ -76,11 +82,35 @@ def intent_of(text: str) -> str | None:
     return None
 
 
-def is_question(text: str) -> bool:
-    """Whether a phrase asks something: it starts with a question word, or is said to MANA, or
-    has an intent in it."""
+def _lead(text: str) -> list[str]:
+    """The phrase's words without the greeting words in front ("hey", "please", ...)."""
     raw = re.findall(r"[a-z']+", text.lower())
-    return bool(raw) and (raw[0] in QUESTION_STARTS or "mana" in raw or intent_of(text) is not None)
+    while raw and raw[0] in LEADING:
+        raw.pop(0)
+    return raw
+
+
+def starts_question(text: str) -> bool:
+    """Whether a phrase begins with a question word ("why did you stop")."""
+    lead = _lead(text)
+    return bool(lead) and lead[0] in QUESTION_STARTS
+
+
+def is_question(text: str) -> bool:
+    """Whether a phrase asks MANA something: it starts with a question word or with "mana", or it
+    holds a whole intent phrase (two or more words, spelt exactly: "way clear"). One word such as
+    "ahead", "help" or "see" in a casual sentence is not a question."""
+    lead = _lead(text)
+    if not lead:
+        return False
+    if lead[0] in QUESTION_STARTS or lead[0] == "mana":
+        return True
+    words = set(words_of(text, fuzzy=False))
+    return any(
+        len(p) > 1 and all(words & group for group in p)
+        for patterns in INTENTS.values()
+        for p in patterns
+    )
 
 
 def _sentence(text: str) -> str:
