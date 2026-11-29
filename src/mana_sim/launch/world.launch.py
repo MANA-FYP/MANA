@@ -97,6 +97,11 @@ def generate_launch_description():
                 description="ground_truth, or wheels: from the wheels and the gyro (#43)",
             ),
             DeclareLaunchArgument(
+                "tracker",
+                default_value="none",
+                description="none, pid or mpc: a speed tracker between the request and the drives",
+            ),
+            DeclareLaunchArgument(
                 "driver",
                 default_value="false",
                 description="follow cmd_vel (forward and turn) from a driver, capped by MANA",
@@ -160,6 +165,7 @@ def generate_launch_description():
                 parameters=[
                     {
                         "use_sim_time": True,
+                        "tracker": LaunchConfiguration("tracker"),
                         "follow_driver": ParameterValue(
                             LaunchConfiguration("driver"), value_type=bool
                         ),
