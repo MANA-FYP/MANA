@@ -66,6 +66,7 @@ from demo import (  # noqa: E402
     sounds,
     speech,
     tiles,
+    two_cue,  # noqa: E402
     vision,
     wifi,
 )
@@ -132,6 +133,7 @@ def build_app(
     app["depth_reader"] = dz.Reader(app["mount"])  # holds the scale learned from level floor
     # on a glossy corridor, 60 stray drops in 3 minutes of one route walk; a real drop lasts
     app["depth_hold"] = dz.Persist(DEPTH_DROP_FRAMES)
+    app["drop_check"] = two_cue.DropCheck(DEPTH_DROP_FRAMES)  # a second cue for the depth's drop
     # the ground read from the depth's shape goes to the core only when asked: on real phone
     # frames it took level floors for ramps and drops (docs/results.md, #131)
     app["depth_ground"] = depth_ground
@@ -887,8 +889,17 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     # a drop or stairs down from the depth must hold for DEPTH_DROP_FRAMES images in a row: every
     # image is counted, and no reading or an unknown one starts the count again
     held = app["depth_hold"].ok(None if r is None else r.ground, now)
+    # a drop that only the depth says (no floor-plane break, no steady depth, no stairs box) is told
+    # as unconfirmed: the core slows for it from afar and stops only when it is near
+    stairs_box = app["live"]["stairs"]
+    down_seen = (
+        stairs_box is not None
+        and stairs_box.ground == Ground.STAIRS_DOWN
+        and abs(now - stairs_box.stamp) <= 1.0
+    )
+    sure = app["drop_check"].update(seen, down_seen)
     if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN and held:
-        mw.on_ground(Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m)
+        mw.on_ground(Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m, sure)
     stairs = seen.ahead_m is not None and the_stairs(app["live"]["stairs"], seen.ahead_m, now)
     if seen.ahead_m is not None and not stairs:
         mw.on_obstacle("something", seen.ahead_m, 0.8, 0.0, now, source=Source.CAMERA)
@@ -911,6 +922,7 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
         "ahead_m": None if seen.ahead_m is None else round(seen.ahead_m, 2),
         "ahead_is_stairs": stairs,  # then not sent as an obstacle (#159)
         "why": seen.why,
+        "cues": app["drop_check"].cues,  # for a drop: which other cues agree with the depth
         "sent": app["depth_ground"],  # the ground goes to the core only with --depth-ground
     }
 

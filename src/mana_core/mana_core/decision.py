@@ -100,6 +100,7 @@ SENSOR_NAMES = {
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
+UNSURE = "Uncertain ground ahead, slowing down"  # a drop that one cue alone says, far enough off
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
@@ -115,6 +116,10 @@ class GroundReport:
     ground: Ground
     distance_m: float = math.nan  # to where the ground changes; NaN when unknown
     step_height_m: float = math.nan
+    # a drop only one cue says (the phone's monocular depth) is not confirmed: it stops inside
+    # Limits.step_m (or the device's own stopping distance when that is nearer), and farther out
+    # it slows with "Uncertain ground ahead"
+    confirmed: bool = True
 
 
 @dataclass(frozen=True)
@@ -609,8 +614,16 @@ class DecisionCore:
         down them. A stop needs a measured distance, unless Mount.unknown_drop_stops."""
         confirmed = self._stairs_down()
         edge_m = self.limits.edge_m if edge_m is None else edge_m
+        # a drop that one cue alone says stops only inside step_m ("near", as for a slow-down),
+        # which is the device's own stopping distance and no farther than the walker's reach
+        # allows; farther out it slows (_slow_reason). A confirmed drop, and one with no distance
+        # on foot, stop as they always did.
+        sure_m = min(edge_m, self.limits.step_m)
         return any(
-            (r.distance_m <= edge_m or (self.mount.unknown_drop_stops and math.isnan(r.distance_m)))
+            (
+                r.distance_m <= (edge_m if r.confirmed else sure_m)
+                or (self.mount.unknown_drop_stops and math.isnan(r.distance_m))
+            )
             and (r.ground == Ground.DROP or (r.ground == Ground.STAIRS_DOWN and not confirmed))
             for r in self._grounds()
         )
@@ -760,12 +773,20 @@ class DecisionCore:
         # at full speed's stop time: slowing down must not shrink the reach that asked for it
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
-        near = [
-            r for r in self._grounds() if not r.distance_m > lim.step_m
-        ]  # unknown distance counts
-        for kind, reason in ((Ground.DROP, "Drop ahead"), (Ground.RAMP, "Ramp ahead")):
-            if any(r.ground == kind for r in near):
-                return f"{reason}, slowing down"
+        grounds = self._grounds()
+        near = [r for r in grounds if not r.distance_m > lim.step_m]  # unknown distance counts
+        if any(r.ground == Ground.DROP and r.confirmed for r in near):
+            return "Drop ahead, slowing down"
+        # an unconfirmed drop warns from as far as a confirmed one would have stopped the device
+        reach = lim.edge_m + self.mount.travel_m(self.moving_speed) + self.mount.walker_reach_m
+        warn_m = max(lim.step_m, reach)
+        if any(
+            r.ground == Ground.DROP and not r.confirmed and not r.distance_m > warn_m
+            for r in grounds
+        ):
+            return UNSURE
+        if any(r.ground == Ground.RAMP for r in near):
+            return "Ramp ahead, slowing down"
         if any(r.ground in STEPS for r in near):
             return "Possible step ahead, slowing down"
         return None

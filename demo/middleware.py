@@ -1226,10 +1226,13 @@ class Middleware:
         distance_m: float = math.nan,
         now: float | None = None,
         step_height_m: float = math.nan,
+        confirmed: bool = True,
     ) -> None:
         now = self.clock() if now is None else now
         trust = confidence * camera_trust_factor(self.brightness)
-        self.core.on_ground(GroundReport(now, trust, source, ground, distance_m, step_height_m))
+        self.core.on_ground(
+            GroundReport(now, trust, source, ground, distance_m, step_height_m, confirmed)
+        )
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 
     # -- one decision and a snapshot of everything

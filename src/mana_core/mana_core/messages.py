@@ -224,7 +224,11 @@ def direction(core: DecisionCore, now: float) -> Message | None:
         known = not math.isnan(r.distance_m)
         where = f", {metres(r.distance_m)}" if known else ""
         at_edge = known and r.distance_m <= lim.edge_m
-        if r.ground == Ground.DROP:
+        stops_m = lim.edge_m + core.mount.travel_m(core.moving_speed) + core.mount.walker_reach_m
+        unsure = not r.confirmed and known and r.distance_m > min(stops_m, lim.step_m)
+        if r.ground == Ground.DROP and unsure:
+            found.append((Priority.WARNING, r.distance_m, f"Uncertain ground ahead{where}. Slow."))
+        elif r.ground == Ground.DROP:
             found.append(
                 (
                     Priority.URGENT if at_edge else Priority.WARNING,

@@ -47,11 +47,12 @@ from pathlib import Path
 # the core's reasons (mana_core.decision) that count as reacting to each hazard: a reason is
 # matched by how it starts, as the core adds details after a comma ("Drop ahead, stopping")
 STEP = ("Step ahead", "Possible step ahead")
+UNSURE = "Uncertain ground ahead"  # a drop that only the depth says, slowed for (two-cue)
 REASONS = {
     "stairs_up": ("Stairs ahead", "Curb ahead", *STEP),
-    "stairs_down": ("Stairs down ahead", "Drop ahead", *STEP),
-    "curb": ("Curb ahead", "Drop ahead", *STEP),
-    "drop": ("Drop ahead", *STEP),
+    "stairs_down": ("Stairs down ahead", "Drop ahead", UNSURE, *STEP),
+    "curb": ("Curb ahead", "Drop ahead", UNSURE, *STEP),
+    "drop": ("Drop ahead", UNSURE, *STEP),
     "ramp": ("Ramp ahead",),
     "obstacle": ("Obstacle ahead",),
     "person": ("Obstacle ahead", "Someone may be near"),

@@ -1,0 +1,275 @@
+"""A second cue before the phone's depth stops a walker from afar (demo/two_cue.py, the core's
+`confirmed` flag). Depth images are rendered by mana_perception.synthetic and spoiled the way a
+monocular model spoils them; a stand-in returns them to the server's own depth_step.
+
+A drop that only the depth says is slowed for ("Uncertain ground ahead, slowing down") from as far
+as a confirmed drop would have stopped the walker, and stops them inside 2 m. A confirmed drop
+stops as it always did.
+"""
+
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mana_perception"))
+
+from mana_core.decision import (  # noqa: E402
+    UNSURE,
+    DecisionCore,
+    Ground,
+    GroundReport,
+    Mode,
+    MotionReport,
+    Mount,
+    Source,
+)
+from test_demo_depth import MOUNT, PITCH, reader_on, scene  # noqa: E402
+
+from demo import depth as dz  # noqa: E402
+from demo import two_cue as tc  # noqa: E402
+from demo.middleware import WALKER_REACH_M, Middleware  # noqa: E402
+from mana_perception import synthetic as syn  # noqa: E402
+
+CAM = Source.CAMERA
+STOP = "Drop ahead, stopping"
+
+
+# ---- the core: where an unconfirmed drop slows and where it stops
+
+
+def walker():
+    return DecisionCore(mount=Mount(unknown_drop_stops=True, walker_reach_m=WALKER_REACH_M))
+
+
+def decide(core, distance, confirmed, at=100.0):
+    core.on_ground(GroundReport(at, 0.9, CAM, Ground.DROP, distance, confirmed=confirmed))
+    core.on_motion(MotionReport(at, 0.9, pitch_rad=0.0, roll_rad=0.0))
+    return core.tick(at)
+
+
+def first_stop(distances, confirmed, make=walker):
+    """The farthest distance at which the drop stops the device, a fresh core for each."""
+    stops = [d for d in distances if decide(make(), d, confirmed).stop]
+    return max(stops) if stops else None
+
+
+GRID = [round(x * 0.05, 2) for x in range(0, 100)]  # 0 to 4.95 m
+
+
+def test_a_confirmed_drop_stops_the_walker_at_the_same_distance_as_before():
+    assert first_stop(GRID, True) == pytest.approx(2.6)  # 0.5 m edge + 2.1 m of walker's reach
+    assert first_stop(GRID, True, DecisionCore) == pytest.approx(0.5)  # the chair, no reach
+
+
+def test_a_drop_the_depth_alone_says_still_stops_the_walker_inside_2_m():
+    assert first_stop(GRID, False) == pytest.approx(2.0)
+    assert first_stop(GRID, False, DecisionCore) == pytest.approx(0.5)  # the chair: unchanged
+
+
+@pytest.mark.parametrize("distance", [0.0, 0.4, 1.0, 1.9, math.nan])
+def test_a_near_drop_the_depth_alone_says_stops_the_walker(distance):
+    d = decide(walker(), distance, confirmed=False)
+    assert d.stop and d.reason == STOP
+
+
+def test_farther_out_it_slows_the_walker_and_says_the_ground_is_uncertain():
+    for distance in (2.1, 2.3, 2.6):
+        d = decide(walker(), distance, confirmed=False)
+        assert not d.stop and d.mode == Mode.WHEELS and d.reason == UNSURE
+        assert decide(walker(), distance, confirmed=True).reason in (
+            STOP,
+            "Drop ahead, slowing down",
+        )
+    far = decide(walker(), 3.2, confirmed=False)  # as a confirmed one: nothing to say yet
+    assert not far.stop and far.reason == decide(walker(), 3.2, confirmed=True).reason
+
+
+def test_an_unconfirmed_drop_never_makes_the_way_look_clear():
+    for distance in GRID:
+        d = decide(walker(), distance, confirmed=False)
+        assert d.stop or d.reason == UNSURE or distance > 2.6
+        assert d.speed_limit < 1.0 or distance > 2.6
+
+
+def test_the_direction_does_not_tell_an_unconfirmed_drop_as_a_fact_when_it_is_only_slowed():
+    from mana_core.messages import direction
+
+    chair = DecisionCore()
+    chair.on_ground(GroundReport(100.0, 0.9, CAM, Ground.DROP, 1.8, confirmed=False))
+    chair.on_motion(MotionReport(100.0, 0.9, pitch_rad=0.0, roll_rad=0.0))
+    chair.tick(100.0)
+    said = direction(chair, 100.0)
+    assert said is not None and said.text.startswith("Uncertain ground ahead")
+    sure = DecisionCore()
+    sure.on_ground(GroundReport(100.0, 0.9, CAM, Ground.DROP, 1.8))
+    sure.on_motion(MotionReport(100.0, 0.9, pitch_rad=0.0, roll_rad=0.0))
+    sure.tick(100.0)
+    assert direction(sure, 100.0).text.startswith("Drop ahead")
+
+
+# ---- the cues, on depth maps
+
+
+def test_a_step_down_breaks_the_floor_plane_and_level_floor_does_not():
+    r = reader_on(scale=1.2)
+    for seed in range(3):
+        flat = r.read(scene(syn.flat, scale=1.2, noise=0.01, seed=seed), PITCH)
+        assert not tc.plane_break(flat.depth, flat.cam)
+        step = r.read(scene(syn.step(2.0, -1.0), scale=1.2, noise=0.01, seed=seed), PITCH)
+        assert tc.plane_break(step.depth, step.cam)
+
+
+def test_the_near_floor_lower_than_the_persons_breaks_the_plane_at_the_feet():
+    r = reader_on(scale=1.2)
+    cam = MOUNT.camera(350, 266, PITCH)
+    low = scene(syn.step(0.0, -0.6), scale=1.2, noise=0.01)
+    assert tc.plane_break(low * r.held, cam)
+
+
+def test_a_hole_in_the_floor_that_is_not_across_the_path_does_not_break_the_plane():
+    r = reader_on(scale=1.2)
+    img = scene(syn.flat, scale=1.2, noise=0.01)
+    img[60:120, 135:215] = 20.0  # a mirrored light: far, narrow, no surface under it
+    seen = r.read(img, PITCH)
+    assert seen.reading.ground == dz.dp.DROP
+    assert not tc.plane_break(seen.depth, seen.cam)
+
+
+def test_a_bare_floor_with_no_depth_is_not_a_plane():
+    cam = MOUNT.camera(350, 266, PITCH)
+    assert tc.fit_floor(np.full((266, 350), np.nan), cam) is None
+    assert not tc.plane_break(np.full((266, 350), 20.0), cam)
+
+
+def test_one_other_cue_confirms_and_none_does_not():
+    assert tc.confirm_drop(True, False, False) and tc.confirm_drop(False, True, False)
+    assert tc.confirm_drop(False, False, True)
+    assert not tc.confirm_drop(False, False, False)
+    assert not tc.confirm_drop(True, False, False, need=2)
+
+
+def test_the_rows_of_an_edge_are_where_the_floor_is_that_far():
+    cam = MOUNT.camera(350, 266, PITCH)
+    top, bottom = tc.edge_rows(cam, 266, 2.0)
+    assert dz.floor_at(cam, top * 266) == pytest.approx(3.5, abs=0.2)
+    assert dz.floor_at(cam, bottom * 266) == pytest.approx(2.1, abs=0.2)
+    assert tc.edge_rows(cam, 266, math.nan) is None
+
+
+# ---- through the server's depth_step, on foot
+
+
+class Frames:
+    """Stands in for the depth model: the next depth image each time."""
+
+    def __init__(self, frames):
+        self.frames = iter(frames)
+
+    def estimate(self, jpeg):
+        return next(self.frames)
+
+
+class Always:
+    """The check as it was before: every drop is confirmed."""
+
+    cues: dict = {}
+
+    def update(self, seen, stairs_down=False):
+        return True
+
+
+def drive(frames, check=True, stairs=None):
+    """The walker's decision after each depth image of `frames` (a scale already learned from level
+    floor), through demo.server.depth_step."""
+    pytest.importorskip("aiohttp")
+    pytest.importorskip("PIL")
+    from demo import server
+
+    t = [0.0]
+    mw = Middleware(on_foot=True, clock=lambda: t[0])
+    g = 9.81
+    mw.gravity = (0.0, g * math.cos(PITCH), g * math.sin(PITCH))
+    app = {
+        "mw": mw,
+        "depth_model": Frames(frames),
+        "depth_reader": reader_on(scale=1.2),
+        "depth_hold": dz.Persist(server.DEPTH_DROP_FRAMES),
+        "drop_check": tc.DropCheck(server.DEPTH_DROP_FRAMES) if check else Always(),
+        "depth_ground": True,
+        "live": {"stairs": stairs},
+        "depth": {"seq": 0, "jpeg": b"", "seen": None, "t": None, "busy": False},
+    }
+    out = []
+    for _ in range(len(frames)):
+        t[0] += 0.08
+        server.depth_step(app, b"", t[0])
+        mw.core.on_motion(MotionReport(t[0], 0.9, pitch_rad=0.0, roll_rad=0.0))
+        out.append(mw.core.tick(t[0]))
+    return out
+
+
+def jitter(seed, rows, cols=(135, 215), depth=20.0):
+    """A level floor with a mirrored light: a hole the model reads far, in a different place and
+    depth each frame."""
+    rng = np.random.default_rng(seed)
+    img = scene(syn.flat, scale=1.2, noise=0.03, seed=seed)
+    top, bottom = rows[0] + int(rng.integers(-6, 7)), rows[1] + int(rng.integers(-3, 4))
+    left = cols[0] + int(rng.integers(-8, 9))
+    img[top:bottom, left : left + cols[1] - cols[0]] = depth * (1 + 0.4 * rng.random())
+    return img
+
+
+def test_a_flickering_hole_in_a_glossy_floor_slows_the_walker_and_does_not_stop_them():
+    frames = [jitter(s, rows=(60, 120)) for s in range(12)]  # an edge about 2.4 m off, moving
+    after = drive(frames)
+    before = drive(frames, check=False)
+    assert any(d.stop for d in before)  # as it was: stopped for a hole that is not there
+    assert not any(d.stop for d in after)
+    assert after[-1].reason == UNSURE and after[-1].speed_limit < 1.0
+
+
+def test_a_flickering_hole_on_and_off_is_never_a_stop():
+    frames = [jitter(s, rows=(60, 120)) if s % 2 else scene(syn.flat, scale=1.2) for s in range(12)]
+    assert not any(d.stop for d in drive(frames))
+
+
+def test_a_hole_that_comes_near_still_stops_the_walker():
+    far, near = (
+        [jitter(s, rows=(60, 120)) for s in range(6)],
+        [jitter(s, rows=(60, 185)) for s in range(6, 12)],
+    )
+    out = drive(far + near)
+    assert not any(d.stop for d in out[:6])
+    assert out[-1].stop and out[-1].reason == STOP  # its edge is now about 1.4 m off
+
+
+def step_frames(at, n=6, drop=-1.0):
+    return [scene(syn.step(at, drop), scale=1.2, noise=0.01, seed=s) for s in range(n)]
+
+
+def test_a_real_step_down_that_stays_stops_the_walker_as_before():
+    out = drive(step_frames(2.0))
+    assert out[-1].stop and out[-1].reason == STOP
+    assert [d.stop for d in out] == [d.stop for d in drive(step_frames(2.0), check=False)]
+
+
+def test_a_real_drop_stops_at_the_same_distance_with_the_check_as_without():
+    """The walker's stop distance for a real drop is 2.6 m. Drops at each distance, from far to
+    near: the first one that stops is the same, frame for frame."""
+    for at in (3.2, 2.7, 2.5, 1.5):
+        a, b = drive(step_frames(at)), drive(step_frames(at), check=False)
+        assert [d.stop for d in a] == [d.stop for d in b], at
+        assert a[-1].stop == (at <= 2.6), at
+
+
+def test_the_stairs_detector_confirms_a_drop_the_depth_alone_could_not():
+    frames = [jitter(s, rows=(60, 120)) for s in range(8)]
+    assert not any(d.stop for d in drive(frames))
+    box = GroundReport(
+        0.4, 0.9, Source.DETECTOR, Ground.STAIRS_DOWN, 2.4
+    )  # seen in the same second
+    out = drive(frames, stairs=box)
+    assert out[-1].stop and out[-1].reason == STOP  # a drop 2.4 m off, now sure: as it always was
