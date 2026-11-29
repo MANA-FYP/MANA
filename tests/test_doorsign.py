@@ -183,3 +183,23 @@ def test_a_door_sign_does_not_drop_a_siren_that_waits_to_be_said():
     waiting = [m.text for m in mw.queue.waiting]
     assert "A siren nearby. Take care." in waiting
     assert any(w.startswith("Door ahead") for w in waiting)
+
+
+class Sideways(Engine):
+    """Reads PULL only when the picture is turned a quarter (wider than tall, from a tall one)."""
+
+    def __call__(self, image):
+        self.shapes.append(image.shape)
+        word = "PULL" if image.shape[1] < image.shape[0] else "EXIT"
+        return [[[[0, 0], [1, 0], [1, 1], [0, 1]], word, 0.9]], 0.01
+
+
+def test_a_vertical_sign_is_read_with_the_picture_turned_a_quarter():
+    """On our route's glass doors the PULL signs run top to bottom: read upright, nothing; turned a
+    quarter, PULL. With turn off, the reader is as before."""
+    engine = Sideways()
+    sign = DoorSign(engine)
+    assert sign.read(jpeg(400, 300)) == ("pull", 0.9)  # upright EXIT, then turned: PULL
+    assert [s[:2] for s in engine.shapes] == [(300, 400), (400, 300)]
+    sign.turn = False
+    assert sign.read(jpeg(400, 300)) == (None, 0.0)

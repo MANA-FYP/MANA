@@ -82,6 +82,12 @@ class DoorSign:
                     )
                 )
             image = np.asarray(im)
+        return self.read_array(image)
+
+    def read_array(self, image) -> tuple[str | None, float]:
+        """push or pull from an image (H x W x 3 array): upright, then turned a quarter."""
+        import numpy as np
+
         side, score = way(self.words(image))
         if side is None and self.turn:
             # a sign printed along a narrow door frame reads top to bottom: on our route's glass
