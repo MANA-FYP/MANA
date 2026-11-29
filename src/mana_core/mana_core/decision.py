@@ -102,7 +102,7 @@ SENSOR_NAMES = {
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
-BUMP_SLOW = "Bumped something, slowing down"  # the front met a riser that no sensor saw (D16)
+BUMP_SLOW = "Bumped something, slowing down"  # the front met a riser that no sensor saw (D17)
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
@@ -674,7 +674,7 @@ class DecisionCore:
         curb going up, and only while no report says a drop or stairs down: it has no direction
         of its own, so it never confirms those, and it cannot stand alone, since the reports
         above must be there. Only the branch that changes to tracks asks with bump; the stops
-        and "stairs down" do not, so a bump cannot release or end a stop (D16).
+        and "stairs down" do not, so a bump cannot release or end a stop (D17).
         """
         agreeing = [r for r in self._grounds() if r.ground in STEPS]
         sensors = {SENSOR_OF.get(r.source, r.source) for r in agreeing}
@@ -799,7 +799,7 @@ class DecisionCore:
                 return f"{reason}, slowing down"
         if any(r.ground in STEPS for r in near):
             return "Possible step ahead, slowing down"
-        if self._bump():  # felt, not seen: only slower, and below every stop (D16)
+        if self._bump():  # felt, not seen: only slower, and below every stop (D17)
             return BUMP_SLOW
         return None
 

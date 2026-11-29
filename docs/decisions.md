@@ -372,7 +372,7 @@ moving, is not covered. The demo's `/wifi` screen shows the verdict; feeding it 
 next step there.
 
 
-## D16. The chair's own pitch jump is a second witness for a step up, never for a drop or a stop (roadmap item 14)
+## D17. The chair's own pitch jump is a second witness for a step up, never for a drop or a stop (roadmap item 14)
 
 **Chosen:** `mana_core/proprio.py` watches the IMU's pitch over the last two seconds and, while the
 chair is driven forward, says "bump" when the nose comes up fast: 0.08 rad (4.6 degrees) within

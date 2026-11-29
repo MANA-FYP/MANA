@@ -1439,7 +1439,7 @@ def test_a_way_report_is_measured_from_the_chairs_furthest_point():
     assert c.from_front_m(Source.DEPTH_CAMERA, 0.5) == 0.0
 
 
-# ---- the proprioceptive vote: the chair's own front meeting a riser (proprio.py, D16)
+# ---- the proprioceptive vote: the chair's own front meeting a riser (proprio.py, D17)
 
 FEELS = Mount(proprio_vote=True)
 DARK_CAM = ground(CAM, Ground.FLAT, trust=0.2)  # the camera cannot be trusted in the dark

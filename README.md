@@ -249,7 +249,7 @@ The node listens on `ground`, `obstacle`, `motion`, `position`, `link`, `presenc
    Stops 2 to 4 hold for 0.5 s after the hazard was last seen, and while they hold a hazard up to 0.1 m past its limit still counts, so one noisy reading does not release them. Choosing tracks to cross a step, a yes, and the user's own go are not held, and a yes up to 2 s after the question was last asked still answers it.
 
 5. Manual mode: follow the user's mode and speed
-6. Stairs up or a curb seen by both cameras, or by one of them with a bump of the chair's own front (a pitch jump in the last 1.5 s, on a chair with `proprio_vote`; never for a drop or stairs down, never for a stop: D16), or wheel slip: tracks, slow
+6. Stairs up or a curb seen by both cameras, or by one of them with a bump of the chair's own front (a pitch jump in the last 1.5 s, on a chair with `proprio_vote`; never for a drop or stairs down, never for a stop: D17), or wheel slip: tracks, slow
 7. On tracks and not yet level for 2 s: stay on tracks
 8. No trusted ground report: slow down
 9. An obstacle, drop, ramp or possible step ahead, or a bump no sensor saw: slow down

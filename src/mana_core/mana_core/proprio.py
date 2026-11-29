@@ -4,7 +4,7 @@ When the front wheels meet a step or a curb the nose lifts at once, before the 3
 camera can be asked anything: the IMU's pitch jumps nose up while the wheels are driven forward.
 That is a third, independent witness for a step the sensors already see, and it still works when
 one of them fails (the camera in the dark, the lidar's plane above the step). The core counts it as
-one more sensor, only to confirm a step or a curb going up (decision.py, `_confirmed_step`, D16).
+one more sensor, only to confirm a step or a curb going up (decision.py, `_confirmed_step`, D17).
 
 This file is the detector and nothing else: a short window of MotionReports in, a BumpVote out. It
 decides nothing. Pure Python, no ROS.
