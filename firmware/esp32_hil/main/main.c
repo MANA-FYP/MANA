@@ -1,0 +1,150 @@
+/* Stage 1 stand-in motor controller for MANA's hardware-in-the-loop test (docs/hil-plan.md).
+ *
+ * UNTESTED SKETCH. It has not been compiled or flashed. Names of the micro-ROS helpers follow the
+ * component's int32_publisher example and may need small changes for the version you check out.
+ *
+ * Receives   /hil/wheels_cmd, /hil/tracks_cmd (Twist)  the host's commands, 20 Hz
+ *            /hil/heartbeat (UInt32)                    a counter, 20 Hz, from the PC bridge
+ * Sends      /hil/wheels_fb, /hil/tracks_fb (Twist)     the command echoed as "encoder feedback":
+ *                                                       zero while the motors are off
+ *            /hil/status (Int32)                        0 off, no heartbeat; 1 off, command stale;
+ *                                                       2 off, waiting to be re-armed; 3 on
+ * Pin        MOTORS_ON: high only in state 3. Needs an external pull-down, so that a reset or an
+ *            unpowered board also means "off".
+ *
+ * The watchdog is an esp_timer callback, not part of the micro-ROS executor: it keeps running when
+ * the agent link or the executor stalls.
+ * A sequence number travels in linear.z of the commands and is echoed back unchanged, so the PC
+ * can time the round trip without a shared clock.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "driver/gpio.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <rcl/rcl.h>
+#include <rclc/rclc.h>
+#include <rclc/executor.h>
+#include <rmw_microros/rmw_microros.h>
+#include <geometry_msgs/msg/twist.h>
+#include <std_msgs/msg/u_int32.h>
+#include <std_msgs/msg/int32.h>
+#include "uros_network_interfaces.h"
+
+#define MOTORS_ON_GPIO GPIO_NUM_4
+#define HB_TIMEOUT_US 200000   /* no new heartbeat for this long: motors off */
+#define CMD_TIMEOUT_US 200000  /* no new command for this long: motors off */
+#define REARM_BEATS 5          /* good heartbeats, with zero commands, before motors can come on */
+#define WD_PERIOD_US 5000
+
+enum { OFF_NO_HB = 0, OFF_STALE = 1, OFF_REARM = 2, ON = 3 };
+
+static volatile int64_t last_hb_us, last_cmd_us;
+static volatile uint32_t last_hb, good_beats;
+static volatile int state = OFF_NO_HB;
+static volatile int cmds_zero;  /* the last wheel and track commands were both zero */
+static geometry_msgs__msg__Twist wheels_in, tracks_in, wheels_fb, tracks_fb;
+static std_msgs__msg__UInt32 hb_in;
+static std_msgs__msg__Int32 status_out;
+static rcl_publisher_t wheels_pub, tracks_pub, status_pub;
+
+static void set_state(int s) {
+  state = s;
+  gpio_set_level(MOTORS_ON_GPIO, s == ON);
+}
+
+static int is_zero(const geometry_msgs__msg__Twist *t) {
+  return t->linear.x == 0.0 && t->angular.z == 0.0;
+}
+
+/* Every 5 ms, on its own timer. A trip is immediate; coming back needs REARM_BEATS good beats. */
+static void watchdog(void *arg) {
+  int64_t now = esp_timer_get_time();
+  if (now - last_hb_us > HB_TIMEOUT_US) {
+    good_beats = 0;
+    if (state != OFF_NO_HB) set_state(OFF_NO_HB);
+  } else if (now - last_cmd_us > CMD_TIMEOUT_US) {
+    good_beats = 0;
+    if (state != OFF_STALE) set_state(OFF_STALE);
+  } else if (state == OFF_NO_HB || state == OFF_STALE) {
+    set_state(OFF_REARM);
+  } else if (state == OFF_REARM && good_beats >= REARM_BEATS && cmds_zero) {
+    set_state(ON);
+  }
+}
+
+static void on_hb(const void *msg) {
+  const std_msgs__msg__UInt32 *m = msg;
+  if (m->data != last_hb) good_beats++;  /* a repeated counter is not a beat */
+  last_hb = m->data;
+  last_hb_us = esp_timer_get_time();
+}
+
+static void echo(const geometry_msgs__msg__Twist *in, geometry_msgs__msg__Twist *out,
+                 rcl_publisher_t *pub) {
+  *out = *in;  /* keeps linear.z, the sequence number */
+  if (state != ON) {
+    out->linear.x = 0.0;
+    out->angular.z = 0.0;
+  }
+  rcl_publish(pub, out, NULL);
+  status_out.data = state;
+  rcl_publish(&status_pub, &status_out, NULL);
+}
+
+static void on_wheels(const void *msg) {
+  wheels_in = *(const geometry_msgs__msg__Twist *)msg;
+  cmds_zero = is_zero(&wheels_in) && is_zero(&tracks_in);
+  last_cmd_us = esp_timer_get_time();
+  echo(&wheels_in, &wheels_fb, &wheels_pub);
+}
+
+static void on_tracks(const void *msg) {
+  tracks_in = *(const geometry_msgs__msg__Twist *)msg;
+  cmds_zero = is_zero(&wheels_in) && is_zero(&tracks_in);
+  echo(&tracks_in, &tracks_fb, &tracks_pub);
+}
+
+static void uros_task(void *arg) {
+  rcl_allocator_t alloc = rcl_get_default_allocator();
+  rclc_support_t support;
+  rcl_init_options_t opts = rcl_get_zero_initialized_init_options();
+  rcl_init_options_init(&opts, alloc);
+  rmw_init_options_t *rmw = rcl_init_options_get_rmw_init_options(&opts);
+  rmw_uros_options_set_udp_address(CONFIG_MICRO_ROS_AGENT_IP, CONFIG_MICRO_ROS_AGENT_PORT, rmw);
+  rclc_support_init_with_options(&support, 0, NULL, &opts, &alloc);
+
+  rcl_node_t node;
+  rclc_node_init_default(&node, "mana_hil_esp32", "", &support);
+  const rosidl_message_type_support_t *tw = ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, Twist);
+  const rosidl_message_type_support_t *u32 = ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, UInt32);
+  const rosidl_message_type_support_t *i32 = ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int32);
+  rclc_publisher_init_default(&wheels_pub, &node, tw, "/hil/wheels_fb");
+  rclc_publisher_init_default(&tracks_pub, &node, tw, "/hil/tracks_fb");
+  rclc_publisher_init_default(&status_pub, &node, i32, "/hil/status");
+
+  rcl_subscription_t wheels_sub, tracks_sub, hb_sub;
+  rclc_subscription_init_default(&wheels_sub, &node, tw, "/hil/wheels_cmd");
+  rclc_subscription_init_default(&tracks_sub, &node, tw, "/hil/tracks_cmd");
+  rclc_subscription_init_default(&hb_sub, &node, u32, "/hil/heartbeat");
+
+  rclc_executor_t exec;
+  rclc_executor_init(&exec, &support.context, 3, &alloc);
+  rclc_executor_add_subscription(&exec, &wheels_sub, &wheels_in, on_wheels, ON_NEW_DATA);
+  rclc_executor_add_subscription(&exec, &tracks_sub, &tracks_in, on_tracks, ON_NEW_DATA);
+  rclc_executor_add_subscription(&exec, &hb_sub, &hb_in, on_hb, ON_NEW_DATA);
+  for (;;) rclc_executor_spin_some(&exec, RCL_MS_TO_NS(2));
+}
+
+void app_main(void) {
+  gpio_config_t io = {.pin_bit_mask = 1ULL << MOTORS_ON_GPIO, .mode = GPIO_MODE_OUTPUT};
+  gpio_config(&io);
+  gpio_set_level(MOTORS_ON_GPIO, 0);
+  const esp_timer_create_args_t wd = {.callback = watchdog, .name = "watchdog"};
+  esp_timer_handle_t t;
+  esp_timer_create(&wd, &t);
+  esp_timer_start_periodic(t, WD_PERIOD_US);
+  ESP_ERROR_CHECK(uros_network_interface_initialize());
+  xTaskCreate(uros_task, "uros", 16384, NULL, 5, NULL);
+}

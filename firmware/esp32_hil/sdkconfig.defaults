@@ -1,0 +1,5 @@
+# A hung task resets the chip (and the pull-down on MOTORS_ON then switches the motors off)
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=2
+# micro-ROS over Wi-Fi UDP; the agent's address is set in menuconfig (micro-ROS Settings)
+CONFIG_MICRO_ROS_ESP_NETIF_WLAN=y

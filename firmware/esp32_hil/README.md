@@ -1,0 +1,46 @@
+# ESP32 stand-in motor controller (HIL stage 1)
+
+**Untested sketch.** It has not been compiled, flashed or run. It is the starting point for stage 1 of
+`docs/hil-plan.md`, which says what it must prove and how it is measured.
+
+What it does: receives the host's wheel and track commands over micro-ROS, echoes them as simulated
+feedback, and switches a `MOTORS_ON` pin off when the heartbeat or the commands stop for 0.2 s.
+
+## Needs
+
+- An ESP32 board that the micro-ROS component supports (ESP32, S2, S3, C3 or C6; the team has C6 boards).
+- ESP-IDF v5.4 or v5.5 (the component's README names these), on a PC that is not the laptop:
+  the lab PC, or a podman container with the Espressif IDF image.
+- The micro-ROS component for ROS 2 Jazzy: its `jazzy` branch, not `rolling`.
+- A 10 kohm pull-down from GPIO 4 to ground, so a reset or an unpowered board reads "off".
+
+## Build and flash
+
+```
+. $IDF_PATH/export.sh
+cd firmware/esp32_hil
+git clone -b jazzy https://github.com/micro-ROS/micro_ros_espidf_component components/micro_ros_espidf_component
+idf.py set-target esp32c6          # or the board you have
+idf.py menuconfig                  # micro-ROS Settings: Wi-Fi name and password, agent IP, port 8888
+idf.py build flash monitor
+```
+
+`components/` is not committed. If `idf.py build` fails on a missing header or helper, compare
+`main/main.c` with the component's `examples/int32_publisher`.
+
+## Run the agent on the PC
+
+```
+podman run -it --rm --net=host microros/micro-ros-agent:jazzy udp4 --port 8888 -v6
+```
+
+The image tag is a guess: use the tag the micro-ROS agent project publishes for Jazzy. With
+`--net=host` the agent shares the PC's network. Then `ros2 topic list` should show `/hil/status` and
+the two feedback topics.
+
+## Not in this sketch
+
+- The PC side (bridge node and test script): see "PC side" in `docs/hil-plan.md`.
+- Serial transport (`int32_publisher_custom_transport` in the component shows how). Use it to tell
+  the Wi-Fi delay from the rest of the path.
+- A real motor driver. `MOTORS_ON` only drives an LED or a logic analyser input at this stage.
