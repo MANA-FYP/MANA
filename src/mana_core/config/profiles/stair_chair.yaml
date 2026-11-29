@@ -6,7 +6,7 @@ max_curb_up_m: 0.17
 max_curb_down_m: 0.17
 max_slope_deg: 20.0
 max_gap_m: 0.3
-min_door_width_m: 0.76
+door_clearance_m: 0.04
 top_speed_mps: 1.2
 braking_decel_mps2: 3.0
 reaction_s: 0.5
@@ -21,7 +21,7 @@ sources:
   max_curb_down_m: 'estimate: same as up'
   max_slope_deg: 'sim: src/mana_sim/models/mana_chair/model.sdf (track ends slope up 0.3491 rad, 20 deg)'
   max_gap_m: 'estimate: under half the 0.7 m flat belt (model.sdf), not measured in Gazebo'
-  min_door_width_m: 'sim: equal to width_m, no margin (world.launch uses 0.8 m)'
+  door_clearance_m: 'estimate: 0.80 m in all, as world.launch device_width_m'
   top_speed_mps: 'sim: mana_sim core.yaml top_mps (model.sdf max_linear_velocity is 1.5)'
   braking_decel_mps2: 'sim: core.yaml decel_mps2 (drive plugin max_linear_acceleration 3)'
   reaction_s: 'sim: core.yaml reaction_s (reports 0.2 s, core tick 0.1 s, host 0.05 s)'

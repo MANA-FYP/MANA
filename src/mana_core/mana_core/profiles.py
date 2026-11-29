@@ -28,7 +28,7 @@ RANGES = {
     "max_curb_down_m": (0.0, 0.5),
     "max_slope_deg": (0.0, 45.0),
     "max_gap_m": (0.0, 1.0),
-    "min_door_width_m": (0.3, 1.5),
+    "door_clearance_m": (0.0, 0.5),
     "top_speed_mps": (0.1, 3.0),
     "braking_decel_mps2": (0.1, 10.0),
     "reaction_s": (0.0, 5.0),
@@ -45,7 +45,7 @@ class Profile:
     max_curb_down_m: float
     max_slope_deg: float
     max_gap_m: float
-    min_door_width_m: float
+    door_clearance_m: float  # total room beyond width_m for hands, steering and sway
     top_speed_mps: float
     braking_decel_mps2: float
     reaction_s: float  # from a sensor frame to braking (or to the person stopping)
@@ -82,6 +82,7 @@ def validate(p: Profile) -> None:
 
 _SRC_CHAIR = "sim: src/mana_sim/models/mana_chair/model.sdf"
 _ADA = "standard: 2010 ADA Standards"
+_CODE = "; a building-code value, a conservative stand-in, not the device's capability"
 
 STAIR_CHAIR = Profile(
     name="stair_chair",
@@ -92,7 +93,7 @@ STAIR_CHAIR = Profile(
     max_curb_down_m=0.17,
     max_slope_deg=20.0,
     max_gap_m=0.3,
-    min_door_width_m=0.76,
+    door_clearance_m=0.04,
     top_speed_mps=1.2,
     braking_decel_mps2=3.0,
     reaction_s=0.5,
@@ -105,7 +106,7 @@ STAIR_CHAIR = Profile(
         "max_curb_down_m": "estimate: same as up",
         "max_slope_deg": _SRC_CHAIR + " (track ends slope up 0.3491 rad, 20 deg)",
         "max_gap_m": "estimate: under half the 0.7 m flat belt (model.sdf), not measured in Gazebo",
-        "min_door_width_m": "sim: equal to width_m, no margin (world.launch uses 0.8 m)",
+        "door_clearance_m": "estimate: 0.80 m in all, as world.launch device_width_m",
         "top_speed_mps": "sim: mana_sim core.yaml top_mps (model.sdf max_linear_velocity is 1.5)",
         "braking_decel_mps2": "sim: core.yaml decel_mps2 (drive plugin max_linear_acceleration 3)",
         "reaction_s": "sim: core.yaml reaction_s (reports 0.2 s, core tick 0.1 s, host 0.05 s)",
@@ -123,7 +124,7 @@ MANUAL_WHEELCHAIR = Profile(
     max_curb_down_m=0.04,
     max_slope_deg=4.8,
     max_gap_m=0.013,
-    min_door_width_m=0.815,
+    door_clearance_m=0.10,
     top_speed_mps=1.0,
     braking_decel_mps2=1.0,
     reaction_s=1.0,
@@ -135,9 +136,9 @@ MANUAL_WHEELCHAIR = Profile(
         "max_curb_up_m": "literature: PLOS ONE 2022 review (10.1371/journal.pone.0269657) found "
         "curbs of 4 to 12 cm negotiated with momentum by trained users; lowest taken",
         "max_curb_down_m": "estimate: same as up",
-        "max_slope_deg": _ADA + " 405.2: running slope 1:12 (4.76 degrees)",
-        "max_gap_m": _ADA + " 302.3: openings under 1/2 in (13 mm)",
-        "min_door_width_m": _ADA + " 404.2.3: clear opening 32 in (815 mm)",
+        "max_slope_deg": _ADA + " 405.2: running slope 1:12 (4.76 degrees)" + _CODE,
+        "max_gap_m": _ADA + " 302.3: openings under 1/2 in (13 mm)" + _CODE,
+        "door_clearance_m": "estimate: ISO 7193 asks 50 mm a side (UK DfT annex 2)",
         "top_speed_mps": "estimate",
         "braking_decel_mps2": "estimate",
         "reaction_s": "estimate: a person, not a drive plugin",
@@ -153,7 +154,7 @@ POWERED_WHEELCHAIR = Profile(
     max_curb_down_m=0.05,
     max_slope_deg=4.8,
     max_gap_m=0.013,
-    min_door_width_m=0.815,
+    door_clearance_m=0.10,
     top_speed_mps=1.5,
     braking_decel_mps2=1.5,
     reaction_s=0.5,
@@ -166,9 +167,9 @@ POWERED_WHEELCHAIR = Profile(
         "max_curb_up_m": "literature: commercial powered chairs climb curbs up to 50 mm "
         "(step-climbing power wheelchairs review); another paper gives up to 76 mm, lower taken",
         "max_curb_down_m": "estimate: same as up",
-        "max_slope_deg": _ADA + " 405.2: running slope 1:12 (4.76 degrees)",
-        "max_gap_m": _ADA + " 302.3: openings under 1/2 in (13 mm)",
-        "min_door_width_m": _ADA + " 404.2.3: clear opening 32 in (815 mm)",
+        "max_slope_deg": _ADA + " 405.2: running slope 1:12 (4.76 degrees)" + _CODE,
+        "max_gap_m": _ADA + " 302.3: openings under 1/2 in (13 mm)" + _CODE,
+        "door_clearance_m": "estimate: ISO 7193 asks 50 mm a side (UK DfT annex 2)",
         "top_speed_mps": "estimate",
         "braking_decel_mps2": "estimate",
         "reaction_s": "estimate",
@@ -184,7 +185,7 @@ ROLLATOR = Profile(
     max_curb_down_m=0.04,
     max_slope_deg=4.8,
     max_gap_m=0.013,
-    min_door_width_m=0.7,
+    door_clearance_m=0.10,
     top_speed_mps=0.8,
     braking_decel_mps2=0.8,
     reaction_s=1.3,
@@ -195,9 +196,9 @@ ROLLATOR = Profile(
         "width_m": "estimate",
         "max_curb_up_m": "estimate: small front wheels; no study found",
         "max_curb_down_m": "estimate: same as up",
-        "max_slope_deg": _ADA + " 405.2: running slope 1:12 (4.76 degrees)",
-        "max_gap_m": _ADA + " 302.3: openings under 1/2 in (13 mm)",
-        "min_door_width_m": "estimate: width plus hands (door must still meet ADA 815 mm)",
+        "max_slope_deg": _ADA + " 405.2: running slope 1:12 (4.76 degrees)" + _CODE,
+        "max_gap_m": _ADA + " 302.3: openings under 1/2 in (13 mm)" + _CODE,
+        "door_clearance_m": "estimate: as for wheelchairs, hands on the handles",
         "top_speed_mps": "literature: 0.79 m/s walking uphill with a rollator "
         "(Eur Rev Aging Phys Act 2019, doi 10.1186/s11556-019-0222-5), taken for level too",
         "braking_decel_mps2": "estimate: as the person on foot",
@@ -215,7 +216,7 @@ CANE_USER = Profile(
     max_curb_down_m=0.18,
     max_slope_deg=7.1,
     max_gap_m=0.15,
-    min_door_width_m=0.7,
+    door_clearance_m=0.10,
     top_speed_mps=0.9,
     braking_decel_mps2=0.8,
     reaction_s=1.3,
@@ -224,11 +225,11 @@ CANE_USER = Profile(
     notes="A person on foot with a white cane (phone path). Any step is a trip warning.",
     sources={
         "width_m": "estimate: shoulders and cane sweep",
-        "max_curb_up_m": _ADA + " 504.2: stair riser at most 7 in (180 mm); a curb is a step",
-        "max_curb_down_m": _ADA + " 504.2: stair riser at most 7 in (180 mm)",
-        "max_slope_deg": _ADA + " 405.2 Table: nothing steeper than 1:8 (7.1 degrees)",
+        "max_curb_up_m": _ADA + " 504.2: stair riser at most 7 in (180 mm)" + _CODE,
+        "max_curb_down_m": _ADA + " 504.2: stair riser at most 7 in (180 mm)" + _CODE,
+        "max_slope_deg": _ADA + " 405.2 Table: nothing steeper than 1:8 (7.1 degrees)" + _CODE,
         "max_gap_m": "estimate: a step over; the cane tip finds the far side",
-        "min_door_width_m": "estimate",
+        "door_clearance_m": "estimate: shoulders and cane sweep",
         "top_speed_mps": "sim: decision.py walker comment, blind cane users walk about 0.9 m/s",
         "braking_decel_mps2": "literature: gait termination about 1.1 s (PMC9953996)",
         "reaction_s": "sim: decision.py walker comment, 1.3 s to hear and react",
@@ -253,7 +254,7 @@ UNMAPPED = (
     "max_curb_down_m",
     "max_slope_deg",
     "max_gap_m",
-    "min_door_width_m",
+    "door_clearance_m",
     "width_m",  # perception's device_width_m, not the core's
     "can_climb_stairs",
     "needs_ask_stairs_down",
@@ -274,7 +275,8 @@ def mount_for(profile: Profile, base: Mount) -> Mount:
 
 def passable(profile: Profile, kind: str, size: float, tracks: bool = True) -> tuple:
     """Can this device go over the hazard? kind is curb_up or curb_down (height, m), slope
-    (degrees), gap (width, m) or door (clear width, m). Returns (ok, reason). A person on foot
+    (degrees), gap (width, m) or door (clear width, m; needs width_m plus door_clearance_m).
+    Returns (ok, reason). A person on foot
     gets ok with a warning for any curb: it is a trip, not a stop. tracks: the device is on
     tracks (matters for the stair chair only; on wheels it climbs nothing a wheelchair cannot)."""
     if kind not in ("curb_up", "curb_down", "slope", "gap", "door"):
@@ -286,12 +288,15 @@ def passable(profile: Profile, kind: str, size: float, tracks: bool = True) -> t
         "curb_down": profile.max_curb_down_m,
         "slope": profile.max_slope_deg,
         "gap": profile.max_gap_m,
-        "door": profile.min_door_width_m,
+        "door": profile.width_m + profile.door_clearance_m,
     }[kind]
     unit = "degrees" if kind == "slope" else "m"
     if kind == "door":
-        if size >= limit:
-            return True, f"door {size:g} m fits {profile.name} (needs {limit:g} m)"
+        if size >= limit - 1e-9:
+            return (
+                True,
+                f"door {size:g} m fits {profile.name} (needs width plus clearance, {limit:g} m)",
+            )
         return False, f"door {size:g} m is narrower than the {limit:g} m {profile.name} needs"
     if kind.startswith("curb") and profile.kind == "stair_chair" and not tracks:
         return False, f"{kind} {size:g} m: on wheels, change to tracks first"

@@ -33,7 +33,7 @@ CHAIR, MANUAL, POWERED, ROLLATOR, CANE = (
 def test_builtin_validates_and_has_a_source_per_number(name):
     p = BUILTIN[name]
     validate(p)
-    for f in ("max_curb_up_m", "max_slope_deg", "max_gap_m", "min_door_width_m", "top_speed_mps"):
+    for f in ("max_curb_up_m", "max_slope_deg", "max_gap_m", "door_clearance_m", "top_speed_mps"):
         assert p.sources.get(f), f"{name}.{f} has no source"
 
 
@@ -114,12 +114,13 @@ def test_slope_15_degrees():
     assert not passable(MANUAL, "slope", 4.9)[0]
 
 
-def test_door_08_m_uses_the_chair_width():
+def test_door_is_width_plus_clearance_not_the_building_rule():
     assert CHAIR.width_m == 0.76  # over the wheels, model.sdf
     assert passable(CHAIR, "door", 0.8)[0]
     assert not passable(CHAIR, "door", 0.75)[0]
-    assert not passable(POWERED, "door", 0.8)[0]  # ADA 815 mm
-    assert passable(POWERED, "door", 0.815)[0]
+    assert passable(POWERED, "door", 0.8)[0]  # 0.70 m wide: the ADA 815 mm is a building rule
+    assert not passable(POWERED, "door", 0.75)[0]
+    assert passable(CANE, "door", 0.7)[0]
 
 
 def test_gap_and_bad_input():
