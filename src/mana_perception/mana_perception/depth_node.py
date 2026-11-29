@@ -30,7 +30,8 @@ Parameters:
                     not used (default 0.5, as max_age_s); an untrusted or NaN report clears the
                     pitch. Without a pitch from motion (the IMU lost), the chair's pitch comes
                     from the floor plane under the camera when the bottom rows are one, at about
-                    the mounting height (#156); else the tilt is the mounting's alone
+                    the mounting height (#156); else the climbing pitch found within pitch_hold_s
+                    (default 1.0 s, #171); else the tilt is the mounting's alone
 """
 
 import rclpy
@@ -59,6 +60,7 @@ class DepthNode(Node):
             max_range_m=self.settings.max_range_m,
         )
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
+        self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 1.0).value)
         self.chair_roll = 0.0  # with the pitch, from the same report
         self.cam: dp.Camera | None = None
         self.last: Time | None = None
@@ -88,13 +90,17 @@ class DepthNode(Node):
         """The chair's pitch if a recent motion report gave it. Else, with the IMU lost, from the
         floor plane in the depth image itself: on the stairs a pitched chair with the mounting
         tilt alone read the level top as a drop under it, and stopped there for good (#156).
-        Else 0: the mounting tilt alone."""
+        Else, when the floor is not one plane either (the steepest stairs), the climbing pitch
+        found a moment ago (dp.PitchHold, #171): pitch 0 there read a drop at 0 m. Else 0: the
+        mounting tilt alone."""
+        found = None
         if self.chair_pitch is not None:
             pitch, at = self.chair_pitch
             if (now - at).nanoseconds / 1e9 <= self.motion_max_age_s:
-                return pitch
-        floor = None if image is None else dp.floor_pitch(image, self.cam)
-        return 0.0 if floor is None else floor
+                found = pitch
+        if found is None and image is not None:
+            found = dp.floor_pitch(image, self.cam)
+        return self.hold.pitch(now.nanoseconds / 1e9, found)
 
     def roll_now(self, now: Time) -> float:
         """The chair's roll from the same recent motion report as its pitch; else 0."""
