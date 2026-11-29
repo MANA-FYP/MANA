@@ -86,6 +86,7 @@ class Priority(IntEnum):
 
 
 STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
+HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core asks before those
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
@@ -203,7 +204,9 @@ class Mount:
     camera_m: float = 0.0  # the camera, and the classifier and detector that run on its image
     depth_camera_m: float = 0.0
     lidar_m: float = 0.0
-    switch_s: float = 2.5  # the slides take this long: until then the longer front counts
+    # the slides take this long: until then the longer front counts. Keep it equal to the
+    # `switch_s` parameter of depth_node, which reads the ground past the tracks for as long
+    switch_s: float = 2.5
     # how far the chair goes after a stop is decided: at the speed it was last allowed, for
     # reaction_s, then braking at decel_mps2. A stop distance then holds where the chair stands
     # still, not where the stop was decided. 0: no allowance, as in the scripted world.
@@ -739,13 +742,15 @@ class DecisionCore:
         return self._ok(self.motion) and self.motion.wheel_slip
 
     def _step_still_ahead(self) -> GroundReport | None:
-        """On tracks for a step, the nearest step a sensor still measures ahead within step_m:
-        the tracks stay down, with the same words. Two sensors put the chair on tracks, but one
-        camera's report comes late now and then; on level ground before a curb in Gazebo, the
+        """On tracks for a step, the nearest step up or curb a sensor still measures ahead within
+        step_m: the tracks stay down, with the same words. Two sensors put the chair on tracks, but
+        one camera's report comes late now and then; on level ground before a curb in Gazebo, the
         chair went from tracks to wheels and back several times a second, and the 3D camera saw
         the tracks coming down as a step at 0 m, which stopped it."""
         step_m = self.limits.step_m + self.mount.tip_lead_m(self.mode, self._switching())
-        near = [r for r in self._grounds() if r.ground in STEPS and r.distance_m <= step_m]
+        near = [
+            r for r in self._grounds() if r.ground in HOLD_TRACKS_FOR and r.distance_m <= step_m
+        ]
         return min(near, key=lambda r: r.distance_m, default=None)
 
     def _level_held(self) -> bool:

@@ -567,15 +567,34 @@ BRAKES = Mount(top_mps=1.2, reaction_s=0.4, decel_mps2=3.0)
 
 
 def test_on_tracks_for_a_curb_a_late_camera_report_does_not_send_the_chair_back_to_wheels():
-    """Two sensors put the chair on tracks for a curb. When the camera's report is late, the 3D
-    camera alone still measures the curb ahead: the tracks stay down, with the same words. In
-    Gazebo it went from tracks to wheels and back several times a second."""
+    """The Gazebo flap: the chair creeps up to a curb on tracks, level for seconds, and the
+    camera's report comes late. The 3D camera alone still measures the curb ahead: the tracks stay
+    down, with the same words (without it, "hold tracks" has long run out on the level ground and
+    the chair went to wheels and back several times a second)."""
+    c = DecisionCore()
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    for i in range(51):  # 5 s on tracks, level, the curb in sight of both
+        d = fed(c, both, NOW + i * 0.1)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
+    t = NOW + 5.0
+    for i in range(1, 11):  # the camera's report is late: the 3D camera alone sees the curb
+        d = fed(c, (ground(DEPTH, Ground.CURB, 1.4),), t + i * 0.1)
+        assert (d.mode, d.reason, d.stop) == (Mode.TRACKS, "Curb ahead, changing to tracks", False)
+    t += 1.0
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(1, 31):  # the curb is past: tracks until level for level_hold_s, then wheels
+        d = fed(c, flat, t + i * 0.1)
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Level ground")
+
+
+def test_on_tracks_a_lone_stairs_down_report_is_not_held_as_stairs_ahead():
+    """Stairs down are asked about, never changed to tracks for: one sensor still seeing them
+    does not hold the tracks with the words for stairs up."""
     c = core(ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
-    assert (c.decision.mode, c.decision.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
-    d = fed(c, (ground(DEPTH, Ground.CURB, 1.4),), NOW + 0.6)  # the camera's report too old
-    assert (d.mode, d.reason, d.stop) == (Mode.TRACKS, "Curb ahead, changing to tracks", False)
-    d = fed(c, (ground(DEPTH, Ground.FLAT),), NOW + 1.2)  # past it: back as before
-    assert d.reason != "Curb ahead, changing to tracks"
+    assert c.mode == Mode.TRACKS
+    d = fed(c, (ground(DEPTH, Ground.STAIRS_DOWN, 1.4),), NOW + 0.6)  # the camera's report is late
+    assert d.reason != "Stairs ahead, changing to tracks"
+    assert c._step_still_ahead() is None
 
 
 def test_the_travel_is_the_reaction_then_the_braking():

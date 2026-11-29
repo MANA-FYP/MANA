@@ -73,7 +73,8 @@ class DepthNode(Node):
         # on tracks the chair's own tracks lie on the ground ahead, out to body_m: the ground is
         # read from there, or the tracks coming down read as a step at 0 m and stopped the chair
         self.on_tracks = False
-        self.switch_s = self.declare_parameter("switch_s", 2.5).value  # the slides move this long
+        # the slides move this long: keep equal to Mount.switch_s in mana_core.decision
+        self.switch_s = self.declare_parameter("switch_s", 2.5).value
         self.switched_at: Time | None = None  # the mode last changed: tracks still moving
         self.create_subscription(DriveRequest, "drive_request", self.on_drive, 10)
         self.ground = self.create_publisher(GroundReport, "ground", 10)
