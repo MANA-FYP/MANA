@@ -56,7 +56,7 @@ class CoreNode(Node):
         self.controller = controller
         # a last check outside the tree: it can only make the output more cautious (monitor.py);
         # not on the baseline, whose drives are repeated and compared as they are (#81)
-        self.monitor = Monitor(limits)
+        self.monitor = Monitor(limits, mount)
         self.last_reason = None
         # what the user hears: one message at a time, the most urgent first (see messages.py)
         self.queue = MessageQueue(
@@ -173,7 +173,8 @@ class CoreNode(Node):
         now = self.get_clock().now()
         dec = self.core.tick(now.nanoseconds / 1e9)
         if self.controller == "mana":
-            v = self.monitor.check(now.nanoseconds / 1e9, dec.stop, dec.speed_limit)
+            asking = dec.reason == d.ASK_DOWN
+            v = self.monitor.check(now.nanoseconds / 1e9, dec.stop, dec.speed_limit, asking)
             if v.overridden:  # only ever a stop or a lower speed limit
                 self.get_logger().warning(f"monitor override: {v.reason}")
                 dec = replace(

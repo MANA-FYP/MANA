@@ -6,9 +6,13 @@ is shown the core's chosen output. Its rules are written on their own, in a few 
 taken from the tree. It returns the output unchanged, or a more cautious one: a stop, or a lower
 speed limit. It never raises a speed limit, never turns a stop into motion, and never changes mode.
 
-Distances are taken as the reports give them, with no mount offsets and none of the core's stop
-reach or holds, so on a host whose front is ahead of its sensors the monitor is the looser of the
-two and agrees with a healthy tree. It is a last check, not a second controller.
+Distances are measured from the front, as the core measures them (Mount.ahead_of_sensor), and the
+stop distances reach as far as the host goes while it stops (Mount.travel_m at the speed asked),
+so on a host whose front is ahead of its sensors the monitor trips where the host can still stop.
+It leaves out the rest of the core's rules (the mode in force, the holds and their release, the
+walker's reach, an obstacle's approach), so it is the looser of the two and agrees with a healthy
+tree. With the default Mount (all 0) the reports are taken as they are, as the scripted world's
+are. It is a last check, not a second controller.
 """
 
 import math
@@ -20,6 +24,8 @@ from mana_core.decision import (
     GroundReport,
     Limits,
     LinkReport,
+    Mode,
+    Mount,
     ObstacleReport,
     Source,
 )
@@ -42,8 +48,9 @@ class Verdict:
 
 
 class Monitor:
-    def __init__(self, limits: Limits | None = None):
+    def __init__(self, limits: Limits | None = None, mount: Mount | None = None):
         self.lim = limits or Limits()
+        self.mount = mount or Mount()
         self.ground: dict[Source, GroundReport] = {}
         self.obstacles: dict[Source, ObstacleReport] = {}
         self.links: dict[object, LinkReport] = {}
@@ -51,16 +58,22 @@ class Monitor:
         self.manual = False
         self.said_yes = False  # a yes to stairs down, until a no, a stop or the stairs are gone
         self.stairs_seen = -math.inf
+        self.asking = False  # the core's output is the question at the top of stairs down
+        self.asked_at = -math.inf
+        self.now = math.nan  # the time of the last check; no clock until the first
         self.overrides = 0
 
     # ---- inputs: the latest report per source (a late, older one is dropped)
 
     def _keep(self, held: dict, key, report) -> None:
+        """As the core does: a late older report is dropped, unless the clock went back, or the
+        one held is stamped ahead of the clock (it would otherwise hide every later report)."""
         old = held.get(key)
         if (
             old is None
             or report.stamp >= old.stamp
             or old.stamp - report.stamp > self.lim.clock_back_s
+            or old.stamp - self.now > self.lim.max_age_s
         ):
             held[key] = report
 
@@ -81,8 +94,9 @@ class Monitor:
         elif trust >= self.lim.min_trust:
             if command == Command.GO:
                 self.user_stop = False
-            elif command == Command.YES:
-                self.said_yes = True
+            elif command == Command.YES:  # it answers the question, as in the core, or nothing
+                if self.asking or self.now - self.asked_at <= self.lim.answer_s:
+                    self.said_yes = True
             elif command == Command.AUTOMATIC:
                 self.manual = False
             elif command in (
@@ -102,16 +116,33 @@ class Monitor:
             -self.lim.max_age_s <= now - report.stamp <= age and report.trust >= self.lim.min_trust
         )
 
-    def _stop_reason(self, now: float) -> str | None:
+    def _sensor_m(self, source: Source) -> float:
+        """How far ahead of the device's point the source's sensor is."""
+        return self.mount.front_m(Mode.WHEELS, False, True) - self.mount.ahead_of_sensor(
+            source, Mode.WHEELS, False, True
+        )
+
+    def _from_front(self, report, body: bool = False) -> float:
+        """The report's distance from the front, as the core measures it. The ground is measured
+        from the nearer of the two fronts, the obstacle from the furthest point: the monitor does
+        not know the mode, and the nearer front is the looser. NaN and inf stay as they are."""
+        if not math.isfinite(report.distance_m):
+            return report.distance_m
+        ahead = min(self.mount.ahead_of_sensor(report.source, m, False, body) for m in Mode)
+        return max(0.0, report.distance_m - ahead)
+
+    def _stop_reason(self, now: float, speed_limit: float) -> str | None:
         lim = self.lim
         if self.user_stop:
             return "the user said stop"
+        # the stop distances hold where the host stands still: it goes on for travel_m at this speed
+        reach = self.mount.travel_m(min(speed_limit, TOP))
         grounds = [g for g in self.ground.values() if self._fresh(g, now)]
         stairs = any(g.ground == Ground.STAIRS_DOWN for g in grounds)
         self.stairs_seen = now if stairs else self.stairs_seen
         self.said_yes = self.said_yes and now - self.stairs_seen <= lim.down_forget_s
         for g in grounds:
-            near = g.distance_m <= lim.edge_m  # False for NaN
+            near = self._from_front(g) <= lim.edge_m + reach  # False for NaN
             # after a yes, a shallow drop is the foot of those stairs, as in the core
             foot = self.said_yes and g.step_height_m <= lim.down_drop_m
             if near and g.ground == Ground.DROP and not foot:
@@ -119,7 +150,7 @@ class Monitor:
             if near and g.ground == Ground.STAIRS_DOWN and not self.said_yes:
                 return "stairs down within the stop distance"
         steps = [  # where the 3D camera sees a step begin: the lidar's wall there is that step
-            g.distance_m
+            g.distance_m + self._sensor_m(g.source)
             for g in grounds
             if g.source == Source.DEPTH_CAMERA
             and g.ground in (Ground.STAIRS_UP, Ground.CURB)
@@ -127,9 +158,10 @@ class Monitor:
         ]
         for o in self.obstacles.values():
             on_step = o.source == Source.LIDAR and any(
-                o.distance_m >= s - LIDAR_ON_STEPS_M for s in steps
+                o.distance_m + self._sensor_m(o.source) >= s - LIDAR_ON_STEPS_M for s in steps
             )
-            if self._fresh(o, now) and o.distance_m <= lim.obstacle_stop_m and not on_step:
+            near = self._from_front(o, body=True) <= lim.obstacle_stop_m + reach
+            if self._fresh(o, now) and near and not on_step:
                 return "an obstacle within the stop distance"
         return None
 
@@ -148,11 +180,17 @@ class Monitor:
             return lim.slow, "no alert link"
         return TOP, None
 
-    def check(self, now: float, stop: bool, speed_limit: float) -> Verdict:
-        """The core's output, or a more cautious one with the reason it was changed."""
+    def check(self, now: float, stop: bool, speed_limit: float, asking: bool = False) -> Verdict:
+        """The core's output, or a more cautious one with the reason it was changed. asking: the
+        output is the question at the top of stairs down, which a yes may then answer."""
+        if now < self.now:  # the clock went back (a world reset, a bag played again): start over
+            self.said_yes, self.stairs_seen, self.asked_at = False, -math.inf, -math.inf
+        self.now, self.asking = now, asking
+        if asking:
+            self.asked_at = now
         if stop:  # a stop is as cautious as it gets, whatever speed comes with it
             return Verdict(True, speed_limit)
-        if why := self._stop_reason(now):
+        if why := self._stop_reason(now, speed_limit):
             return self._override(True, 0.0, why)
         if not speed_limit >= 0.0:  # negative or NaN
             return self._override(True, 0.0, "no valid speed limit")

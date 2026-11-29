@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 from mana_core.decision import (
+    ASK_DOWN,
     Command,
     DecisionCore,
     Ground,
@@ -14,6 +15,7 @@ from mana_core.decision import (
     Limits,
     Link,
     LinkReport,
+    Mount,
     ObstacleReport,
     Source,
 )
@@ -37,11 +39,16 @@ def link(connected=True, missed=0, age=0.0):
     return LinkReport(NOW - age, 0.9, Link.WIFI, connected, missed)
 
 
-def watch(*events):
+ASKING = "asking"  # the core's output is the question at the top of stairs down
+
+
+def watch(*events, mount=None):
     """A monitor told these reports and (command, trust) pairs, as the core would be."""
-    m = Monitor()
+    m = Monitor(mount=mount)
     for e in events:
-        if isinstance(e, GroundReport):
+        if e == ASKING:
+            m.check(NOW, True, 0.0, asking=True)
+        elif isinstance(e, GroundReport):
             m.on_ground(e)
         elif isinstance(e, ObstacleReport):
             m.on_obstacle(e)
@@ -66,13 +73,22 @@ FAULTS = {
     "go with a deep drop after a yes": (
         [
             ground(Ground.STAIRS_DOWN, 1.5),
-            ground(Ground.DROP, 0.3, Source.CAMERA, h=1.2),
+            ASKING,
             (Command.YES, 0.9),
+            ground(Ground.DROP, 0.3, Source.CAMERA, h=1.2),
         ],
         STOP,
     ),
     "go at a drop after the stairs are gone": (
-        [(Command.YES, 0.9), ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3), OK],
+        [ASKING, (Command.YES, 0.9), ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3), OK],
+        STOP,
+    ),
+    "go at the foot of stairs after a yes nobody asked for": (
+        [
+            ground(Ground.STAIRS_DOWN, 1.5),
+            (Command.YES, 0.9),
+            ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3),
+        ],
         STOP,
     ),
     "go with a lidar obstacle 0.5 m ahead": ([OK, obstacle(0.5)], STOP),
@@ -144,8 +160,9 @@ def test_there_are_at_least_twenty_faults():
         [
             OK,
             ground(Ground.STAIRS_DOWN, 1.5),
-            ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3),
+            ASKING,
             (Command.YES, 0.9),
+            ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3),
         ],
         [OK, (Command.STOP, 0.9), (Command.GO, 0.9)],
         [OK, link()],
@@ -175,6 +192,111 @@ def test_overrides_are_counted():
     assert m.overrides == 2
 
 
+# ---- a report stamped ahead of the clock does not hide the ones after it
+
+
+def test_a_report_from_the_future_does_not_hide_the_ones_after_it():
+    m = watch(ground(age=-3.0))  # a clock that ran ahead, once
+    m.check(NOW, False, SLOW)
+    m.on_ground(ground(Ground.DROP, 0.3))  # older than that one, but now
+    v = m.check(NOW, False, 1.0)
+    assert v.stop and v.overridden
+
+
+def test_a_late_report_is_still_dropped_when_the_held_one_is_on_time():
+    m = watch(ground(Ground.DROP, 0.2))
+    m.check(NOW, False, SLOW)
+    m.on_ground(ground(Ground.FLAT, 3.0, age=0.3))
+    assert m.check(NOW, False, 1.0).stop
+
+
+# ---- the chair's mount (src/mana_sim/config/core.yaml): from the front, and the stop reach
+
+CHAIR = Mount(
+    front_wheels_m=0.47,
+    front_tracks_m=1.1,
+    camera_m=0.35,
+    depth_camera_m=0.35,
+    lidar_m=0.4,
+    top_mps=1.2,
+    reaction_s=0.5,
+    decel_mps2=3.0,
+    ground_sensors=2,
+    depth_required=True,
+)
+
+
+def test_a_drop_the_chair_cannot_stop_within_is_caught_with_its_mount():
+    # at full speed the chair goes 0.84 m on after a stop is decided: a drop 1.0 m from the 3D
+    # camera, 0.88 m from the wheels' front, is past the 0.5 m edge but too near to stop before
+    events = [OK, ground(Ground.DROP, 1.0)]
+    assert not watch(*events).check(NOW, False, 1.0).overridden  # the bare monitor lets it by
+    v = watch(*events, mount=CHAIR).check(NOW, False, 1.0)
+    assert v.stop and v.overridden
+    assert DecisionCore(mount=CHAIR).mount.travel_m(1.0) == pytest.approx(0.84)
+
+
+def test_the_reach_is_that_of_the_speed_asked():
+    events = [OK, ground(Ground.DROP, 1.0)]  # 0.88 m from the front
+    assert not watch(*events, mount=CHAIR).check(NOW, False, SLOW).overridden  # 0.5 + 0.20 m
+    assert watch(*events, mount=CHAIR).check(NOW, False, 0.6).stop  # 0.5 + 0.43 m
+
+
+def test_an_obstacle_is_measured_from_the_furthest_point_with_the_mount():
+    # 1.5 m from the lidar is 0.8 m from the tracks' tip, which the lifted tracks carry on wheels
+    events = [OK, obstacle(1.5)]
+    assert not watch(*events).check(NOW, False, 1.0).overridden
+    assert watch(*events, mount=CHAIR).check(NOW, False, 1.0).stop
+    assert not watch(OK, obstacle(2.6), mount=CHAIR).check(NOW, False, 1.0).overridden
+
+
+def test_a_drop_far_enough_off_is_left_alone_with_the_mount():
+    # 1.6 m from the 3D camera is 1.48 m from the wheels, past 0.5 + 0.84 m
+    v = watch(OK, ground(Ground.DROP, 1.6), mount=CHAIR).check(NOW, False, 1.0)
+    assert not v.overridden
+
+
+def test_the_lidars_wall_at_a_step_the_3d_camera_sees_is_that_step_with_the_mount():
+    events = [OK, ground(Ground.CURB, 1.0), obstacle(0.8)]  # the step, 1.35 m; the wall, 1.2 m
+    assert not watch(*events, mount=CHAIR).check(NOW, False, 1.0).overridden
+    assert (
+        watch(OK, ground(Ground.CURB, 1.0), obstacle(0.5), mount=CHAIR).check(NOW, False, 1.0).stop
+    )
+
+
+# ---- a yes answers the question, and a reset of the clock forgets it
+
+
+def test_a_yes_nobody_asked_for_is_not_taken():
+    m = watch(ground(Ground.STAIRS_DOWN, 1.5), (Command.YES, 0.9))
+    assert not m.said_yes
+
+
+def test_a_yes_is_taken_while_asking_and_for_answer_s_after():
+    m = Monitor()
+    m.check(NOW, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    assert m.said_yes
+    m.on_command(Command.NO, 0.9)
+    m.check(NOW + Limits().answer_s, True, 0.0)  # the question was last the output 2 s ago
+    m.on_command(Command.YES, 0.9)
+    assert m.said_yes
+    m.on_command(Command.NO, 0.9)
+    m.check(NOW + Limits().answer_s + 0.1, True, 0.0)
+    m.on_command(Command.YES, 0.9)
+    assert not m.said_yes
+
+
+def test_a_clock_that_goes_back_forgets_the_yes():
+    m = watch(OK, ground(Ground.STAIRS_DOWN, 1.5), ASKING, (Command.YES, 0.9))
+    m.check(NOW, False, 1.0)
+    assert m.said_yes and m.stairs_seen == NOW
+    m.check(NOW - 50.0, True, 0.0)  # a world reset
+    assert not m.said_yes and m.stairs_seen == -math.inf
+    m.on_command(Command.YES, 0.9)  # the question went with it
+    assert not m.said_yes
+
+
 # ---- the tree and the monitor together
 
 
@@ -184,10 +306,11 @@ class Watched(DecisionCore):
 
     made: list = []
     tamper = None
+    mount = None
 
     def __init__(self, limits=None):
-        super().__init__(limits)
-        self.monitor = Monitor(limits)
+        super().__init__(limits, Watched.mount)
+        self.monitor = Monitor(limits, Watched.mount)
         Watched.made.append(self)
 
     def on_ground(self, report):
@@ -210,12 +333,13 @@ class Watched(DecisionCore):
         dec = super().tick(now)
         if self.tamper:
             dec = replace(dec, **self.tamper(dec))
-        v = self.monitor.check(now, dec.stop, dec.speed_limit)
+        v = self.monitor.check(now, dec.stop, dec.speed_limit, dec.reason == ASK_DOWN)
         return replace(dec, stop=v.stop, speed_limit=v.speed_limit) if v.overridden else dec
 
 
-def play(name, tamper=None):
+def play(name, tamper=None, mount=None):
     Watched.made, Watched.tamper = [], staticmethod(tamper) if tamper else None
+    Watched.mount = mount
     trace = run(SCENARIOS[name], controller=Watched)
     return trace, Watched.made[0].monitor.overrides
 
@@ -223,6 +347,13 @@ def play(name, tamper=None):
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_the_monitor_agrees_with_the_tree_on_every_scenario(name):
     trace, overrides = play(name)
+    assert overrides == 0
+    assert trace.mishaps == []
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_monitor_agrees_with_the_tree_on_every_scenario_with_the_chairs_mount(name):
+    trace, overrides = play(name, mount=CHAIR)
     assert overrides == 0
     assert trace.mishaps == []
 
