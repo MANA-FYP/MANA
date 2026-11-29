@@ -116,9 +116,9 @@ class GroundReport:
     ground: Ground
     distance_m: float = math.nan  # to where the ground changes; NaN when unknown
     step_height_m: float = math.nan
-    # a drop only one cue says (the phone's monocular depth) is not confirmed: it stops inside
-    # Limits.step_m (or the device's own stopping distance when that is nearer), and farther out
-    # it slows with "Uncertain ground ahead"
+    # a drop only one cue says (the phone's monocular depth) is not confirmed: a walker is stopped
+    # for it unconfirmed_margin_m past their own reach (_sure_stop_m), and farther out it slows with
+    # "Uncertain ground ahead"
     confirmed: bool = True
 
 
@@ -174,6 +174,9 @@ class Limits:
     obstacle_stop_m: float = 0.8
     obstacle_slow_m: float = 2.0
     step_m: float = 2.0  # react to a step, ramp or drop this close
+    # a drop one cue alone says stops a walker this far beyond their own reach (walker_reach_m plus
+    # the travel at the speed): later than a confirmed drop, never inside the reach
+    unconfirmed_margin_m: float = 0.2
     level_rad: float = 0.05  # about 3 degrees of tilt counts as level
     level_hold_s: float = 2.0  # level this long before going back to wheels
     down_forget_s: float = 1.5  # a yes to stairs down lapses once they are out of sight this long
@@ -614,11 +617,7 @@ class DecisionCore:
         down them. A stop needs a measured distance, unless Mount.unknown_drop_stops."""
         confirmed = self._stairs_down()
         edge_m = self.limits.edge_m if edge_m is None else edge_m
-        # a drop that one cue alone says stops only inside step_m ("near", as for a slow-down),
-        # which is the device's own stopping distance and no farther than the walker's reach
-        # allows; farther out it slows (_slow_reason). A confirmed drop, and one with no distance
-        # on foot, stop as they always did.
-        sure_m = min(edge_m, self.limits.step_m)
+        sure_m = self._sure_stop_m(edge_m)
         return any(
             (
                 r.distance_m <= (edge_m if r.confirmed else sure_m)
@@ -627,6 +626,15 @@ class DecisionCore:
             and (r.ground == Ground.DROP or (r.ground == Ground.STAIRS_DOWN and not confirmed))
             for r in self._grounds()
         )
+
+    def _sure_stop_m(self, edge_m: float) -> float:
+        """Where a drop that one cue alone says stops a walker: the walker's reach and the travel
+        at the speed (edge_m less the edge's own margin, which the walker's reach replaces) plus
+        unconfirmed_margin_m, so never inside the device's own reach. Farther out it slows
+        (_slow_reason). The chair (no walker reach) stops as for a confirmed drop."""
+        if self.mount.walker_reach_m <= 0.0:
+            return edge_m
+        return min(edge_m, edge_m - self.limits.edge_m + self.limits.unconfirmed_margin_m)
 
     def _drop_reason(self) -> str:
         """Stairs down that stop the device are called stairs, not a drop, when no sensor sees a

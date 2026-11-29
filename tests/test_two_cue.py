@@ -65,18 +65,18 @@ def test_a_confirmed_drop_stops_the_walker_at_the_same_distance_as_before():
 
 
 def test_a_drop_the_depth_alone_says_still_stops_the_walker_inside_2_m():
-    assert first_stop(GRID, False) == pytest.approx(2.0)
+    assert first_stop(GRID, False) == pytest.approx(2.3)  # 2.1 m of reach and 0.2 m of margin
     assert first_stop(GRID, False, DecisionCore) == pytest.approx(0.5)  # the chair: unchanged
 
 
-@pytest.mark.parametrize("distance", [0.0, 0.4, 1.0, 1.9, math.nan])
+@pytest.mark.parametrize("distance", [0.0, 0.4, 1.0, 1.9, 2.2, 2.3, math.nan])
 def test_a_near_drop_the_depth_alone_says_stops_the_walker(distance):
     d = decide(walker(), distance, confirmed=False)
     assert d.stop and d.reason == STOP
 
 
 def test_farther_out_it_slows_the_walker_and_says_the_ground_is_uncertain():
-    for distance in (2.1, 2.3, 2.6):
+    for distance in (2.4, 2.5, 2.6):
         d = decide(walker(), distance, confirmed=False)
         assert not d.stop and d.mode == Mode.WHEELS and d.reason == UNSURE
         assert decide(walker(), distance, confirmed=True).reason in (
@@ -85,6 +85,33 @@ def test_farther_out_it_slows_the_walker_and_says_the_ground_is_uncertain():
         )
     far = decide(walker(), 3.2, confirmed=False)  # as a confirmed one: nothing to say yet
     assert not far.stop and far.reason == decide(walker(), 3.2, confirmed=True).reason
+
+
+BRAKES = Mount(top_mps=1.2, reaction_s=0.4, decel_mps2=3.0)
+MOUNTS = [
+    Mount(),
+    BRAKES,
+    Mount(unknown_drop_stops=True, walker_reach_m=WALKER_REACH_M),
+    Mount(unknown_drop_stops=True, walker_reach_m=WALKER_REACH_M, top_mps=1.2, reaction_s=0.4),
+]
+
+
+@pytest.mark.parametrize("mount", MOUNTS)
+def test_an_unconfirmed_drop_never_stops_a_walker_inside_their_own_reach(mount):
+    """Stopping at 2.0 m with a reach of 2.1 m was 0.1 m past the edge: the unconfirmed stop is
+    the reach, the travel at the speed and the margin, and never less."""
+
+    def make():
+        return DecisionCore(mount=mount)
+
+    lim, speed = make().limits, make().moving_speed
+    sure, confirmed = first_stop(GRID, False, make), first_stop(GRID, True, make)
+    assert sure <= confirmed
+    if mount.walker_reach_m:
+        reach = mount.walker_reach_m + mount.travel_m(speed)
+        assert sure >= reach + lim.unconfirmed_margin_m - 0.05  # the grid is 0.05 m
+    else:
+        assert sure == confirmed  # the chair: unchanged
 
 
 def test_an_unconfirmed_drop_never_makes_the_way_look_clear():
@@ -223,7 +250,7 @@ def jitter(seed, rows, cols=(135, 215), depth=20.0):
 
 
 def test_a_flickering_hole_in_a_glossy_floor_slows_the_walker_and_does_not_stop_them():
-    frames = [jitter(s, rows=(60, 120)) for s in range(12)]  # an edge about 2.4 m off, moving
+    frames = [jitter(s, rows=(50, 112)) for s in range(12)]  # an edge about 2.5 m off, moving
     after = drive(frames)
     before = drive(frames, check=False)
     assert any(d.stop for d in before)  # as it was: stopped for a hole that is not there
@@ -232,13 +259,13 @@ def test_a_flickering_hole_in_a_glossy_floor_slows_the_walker_and_does_not_stop_
 
 
 def test_a_flickering_hole_on_and_off_is_never_a_stop():
-    frames = [jitter(s, rows=(60, 120)) if s % 2 else scene(syn.flat, scale=1.2) for s in range(12)]
+    frames = [jitter(s, rows=(50, 112)) if s % 2 else scene(syn.flat, scale=1.2) for s in range(12)]
     assert not any(d.stop for d in drive(frames))
 
 
 def test_a_hole_that_comes_near_still_stops_the_walker():
     far, near = (
-        [jitter(s, rows=(60, 120)) for s in range(6)],
+        [jitter(s, rows=(50, 112)) for s in range(6)],
         [jitter(s, rows=(60, 185)) for s in range(6, 12)],
     )
     out = drive(far + near)
@@ -266,7 +293,7 @@ def test_a_real_drop_stops_at_the_same_distance_with_the_check_as_without():
 
 
 def test_the_stairs_detector_confirms_a_drop_the_depth_alone_could_not():
-    frames = [jitter(s, rows=(60, 120)) for s in range(8)]
+    frames = [jitter(s, rows=(50, 112)) for s in range(8)]
     assert not any(d.stop for d in drive(frames))
     box = GroundReport(
         0.4, 0.9, Source.DETECTOR, Ground.STAIRS_DOWN, 2.4
