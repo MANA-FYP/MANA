@@ -34,7 +34,7 @@ from mana_core.decision import (
 from mana_core.messages import DECISION, NOTICE, Message, MessageQueue, direction
 
 from demo.floors import label as floor_label
-from demo.navigation import COMPASS, Fix, Navigator, route_text, way_text
+from demo.navigation import COMPASS, STEP_MAX_M, Fix, Navigator, route_text, way_text
 from demo.vision import camera_trust_factor  # shared with the ROS detector node
 
 # ---- sensors the phone page lists
@@ -378,7 +378,7 @@ def _direction_deg(way: tuple[float, float | None, str]) -> float:
 # and level ground clears it only with EDGE_LAG_M (about one step not yet counted) plus
 # EDGE_LAG_SHARE of the distance walked since, to spare: the step count can lag or miss steps.
 EDGE_VIEW_M = 1.0
-EDGE_LAG_M = 0.7
+EDGE_LAG_M = STEP_MAX_M  # one step the count may not have caught yet, at its longest
 EDGE_LAG_SHARE = 0.2
 EDGE_TURN_DEG = 45.0
 EDGE_PAST_M = 1.0
@@ -391,6 +391,7 @@ class Edge:
     seen_walked_m: float  # how far the person had walked when it was seen
     heading: float | None  # degrees, the compass heading when it was seen
     ground: Ground  # DROP or STAIRS_DOWN
+    trust: float = 1.0  # the trust it was seen with (at least the core's min_trust)
 
 
 USER_STOP_TEXT = "MANA deactivated. Press GO or say go to restart."
@@ -1275,44 +1276,46 @@ class Middleware:
         now = self.clock() if now is None else now
         trust = confidence * camera_trust_factor(self.brightness)
         if self.on_foot:
-            ground, distance_m = self._edge(source, ground, distance_m, trust)
+            ground, distance_m, trust = self._edge(source, ground, distance_m, trust)
         self.core.on_ground(GroundReport(now, trust, source, ground, distance_m, step_height_m))
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 
     def _edge(
         self, source: Source, ground: Ground, distance_m: float, trust: float = 1.0
-    ) -> tuple[Ground, float]:
-        """The ground to report on foot: a drop seen nearer than EDGE_SEEN_M in two frames in a
-        row is remembered, and still reported once it is too near to see (EDGE_VIEW_M), at the
-        distance left."""
+    ) -> tuple[Ground, float, float]:
+        """The ground, distance and trust to report on foot: a drop seen nearer than EDGE_SEEN_M
+        in two frames in a row is remembered, and while it is not cleared, reported at the
+        distance left with the trust it was seen with, unless a new drop report is nearer."""
         walked, heading = self.nav.track.step_m, self.nav.track.heading
+        edge = self._edges.get(source)
+        kept = None
+        if edge is not None:
+            left = edge.at_walked_m - walked
+            turned = (
+                heading is not None
+                and edge.heading is not None
+                and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
+            )
+            lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
+            level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag
+            if turned or level or left < -EDGE_PAST_M:
+                del self._edges[source]
+            else:
+                kept = (edge.ground, max(0.0, left), edge.trust)
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
             if near and trust >= self.core.limits.min_trust:
                 if source in self._edge_once:
-                    self._edges[source] = Edge(walked + distance_m, walked, heading, ground)
+                    self._edges[source] = Edge(walked + distance_m, walked, heading, ground, trust)
                 self._edge_once.add(source)
             else:
                 self._edge_once.discard(source)
-            return ground, distance_m
+            weak = trust < self.core.limits.min_trust
+            if kept and (weak or not distance_m <= kept[1]):  # the remembered edge is nearer
+                return kept
+            return ground, distance_m, trust
         self._edge_once.discard(source)
-        edge = self._edges.get(source)
-        if edge is None:
-            return ground, distance_m
-        left = edge.at_walked_m - walked
-        turned = (
-            heading is not None
-            and edge.heading is not None
-            and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
-        )
-        lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
-        level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag  # not there
-        if turned or level or left < -EDGE_PAST_M:
-            del self._edges[source]
-            return ground, distance_m
-        if left < EDGE_VIEW_M:  # too near to see: the edge is still there
-            return edge.ground, max(0.0, left)
-        return ground, distance_m
+        return kept or (ground, distance_m, trust)
 
     # -- one decision and a snapshot of everything
 

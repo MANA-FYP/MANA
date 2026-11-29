@@ -964,7 +964,7 @@ def test_on_foot_a_remembered_drop_is_forgotten_on_evidence():
     assert Source.CAMERA not in m._edges
     m.nav.track.on_heading(90.0)
     see(m, Source.CAMERA, Ground.DROP, 0.8, now=2.0)
-    assert m._edge(Source.CAMERA, Ground.UNKNOWN, math.nan) == (Ground.DROP, 0.8)
+    assert m._edge(Source.CAMERA, Ground.UNKNOWN, math.nan)[:2] == (Ground.DROP, 0.8)
     m.start_again(now=3.0)  # a new walk: the old steps are gone
     assert not m._edges
 
@@ -999,6 +999,45 @@ def test_on_foot_level_ground_near_the_edge_does_not_clear_it_while_steps_may_la
     walk(m, 0.5, 0.5)
     m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=1.0)
     assert Source.CAMERA in m._edges
+    d = m.core.tick(1.1)  # reported as the edge, 1.5 m left, whatever the camera says
+    assert d.stop and d.reason == "Drop ahead, stopping"
+
+
+def _edge_half_a_metre_left():
+    m = Middleware(on_foot=True)
+    see(m, Source.CAMERA, Ground.DROP, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)
+    return m
+
+
+@pytest.mark.parametrize(
+    "ground, distance, confidence",
+    [
+        (Ground.FLAT, math.nan, 0.4),  # level ground, weak
+        (Ground.UNKNOWN, math.nan, 0.9),
+        (Ground.DROP, 4.0, 0.9),  # a drop reported farther off
+        (Ground.DROP, 0.4, 0.3),  # a drop below min_trust
+    ],
+)
+def test_on_foot_a_remembered_edge_keeps_its_trust_and_a_nearer_report_wins(
+    ground, distance, confidence
+):
+    m = _edge_half_a_metre_left()
+    m.on_ground(Source.CAMERA, ground, confidence, distance, now=1.0)
+    d = m.core.tick(1.1)
+    assert d.stop and d.reason == "Drop ahead, stopping"
+
+
+def test_on_foot_a_nearer_new_drop_is_reported_as_it_is():
+    m = _edge_half_a_metre_left()
+    assert m._edge(Source.CAMERA, Ground.DROP, 0.2, 0.9) == (Ground.DROP, 0.2, 0.9)
+
+
+def test_the_edge_lag_covers_the_longest_step_the_counter_gives_out():
+    from demo.middleware import EDGE_LAG_M
+    from demo.navigation import StepCounter
+
+    assert EDGE_LAG_M >= StepCounter().longest_m
 
 
 def test_switching_how_the_phone_is_carried_forgets_the_edges():
