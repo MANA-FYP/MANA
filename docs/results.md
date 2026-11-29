@@ -1520,6 +1520,30 @@ python3 tools/eval_door_signs.py --ann TextOCR_0.1_train.json TextOCR_0.1_val.js
 python3 tools/door_sign_sizes.py --root datasets/gsds --hard
 ```
 
+## Inclines up to 15 degrees: the depth reader on a slope
+
+The specification asks for inclines up to 15 degrees. The depth reader capped a ramp at a slope of
+0.25 (14 degrees), and a pitch past 0.25 counted as climbing stairs, so a 15 degree slope read as
+a drop, a curb or stairs at the foot and again at the far end. The cap is now 0.29 (16 degrees: the
+15 and a margin); a pitched chair's slope may end up to 0.25 m behind the camera's foot; and where
+the last bins climb in a straight line, the top row of the image meets the slope sooner than level
+ground, so the ground ending there is no hole. A step, curb, flight or drop is unchanged: the
+existing tests for them pass, and so do the Gazebo frames. Wheels over a slope with a 3 m level
+deck, the chair pitched by its two axles, a frame every 25 cm (`tests/test_depth_slope.py`):
+
+| Slope (degrees) | Frames | Hazard before | At 0 m before | Hazard after | At 0 m after |
+|---|---|---|---|---|---|
+| 5 | 110 | 0 | 0 | 0 | 0 |
+| 10 | 73 | 1 | 1 | 0 | 0 |
+| 12 | 67 | 1 | 1 | 0 | 0 |
+| 13 | 64 | 3 | 2 | 0 | 0 |
+| 14 | 62 | 4 | 2 | 0 | 0 |
+| 14.5 | 61 | 18 | 16 | 0 | 0 |
+| 15 | 60 | 17 | 14 | 1 | 0 |
+| 16 | 59 | 20 | 17 | 1 | 0 |
+
+The one frame left at 15 and 16 degrees is the crest of the way down, a change of slope read at
+2.7 m. A curb of 0.20 m or more is read as stairs, as before.
 ## Glass walls and doors, found pixel by pixel
 
 A 3D camera's light mostly passes through glass, so a glass wall or a closed glass door can read
