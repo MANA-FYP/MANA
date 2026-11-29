@@ -51,6 +51,23 @@ def scenario(name):
     return SCENARIOS[name]
 
 
+def test_a_slow_down_on_the_way_down_stays_a_descent(monkeypatch):
+    # a slow-down on the flight (e.g. a motor overload) replaces "Going down the stairs", so
+    # read() alone calls the tilted chair on tracks a climb
+    sup = Supervisor(state=State.DESCENT)
+    core = DecisionCore()
+    core.decision = Decision(
+        stop=False,
+        mode=Mode.TRACKS,
+        speed_limit=0.3,
+        reason="Motor overloaded, slowing down",
+        priority=Priority.WARNING,
+    )
+    monkeypatch.setattr(mobility, "read", lambda c: State.ASCENT)
+    assert sup.update(core) is State.DESCENT
+    assert not sup.illegal
+
+
 def test_up_a_flight_goes_through_each_stair_state_in_order():
     states = path(watched(scenario("stairs")))
     for a, b in [

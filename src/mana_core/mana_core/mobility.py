@@ -118,6 +118,10 @@ class Supervisor:
 
     def update(self, core: DecisionCore) -> State:
         now, new = core.now, read(core)
+        if self.state == State.DESCENT and new == State.ASCENT:
+            # a flight does not turn round: a slow-down on the way down (e.g. a motor overload)
+            # replaces the "going down" words, and read() alone would call it a climb
+            new = State.DESCENT
         if core.decision.mode != Mode.TRACKS:
             self._on_flight = False
         elif new in ON_STAIRS:
