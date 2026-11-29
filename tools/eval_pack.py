@@ -119,7 +119,7 @@ def read_folders(folders: list[Path]) -> Found:
     f = Found()
     for folder in folders:
         for p in sorted(folder.rglob("*")):
-            if not p.is_file() or "baseline" in p.relative_to(folder).parts or "_logs" in str(p):
+            if not p.is_file() or {"baseline", "_logs"} & set(p.relative_to(folder).parts):
                 continue
             try:
                 if p.suffix == ".json":
@@ -194,6 +194,8 @@ class Row:
                 "wilson95": list(stats.wilson(self.k, self.n)),
                 "upper95_one_sided": stats.upper_bound(self.k, self.n) if self.n else 1.0,
             }
+        if self.n <= 0:  # no exposure: no rate, and no bound (not Infinity, which is not JSON)
+            return {"rate": None, "ci95": [None, None], "bounds_note": "no exposure"}
         lo, hi = stats.poisson_rate(self.k, self.n)
         return {"rate": self.k / self.n if self.n else None, "ci95": [lo, hi]}
 
@@ -376,7 +378,11 @@ def table(title: str, rows: list[Row], bound: str) -> str:
             lo, hi = b["ci95"]
             expo = f"{r.n:.1f} {r.unit}"
             rate = f"{fmt(b['rate'], False)}/{r.unit}"
-            span = f"{fmt(lo, False)} to {fmt(hi, False)} per {r.unit}"
+            span = (
+                "no exposure"
+                if hi is None
+                else f"{fmt(lo, False)} to {fmt(hi, False)} per {r.unit}"
+            )
             out.append(f"{r.metric:<40}{r.stage:<22}{r.k:>6}{expo:>9}{rate:>11}   {span}")
         elif bound == "upper":
             out.append(

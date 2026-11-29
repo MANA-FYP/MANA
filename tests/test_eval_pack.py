@@ -119,3 +119,23 @@ def test_main_prints_both_tables_and_writes_json(tmp_path, capsys):
     assert "SAFETY" in text and "COMFORT" in text and "scripted-noisy" in text
     d = json.loads(out.read_text())
     assert d["safety"] and d["comfort"] and "upper95_one_sided" in d["safety"][0]
+
+
+def test_no_exposure_is_null_not_infinity():
+    r = ep.Row("false stop", "scripted", 0, 0.0, "min")
+    assert r.bounds()["ci95"] == [None, None] and r.bounds()["rate"] is None
+    json.dumps(r.as_dict(), allow_nan=False)  # Infinity is not JSON
+    assert "no exposure" in ep.table("T", [r], "upper")
+
+
+def test_only_a_folder_named_logs_is_skipped(tmp_path):
+    from mana_sim import gazebo_scenarios as gs
+
+    trace = gs.trace_to_json(run(SCENARIOS["level"]))
+    put(tmp_path / "my_logs_2", "level.json", trace)  # merely contains "_logs"
+    assert len(ep.read_folders([tmp_path]).runs) == 1
+    put(tmp_path / "_logs", "level.json", trace)
+    assert len(ep.read_folders([tmp_path]).runs) == 1  # the _logs folder is still left out
+    log_root = tmp_path.parent / (tmp_path.name + "_logs")  # a root that contains "_logs"
+    put(log_root, "level.json", trace)
+    assert len(ep.read_folders([log_root]).runs) == 1

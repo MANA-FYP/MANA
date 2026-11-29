@@ -69,6 +69,10 @@ A comfort number must never be traded against a safety number, so they are separ
 
 A time to the end of the route, in seconds, is also printed for each scenario that both the scripted world and Gazebo reached the end of. It is a mean, not a bound.
 
+The false-stop classifier relies on the text of the pass marks: a run counts as expecting a stop when one of its marks matches `STOP_EXPECTED` in `tools/eval_pack.py` ("Stops before", "stopping", "Waits before", "Stays stopped", "Stop acted on"). A new mark worded differently is read as expecting no stop, so its stops would be counted as false stops. That errs conservative (a stop may be counted as false that was expected), but a mark reworded or added needs `STOP_EXPECTED` checked.
+
+A rate with no exposure (zero minutes or kilometres) has no rate and no bound: the JSON has null and the table says "no exposure".
+
 False stops are counted in simulated minutes of scenarios built to be quiet (level ground, a ramp, a picture, a glare). That is not a rate per kilometre of real walking. A kilometre-based figure needs a route of real length; today only the assist study gives one.
 
 ## How the bounds are made
