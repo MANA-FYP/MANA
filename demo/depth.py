@@ -97,12 +97,16 @@ def floor_in_view(cam: dp.Camera, rows: int) -> bool:
     return ahead is not None and ahead <= MAX_FLOOR_M
 
 
-def stairs_ground(box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen=None):
+def stairs_ground(
+    box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen=None, held: bool = False
+):
     """A detector's stairs box as ground: (code, distance). The distance is where the box's
     bottom edge meets the floor, from the camera's height and tilt (NaN without a tilt). Up or
     down comes from the depth when a scaled one is there: the middle of the box above the floor
     is steps up, below it steps down; without depth, steps up. A box says what is there; the
-    floor and the depth say where and which way."""
+    floor and the depth say where and which way. `held`: the depth's drop reading has held for
+    its images in a row (Persist.held); only then does a stairs box in the lower half count as
+    stairs down."""
     distance = math.nan
     if pitch_rad is not None:
         at = floor_at(mount.camera(frame_w, frame_h, pitch_rad), box.y2)
@@ -113,7 +117,8 @@ def stairs_ground(box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen
         if height is not None and height < -0.1:
             ground = dp.STAIRS_DOWN
         elif (
-            box.y2 >= frame_h / 2
+            held
+            and box.y2 >= frame_h / 2
             and seen.reading is not None
             and (seen.reading.ground in (dp.DROP, dp.STAIRS_DOWN))
         ):
@@ -287,6 +292,10 @@ class Reader:
 
 GLARE_V, GLARE_S = 235, 0.2  # a highlight: very bright and nearly white
 GLARE_ROW_SHARE = 0.6  # a row with more glare than this is left as it is: a blown-out floor
+# A glare pixel is filled only where the model's depth is this many times the depth beside it: a
+# mirrored light is a hole or a far surface, but a white step or tile has a depth of its own, and
+# filling it would interpolate a real edge away.
+GLARE_FAR_X = 2.0
 
 
 def glare_mask(jpeg: bytes, rows: int, cols: int) -> np.ndarray:
@@ -309,8 +318,10 @@ def glare_mask(jpeg: bytes, rows: int, cols: int) -> np.ndarray:
 
 def fill_glare(depth: np.ndarray, glare: np.ndarray) -> np.ndarray:
     """The depth with each glare pixel replaced by the depth interpolated along its row from the
-    pixels beside it. A row that is mostly glare, or has too few pixels left, is not touched, so
-    a floor that is bright all over (sun on a drop's edge) is still read as it is."""
+    pixels beside it, where it reads far (GLARE_FAR_X) there. A row that is mostly glare, or has
+    too few pixels left, is not touched, so a floor that is bright all over (sun on a drop's edge)
+    is still read as it is. Limit: a real drop whose far side is white and read over twice as far
+    as the edge is filled."""
     if glare.shape != depth.shape or not glare.any():
         return depth
     out = depth.copy()
@@ -319,19 +330,27 @@ def fill_glare(depth: np.ndarray, glare: np.ndarray) -> np.ndarray:
         ok = ~glare[r] & np.isfinite(depth[r]) & (depth[r] > 0)
         if glare[r].mean() > GLARE_ROW_SHARE or ok.sum() < 8:
             continue
-        out[r, glare[r]] = np.interp(cols[glare[r]], cols[ok], depth[r, ok])
+        g = cols[glare[r]]
+        beside = np.interp(g, cols[ok], depth[r, ok])
+        far = depth[r, g] > GLARE_FAR_X * beside
+        out[r, g[far]] = beside[far]
     return out
 
 
 class Persist:
     """A drop or stairs down from the depth is sent only when `frames` depth images in a row say
     it (like glass, GLASS_FRAMES). One stray frame on a glossy floor then changes nothing. The
-    delay is frames - 1 more images: at the phone's 12.5 frames per second, 2 images are 160 ms,
-    about 0.2 m of walking at 1.2 m/s. A gap of more than `gap_s` between images starts over."""
+    count is of depth images processed, so the delay is (frames - 1) / the depth rate: 160 ms at
+    12.5 images a second, 0.4 s at 5. Anything else, including no reading or an unknown one,
+    starts the count again, as does a gap of more than `gap_s` between images."""
 
     def __init__(self, frames: int = 3, gap_s: float = 1.0):
         self.frames, self.gap_s = frames, gap_s
         self.run, self.last = 0, None
+
+    @property
+    def held(self) -> bool:
+        return self.run >= self.frames
 
     def ok(self, ground: int, now: float) -> bool:
         if ground not in (dp.DROP, dp.STAIRS_DOWN):

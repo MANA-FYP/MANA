@@ -514,6 +514,21 @@ def test_a_real_drop_is_still_a_drop_with_highlights_beside_it():
     assert seen.reading.ground == DROP and seen.reading.distance_m == pytest.approx(2.0, abs=0.3)
 
 
+@pytest.mark.parametrize("drop", [-0.5, -1.0])
+def test_a_white_step_in_the_path_is_not_filled_in_over_its_edge(drop):
+    """A white tile or step across the middle: its depth is its own, not a mirrored light's, so
+    its edge is kept and read as a drop at 2 m."""
+    step = scene(syn.step(2.0, drop), scale=1.2, noise=0.01)
+    flat = scene(syn.flat, scale=1.2)
+    mask = np.zeros(step.shape, bool)
+    mask[:, 100:250] = step[:, 100:250] > flat[:, 100:250] * 1.05  # the lower surface, in white
+    strip = mask[:, 122:227]
+    assert 0.2 <= strip.any(axis=1).mean() <= 0.55  # of the central strip's rows
+    seen = reader_on(scale=1.2).read(step, PITCH, glare=mask)
+    assert seen.reading.ground == DROP and seen.reading.distance_m == pytest.approx(2.0, abs=0.3)
+    assert np.array_equal(dz.fill_glare(step, mask), step)
+
+
 def test_a_floor_that_is_bright_all_over_is_not_filled_in():
     depth = scene(syn.step(2.0, -1.0), scale=1.2, noise=0.01)
     assert np.array_equal(dz.fill_glare(depth, np.ones(depth.shape, bool)), depth)
@@ -542,6 +557,20 @@ def test_a_drop_is_sent_only_after_three_images_in_a_row():
     assert not hold.ok(DROP, 0.48)  # and starts the count again
     assert not hold.ok(dz.dp.STAIRS_DOWN, 0.56) and hold.ok(DROP, 0.64)
     assert not hold.ok(DROP, 5.0)  # a long gap between images starts over too
+
+
+def test_an_unknown_or_missing_reading_starts_the_count_again():
+    UNKNOWN = dz.dp.UNKNOWN
+    for between in (UNKNOWN, None):
+        hold = dz.Persist(3)
+        results = [hold.ok(g, i * 0.08) for i, g in enumerate([DROP, between, DROP, between, DROP])]
+        assert results == [False, True, False, True, False] and not hold.held
+    hold = dz.Persist(3)
+    for i in range(3):
+        hold.ok(DROP, i * 0.08)
+    assert hold.held
+    hold.ok(UNKNOWN, 0.3)
+    assert not hold.held
 
 
 def test_the_hold_is_160_ms_at_12_and_a_half_frames_per_second():
@@ -589,7 +618,9 @@ def test_stairs_in_the_lower_picture_with_the_floor_falling_away_are_stairs_down
     seen = replace(level, reading=dz.dp.Reading(DROP, 0.0))
     low = Detection("stairs", 0.6, 120, 200, 360, 340)  # box in the lower half
     high = Detection("stairs", 0.6, 120, 20, 360, 150)  # box in the upper half
-    assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, seen)[0] == dz.dp.STAIRS_DOWN
+    assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, seen, held=True)[0] == dz.dp.STAIRS_DOWN
+    # one stray drop reading, not held for the images in a row: still stairs up
+    assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, seen)[0] == STAIRS_UP
     assert dz.stairs_ground(high, 480, 360, MOUNT, PITCH, seen)[0] == STAIRS_UP
     assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, level)[0] == STAIRS_UP  # floor level
 

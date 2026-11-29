@@ -605,7 +605,8 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
             pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
             d = app["depth"]
             seen = d["seen"] if d["t"] is not None and now - d["t"] <= 1.5 else None
-            code, distance = dz.stairs_ground(box, w, h, app["mount"], pitch, seen)
+            held = app["depth_hold"].held
+            code, distance = dz.stairs_ground(box, w, h, app["mount"], pitch, seen, held)
             mw.on_ground(Source.CLASSIFIER, Ground(code), conf, distance, now)
             frame["boxes"] = [b for b in frame.get("boxes", []) if b["label"] != SEGMENTED] + [
                 {"label": SEGMENTED, "confidence": round(conf, 2), "x1": box.x1, "y1": box.y1,
@@ -781,7 +782,8 @@ def stairs_seen(app: web.Application, detections, w: int, h: int, now: float) ->
     pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
     d = app["depth"]
     seen = d["seen"] if d["t"] is not None and now - d["t"] <= 1.5 else None
-    ground, distance = dz.stairs_ground(box, w, h, app["mount"], pitch, seen)
+    held = app["depth_hold"].held
+    ground, distance = dz.stairs_ground(box, w, h, app["mount"], pitch, seen, held)
     stamp = now  # when the frame was taken
     app["live"]["stairs"] = GroundReport(
         stamp, box.confidence, Source.DETECTOR, Ground(ground), distance
@@ -882,13 +884,10 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
     now = mw.clock() if taken is None else taken
     r = seen.reading
-    # a drop or stairs down from the depth must hold for DEPTH_DROP_FRAMES images in a row
-    if (
-        app["depth_ground"]
-        and r is not None
-        and r.ground != Ground.UNKNOWN
-        and (app["depth_hold"].ok(r.ground, now))
-    ):
+    # a drop or stairs down from the depth must hold for DEPTH_DROP_FRAMES images in a row: every
+    # image is counted, and no reading or an unknown one starts the count again
+    held = app["depth_hold"].ok(None if r is None else r.ground, now)
+    if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN and held:
         mw.on_ground(Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m)
     stairs = seen.ahead_m is not None and the_stairs(app["live"]["stairs"], seen.ahead_m, now)
     if seen.ahead_m is not None and not stairs:
