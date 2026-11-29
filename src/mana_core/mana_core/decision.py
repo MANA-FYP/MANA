@@ -115,6 +115,7 @@ class GroundReport:
     ground: Ground
     distance_m: float = math.nan  # to where the ground changes; NaN when unknown
     step_height_m: float = math.nan
+    relabelled: bool = False  # a drop the core takes for the stairs after a yes; never a sensor's
 
 
 @dataclass(frozen=True)
@@ -175,9 +176,10 @@ class Limits:
     # after that yes, a drop no deeper than this is those stairs (#52): passing the top edge of the
     # campus's 12-riser flight, the 3D camera saw four 0.17 m risers as one 0.69 m drop (Gazebo)
     down_drop_m: float = 0.8
-    # and only while a sensor's own stairs down were seen within down_forget_s and down_recent_m
-    # of travel (review of #262): the classifier's stairs never vouch for a drop
-    down_recent_m: float = 1.0
+    # and only while a sensor's own stairs down were seen within down_forget_s, and the device is
+    # within down_near_m of where it saw them begin (second review of #262): at the chair's slow
+    # speed down_forget_s alone is half a metre, which a drop 0.1 m ahead is passed long before
+    down_near_m: float = 0.3
     hold_s: float = 0.5  # a stop holds this long after its hazard was last seen (#97)
     # and a slow-down this long: one camera report coming late now and then made "Possible step
     # ahead, slowing down" and "Level ground" take turns several times a second (Gazebo)
@@ -353,7 +355,7 @@ class DecisionCore:
         self.down_ok = False  # the user said yes to the stairs down in sight
         self.down_went = False  # and the device went down pitched since that yes
         self.down_really_at = -math.inf  # a sensor's own stairs down last seen: when, and
-        self.down_really_m = 0.0  # how far the device had travelled then
+        self.down_start_m = 0.0  # where they begin, as far as the device had travelled
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -468,7 +470,11 @@ class DecisionCore:
             own = report.distance_m + self.mount.ahead_of_sensor(
                 Source.LIDAR, self.mode, self._switching(), body=True
             )
-            return h > 0 and own >= h / math.tan(pitch) - LIDAR_ON_STEPS_M
+            # and never one nearer than the stop distance: what is that close is not the steps
+            # but a person on them (second review of #262)
+            stop = self.limits.obstacle_stop_m + self.mount.travel_m(self.moving_speed)
+            ahead = self.mount.ahead_of_sensor(Source.LIDAR, self.mode, self._switching(), True)
+            return h > 0 and own >= max(h / math.tan(pitch) - LIDAR_ON_STEPS_M, stop + ahead)
         sw = self._switching()
         steps = [
             g.distance_m + self.mount.front_m(self.mode, sw)
@@ -563,7 +569,17 @@ class DecisionCore:
             self._slow_last = None
         self._seen_at.update({name: now for name, s in seen.items() if s})
         if self._really_down():  # a sensor's own stairs down: where, for _grounds' recent memory
-            self.down_really_at, self.down_really_m = now, self.travelled_m
+            self.down_really_at = now
+            self.down_start_m = self.travelled_m + min(
+                (
+                    r.distance_m
+                    for r in self.ground.values()
+                    if self._ok(r)
+                    and r.ground == Ground.STAIRS_DOWN
+                    and math.isfinite(r.distance_m)
+                ),
+                default=0.0,
+            )
         if self.down_ok and self._descending():
             self.down_went = True
         elif self.down_went and self._level_held():
@@ -624,15 +640,20 @@ class DecisionCore:
         # or those stairs were seen down within down_forget_s: at the top edge the camera looks
         # over it, sees the level floor far below, and its stairs are gone just as the 3D camera
         # reads the hidden risers as one drop; the chair stopped and went there by turns (Gazebo)
-        # (a curb seen is a ledge, not those stairs: #173 review); within down_recent_m of travel
-        # too, so a drop further along the way is not taken for them (review of #262)
+        # (a curb seen is a ledge, not those stairs: #173 review); and only near where they began
+        # (second review of #262). Such a drop is marked: it is the stairs for going on, but no
+        # sensor's agreement that they are stairs down, so the classifier cannot confirm it
         recent = (
             self.now - self.down_really_at <= lim.down_forget_s
-            and self.travelled_m - self.down_really_m <= lim.down_recent_m
+            and abs(self.travelled_m - self.down_start_m) <= lim.down_near_m
             and not any(r.ground == Ground.CURB for r in found)
         )
         return [
-            replace(r, ground=Ground.STAIRS_DOWN)
+            replace(
+                r,
+                ground=Ground.STAIRS_DOWN,
+                relabelled=not (down - {SENSOR_OF.get(r.source, r.source)}),
+            )
             if r.ground == Ground.DROP
             and r.step_height_m <= lim.down_drop_m
             and r.distance_m <= edge
@@ -651,13 +672,20 @@ class DecisionCore:
 
     def _still_down(self) -> bool:
         """After the yes, a sensor still sees those stairs: its own stairs down, or the camera
-        classifier's stairs, which give no way up or down. At the top edge the 3D camera read the
-        hidden risers as a drop and the yes lapsed with the classifier still seeing the stairs, so
-        the chair stopped there for good (Gazebo)."""
-        return self._really_down() or any(
-            r.source == Source.CLASSIFIER and r.ground == Ground.STAIRS_UP
-            for r in self.ground.values()
-            if self._ok(r)
+        classifier's stairs, which give no way up or down, while the 3D camera reads the hidden
+        risers as a drop. At the top edge it did so for seconds and the yes lapsed with the
+        classifier still seeing the stairs, so the chair stopped there for good (Gazebo). The
+        classifier alone, with the 3D camera reading level ground, keeps nothing: a yes never used
+        ended never (second review of #262)."""
+        ok = [r for r in self.ground.values() if self._ok(r)]
+        return self._really_down() or (
+            any(r.source == Source.CLASSIFIER and r.ground == Ground.STAIRS_UP for r in ok)
+            and any(
+                r.source == Source.DEPTH_CAMERA
+                and r.ground == Ground.DROP
+                and r.step_height_m <= self.limits.down_drop_m
+                for r in ok
+            )
         )
 
     def _really_down(self) -> bool:
@@ -714,7 +742,7 @@ class DecisionCore:
         distance within step_m. On wheels step_m counts from the tracks' tip, which meets the
         step once they come down (#144).
         """
-        agreeing = [r for r in self._grounds() if r.ground in STEPS]
+        agreeing = [r for r in self._grounds() if r.ground in STEPS and not r.relabelled]
         if len({SENSOR_OF.get(r.source, r.source) for r in agreeing}) < 2:
             return None
         step_m = self.limits.step_m if step_m is None else step_m
@@ -726,7 +754,7 @@ class DecisionCore:
         """A step two sensors agree on, where any of them sees stairs going down. One sensor
         saying stairs down and the other a curb still asks: it never goes down unasked."""
         return self._confirmed_step(step_m) is not None and any(
-            r.ground == Ground.STAIRS_DOWN for r in self._grounds()
+            r.ground == Ground.STAIRS_DOWN and not r.relabelled for r in self._grounds()
         )
 
     def _held(self, name: str) -> bool:

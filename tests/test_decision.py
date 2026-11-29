@@ -981,12 +981,11 @@ def test_after_the_yes_the_floor_at_the_foot_of_the_stairs_is_not_a_drop():
 @pytest.mark.parametrize("height", [0.52, 0.69])
 def test_after_the_yes_a_drop_just_after_the_stairs_were_seen_down_is_them(height):
     """Past the top edge the 3D camera reads the hidden risers as one drop: 0.69 m for four on the
-    campus's 12-riser flight (Gazebo). Just after a sensor saw the stairs down, it is them."""
-    c = said_yes_to_stairs_down()
-    c.on_ground(GroundReport(NOW + 0.2, 0.9, CLS, Ground.STAIRS_UP))
-    c.on_ground(GroundReport(NOW + 0.2, 0.9, CAM, Ground.FLAT))  # the camera's own reading gone
-    c.on_ground(GroundReport(NOW + 0.2, 0.9, DEPTH, Ground.DROP, 0.0, step_height_m=height))
-    d = c.tick(NOW + 0.2)
+    campus's 12-riser flight (Gazebo). Pitched nose down on them, where a sensor saw the stairs
+    begin just before, it is them (level, it stops: the classifier cannot vouch for it)."""
+    c = yes_at(0.0)
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT))  # the camera's own gone
+    d = fed(c, (*reports, drop(NOW + 0.2, 0.0, height)), NOW + 0.2, motion=0.3)
     assert (d.stop, d.mode, d.reason) == (False, Mode.TRACKS, "Going down the stairs on tracks")
 
 
@@ -1002,18 +1001,16 @@ def test_after_the_yes_the_classifiers_stairs_never_vouch_for_a_drop(height):
     assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
 
 
-def test_after_the_yes_stairs_seen_down_further_back_than_down_recent_m_do_not_vouch():
-    """The memory of the stairs down is bounded by the distance travelled too (review of #262)."""
-    c = DecisionCore(mount=Mount(top_mps=1.0))
-    for r in stairs_down():
-        c.on_ground(r)
-    c.on_motion(level())
-    c.tick(NOW)
-    c.on_command(Command.YES, 0.9)
-    fed(c, stairs_down(), NOW + 0.1)
-    c.travelled_m = c.down_really_m + LIM.down_recent_m + 0.1  # gone on, 1.1 m in 0.2 s
-    drop = GroundReport(NOW + 0.3, 0.9, DEPTH, Ground.DROP, 0.0, 0.6)
-    assert fed(c, (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop), NOW + 0.3).stop
+def test_after_the_yes_a_drop_past_where_the_stairs_began_does_not_vouch():
+    """The memory of the stairs down is bounded by where they began (second review of #262): the
+    chair rolls on 0.4 m past the start within down_forget_s, and a drop there is a drop."""
+    c = yes_at(0.0, SIM)
+    flat = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for k in range(1, 12):  # 1.1 s at 0.36 m/s
+        fed(c, flat, NOW + 0.1 + k / 10, motion=0.3)
+    assert c.travelled_m - c.down_start_m > LIM.down_near_m
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 1.3, 0.0, 0.6))
+    assert fed(c, reports, NOW + 1.3, motion=0.3).stop
 
 
 def test_on_the_flight_after_a_yes_one_sensors_stairs_down_do_not_stop_the_chair():
@@ -1555,3 +1552,141 @@ def test_a_way_report_is_measured_from_the_chairs_furthest_point():
     assert c.from_front_m(Source.DEPTH_CAMERA, math.inf) == math.inf
     assert math.isnan(c.from_front_m(Source.DEPTH_CAMERA, math.nan))
     assert c.from_front_m(Source.DEPTH_CAMERA, 0.5) == 0.0
+
+
+# ---- the second review of #262: nothing the camera classifier sees vouches for a drop, and a yes
+# that was never used ends
+
+SIM = Mount(  # the simulated chair, as mana_sim's core.yaml has it
+    front_wheels_m=0.47,
+    front_tracks_m=1.1,
+    camera_m=0.35,
+    depth_camera_m=0.35,
+    lidar_m=0.4,
+    lidar_height_m=0.63,
+    top_mps=1.2,
+    reaction_s=0.5,
+    decel_mps2=3.0,
+    ground_sensors=2,
+    depth_required=True,
+)
+
+
+def yes_at(distance, mount=None):
+    """A core that was asked at the top of stairs down and said yes; the 3D camera sees them
+    `distance` from its front."""
+    c = DecisionCore(mount=mount) if mount else DecisionCore()
+    for r in stairs_down():
+        c.on_ground(r)
+    c.on_motion(level())
+    c.tick(NOW)
+    c.on_command(Command.YES, 0.9)
+    assert fed(c, stairs_down(distance), NOW + 0.1).mode == Mode.TRACKS
+    return c
+
+
+def drop(at, metres, height):
+    return GroundReport(at, 0.9, DEPTH, Ground.DROP, metres, height)
+
+
+@pytest.mark.parametrize("metres", [0.1, 0.2])
+@pytest.mark.parametrize("height", [0.5, 0.75])
+def test_a_drop_just_after_the_stairs_are_seen_stops_whatever_the_classifier_says(height, metres):
+    """The classifier's direction-less stairs, the camera flat, the stairs seen 0.1 s before at
+    the drop's own place: the drop relabelled as the stairs is no second sensor's stairs down, so
+    it stops on the first tick (second review of #262)."""
+    c = yes_at(0.2)
+    reports = (
+        ground(CLS, Ground.STAIRS_UP),
+        ground(CAM, Ground.FLAT),
+        drop(NOW + 0.2, metres, height),
+    )
+    d = fed(c, reports, NOW + 0.2)
+    assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+
+
+def test_a_drop_beside_another_sensors_own_stairs_down_is_still_the_stairs():
+    """Only another sensor's own stairs down confirm a relabelled drop (the floor at the foot)."""
+    c = yes_at(0.2)
+    reports = (ground(CAM, Ground.STAIRS_DOWN), drop(NOW + 0.2, 0.0, 0.52))
+    d = fed(c, reports, NOW + 0.2)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+
+
+def test_pitched_on_the_flight_a_drop_where_the_stairs_begin_is_them():
+    """Nose down at the edge, the hidden risers read as a 0.69 m drop where the 3D camera saw
+    the stairs begin: still the stairs, so the descent goes on."""
+    c = yes_at(0.0)
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.0, 0.69))
+    d = fed(c, reports, NOW + 0.2, motion=0.3)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+
+
+def test_pitched_a_drop_further_back_than_where_the_stairs_begin_stops_at_once():
+    """Pitched 0.3 rad, the 3D camera's stairs down 0.5 m ahead, 0.1 s later a 0.75 m drop 0.1 m
+    ahead: the chair has gone 0.04 m, so that drop is not where the stairs begin (second review
+    of #262). Time alone ran out only after 1.5 s, half a metre on."""
+    c = yes_at(0.5)
+    fed(c, stairs_down(0.5), NOW + 0.15, motion=0.3)
+    d = fed(c, (ground(CAM, Ground.FLAT), drop(NOW + 0.25, 0.1, 0.75)), NOW + 0.25, motion=0.3)
+    assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+
+
+def test_on_the_chair_a_drop_at_the_start_of_the_stairs_reached_on_the_way_goes_on():
+    """With the simulated chair's mount, slowly on to the 3D camera's stairs, the drop the hidden
+    risers make where they begin is them; none of it stops the chair."""
+    c = yes_at(0.0, SIM)
+    for k in range(1, 6):
+        d = fed(c, stairs_down(0.0), NOW + 0.1 + k / 10, motion=0.3)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 0.7, 0.0, 0.69))
+    d = fed(c, reports, NOW + 0.7, motion=0.3)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+
+
+@pytest.mark.parametrize("pitch", [0.0, 0.3], ids=["level", "pitched"])
+def test_on_the_chair_a_drop_seen_just_after_the_stairs_stops_at_once(pitch):
+    """The same with the simulated chair's mount and speed: 14 ticks of going down in the review."""
+    c = yes_at(0.5, SIM)
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.1, 0.75))
+    d = fed(c, reports, NOW + 0.2, motion=pitch)
+    assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+
+
+def test_a_yes_never_used_ends_when_the_classifier_alone_still_sees_stairs():
+    """Yes at the top, then 10 s level with the classifier's stairs and both cameras flat, then a
+    flight: the yes was for the stairs it was given for, so it is asked again (second review)."""
+    c = yes_at(1.0)
+    flat = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for k in range(100):
+        fed(c, flat, NOW + 0.2 + k / 10)
+    assert not c.down_ok
+    d = fed(c, (*stairs_down(), ground(CLS, Ground.STAIRS_UP)), NOW + 10.3)
+    assert (d.stop, d.reason) == (True, ASK_DOWN)
+
+
+def test_a_yes_ends_when_the_classifier_alone_keeps_it_further_on_than_down_recent_m():
+    c = yes_at(1.0, SIM)
+    flat = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for k in range(100):
+        fed(c, flat, NOW + 0.2 + k / 10)
+    assert not c.down_ok
+
+
+@pytest.mark.parametrize("pitch", [0.4, 0.5, 0.55])
+@pytest.mark.parametrize("metres", [0.2, 0.5])
+def test_going_down_a_near_lidar_obstacle_stops_with_the_simulated_chairs_mount(metres, pitch):
+    """From the chair's front, 0.2 and 0.5 m: a person on the steps, not the steps. The cut at
+    where the plane meets the ground left these unseen at 0.4 to 0.55 rad (second review)."""
+    c = yes_at(0.0, SIM)
+    c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, metres + 0.7))
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
+    d = fed(c, reports, NOW + 0.2, motion=pitch)
+    assert (d.stop, d.reason) == (True, "Obstacle ahead, stopping")
+
+
+def test_going_down_the_lidar_far_past_the_stop_distance_is_still_the_steps():
+    c = yes_at(0.0, SIM)
+    c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, 2.7))  # 2 m from the front
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
+    assert not fed(c, reports, NOW + 0.2, motion=0.5).stop
