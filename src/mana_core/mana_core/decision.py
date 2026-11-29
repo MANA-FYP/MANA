@@ -779,14 +779,20 @@ class DecisionCore:
         self._set(self.mode, True, 0.0, reason, Priority.URGENT)
 
     def _manual(self):
-        """The user drives, on the undercarriage they chose. With no ground sensor at all, or no
-        3D camera now on a host that has one, MANA cannot see a drop, so it slows down as in
-        automatic mode (#85)."""
-        if self._grounds() and not self._depth_missing():
+        """The user drives, on the undercarriage they chose. With no ground sensor at all, not all
+        of the host's ground sensors up yet, or no 3D camera now on a host that has one, MANA
+        cannot see a drop, so it slows down as in automatic mode (#85; the start-up case found by
+        tools/verify_tree.py, #303)."""
+        if self._grounds() and not self._waiting_for_ground() and not self._depth_missing():
             self._set(self.user_mode, False, self.user_speed, "Manual mode", Priority.INFO)
         else:
             speed = min(self.user_speed, self.limits.slow)
-            reason = NO_DEPTH if self._grounds() else NO_GROUND
+            if not self._grounds():
+                reason = NO_GROUND
+            elif self._waiting_for_ground():
+                reason = self._waiting_reason()
+            else:
+                reason = NO_DEPTH
             self._set(self.user_mode, False, speed, reason, Priority.WARNING)
 
     def _tracks(self):
