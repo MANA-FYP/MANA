@@ -21,11 +21,11 @@ Guards: a reading that is not a number, or outside 300 to 1100 hPa, is ignored a
 estimate is returned. The floor is also reported `unsure` when the drift-corrected height is
 more than `resid_frac` (0.3) of a floor away from the nearest floor: a wrong `floor_h` (beyond
 about 3 floors), a pressure step that is not a floor change, or drift the follower has lost all
-show up as `unsure` and not as a confident wrong floor (the drift follower does not run while
-it is that far off, so a held step stays `unsure` until it goes away). Tested limits: still for
-2 h at 1.0 and 1.5 hPa/h the floor stays right and sure; a 0.3 hPa (2.5 m) step held
-30 to 600 s is `unsure`, never a confident wrong floor; 3.5 m and 4.5 m floors with `floor_h` left at 4 m, 5 floors
-up, are never confidently wrong (the first floors are still told right). Steps under about
+show up as `unsure` and not as a confident wrong floor (the drift follower does not run while it
+is that far off, so a held step stays `unsure` until it goes away). Tested limits: still for 2 h
+at 1.0 and 1.5 hPa/h the floor stays right and sure; a 0.3 hPa (2.5 m) step held 30 to 600 s is
+`unsure`, never a confident wrong floor; 3.5 m and 4.5 m floors with `floor_h` left at 4 m, 5
+floors up, are never confidently wrong (the first floors are still told right). Steps under about
 1.2 m (0.15 hPa) are not seen and are absorbed as drift.
 
 Optional events: `on_stairs` (the core sees stairs and the person is climbing) and `stepping`
