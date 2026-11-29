@@ -18,6 +18,8 @@ from enum import IntEnum
 
 import py_trees
 
+from mana_core.stability import tip_margin
+
 # Codes match the constants in mana_msgs; tests/test_decision.py checks that they stay in step.
 
 
@@ -101,6 +103,9 @@ SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mod
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
+TIP_STOP = "Tipping risk, stopping"
+TIP_STAIRS = "Tipping risk on the stairs, holding the slow speed"
+TIP_SLOW = "Tilting, slowing down"
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
@@ -188,6 +193,13 @@ class Limits:
     # an obstacle coming towards the device at least this fast (a person walking at it) counts
     # nearer, by how far it comes while the device stops; slower is taken for depth noise
     approach_mps: float = 0.3
+    # the static tip-over margin (stability.py): below the first the device slows down, below the
+    # second it stops, but not on a flight of stairs (see _tip). Placeholders, kept conservative
+    # until the mechanical team gives the device's own limits; they act only where the Mount knows
+    # the device's centre of mass and its support.
+    margin_slow_deg: float = 15.0
+    margin_stop_deg: float = 8.0
+    margin_release_deg: float = 2.0  # a tipping stop holds until the margin is this much above
 
 
 @dataclass(frozen=True)
@@ -231,6 +243,22 @@ class Mount:
     # to hear and react, plus 0.8 m to stop: 2.1 m (docs/results.md, 26 November). Drops only (a
     # fall): an obstacle the cane meets first. 0: none, as on a chair whose limit slows it.
     walker_reach_m: float = 0.0
+    # tip-over (stability.py): the device with its rider, from the chair's centre. All placeholders
+    # until the mechanical team gives the real masses and centre of mass (docs/decisions.md, D16).
+    # com_height_m 0, or no support for the mode: unknown, and the tip-over rule is off.
+    com_height_m: float = 0.0  # centre of mass above the ground contact
+    com_fore_m: float = 0.0  # and ahead of the chair's centre
+    com_left_m: float = 0.0  # and left of it
+    wheel_base_m: float = 0.0  # the wheels' contact rectangle: axle to axle
+    wheel_track_m: float = 0.0  # and left wheel to right wheel
+    track_length_m: float = 0.0  # the tracks' contact length, on stairs
+    track_spacing_m: float = 0.0  # and the distance between the two tracks' middles
+
+    def support_m(self, mode: Mode) -> tuple[float, float]:
+        """Length and width of the support rectangle for this mode (0: unknown)."""
+        if mode == Mode.TRACKS:
+            return self.track_length_m, self.track_spacing_m
+        return self.wheel_base_m, self.wheel_track_m
 
     def travel_m(self, speed_limit: float) -> float:
         """How far the chair goes at this speed limit, from a stop decided to standing still."""
@@ -761,6 +789,53 @@ class DecisionCore:
             return "Possible step ahead, slowing down"
         return None
 
+    def _tip_margin_deg(self) -> float:
+        """The static tip-over margin now, or inf when it is unknown: no fresh motion report, or
+        no centre of mass or support for the mode in the Mount."""
+        mount = self.mount
+        length, width = mount.support_m(self.mode if self.automatic else self.user_mode)
+        if not self._ok(self.motion) or not (mount.com_height_m > 0 and length > 0 and width > 0):
+            return math.inf
+        m = self.motion
+        return tip_margin(
+            m.pitch_rad,
+            m.roll_rad,
+            mount.com_height_m,
+            length,
+            width,
+            mount.com_fore_m,
+            mount.com_left_m,
+        ).least_deg
+
+    def _on_flight(self) -> bool:
+        """On tracks and tilted, or with a step in sight: mid-flight, where a stop is the worse."""
+        mode = self.mode if self.automatic else self.user_mode
+        return mode == Mode.TRACKS and (
+            self.level_since is None or self._confirmed_step() is not None
+        )
+
+    def _tipping(self) -> bool:
+        held = self.decision.reason == TIP_STOP  # a stop holds until the margin is back up
+        release = self.limits.margin_release_deg if held else 0.0
+        return self._tip_margin_deg() < self.limits.margin_slow_deg + release
+
+    def _tip(self):
+        """Slow down below margin_slow_deg, stop below margin_stop_deg. On a flight of stairs a
+        stop is worse than the tilt: the device would stand tilted on the nosings, and the rider
+        cannot step off. There it holds the slow speed on tracks and says so. This is a judgement
+        for the team to review (docs/decisions.md, D16)."""
+        lim = self.limits
+        mode = self.mode if self.automatic else self.user_mode
+        speed = lim.slow if self.automatic else min(lim.slow, self.user_speed)
+        held = self.decision.reason == TIP_STOP
+        if self._tip_margin_deg() < lim.margin_stop_deg + (lim.margin_release_deg if held else 0.0):
+            if self._on_flight():
+                self._set(mode, False, speed, TIP_STAIRS, Priority.WARNING)
+            else:
+                self._set(mode, True, 0.0, TIP_STOP, Priority.URGENT)
+        else:
+            self._set(mode, False, speed, TIP_SLOW, Priority.WARNING)
+
     # ---- the tree
 
     def _set(self, mode, stop, speed, reason, priority):
@@ -828,6 +903,11 @@ class DecisionCore:
                     "going down",
                     lambda: self._held("stairs down") and self.down_ok,
                     self._tracks,
+                ),
+                branch(  # above manual: a driving command does not tip the device over
+                    "tipping",  # below the stairs-down question and the way down: they come first
+                    self._tipping,
+                    self._tip,
                 ),
                 branch(
                     "manual",
