@@ -53,13 +53,16 @@ def slope_ground(deg):
     return run, lambda y: table[np.clip(np.round(np.asarray(y) / STEP).astype(int), 0, len(ys) - 1)]
 
 
-def read_over_the_slope(deg, every=0.25):
+def read_over_the_slope(deg, every=0.25, ground=None, ys=None):
     """(y, reading) at every 25 cm from 4 m before the slope to 2 m past it, wheels, the chair
-    pitched by its two axles, the camera as the mount puts it, depth_node told that pitch."""
-    run, height = slope_ground(deg)
+    pitched by its two axles, the camera as the mount puts it, depth_node told that pitch.
+    ground is (run, height) when it is not the slope with its deck, ys the chair's places."""
+    run, height = ground or slope_ground(deg)
     mx, _y, mz, *_ = SENSORS["depth_link"]
     out = []
-    for y in np.arange(8.0, 12.0 + 2 * run + DECK_M + 2.0, every):
+    if ys is None:
+        ys = np.arange(8.0, 12.0 + 2 * run + DECK_M + 2.0, every)
+    for y in ys:
         rear, front = height(np.array([y - AXLE_M, y + AXLE_M]))
         pitch = -math.atan2(front - rear, 2 * AXLE_M)  # REP 103: nose up is negative
         cy = y + mx * math.cos(pitch) + mz * math.sin(pitch)
@@ -79,6 +82,54 @@ def test_a_slope_up_to_16_degrees_is_a_ramp_or_flat_never_a_hazard(deg):
     bad = [(y, r) for y, r in read_over_the_slope(deg) if r.ground not in (dp.FLAT, dp.RAMP)]
     assert len(bad) <= 1, bad
     assert not [b for b in bad if b[1].distance_m == 0.0], bad
+
+
+def crest_ground(deg, drop_m):
+    """A slope that climbs RISE_M at deg from y = 12 and ends in a drop of drop_m at its crest,
+    level beyond: (the crest's y, (run, height))."""
+    run = RISE_M / math.tan(math.radians(deg))
+    crest = 12.0 + run
+    ys = np.arange(0.0, 40.0, STEP)
+    table = np.where(ys < crest, np.clip((ys - 12.0) / run, 0, 1) * RISE_M, RISE_M - drop_m)
+    return crest, (
+        run,
+        lambda y: table[np.clip(np.round(np.asarray(y) / STEP).astype(int), 0, len(ys) - 1)],
+    )
+
+
+def read_up_to_the_crest(deg, drop_m, nearest=0.35):
+    """(metres from the chair's centre to the crest, reading) every 5 cm, from 4 m out to nearest:
+    the front axle, 0.3 m ahead of the centre, is still on the slope."""
+    crest, ground = crest_ground(deg, drop_m)
+    ys = np.arange(crest - 4.0, crest - nearest + 1e-9, 0.05)
+    return [
+        (round(float(crest - y), 2), r) for y, r in read_over_the_slope(deg, ground=ground, ys=ys)
+    ]
+
+
+# The nearest crest-to-chair distance (m) at which the reader on main read the drop or curb at the
+# crest as no hazard, so far as the frame is within 2 m (inf: every frame read a hazard). Main
+# reads the 15 degree ramp itself as stairs, which is why its misses there reach so far.
+MAIN_NEAREST_MISS = {
+    (12, 0.15): 0.7,
+    (12, 0.3): math.inf,
+    (14, 0.15): 0.6,
+    (14, 0.3): math.inf,
+    (15, 0.15): 0.45,
+    (15, 0.3): 0.95,
+}
+
+
+@pytest.mark.parametrize("deg,drop_m", list(MAIN_NEAREST_MISS))
+def test_a_drop_or_curb_right_after_the_crest_is_read_as_far_as_before(deg, drop_m):
+    # the chair pitched nose up on the slope, the ground past the crest lower by drop_m: the plane
+    # carried on from the chair makes that lower ground look like a slope down, and it must not be
+    # taken for a ramp. Frames every 5 cm until the front axle is at the edge.
+    hazards = (dp.DROP, dp.CURB, dp.STAIRS_DOWN)
+    misses = [
+        e for e, r in read_up_to_the_crest(deg, drop_m) if e < 2.0 and r.ground not in hazards
+    ]
+    assert min(misses, default=math.inf) >= MAIN_NEAREST_MISS[(deg, drop_m)], misses
 
 
 # ---- what must still be a hazard, seen from the same camera, on level ground and on the slope

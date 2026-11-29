@@ -282,9 +282,12 @@ def _slope_from_blind_zone(d, h, changes, settings, tan_pitch=0.0):
         return None
     if not settings.ramp_slope <= abs(slope) <= settings.ramp_max:
         return None
-    # a pitched chair stands on a slope that may end under it: that slope and the one in view
-    # then meet up to ramp_reach_m behind the camera's foot, tan_pitch * that off the plane
-    if at_zero * np.sign(slope) > settings.ramp_join_m + abs(tan_pitch) * settings.ramp_reach_m:
+    # a chair nose down (tan_pitch > 0, REP 103) on a slope that may end under it sees the ground
+    # ahead rise from the plane carried on: slope and plane then meet up to ramp_reach_m behind
+    # the camera's foot, tan_pitch * that off the plane. Not nose up: a lower plateau past a crest
+    # would look like a down slope from there, and a drop or a curb down would read as a ramp.
+    reach = abs(tan_pitch) * settings.ramp_reach_m if slope > 0 and tan_pitch > 0 else 0.0
+    if at_zero * np.sign(slope) > settings.ramp_join_m + reach:
         return None
     if (slope * x[0] + at_zero) * slope <= 0:  # it meets that level only past the ground seen
         return None

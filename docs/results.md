@@ -1525,10 +1525,11 @@ python3 tools/door_sign_sizes.py --root datasets/gsds --hard
 The specification asks for inclines up to 15 degrees. The depth reader capped a ramp at a slope of
 0.25 (14 degrees), and a pitch past 0.25 counted as climbing stairs, so a 15 degree slope read as
 a drop, a curb or stairs at the foot and again at the far end. The cap is now 0.29 (16 degrees: the
-15 and a margin); a pitched chair's slope may end up to 0.25 m behind the camera's foot; and where
-the last bins climb in a straight line, the top row of the image meets the slope sooner than level
-ground, so the ground ending there is no hole. A step, curb, flight or drop is unchanged: the
-existing tests for them pass, and so do the Gazebo frames. Wheels over a slope with a 3 m level
+15 and a margin); for a chair pitched nose down, a slope that rises ahead of the plane carried on
+may meet it up to 0.25 m behind the camera's foot (the far foot of a way down); and where the last
+bins climb in a straight line, the top row of the image meets the slope sooner than level ground,
+so the ground ending there is no hole. On level ground a step, curb, flight or drop is unchanged:
+the existing tests for them pass, and so do the Gazebo frames. Wheels over a slope with a 3 m level
 deck, the chair pitched by its two axles, a frame every 25 cm (`tests/test_depth_slope.py`):
 
 | Slope (degrees) | Frames | Hazard before | At 0 m before | Hazard after | At 0 m after |
@@ -1544,6 +1545,32 @@ deck, the chair pitched by its two axles, a frame every 25 cm (`tests/test_depth
 
 The one frame left at 15 and 16 degrees is the crest of the way down, a change of slope read at
 2.7 m. A curb of 0.20 m or more is read as stairs, as before.
+
+A drop or a curb right after the crest of a 12 to 15 degree ramp is the case the reach must not
+hide: the chair is nose up, and with the plane carried on the lower ground past the crest looks
+like a way down. An earlier form of the change, which allowed that reach nose up as well, read a
+0.3 m drop at the crest of a 15 degree ramp as a ramp when it was 0.90 and 0.85 m ahead of the
+chair's centre, and a 0.15 m curb as flat or ramp over the last 0.9 m. The reach now applies only
+nose down. Frames every 5 cm from 4 m out to 0.35 m (the front axle, 0.3 m ahead of the centre,
+still on the ramp), counting those within 2 m that read as ramp or flat instead of a drop, a curb
+or stairs down (`tests/test_depth_slope.py`):
+
+| Slope (degrees) | Drop at the crest (m) | Main | Before the fix | After the fix |
+|---|---|---|---|---|
+| 12 | 0.15 | 5 (0.9 to 0.7 m) | 10 (0.9 to 0.45 m) | 5 (0.9 to 0.7 m) |
+| 12 | 0.3 | 0 | 0 | 0 |
+| 14 | 0.15 | 7 (0.9 to 0.6 m) | 12 (0.9 to 0.35 m) | 7 (0.9 to 0.6 m) |
+| 14 | 0.3 | 0 | 0 | 0 |
+| 15 | 0.15 | 30 (1.95 to 0.45 m) | 12 (0.9 to 0.35 m) | 8 (0.9 to 0.55 m) |
+| 15 | 0.3 | 21 (1.95 to 0.95 m) | 2 (0.9 and 0.85 m) | 0 |
+
+Main reads the 15 degree ramp itself as stairs or a curb, which is why its count is high there. At
+12 and 14 degrees the fix gives main's frames back exactly; at 15 degrees the hazard is read from
+as far as on main or farther. Inside 0.35 m the front axle is at or past the edge, and the chair
+is pitched by it: a 0.3 m drop is then read as a ramp or stairs up at 0.30 to 0.20 m (12
+degrees), 0.30 and 0.25 m (14) and 0.25 and 0.20 m (15). That is the same before and after the
+fix; main reads some of those frames as a curb.
+
 ## Glass walls and doors, found pixel by pixel
 
 A 3D camera's light mostly passes through glass, so a glass wall or a closed glass door can read
