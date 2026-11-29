@@ -47,7 +47,7 @@ class Fault:
 
 
 FAULTS = [
-    Fault("frozen_bridge", "off", "SIGSTOP on the bridge", status=(0,)),
+    Fault("frozen_bridge", "off", "SIGSTOP on the bridge", status=(0, 1)),
     Fault("frozen_host", "off", "SIGSTOP on the host node", status=(0, 1)),
     Fault("command_cut", "off", "bridge frozen, heartbeat kept by this tool", status=(1,)),
     Fault(

@@ -20,7 +20,10 @@
  * can time the round trip without a shared clock. A command whose number is not above the last
  * one accepted on its topic (a replayed or reordered command) is ignored: no echo, and it does not
  * refresh the command timeout. The numbers start again from 1 when the bridge restarts, so the
- * last numbers are forgotten when the watchdog trips.
+ * last numbers are forgotten when the watchdog trips. Limit: after a trip an old command still in
+ * flight is accepted once (its number is above 0) and refreshes the command timeout; the
+ * heartbeat is a separate stream and the re-arm still needs zero commands, so it cannot turn the
+ * motors on by itself, but a non-zero one keeps them in the re-arm state. See docs/hil-plan.md.
  */
 #include <stdio.h>
 #include <string.h>
@@ -58,8 +61,10 @@ static int64_t last_hb_us, last_cmd_us;
 static volatile uint32_t last_hb, good_beats;
 static volatile uint32_t last_seq_wheels, last_seq_tracks;  /* highest accepted sequence numbers */
 static volatile int state = OFF_NO_HB;
-static volatile int cmds_zero;  /* the last wheel and track commands were both zero */
-static geometry_msgs__msg__Twist wheels_in, tracks_in, wheels_fb, tracks_fb;
+static volatile int cmds_zero;  /* the last accepted wheel and track commands were both zero */
+/* wheels_in and tracks_in are the subscription buffers: a rejected (replayed) command overwrites
+ * them. The last accepted commands are copied here, and cmds_zero is computed from these. */
+static geometry_msgs__msg__Twist wheels_in, tracks_in, wheels_ok, tracks_ok, wheels_fb, tracks_fb;
 static std_msgs__msg__UInt32 hb_in;
 static std_msgs__msg__Int32 status_out;
 static rcl_publisher_t wheels_pub, tracks_pub, status_pub;
@@ -140,18 +145,18 @@ static void on_status_timer(rcl_timer_t *timer, int64_t last_call) {
 
 static void on_wheels(const void *msg) {
   if (!accept_seq(msg, &last_seq_wheels)) return;
-  wheels_in = *(const geometry_msgs__msg__Twist *)msg;
-  cmds_zero = is_zero(&wheels_in) && is_zero(&tracks_in);
+  wheels_ok = *(const geometry_msgs__msg__Twist *)msg;
+  cmds_zero = is_zero(&wheels_ok) && is_zero(&tracks_ok);
   stamp(&last_cmd_us);
-  echo(&wheels_in, &wheels_fb, &wheels_pub);
+  echo(&wheels_ok, &wheels_fb, &wheels_pub);
 }
 
 static void on_tracks(const void *msg) {
   if (!accept_seq(msg, &last_seq_tracks)) return;
-  tracks_in = *(const geometry_msgs__msg__Twist *)msg;
-  cmds_zero = is_zero(&wheels_in) && is_zero(&tracks_in);
+  tracks_ok = *(const geometry_msgs__msg__Twist *)msg;
+  cmds_zero = is_zero(&wheels_ok) && is_zero(&tracks_ok);
   stamp(&last_cmd_us);
-  echo(&tracks_in, &tracks_fb, &tracks_pub);
+  echo(&tracks_ok, &tracks_fb, &tracks_pub);
 }
 
 static void uros_task(void *arg) {

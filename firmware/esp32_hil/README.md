@@ -4,7 +4,7 @@
 `docs/hil-plan.md`, which says what it must prove and how it is measured.
 
 What it does: receives the host's wheel and track commands over micro-ROS, echoes them as simulated
-feedback, and switches a `MOTORS_ON` pin off when the heartbeat or the commands stop for 0.2 s. It publishes `/hil/status` at 20 Hz from a timer, with or without commands, and ignores a command whose sequence number (`linear.z`) is not above the last accepted one on that topic (a replay).
+feedback, and switches a `MOTORS_ON` pin off when the heartbeat or the commands stop for 0.2 s. It publishes `/hil/status` at 20 Hz from a timer, with or without commands, and ignores a command whose sequence number (`linear.z`) is not above the last accepted one on that topic (a replay). Limit: the numbers are forgotten when the watchdog trips (the bridge starts again from 1), so one old command still in flight after a trip is accepted once; it cannot turn the motors on, since re-arming needs zero commands, but a non-zero one keeps the board in the re-arm state.
 
 ## Needs
 

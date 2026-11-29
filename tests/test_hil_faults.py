@@ -1,5 +1,6 @@
 """tools/hil_faults.py: the judging and the run loop, against a fake board (no ROS, no hardware)."""
 
+import re
 import sys
 from pathlib import Path
 
@@ -87,7 +88,10 @@ def test_a_board_that_never_goes_off_fails():
 
 
 def test_the_status_must_say_why_it_is_off():
-    assert not hf.run_fault(BY_NAME["frozen_bridge"], FakeEnv(status=1), 1)[0].passed  # not 0
+    # a frozen bridge also stops the commands, and the 0.2 s command timeout trips first
+    assert hf.run_fault(BY_NAME["frozen_bridge"], FakeEnv(status=1), 1)[0].passed
+    assert hf.run_fault(BY_NAME["frozen_bridge"], FakeEnv(status=0), 1)[0].passed
+    assert not hf.run_fault(BY_NAME["frozen_bridge"], FakeEnv(status=2), 1)[0].passed
     assert hf.run_fault(BY_NAME["command_cut"], FakeEnv(status=1), 1)[0].passed
     assert not hf.run_fault(BY_NAME["command_cut"], FakeEnv(status=0), 1)[0].passed
 
@@ -155,6 +159,11 @@ def test_faults_that_need_hardware_or_a_person_are_skipped_without_their_flags()
 
 
 def test_the_limits_are_the_plans():
-    assert hf.OFF_LIMIT_S == 0.30
-    assert hf.HOST_STOP_S >= 0.5  # the host's watchdog is 0.5 s
-    assert all(f.limit_s == 0.30 for f in hf.FAULTS if f.check == "off")
+    plan = (Path(__file__).resolve().parents[1] / "docs" / "hil-plan.md").read_text("utf-8")
+    off = float(re.search(r"\*\*at most (\d\.\d+) s\*\*", plan).group(1))
+    hb = float(re.search(r"Heartbeat timeout on the board \| (\d\.\d+) s", plan).group(1))
+    host = float(re.search(r"`watchdog_s` = (\d\.\d+) s", plan).group(1))
+    assert (off, hb, host) == (0.30, 0.25, 0.5)  # the numbers the plan states
+    assert hf.OFF_LIMIT_S == off and hf.OFF_LIMIT_S > hb
+    assert hf.HOST_STOP_S >= host
+    assert all(f.limit_s == off for f in hf.FAULTS if f.check == "off")
