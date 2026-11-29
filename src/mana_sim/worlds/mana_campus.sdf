@@ -4,7 +4,8 @@
   (python -m mana_sim.campus, seed None). Do not edit by hand.
 
   Steps 0.17 m, curb 0.12 m, entrance ramp 4.8 deg,
-  terrace ramp 7.0 deg, drop 1.0 m, sun 0.9, floor shade 0.0.
+  terrace ramp 7.0 deg, slope 15 deg, drop 1.0 m, sun 0.9,
+  floor shade 0.0.
   Heights: street 0, plaza 0.12, building floor 0.63, terrace 1.12,
   upper floor 2.16.
 
@@ -15,6 +16,7 @@
     before_steps                   x   10.00  y    1.00  yaw  1.571  ground 0.120
     before_entrance_ramp           x   14.00  y   -3.07  yaw  1.571  ground 0.120
     lobby                          x   12.00  y    9.00  yaw  1.571  ground 0.630
+    classroom                      x   22.00  y    9.50  yaw  3.142  ground 0.630
     corridor                       x    2.00  y   15.50  yaw  0.000  ground 0.630
     before_glass_door              x   17.00  y   15.50  yaw  0.000  ground 0.630
     outside_dark_room              x    8.00  y    9.50  yaw  3.142  ground 0.630
@@ -22,6 +24,7 @@
     behind_building                x   18.00  y   31.00  yaw -1.571  ground 0.120
     before_terrace_ramp            x  -19.00  y   -5.00  yaw  1.571  ground 0.120
     terrace                        x  -19.00  y   13.00  yaw  1.571  ground 1.120
+    before_slope                   x   -6.50  y    8.00  yaw  1.571  ground 0.120
     before_upper_stairs            x   29.50  y    5.00  yaw  1.571  ground 0.120
     upper_floor                    x   29.50  y   15.63  yaw -1.571  ground 2.160
     scenario_level                 x   -2.00  y    2.00  yaw  1.571  ground 0.120
@@ -175,6 +178,8 @@
         <collision name="terrace"><pose>-19 13 0.62 0 0 0</pose><geometry><box><size>14 14 1</size></box></geometry></collision>
         <visual name="terrace"><pose>-19 13 0.62 0 0 0</pose><geometry><box><size>14 14 1</size></box></geometry><material><ambient>0.496 0.48 0.44 1</ambient><diffuse>0.62 0.6 0.55 1</diffuse></material></visual>
         <visual name="terrace_edge_stripe"><pose>-19 19.9 1.122 0 0 0</pose><geometry><box><size>14 0.2 0.004</size></box></geometry><material><ambient>0.72 0.08 0.08 1</ambient><diffuse>0.9 0.1 0.1 1</diffuse></material></visual>
+        <collision name="slope_deck"><pose>-6.5 16.4856 0.52 0 0 0</pose><geometry><box><size>3 3 0.8</size></box></geometry></collision>
+        <visual name="slope_deck"><pose>-6.5 16.4856 0.52 0 0 0</pose><geometry><box><size>3 3 0.8</size></box></geometry><material><ambient>0.496 0.48 0.44 1</ambient><diffuse>0.62 0.6 0.55 1</diffuse></material></visual>
         <collision name="upper_stairs_1"><pose>29.5 9.815 0.205 0 0 0</pose><geometry><box><size>3 3.63 0.17</size></box></geometry></collision>
         <visual name="upper_stairs_1"><pose>29.5 9.815 0.205 0 0 0</pose><geometry><box><size>3 3.63 0.17</size></box></geometry><material><ambient>0.44 0.44 0.48 1</ambient><diffuse>0.55 0.55 0.6 1</diffuse></material></visual>
         <collision name="upper_stairs_2"><pose>29.5 9.98 0.29 0 0 0</pose><geometry><box><size>3 3.3 0.34</size></box></geometry></collision>
@@ -219,6 +224,10 @@
         <visual name="entrance_ramp"><pose>14 2.9675 0.3252 0.0838 0 0</pose><geometry><box><size>4 6.0948 0.1</size></box></geometry><material><ambient>0.6 0.496 0.2 1</ambient><diffuse>0.75 0.62 0.25 1</diffuse></material></visual>
         <collision name="terrace_ramp"><pose>-19 1.9339 0.5704 0.1222 0 0</pose><geometry><box><size>4 8.2055 0.1</size></box></geometry></collision>
         <visual name="terrace_ramp"><pose>-19 1.9339 0.5704 0.1222 0 0</pose><geometry><box><size>4 8.2055 0.1</size></box></geometry><material><ambient>0.6 0.496 0.2 1</ambient><diffuse>0.75 0.62 0.25 1</diffuse></material></visual>
+        <collision name="slope_up"><pose>-6.5 13.5058 0.4717 0.2618 0 0</pose><geometry><box><size>3 3.091 0.1</size></box></geometry></collision>
+        <visual name="slope_up"><pose>-6.5 13.5058 0.4717 0.2618 0 0</pose><geometry><box><size>3 3.091 0.1</size></box></geometry><material><ambient>0.6 0.496 0.2 1</ambient><diffuse>0.75 0.62 0.25 1</diffuse></material></visual>
+        <collision name="slope_down"><pose>-6.5 19.4655 0.4717 -0.2618 0 0</pose><geometry><box><size>3 3.091 0.1</size></box></geometry></collision>
+        <visual name="slope_down"><pose>-6.5 19.4655 0.4717 -0.2618 0 0</pose><geometry><box><size>3 3.091 0.1</size></box></geometry><material><ambient>0.6 0.496 0.2 1</ambient><diffuse>0.75 0.62 0.25 1</diffuse></material></visual>
       </link>
     </model>
 

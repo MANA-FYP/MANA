@@ -250,6 +250,7 @@ and `worlds/mana_campus.sdf` is its default (do not edit it by hand: the tests c
 | y -6 to 34 | the plaza, a curb above the street along its whole length |
 | x 0 to 24, y 6 to 26 | a building, its floor 3 risers up: steps and a ramp at the south door, stairs down at the north door; inside a lobby, a corridor, a dark room (roofed), a room with tables and a hall with tables and chairs, 1 m doors; a closed glass door and glass wall across the corridor at x 21 |
 | x -26 to -12, from y 6 | a terrace, a drop above the plaza on three sides, a ramp up from the south |
+| x -8 to -5, y 12 to 21 | an inclined plane: up a 15 degree ramp (0.8 m), a level deck of 3 m, down again; start `before_slope`. Played, with the other legs of the real route, by `tools/route_check.py` (the lab's `route_check.sh`): how the 3D camera's reader and the core take 15 degrees is in `docs/coverage.md` |
 | x 26 to 35, from y 11.63 | an upper floor, 12 risers above the plaza (2.04 m at 17 cm): a flight of stairs up from the south (x 28 to 31, from y 8), walled on both sides; walls round the floor, open only at the top of the stairs |
 
 ```bash
