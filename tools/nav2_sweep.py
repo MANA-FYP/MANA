@@ -5,6 +5,9 @@
     python3 tools/nav2_sweep.py run ID --out DIR           # the goals, with Nav2 up (ROS needed)
     python3 tools/nav2_sweep.py table DIR [--skipped FILE] # the ranked summary of DIR/runs/*.json
 
+The table ranks safest first: fewest contacts, then near misses, then most goals reached, then
+the shortest time. REPEATS=3 (or run --repeats 3) drives the goal list three times per combination.
+
 The grid (24 combinations, a fractional design of the full 36): the controller (DWB, MPPI, Regulated
 Pure Pursuit) x the inflation radius (0.45, 0.6, 0.8 m) x the costmap resolution (0.05, 0.1 m) at
 the local costmap's update rate of 5 Hz (18), and the same three controllers at 10 Hz with the
@@ -271,6 +274,7 @@ def summarise(runs: list[dict]) -> list[dict]:
         lines.append({
             "combo": cid,
             "goals": len(goals),
+            "repeats": max(r.get("repeats", 1) for r in rs),
             "success": len(ok) / len(goals) if goals else 0.0,
             "time_s": statistics.fmean(g["seconds"] for g in ok) if ok else math.nan,
             "path_m": statistics.fmean(g["path_m"] for g in ok) if ok else math.nan,
@@ -287,12 +291,14 @@ def summarise(runs: list[dict]) -> list[dict]:
 
 
 def rank(lines: list[dict]) -> list[dict]:
-    """Best first: most goals reached, then fewest contacts, fewest near misses, shortest time."""
+    """Safest first, then best: fewest contacts, fewest near misses, most goals reached, shortest
+    time. Contacts count before the success rate, so 5 of 5 goals with 2 contacts ranks below 4 of 5
+    with none: a chair that reaches every goal by hitting a wall is not the better setting."""
     inf = math.inf
 
     def key(s):
         t = inf if math.isnan(s["time_s"]) else s["time_s"]
-        return (-s["success"], s["contacts"], s["near_misses"], t)
+        return (s["contacts"], s["near_misses"], -s["success"], t)
 
     return sorted(lines, key=key)
 
@@ -304,7 +310,13 @@ def _n(v: float, fmt: str) -> str:
 def format_table(lines: list[dict], skipped=()) -> str:
     head = (f"{'#':>2} {'combination':<24}{'reached':>8}{'time s':>8}{'path m':>8}{'clear m':>8}"
             f"{'near':>5}{'hit':>4}{'stops':>6}{'cpu %':>7}{'peak %':>7}")  # fmt: skip
-    out = [head, "-" * len(head)]
+    reps = max((s.get("repeats", 1) for s in lines), default=1)
+    runs = "single run per combination" if reps == 1 else f"{reps} runs per combination"
+    out = [
+        f"{runs}; not a ranking of best, differences of one goal are noise",
+        head,
+        "-" * len(head),
+    ]
     for n, s in enumerate(rank(lines), 1):
         out.append(
             f"{n:>2} {s['combo']:<24}{s['success'] * 100:>7.0f}%{_n(s['time_s'], '.0f'):>8}"
@@ -354,7 +366,7 @@ def walls():
             if b.collide and b.z0 < ground + 0.9 and b.z1 > ground + 0.25]  # fmt: skip
 
 
-def run(cid: str, out: Path, timeout_s: float) -> int:
+def run(cid: str, out: Path, timeout_s: float, repeats: int = 1) -> int:
     import threading
 
     import rclpy
@@ -402,7 +414,7 @@ def run(cid: str, out: Path, timeout_s: float) -> int:
     stop = threading.Event()
     threading.Thread(target=sample, daemon=True).start()
     rows = []
-    for gx, gy, gyaw in GOALS_WORLD:
+    for gx, gy, gyaw in GOALS_WORLD * repeats:
         mx, my = in_start_frame(gx, gy, (sx, sy, syaw))
         n0 = len(traj)
         busy.set()
@@ -421,7 +433,7 @@ def run(cid: str, out: Path, timeout_s: float) -> int:
     runs = out / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     (runs / f"{cid}.json").write_text(json.dumps({
-        "combo": cid, "goals": rows,
+        "combo": cid, "goals": rows, "repeats": repeats,
         "cpu_mean_pct": round(statistics.fmean(cpu), 1) if cpu else None,
         "cpu_peak_pct": round(max(cpu), 1) if cpu else None,
     }, indent=1))  # fmt: skip
@@ -442,6 +454,8 @@ def main(argv=None) -> int:
     r.add_argument("id")
     r.add_argument("--out", required=True)
     r.add_argument("--timeout", type=float, default=240.0, help="wall seconds per goal")
+    r.add_argument("--repeats", type=int, default=int(os.environ.get("REPEATS", "1")),
+                   help="times to drive the goal list (default: env REPEATS, else 1)")  # fmt: skip
     t = sub.add_parser("table")
     t.add_argument("dir")
     t.add_argument("--skipped", help="a file with the skipped ids, one per line")
@@ -461,7 +475,7 @@ def main(argv=None) -> int:
         out.write_text(yaml.safe_dump(overlay(yaml.safe_load(Path(base).read_text()), a.id)))
         print(out)
     elif a.cmd == "run":
-        return run(a.id, Path(a.out), a.timeout)
+        return run(a.id, Path(a.out), a.timeout, max(1, a.repeats))
     else:
         runs = [json.loads(f.read_text()) for f in sorted((Path(a.dir) / "runs").glob("*.json"))]
         skipped = (

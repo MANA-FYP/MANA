@@ -127,10 +127,32 @@ def test_summarise_and_rank():
     assert s["b"]["success"] == 0.5 and s["b"]["time_s"] == 30 and s["b"]["contacts"] == 1
     assert [x["combo"] for x in ns.rank(list(s.values()))] == ["c", "a", "b"]  # a has a near miss
     text = ns.format_table(list(s.values()), ["x_i0.6_r0.05_u5"])
-    assert text.splitlines()[2].split()[1] == "c" and "skipped (1" in text
+    assert text.splitlines()[3].split()[1] == "c" and "skipped (1" in text
+    assert text.splitlines()[0].startswith("single run per combination; not a ranking of best")
 
 
 def test_summarise_nothing_reached():
     s = ns.summarise([{"combo": "z", "goals": [_goal("aborted", 5, 0, None)]}])[0]
     assert s["success"] == 0 and math.isnan(s["time_s"])
     assert "-" in ns.format_table(s and [s])
+
+
+def test_contacts_count_before_success():
+    """5 of 5 goals with 2 contacts must not beat 4 of 5 with none."""
+    runs = [
+        {
+            "combo": "hits",
+            "goals": [_goal("reached", 30, 9, 0.0)] * 2 + [_goal("reached", 30, 9, 0.5)] * 3,
+        },
+        {
+            "combo": "clean",
+            "goals": [_goal("reached", 40, 9, 0.5)] * 4 + [_goal("aborted", 99, 3, 0.5)],
+        },
+    ]
+    s = ns.summarise(runs)
+    assert [x["combo"] for x in ns.rank(s)] == ["clean", "hits"]
+
+
+def test_repeats_in_the_header():
+    s = ns.summarise([{"combo": "a", "repeats": 3, "goals": [_goal("reached", 40, 10, 0.5)] * 3}])
+    assert ns.format_table(s).startswith("3 runs per combination")
