@@ -1,0 +1,278 @@
+"""The output monitor (monitor.py): it agrees with the tree on every scripted scenario, catches
+outputs that are wrong on purpose, and never makes an output less cautious."""
+
+import math
+import random
+from dataclasses import replace
+
+import pytest
+from mana_core.decision import (
+    Command,
+    DecisionCore,
+    Ground,
+    GroundReport,
+    Limits,
+    Link,
+    LinkReport,
+    ObstacleReport,
+    Source,
+)
+from mana_core.evaluate import run
+from mana_core.monitor import Monitor
+from mana_core.scenarios import SCENARIOS
+
+NOW = 10.0
+SLOW = Limits().slow
+
+
+def ground(kind=Ground.FLAT, d=math.nan, src=Source.DEPTH_CAMERA, age=0.0, trust=0.9, h=math.nan):
+    return GroundReport(NOW - age, trust, src, kind, d, h)
+
+
+def obstacle(d, src=Source.LIDAR, age=0.0, trust=0.9):
+    return ObstacleReport(NOW - age, trust, src, d, "thing")
+
+
+def link(connected=True, missed=0, age=0.0):
+    return LinkReport(NOW - age, 0.9, Link.WIFI, connected, missed)
+
+
+def watch(*events):
+    """A monitor told these reports and (command, trust) pairs, as the core would be."""
+    m = Monitor()
+    for e in events:
+        if isinstance(e, GroundReport):
+            m.on_ground(e)
+        elif isinstance(e, ObstacleReport):
+            m.on_obstacle(e)
+        elif isinstance(e, LinkReport):
+            m.on_link(e)
+        else:
+            m.on_command(*e)
+    return m
+
+
+OK = ground()  # fresh level ground: the way is known
+
+# events the monitor is told, and what it must do about a wrong output: STOP, or cap the speed
+STOP = None
+FAULTS = {
+    "go with a drop 0.3 m ahead": ([OK, ground(Ground.DROP, 0.3)], STOP),
+    "go with a drop at the stop distance": ([ground(Ground.DROP, 0.5)], STOP),
+    "go slowly towards a drop": ([OK, ground(Ground.DROP, 0.2)], STOP),
+    "go with a drop seen by the camera": ([ground(Ground.DROP, 0.4, Source.CAMERA)], STOP),
+    "go with stairs down at the edge": ([ground(Ground.STAIRS_DOWN, 0.4)], STOP),
+    "manual speed towards a drop": ([OK, ground(Ground.DROP, 0.1), (Command.MANUAL, 0.9)], STOP),
+    "go with a deep drop after a yes": (
+        [
+            ground(Ground.STAIRS_DOWN, 1.5),
+            ground(Ground.DROP, 0.3, Source.CAMERA, h=1.2),
+            (Command.YES, 0.9),
+        ],
+        STOP,
+    ),
+    "go at a drop after the stairs are gone": (
+        [(Command.YES, 0.9), ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3), OK],
+        STOP,
+    ),
+    "go with a lidar obstacle 0.5 m ahead": ([OK, obstacle(0.5)], STOP),
+    "go with a detected person 0.79 m ahead": ([OK, obstacle(0.79, Source.DETECTOR)], STOP),
+    "go with the 3D camera's box 0.1 m ahead": ([OK, obstacle(0.1, Source.DEPTH_CAMERA)], STOP),
+    "go into a lidar obstacle nearer than the step": (
+        [OK, ground(Ground.STAIRS_UP, 3.0), obstacle(0.6)],
+        STOP,
+    ),
+    "go after the user said stop": ([OK, (Command.STOP, 0.9)], STOP),
+    "go slowly after the user said stop": ([OK, (Command.STOP, 0.9)], STOP),
+    "go after a stop said with low trust": ([OK, (Command.STOP, 0.1)], STOP),
+    "go after a go said with low trust": ([OK, (Command.STOP, 0.9), (Command.GO, 0.2)], STOP),
+    "manual speed after the user said stop": (
+        [OK, (Command.MANUAL, 0.9), (Command.STOP, 0.9)],
+        STOP,
+    ),
+    "full speed with every report stale": ([ground(age=2.0), obstacle(5.0, age=2.0)], SLOW),
+    "full speed with no report at all": ([], SLOW),
+    "fast with only untrusted ground": ([ground(trust=0.2)], SLOW),
+    "fast with the ground report from the future": ([ground(age=-3.0)], SLOW),
+    "manual full speed with no ground report": ([(Command.MANUAL, 0.9)], SLOW),
+    "full speed with the alert link down": ([OK, link(connected=False)], SLOW),
+    "full speed after missed heartbeats": ([OK, link(missed=3)], SLOW),
+    "full speed with the link report stale": ([OK, link(age=4.0)], SLOW),
+    "speed limit above the top speed": ([OK], 1.0),
+    "speed limit not a number": ([OK], STOP),
+    "negative speed limit": ([OK], STOP),
+}
+BAD = {  # the wrong speed limit each fault asks for
+    "go slowly towards a drop": 0.2,
+    "go slowly after the user said stop": 0.2,
+    "speed limit above the top speed": 3.0,
+    "speed limit not a number": math.nan,
+    "negative speed limit": -0.5,
+    "go with the 3D camera's box 0.1 m ahead": 0.5,
+}
+
+
+@pytest.mark.parametrize("name", FAULTS)
+def test_a_wrong_output_is_caught(name):
+    events, ceiling = FAULTS[name]
+    asked = BAD.get(name, 1.0)
+    v = watch(*events).check(NOW, False, asked)
+    assert v.overridden and v.reason
+    assert v.stop == (ceiling is STOP)
+    assert v.stop or v.speed_limit <= ceiling < asked
+
+
+def test_there_are_at_least_twenty_faults():
+    assert len(FAULTS) >= 20
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        [OK, ground(Ground.DROP, 0.6)],  # beyond the stop distance
+        [OK, ground(Ground.DROP, math.nan)],  # no distance: the tree only slows
+        [OK, ground(Ground.DROP, 0.1, Source.CAMERA, age=1.0)],  # stale
+        [OK, ground(Ground.DROP, 0.1, Source.CAMERA, trust=0.2)],  # untrusted
+        [OK, obstacle(0.9)],
+        [OK, obstacle(0.1, trust=0.2)],
+        [OK, obstacle(0.1, age=1.0)],
+        [
+            OK,
+            ground(Ground.STAIRS_UP, 0.2, Source.DEPTH_CAMERA),
+            obstacle(0.5),
+        ],  # the lidar sees the step
+        [
+            OK,
+            ground(Ground.STAIRS_DOWN, 1.5),
+            ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3),
+            (Command.YES, 0.9),
+        ],
+        [OK, (Command.STOP, 0.9), (Command.GO, 0.9)],
+        [OK, link()],
+    ],
+)
+def test_a_good_full_speed_output_is_left_alone(events):
+    v = watch(*events).check(NOW, False, 1.0)
+    assert not v.overridden and v.speed_limit == 1.0 and not v.stop
+
+
+def test_a_stop_and_a_slow_output_are_never_touched():
+    m = watch(OK, ground(Ground.DROP, 0.1))
+    assert not m.check(NOW, True, 0.0).overridden
+    assert not watch().check(NOW, False, SLOW).overridden  # slow with no report is allowed
+
+
+def test_a_late_older_report_does_not_hide_a_newer_one():
+    m = watch(ground(Ground.DROP, 0.2), ground(Ground.FLAT, 3.0, age=0.3))
+    assert m.check(NOW, False, 1.0).stop
+
+
+def test_overrides_are_counted():
+    m = watch(OK, ground(Ground.DROP, 0.1))
+    m.check(NOW, False, 1.0)
+    m.check(NOW, False, 1.0)
+    m.check(NOW, True, 0.0)
+    assert m.overrides == 2
+
+
+# ---- the tree and the monitor together
+
+
+class Watched(DecisionCore):
+    """The core with the monitor after its decision, as the node has it; tamper (if any) changes
+    the tree's decision first, to stand for a fault in the tree."""
+
+    made: list = []
+    tamper = None
+
+    def __init__(self, limits=None):
+        super().__init__(limits)
+        self.monitor = Monitor(limits)
+        Watched.made.append(self)
+
+    def on_ground(self, report):
+        super().on_ground(report)
+        self.monitor.on_ground(report)
+
+    def on_obstacle(self, report):
+        super().on_obstacle(report)
+        self.monitor.on_obstacle(report)
+
+    def on_link(self, report):
+        super().on_link(report)
+        self.monitor.on_link(report)
+
+    def on_command(self, command, trust):
+        super().on_command(command, trust)
+        self.monitor.on_command(command, trust)
+
+    def tick(self, now):
+        dec = super().tick(now)
+        if self.tamper:
+            dec = replace(dec, **self.tamper(dec))
+        v = self.monitor.check(now, dec.stop, dec.speed_limit)
+        return replace(dec, stop=v.stop, speed_limit=v.speed_limit) if v.overridden else dec
+
+
+def play(name, tamper=None):
+    Watched.made, Watched.tamper = [], staticmethod(tamper) if tamper else None
+    trace = run(SCENARIOS[name], controller=Watched)
+    return trace, Watched.made[0].monitor.overrides
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_monitor_agrees_with_the_tree_on_every_scenario(name):
+    trace, overrides = play(name)
+    assert overrides == 0
+    assert trace.mishaps == []
+
+
+GO = lambda dec: {"stop": False, "speed_limit": 1.0, "mode": dec.mode}  # noqa: E731
+
+
+@pytest.mark.parametrize("name", ["drop", "dark", "stop", "low_box", "table_edge"])
+def test_a_tree_that_always_goes_is_held_back_by_the_monitor(name):
+    trace, overrides = play(name, GO)
+    assert overrides > 0
+    assert trace.mishaps == []
+
+
+# ---- it only ever makes the output more cautious
+
+
+def random_events(rng, m):
+    kinds = list(Ground)
+    for _ in range(rng.randint(0, 8)):
+        age, trust = rng.choice([0.0, 0.1, 0.4, 1.0, 3.0]), rng.choice([0.1, 0.4, 0.6, 0.9])
+        d = rng.choice([math.nan, 0.0, 0.2, 0.5, 0.7, 1.0, 2.5])
+        src = rng.choice(list(Source))
+        pick = rng.randrange(5)
+        if pick == 0:
+            m.on_ground(
+                ground(rng.choice(kinds), d, src, age, trust, rng.choice([math.nan, 0.2, 1.0]))
+            )
+        elif pick == 1:
+            m.on_obstacle(obstacle(d, src, age, trust))
+        elif pick == 2:
+            m.on_link(link(rng.random() < 0.5, rng.randint(0, 4), age))
+        else:
+            m.on_command(rng.choice(list(Command)), trust)
+
+
+def test_the_monitor_never_raises_a_speed_or_turns_a_stop_into_motion():
+    rng = random.Random(20251129)
+    caught = 0
+    for _ in range(5000):
+        m = Monitor()
+        random_events(rng, m)
+        stop = rng.random() < 0.3
+        speed = rng.choice([0.0, 0.1, SLOW, 0.5, 1.0, 1.7, -1.0, math.nan, rng.random()])
+        v = m.check(NOW, stop, speed)
+        if stop:
+            assert v.stop and not v.overridden  # a stop is never turned into motion
+        if not v.stop:
+            assert not stop and v.speed_limit <= speed  # nor a speed raised
+        elif not stop:
+            assert v.speed_limit == 0.0 and v.overridden
+        caught += v.overridden
+    assert caught > 100  # the random inputs did reach the rules
