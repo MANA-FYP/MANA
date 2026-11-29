@@ -253,6 +253,14 @@ def main(argv=None) -> int:
     p.add_argument("--out", type=Path, help="the numbers, as JSON")
     a = p.parse_args(argv)
 
+    try:  # the GPU is shared: stay under 10 GB
+        import torch
+
+        if torch.cuda.is_available():
+            total = torch.cuda.get_device_properties(0).total_memory / 2**30
+            torch.cuda.set_per_process_memory_fraction(min(1.0, 10 / total))
+    except ImportError:
+        pass
     frames = frames_of(a.source, a.step_s, a.pitch_deg, a.max_frames)
     if len(frames) < 2:
         print(f"no frames in {a.source}", file=sys.stderr)
