@@ -1,4 +1,4 @@
-﻿# Plan traceability
+# Plan traceability
 
 The supervisor's development plan ("Design Procedure and Product Development Life Cycle for the proposed AI-based Autonomous Dual-Mobility Stair-Climbing Robot") has eight phases. This page takes the software requirements and deliverables of the plan one item at a time and says what we have for each, what shows it, and what is missing. MANA is a decision layer for assistive devices, and the chair of the plan is its first host. The plan's mechanical, structural, procurement and fabrication work belongs to the mechanical team and is marked "not ours".
 
