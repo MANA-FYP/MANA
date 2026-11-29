@@ -170,7 +170,7 @@ Each row is run 20 times and passes only if all 20 pass. A fault whose result va
 
 ## PC side
 
-A bridge node and a test script, to be written in this order. Neither is part of this change.
+A bridge node and two test scripts, written in this order (untested against a board: see *How to run stage 1* at the end). The bridge subscribes to the host on /hil/host/wheels_cmd and /hil/host/tracks_cmd (the host's outputs, remapped), because the host cannot share /hil/*_cmd with the bridge that forwards to it; it writes JSON lines, not CSV.
 
 1. `hil_bridge` (a ROS 2 node, in a new package so the core packages stay as they are): subscribes to the host's commands, adds a sequence number in `linear.z`, forwards them to `/hil/*_cmd`, publishes `/hil/heartbeat` at 20 Hz while commands are less than 0.2 s old, forwards `/hil/*_fb` to Gazebo's command topics, and writes a CSV: sequence number, send time, receive time (monotonic).
 2. `tools/hil_link.py`: a probe that sends a command stream of its own (a fixed pattern, 20 Hz, 30 min), reads the echo, and prints the median, 99th percentile, maximum, jitter and loss; exit 1 above the limits in the table above. The same shape as `tools/measure_latency.py`.
@@ -201,3 +201,39 @@ The firmware to flash is in `firmware/esp32_hil/` and is flashed from the lab PC
 - ISO/TR 23482-2:2019, application guidelines for ISO 13482 (not read): https://standards.iteh.ai/catalog/standards/iso/00ff81ad-e508-48ad-8eff-b7d76b5abe6e/iso-tr-23482-2-2019
 - HIL with Gazebo Harmonic and simulated sensors for a field robot (WetExplorer): https://arxiv.org/pdf/2511.10864
 - ROSflight 2.0, the same firmware and autonomy stack in simulation and on the vehicle: https://arxiv.org/pdf/2510.00995
+
+## How to run stage 1
+
+Nothing here has been run against a board. Use the lab PC, in the `mana-sim` container with `--net=host`. Code: `src/mana_sim/mana_sim/hil_bridge.py` (the node), `hil_logic.py` (its logic, tested without ROS), `tools/hil_link.py`, `tools/hil_faults.py`.
+
+1. Flash the board (firmware README: `firmware/esp32_hil/`):
+   ```
+   . $IDF_PATH/export.sh && cd firmware/esp32_hil && idf.py build flash monitor
+   ```
+2. Start the micro-ROS agent (named, so the link-cut fault can stop it):
+   ```
+   podman run -d --name mana-agent --net=host microros/micro-ros-agent:jazzy udp4 --port 8888
+   ```
+3. Start the host with its outputs remapped to the bridge, then the bridge (the same two remaps go in the launch file that starts the host):
+   ```
+   ros2 run mana_sim host_node --ros-args \
+     -r /model/mana_chair/wheels_cmd_vel:=/hil/host/wheels_cmd \
+     -r /model/mana_chair/tracks_cmd_vel:=/hil/host/tracks_cmd
+   ros2 run mana_sim hil_bridge --ros-args -p log_path:=hil_bridge.jsonl
+   ```
+   For the 30 minute closed loop add the world and the core as in the scenarios of `mana_sim`. The bridge sends the heartbeat only while host commands come, and gives Gazebo the board's echo, or zero when the echoes stop.
+4. Link figures (criterion 1), after at least 30 minutes:
+   ```
+   python3 tools/hil_link.py hil_bridge.jsonl
+   ```
+   One PASS or FAIL line per limit; exit 1 on any FAIL. `--min-duration` shortens the duration check for a trial.
+5. Faults (criteria 3 to 5 and the table above), 20 runs each. With the host idle (no core), because re-arming needs zero commands between runs:
+   ```
+   python3 tools/hil_faults.py --bridge-log hil_bridge.jsonl --faults frozen_bridge,frozen_host,command_cut,replay
+   python3 tools/hil_faults.py --bridge-log hil_bridge.jsonl --hardware --manual --pin-file pin.jsonl --faults link_cut,board_reset
+   ```
+   With the core driving, for the dead core:
+   ```
+   python3 tools/hil_faults.py --bridge-log hil_bridge.jsonl --faults dead_core --core-cmd "ros2 run mana_core core_node"
+   ```
+   `link_cut` stops the agent, so no status reaches the PC: it needs a pin capture (`--pin-file`, JSON lines `{"t": seconds, "level": 0|1}` on the PC's `time.monotonic()` clock). `board_reset` asks you to press the reset button and then Enter. The time is counted from the fault, up to 0.05 s after the last heartbeat, so it reads a little long. Exit 0 only if every selected fault passes in all runs; faults whose flag is missing are listed as SKIPPED.
