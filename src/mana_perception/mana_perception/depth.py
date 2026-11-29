@@ -458,14 +458,20 @@ class PitchHold:
     """The last pitch found while climbing, kept for a short time (#171). At 39 degrees nose up
     the bottom rows of a Gazebo stairs frame are not one plane, `floor_pitch` gives none, and
     reading with pitch 0 made a drop at 0 m that stopped the chair mid-flight. The pitch from a
-    frame or two before is within a few degrees, so it is used for up to `hold_s`, then dropped.
+    frame or two before is within a few degrees, so it is used for up to `hold_s` (0.45 s: two
+    frames 0.2 s apart), then dropped. It is short because the held pitch is wrong once the chair
+    levels out: a real drop on level floor, read with a held nose-up pitch, reads as stairs up at
+    0 m. A 1 s hold did that for 1 s; at 0.45 s a drop is read right from half a second after the
+    last climbing pitch, but within the hold it can still be misread.
 
     Only a climbing pitch (more than `min_rad` either way) is kept. On level ground nothing is
     held, so a drop is still read with pitch 0 and still reads DROP: holding there could hide
     one. A level pitch found clears what was held, so the top of the stairs is read level at
-    once. Not a guess: nothing is held that was not measured (IMU or floor plane)."""
+    once. Not a guess: nothing is held that was not measured (IMU or floor plane). The held pitch
+    is not removed when the chair levels out and `floor_pitch` finds no plane (the IMU is lost):
+    only a pitch found, or `hold_s`, ends it."""
 
-    def __init__(self, hold_s: float = 1.0, min_rad: float = math.radians(6)):
+    def __init__(self, hold_s: float = 0.45, min_rad: float = math.radians(6)):
         self.hold_s, self.min_rad = hold_s, min_rad
         self.last: tuple[float, float] | None = None  # (pitch, seconds when found)
 

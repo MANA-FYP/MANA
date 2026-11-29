@@ -458,3 +458,14 @@ def test_the_held_climbing_pitch_expires_and_a_level_pitch_clears_it():
     hold.pitch(2.0, -0.6)
     assert hold.pitch(2.1, 0.0) == 0.0  # level ground found: cleared
     assert hold.pitch(2.2, None) == 0.0
+
+
+@pytest.mark.parametrize("height", [0.6, 0.4])
+def test_a_real_drop_on_level_floor_half_a_second_after_a_climb_reads_drop_not_stairs_up(height):
+    # the IMU is lost, the climbing pitch (-0.6) was held, the chair levels out and a drop comes
+    # up: the held pitch tilts the level floor into a rising ramp, the edge read STAIRS_UP at 0 m
+    hold = dp.PitchHold()
+    hold.pitch(0.0, -0.6)
+    pitch = hold.pitch(0.5, None)
+    r = dp.read_ground(render(step(0.6, -height)), CAM, chair_pitch_rad=pitch)
+    assert r.ground == dp.DROP, (pitch, r)

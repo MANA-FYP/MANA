@@ -31,7 +31,7 @@ Parameters:
                     pitch. Without a pitch from motion (the IMU lost), the chair's pitch comes
                     from the floor plane under the camera when the bottom rows are one, at about
                     the mounting height (#156); else the climbing pitch found within pitch_hold_s
-                    (default 1.0 s, #171); else the tilt is the mounting's alone
+                    (default 0.45 s, #171); else the tilt is the mounting's alone
 """
 
 import rclpy
@@ -60,7 +60,7 @@ class DepthNode(Node):
             max_range_m=self.settings.max_range_m,
         )
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
-        self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 1.0).value)
+        self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
         self.chair_roll = 0.0  # with the pitch, from the same report
         self.cam: dp.Camera | None = None
         self.last: Time | None = None
