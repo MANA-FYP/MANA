@@ -105,10 +105,12 @@ def csv_rows(path: Path) -> list[Row] | None:
         data = list(reader)
     rows = []
     for i, d in enumerate(data):
-        err = float(d["reported_m"]) - float(d["true_m"])
+        # an empty true_m is a false report (no hazard there): no error, wrong for the trust table
+        err = float(d["reported_m"]) - float(d["true_m"]) if d["true_m"] else math.nan
         trust = float(d["trust"]) if d.get("trust") else math.nan
         run_id = int(d["run"]) if d.get("run") else i * 12 // max(len(data), 1)
-        rows.append(Row(run_id, d["sensor"], d["kind"], trust, err, abs(err) <= RIGHT_M))
+        right = bool(d["true_m"]) and abs(err) <= RIGHT_M
+        rows.append(Row(run_id, d["sensor"], d["kind"], trust, err, right))
     return rows
 
 
