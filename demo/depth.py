@@ -112,6 +112,14 @@ def stairs_ground(box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen
         height = box_height(seen, box, frame_w, frame_h)
         if height is not None and height < -0.1:
             ground = dp.STAIRS_DOWN
+        elif (
+            box.y2 >= frame_h / 2
+            and seen.reading is not None
+            and (seen.reading.ground in (dp.DROP, dp.STAIRS_DOWN))
+        ):
+            # stairs in the lower half of the picture with the floor falling away: standing at
+            # the top edge, the steps are in the blind zone and the box's middle is not below us
+            ground = dp.STAIRS_DOWN
     return ground, distance
 
 
@@ -215,7 +223,11 @@ class Reader:
         self._learning: list[float] = []
         self._differs_since: int | None = None  # the step count when the frames began to differ
 
-    def read(self, depth: np.ndarray, pitch_rad: float | None, steps: int = 0) -> Seen:
+    def read(self, depth: np.ndarray, pitch_rad: float | None, steps: int = 0, glare=None) -> Seen:
+        """glare: pixels of the picture that are specular highlights (glare_mask), same shape as
+        depth: the model's depth there is not the floor's, so it is taken from beside them."""
+        if glare is not None:
+            depth = fill_glare(depth, glare)
         if pitch_rad is None:
             return Seen(depth, None, None, why="no tilt from the motion sensor")
         cam = self.mount.camera(depth.shape[1], depth.shape[0], pitch_rad)
@@ -271,6 +283,64 @@ class Reader:
             self.held = float(np.median(self._learning))
         why = "learning the scale: point at level floor"
         return Seen(depth, None, None, ahead, why=why, cam=cam)
+
+
+GLARE_V, GLARE_S = 235, 0.2  # a highlight: very bright and nearly white
+GLARE_ROW_SHARE = 0.6  # a row with more glare than this is left as it is: a blown-out floor
+
+
+def glare_mask(jpeg: bytes, rows: int, cols: int) -> np.ndarray:
+    """The very bright, nearly white pixels of a frame (ceiling lights mirrored in a glossy floor),
+    at the depth image's size and grown by one pixel to take in their halo. On a mirror-like floor
+    the depth model reads them as holes or far surfaces, which look like a drop."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(jpeg)) as im:
+        rgb = np.asarray(im.convert("RGB").resize((cols, rows), Image.BILINEAR), dtype=np.int16)
+    top, low = rgb.max(axis=2), rgb.min(axis=2)
+    hot = (top >= GLARE_V) & (top - low <= GLARE_S * top)
+    grown = hot.copy()
+    grown[1:] |= hot[:-1]
+    grown[:-1] |= hot[1:]
+    grown[:, 1:] |= hot[:, :-1]
+    grown[:, :-1] |= hot[:, 1:]
+    return grown
+
+
+def fill_glare(depth: np.ndarray, glare: np.ndarray) -> np.ndarray:
+    """The depth with each glare pixel replaced by the depth interpolated along its row from the
+    pixels beside it. A row that is mostly glare, or has too few pixels left, is not touched, so
+    a floor that is bright all over (sun on a drop's edge) is still read as it is."""
+    if glare.shape != depth.shape or not glare.any():
+        return depth
+    out = depth.copy()
+    cols = np.arange(depth.shape[1])
+    for r in np.flatnonzero(glare.any(axis=1)):
+        ok = ~glare[r] & np.isfinite(depth[r]) & (depth[r] > 0)
+        if glare[r].mean() > GLARE_ROW_SHARE or ok.sum() < 8:
+            continue
+        out[r, glare[r]] = np.interp(cols[glare[r]], cols[ok], depth[r, ok])
+    return out
+
+
+class Persist:
+    """A drop or stairs down from the depth is sent only when `frames` depth images in a row say
+    it (like glass, GLASS_FRAMES). One stray frame on a glossy floor then changes nothing. The
+    delay is frames - 1 more images: at the phone's 12.5 frames per second, 2 images are 160 ms,
+    about 0.2 m of walking at 1.2 m/s. A gap of more than `gap_s` between images starts over."""
+
+    def __init__(self, frames: int = 3, gap_s: float = 1.0):
+        self.frames, self.gap_s = frames, gap_s
+        self.run, self.last = 0, None
+
+    def ok(self, ground: int, now: float) -> bool:
+        if ground not in (dp.DROP, dp.STAIRS_DOWN):
+            self.run = 0
+            return True
+        gap = self.last is not None and now - self.last > self.gap_s
+        self.run = 1 if gap or self.run == 0 else self.run + 1
+        self.last = now
+        return self.run >= self.frames
 
 
 def floor_plane(depth: np.ndarray, cam: dp.Camera, rows_share=0.15, strip=0.3,

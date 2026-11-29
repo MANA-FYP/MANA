@@ -335,10 +335,10 @@ def test_a_drop_seen_by_the_camera_reaches_the_decision_core():
 
         reader = asyncio.create_task(drain(phone))
         await tilted_30(phone)
-        for _ in range(100):  # frames until the scale is learned and the drop is read
+        for _ in range(100):  # frames until the scale is learned and the drop has held 3 images
             await phone.send_bytes(b"\x01" + jpeg())
             await asyncio.sleep(0.05)
-            if (client.app["depth"].get("view") or {}).get("ground") == "drop":
+            if Source.CAMERA in client.app["mw"].core.ground:
                 break
         snap = await snapshot_where(
             dash, lambda s: (s.get("depth") or {}).get("ground") == "drop", tries=400
@@ -483,6 +483,74 @@ def test_the_shape_of_the_depth_reaches_the_core_only_when_asked():
     run(with_clients(go, depth=RenderedDepth(syn.step(2.0, -1.0)), mount=MOUNT))
 
 
+# ---- a glossy floor: highlights are left out, and a drop must hold for 3 images
+
+
+def glossy(ground=syn.flat, seed=0):
+    """A floor with mirrored ceiling lights: bright blobs where the model says far (20 m), across
+    the path and beside it. Returns the depth and the mask of the blobs."""
+    img = scene(ground, scale=1.2, noise=0.01, seed=seed)
+    mask = np.zeros(img.shape, bool)
+    for r0, r1, c0, c1 in [(60, 170, 110, 250), (190, 215, 100, 260), (225, 245, 80, 140)]:
+        mask[r0:r1, c0:c1] = True
+    return np.where(mask, 20.0, img), mask
+
+
+def test_highlights_in_a_glossy_floor_are_not_a_drop_once_masked_out():
+    plain = reader_on(scale=1.2)
+    assert plain.read(glossy()[0], PITCH).reading.ground == DROP  # as it was: a false drop
+    masked = reader_on(scale=1.2)
+    for seed in range(3):  # and in every frame of a few, not by luck of one
+        depth, mask = glossy(seed=seed)
+        assert masked.read(depth, PITCH, glare=mask).reading.ground == FLAT
+
+
+def test_a_real_drop_is_still_a_drop_with_highlights_beside_it():
+    depth = scene(syn.step(2.0, -1.0), scale=1.2, noise=0.01)
+    mask = np.zeros(depth.shape, bool)
+    mask[100:240, 0:70] = mask[100:240, 280:] = True  # lights beside the path
+    depth = np.where(mask, 20.0, depth)
+    seen = reader_on(scale=1.2).read(depth, PITCH, glare=mask)
+    assert seen.reading.ground == DROP and seen.reading.distance_m == pytest.approx(2.0, abs=0.3)
+
+
+def test_a_floor_that_is_bright_all_over_is_not_filled_in():
+    depth = scene(syn.step(2.0, -1.0), scale=1.2, noise=0.01)
+    assert np.array_equal(dz.fill_glare(depth, np.ones(depth.shape, bool)), depth)
+    seen = reader_on(scale=1.2).read(depth, PITCH, glare=np.ones(depth.shape, bool))
+    assert seen.reading.ground == DROP  # a real drop in a blown-out picture still stops
+
+
+def test_the_glare_mask_finds_bright_white_pixels_only():
+    import io
+
+    from PIL import Image
+
+    im = Image.new("RGB", (80, 60), (90, 60, 40))  # a brown floor
+    im.paste((255, 255, 250), (30, 20, 40, 30))  # a mirrored light
+    im.paste((255, 40, 40), (60, 40, 70, 50))  # something bright but red
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95)
+    mask = dz.glare_mask(buf.getvalue(), 60, 80)
+    assert mask[25, 35] and not mask[45, 65] and not mask[5, 5]
+
+
+def test_a_drop_is_sent_only_after_three_images_in_a_row():
+    hold = dz.Persist(3)
+    assert [hold.ok(DROP, t * 0.08) for t in range(4)] == [False, False, True, True]
+    assert hold.ok(FLAT, 0.4)  # anything else is sent at once
+    assert not hold.ok(DROP, 0.48)  # and starts the count again
+    assert not hold.ok(dz.dp.STAIRS_DOWN, 0.56) and hold.ok(DROP, 0.64)
+    assert not hold.ok(DROP, 5.0)  # a long gap between images starts over too
+
+
+def test_the_hold_is_160_ms_at_12_and_a_half_frames_per_second():
+    hold = dz.Persist(3)
+    times = [i / 12.5 for i in range(5)]
+    first = next(t for t in times if hold.ok(DROP, t))
+    assert first == pytest.approx(0.16)
+
+
 # ---- stairs: what from the detector's box, where from the floor, which way from the depth
 
 
@@ -508,6 +576,22 @@ def test_the_depth_says_whether_the_stairs_go_up_or_down(rise, kind):
 
     box = Detection("stairs", 0.6, 120, 40, 360, 250)
     assert dz.stairs_ground(box, 480, 360, MOUNT, PITCH, seen)[0] == kind
+
+
+def test_stairs_in_the_lower_picture_with_the_floor_falling_away_are_stairs_down():
+    from dataclasses import replace
+
+    from demo.vision import Detection
+
+    # at the top edge: the depth's floor falls away (a drop read), but the box's middle is on the
+    # floor, level with us, so its height alone does not say down
+    level = reader_on(scale=1.2).read(scene(syn.flat, scale=1.2), PITCH)
+    seen = replace(level, reading=dz.dp.Reading(DROP, 0.0))
+    low = Detection("stairs", 0.6, 120, 200, 360, 340)  # box in the lower half
+    high = Detection("stairs", 0.6, 120, 20, 360, 150)  # box in the upper half
+    assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, seen)[0] == dz.dp.STAIRS_DOWN
+    assert dz.stairs_ground(high, 480, 360, MOUNT, PITCH, seen)[0] == STAIRS_UP
+    assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, level)[0] == STAIRS_UP  # floor level
 
 
 class StairsDetector:

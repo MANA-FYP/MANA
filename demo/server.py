@@ -130,6 +130,8 @@ def build_app(
     # depth from the camera image (#131): the model, how the camera is held, the last result
     app["depth_model"], app["mount"] = depth, mount or dz.Mount()
     app["depth_reader"] = dz.Reader(app["mount"])  # holds the scale learned from level floor
+    # on a glossy corridor, 60 stray drops in 3 minutes of one route walk; a real drop lasts
+    app["depth_hold"] = dz.Persist(DEPTH_DROP_FRAMES)
     # the ground read from the depth's shape goes to the core only when asked: on real phone
     # frames it took level floors for ramps and drops (docs/results.md, #131)
     app["depth_ground"] = depth_ground
@@ -659,6 +661,9 @@ async def walk_geojson(request: web.Request) -> web.Response:
 
 
 GLASS = "glass (pixels)"  # the glass segmenter's glass on the dashboard
+# depth images in a row that must say drop or stairs down before it is sent: 2 more images than
+# today, 160 ms at the phone's 12.5 frames per second
+DEPTH_DROP_FRAMES = 3
 # frames in a row with glass in the path before it is told: on a real walk at home, 7 of the 13
 # times it called a glossy wardrobe or a screen glass lasted 1 or 2 frames (docs/results.md)
 GLASS_FRAMES = 3
@@ -869,11 +874,21 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     started = mw.clock()
     image = app["depth_model"].estimate(jpeg)
     pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
-    seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps)
+    try:  # glare is left out of the reading; a picture that will not decode is read as it is
+        glare = dz.glare_mask(jpeg, *image.shape)
+    except Exception:
+        glare = None
+    seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps, glare)
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
     now = mw.clock() if taken is None else taken
     r = seen.reading
-    if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN:
+    # a drop or stairs down from the depth must hold for DEPTH_DROP_FRAMES images in a row
+    if (
+        app["depth_ground"]
+        and r is not None
+        and r.ground != Ground.UNKNOWN
+        and (app["depth_hold"].ok(r.ground, now))
+    ):
         mw.on_ground(Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m)
     stairs = seen.ahead_m is not None and the_stairs(app["live"]["stairs"], seen.ahead_m, now)
     if seen.ahead_m is not None and not stairs:
