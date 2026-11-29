@@ -103,6 +103,11 @@ def csv_rows(path: Path) -> list[Row] | None:
         if not need <= set(reader.fieldnames or ()):
             return None
         data = list(reader)
+    if "t" in (reader.fieldnames or ()):  # a drive is cut in time order (split)
+        try:
+            data.sort(key=lambda d: float(d["t"]))
+        except ValueError:
+            pass  # a blank or odd time: keep the file's order
     rows = []
     for i, d in enumerate(data):
         err = float(d["reported_m"]) - float(d["true_m"])
@@ -136,6 +141,12 @@ def _head(p: Path) -> str:
 
 
 def split(rows: list[Row]) -> tuple[list[Row], list[Row]]:
+    """The first two thirds of the runs to calibrate on, the rest held out. One run id alone (a
+    single drive's log) is cut in time order instead: the first two thirds of its rows, then the
+    rest."""
+    if len({r.run for r in rows}) < 2:
+        cut = len(rows) * 2 // 3
+        return rows[:cut], rows[cut:]
     last = max((r.run for r in rows), default=0) + 1
     cut = last * 2 // 3
     return [r for r in rows if r.run < cut], [r for r in rows if r.run >= cut]
@@ -156,8 +167,10 @@ def margin_report(rows: list[Row]) -> None:
         print(f"{sensor:14}{kind:13}{len(cal):6}{len(held):7}", end="")
         for a in ALPHAS:
             m = conformal_margin([r.error_m for r in cal], a)
-            cover = sum(r.error_m <= m for r in held) / len(held) if held else math.nan
-            print(f"  {m:7.3f}{cover:9.4f}", end="")
+            if held and math.isfinite(m):
+                print(f"  {m:7.3f}{sum(r.error_m <= m for r in held) / len(held):9.4f}", end="")
+            else:  # too few errors for this alpha, or nothing held out: no coverage to quote
+                print(f"  {m:7.3f}{'-':>9}", end="")
         print()
     print(f"(target coverage {', '.join(f'{1 - a:.2f}' for a in ALPHAS)})")
 

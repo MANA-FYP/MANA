@@ -76,6 +76,8 @@ class AdaptiveMargin:
         return max(self._scores) if math.isinf(q) else q
 
     def update(self, error: float) -> float:
+        if not math.isfinite(error):  # no measurement: it must not enter the scores
+            return self.margin
         miss = error > self.margin
         self.misses, self.seen = self.misses + miss, self.seen + 1
         self._alpha_t += self.gamma * (self.alpha - miss)
@@ -166,12 +168,16 @@ def _kind(report) -> str:
 
 
 def conflict(a, b) -> float:
-    """0 to 1: how much two ground or obstacle reports disagree, symmetric in a and b.
-    1 when one says clear ground and the other a hazard (a drop, stairs, a curb, an obstacle);
-    0.5 for two different hazards; for the same hazard, how far apart the distances are
-    (|difference| over DISTANCE_SCALE_M, at most 1; 0 when either has no distance)."""
+    """0 to 1: how much two ground reports, or two obstacle reports, disagree, symmetric in a and
+    b. 1 when one says clear ground and the other a hazard (a drop, stairs, a curb); 0.5 for two
+    different hazards; for the same hazard, how far apart the distances are (|difference| over
+    DISTANCE_SCALE_M, at most 1; 0 when either has no distance). Only like is compared with like:
+    flat floor does not contradict a box standing on it, so a ground report against an obstacle
+    report is 0."""
     ka, kb = _kind(a), _kind(b)
     if "UNKNOWN" in (ka, kb):  # says nothing, so nothing to disagree with
+        return 0.0
+    if (ka == "OBSTACLE") != (kb == "OBSTACLE"):  # ground against obstacle: not the same question
         return 0.0
     clear_a, clear_b = ka in CLEAR, kb in CLEAR
     if clear_a and clear_b:

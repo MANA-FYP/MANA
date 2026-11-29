@@ -135,6 +135,26 @@ def test_conflict_is_symmetric_and_in_range():
             assert 0.0 <= conflict(a, b) <= 1.0
 
 
+def test_flat_floor_does_not_contradict_an_obstacle_on_it():
+    box = ObstacleReport(0.0, 0.9, Source.LIDAR, 1.5)
+    flat = ground(Ground.FLAT, 1.5, Source.CAMERA)
+    for kind in (Ground.FLAT, Ground.RAMP, Ground.DROP, Ground.UNKNOWN):
+        assert conflict(box, ground(kind, 1.5)) == 0.0 == conflict(ground(kind, 1.5), box)
+    assert not conflict_slows(box, flat)
+    # like with like still counts: two obstacles, 2 m apart
+    assert conflict(box, ObstacleReport(0.0, 0.9, Source.DEPTH_CAMERA, 3.5)) == 1.0
+
+
+def test_adaptive_margin_ignores_a_nan_or_infinite_error():
+    rng = random.Random(8)
+    aci = AdaptiveMargin([rng.gauss(0.0, 0.1) for _ in range(100)], 0.1)
+    before = (aci.margin, aci.seen, aci.misses, list(aci._scores), aci._alpha_t)
+    for bad in (math.nan, math.inf, -math.inf):
+        assert aci.update(bad) == before[0]
+    assert (aci.margin, aci.seen, aci.misses, list(aci._scores), aci._alpha_t) == before
+    assert math.isfinite(aci.update(0.05))
+
+
 def test_conflict_grows_with_distance_disagreement():
     near, far = ground(Ground.DROP, 1.0), ground(Ground.DROP, 1.4)
     assert 0.0 < conflict(near, far) < conflict(near, ground(Ground.DROP, 3.0)) <= 1.0
