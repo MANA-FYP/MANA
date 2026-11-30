@@ -9,6 +9,7 @@ mana_core:
     camera_m: 0.35  # frames.SENSORS camera_link
     depth_camera_m: 0.35  # depth_link
     lidar_m: 0.4  # lidar_link
+    lidar_height_m: 0.63  # lidar_link: the chassis 0.38 m up, the lidar 0.25 m above it (model.sdf)
     # how far the chair goes after a stop is decided, so that the stop distances hold where it
     # stands still: the host's top speed (host.TOP_SPEED), the drive plugin's deceleration
     # (model.sdf), and the reaction in Gazebo: ground reports every 0.2 s of simulation time, the
@@ -20,3 +21,6 @@ mana_core:
     ground_sensors: 2
     # the 3D camera sees the drops: with it gone or blind, slow down (readiness review)
     depth_required: true
+    # tip-over (mana_core/stability.py): the centre of mass and the support are left unknown (0),
+    # so the rule is off. With a rider (world.launch.py payload_kg:=N) a second --params-file,
+    # /tmp/mana_sim_<uid>/core_payload.yaml, sets them (mana_sim/payload.py).

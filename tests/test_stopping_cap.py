@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from mana_core.decision import (
+    NARROW_PASSAGE,
     DecisionCore,
     Ground,
     GroundReport,
@@ -102,6 +103,18 @@ def test_a_stop_stays_a_stop_and_no_top_speed_means_no_cap():
     assert decide(Limits(), 0.5).stop
     plain = decide(Limits(), 2.1, mount=Mount())
     assert plain == decide(Limits(brake_mps2=0.0), 2.1, mount=Mount())
+
+
+def test_a_narrow_passage_is_beside_the_path_and_not_capped_for():
+    # a doorway's walls beside the path (#308) slow the chair through the tree, not the cap
+    for d in (0.5, 1.0, 2.1):
+        ticks = []
+        for limits in (Limits(), Limits(brake_mps2=0.0)):
+            c = DecisionCore(limits, MOUNT)
+            flat(c)
+            c.on_obstacle(ObstacleReport(NOW, 0.9, Source.LIDAR, d, NARROW_PASSAGE))
+            ticks.append(c.tick(NOW))
+        assert ticks[0] == ticks[1]
 
 
 def test_an_old_report_lowers_the_cap():
