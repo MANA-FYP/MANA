@@ -76,7 +76,7 @@ class DoorSign:
         self.tiles = False  # also read its four overlapping quarters, upright (4 more passes)
 
     @classmethod
-    def load(cls, det_side: int = DET_SIDE) -> DoorSign | None:
+    def load(cls, det_side: int = DET_SIDE, tiles: bool = True) -> DoorSign | None:
         try:
             import cv2
             from rapidocr_onnxruntime import RapidOCR
@@ -87,7 +87,12 @@ class DoorSign:
             cv2.setNumThreads(1)
             engine = RapidOCR(intra_op_num_threads=THREADS, inter_op_num_threads=1)
             _set_det_side(engine, det_side)
-            return cls(engine)
+            sign = cls(engine)
+            # the quarters: 30 of 80 TextOCR signs read against 23, none wrong, none false on 80
+            # photos without the words (lab, 30 Nov); about 2.5 times the reading time when the
+            # whole frame says nothing
+            sign.tiles = tiles
+            return sign
         except Exception as e:  # not installed
             print(f"door signs not read: {e}", file=sys.stderr)
             return None
