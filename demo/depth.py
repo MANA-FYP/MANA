@@ -369,6 +369,28 @@ def box_distance(seen: Seen, box, frame_w: int, frame_h: int) -> float | None:
     return float(np.median(ahead)) if ahead.size else None
 
 
+def texture(jpeg: bytes) -> float:
+    """How much the picture shows: the mean brightness change between neighbouring pixels of a
+    picture shrunk to about 240 by 320 (0 to 255). Real frames of walks, rooms and stairs, blurred
+    ones included, are 2.6 and up; a lens against a pocket, a hand or a sleeve, and a black frame,
+    are 0.0 to 0.4. The depth model still returns a smooth surface for those, and the ground
+    reader reads steps and drops in it. A picture that cannot be read counts as one that shows
+    something (infinity): only seeing nothing stops the ground being read."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(jpeg)) as im:
+            im.draft("L", (240, 320))  # the JPEG decoder shrinks it, much faster
+            gray = np.asarray(im.convert("L").resize((240, 320)), dtype=np.float32)
+    except Exception:
+        return math.inf
+    gy, gx = np.gradient(gray)
+    return float(np.abs(gx).mean() + np.abs(gy).mean())
+
+
+NO_TEXTURE = 1.0  # below this the camera sees nothing to read the ground from
+
+
 def colour(depth: np.ndarray, far_m: float | None = None) -> bytes:
     """A JPEG of the depth for the dashboard: near is warm, far is dark blue. The far end is the
     image's own 95th percentile (at least 3 m) unless far_m is given, so a room and a street both

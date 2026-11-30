@@ -767,3 +767,53 @@ def test_a_person_held_upright_in_view_is_as_far_as_the_phone_camera_says():
     (ob,) = server.obstacles(app, [det], w, h, now=0.0)
     assert ob.distance_m == pytest.approx(2.0, rel=0.02)
     assert m.isfinite(ob.distance_m)
+
+
+def _jpeg(pixels):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.fromarray(pixels.astype(np.uint8)).save(buf, "JPEG", quality=80)
+    return buf.getvalue()
+
+
+def test_texture_tells_a_covered_or_black_lens_from_a_picture_of_something():
+    pytest.importorskip("PIL")
+    rng = np.random.default_rng(0)
+    rows, cols = 640, 480
+    black = np.zeros((rows, cols, 3))
+    # a lens against a sleeve: a soft brightness ramp, no detail
+    sleeve = np.tile(np.linspace(40, 90, rows)[:, None, None], (1, cols, 3))
+    # a room: tiles, edges and noise
+    tiles = np.tile((np.indices((rows, cols)).sum(axis=0) // 40 % 2 * 120)[:, :, None], (1, 1, 3))
+    room = tiles + rng.normal(0, 8, (rows, cols, 3)) + 60
+    assert dz.texture(_jpeg(black)) < dz.NO_TEXTURE
+    assert dz.texture(_jpeg(sleeve)) < dz.NO_TEXTURE
+    assert dz.texture(_jpeg(room)) > 2.6
+
+
+def test_a_covered_lens_with_no_texture_gets_no_ground_reading_and_teaches_the_reader_nothing():
+    pytest.importorskip("PIL")
+    from demo import server
+
+    class Fail:
+        def read(self, *a, **k):
+            raise AssertionError("a frame with nothing in it was read")
+
+    class Depth:
+        def estimate(self, jpeg):
+            return np.full((ROWS, COLS), 2.0)
+
+    app = {
+        "mw": type("M", (), {"gravity": (0.0, 5.0, 8.0), "latency": {}, "clock": lambda s: 0.0})(),
+        "depth_model": Depth(),
+        "depth_reader": Fail(),
+        "depth_ground": True,
+        "depth": {"seq": 0},
+        "live": {"stairs": []},
+    }
+    server.depth_step(app, _jpeg(np.zeros((48, 64, 3))))
+    assert app["depth"]["view"]["ground"] is None
+    assert "nothing" in app["depth"]["view"]["why"]

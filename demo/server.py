@@ -589,6 +589,9 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
     """Run the models on one frame (in a worker thread) and feed the middleware."""
     mw: Middleware = app["mw"]
     frame = app["frame"]
+    # a covered lens or a black frame: the stairs the models "see" there are not reported, as the
+    # depth's ground is not (depth_step)
+    blind = dz.texture(jpeg) < dz.NO_TEXTURE
     if app["detector"] is not None:
         started = mw.clock()
         detections, w, h = app["detector"].detect(jpeg)
@@ -609,7 +612,8 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         for ob in reversed(found):  # stamped when the frame was taken (on_frame), as below
             mw.on_obstacle(ob.label, ob.distance_m, ob.confidence, ob.bearing_rad, now)
         mw.on_detections([(d.label, nearest.get(d.label)) for d in detections], now)
-        stairs_seen(app, detections, w, h, now)
+        if not blind:
+            stairs_seen(app, detections, w, h, now)
         door_sign(app, jpeg, detections, now)
         glass_kind(app, jpeg, detections, glass, w, h, now)
 
@@ -627,7 +631,7 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
                  "y1": box.y1, "x2": box.x2, "y2": box.y2,
                  "distance_m": round(glass.distance_m, 1)}
             )  # fmt: skip
-    if app["classifier"] is not None:
+    if app["classifier"] is not None and not blind:
         extra = {}
         if getattr(app["classifier"], "wants_depth", False):
             # the model's own depth for this frame, raw as it was trained on, if it is that recent
@@ -1030,7 +1034,10 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     started = mw.clock()
     image = app["depth_model"].estimate(jpeg)
     pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
-    seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps)
+    if dz.texture(jpeg) < dz.NO_TEXTURE:  # covered lens or black frame: nothing to read, and not
+        seen = dz.Seen(image, None, None, why="the camera sees nothing: covered or dark")  # learned
+    else:
+        seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps)
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
     now = mw.clock() if taken is None else taken
     r = seen.reading
