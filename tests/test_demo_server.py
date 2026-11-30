@@ -750,3 +750,22 @@ def test_an_obstacle_is_told_to_the_core_only_after_frames_in_a_row():
     assert server.persistent(streak, [chair, person]) == [chair]  # the person is new
     assert server.persistent(streak, []) == [] and streak == {}  # one empty frame ends it
     assert server.persistent(streak, [chair]) == []
+
+
+def test_a_covered_lens_is_a_view_that_is_not_there_and_a_busy_picture_is_not():
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from demo import server
+
+    def jpeg(a):
+        out = io.BytesIO()
+        Image.fromarray(a.astype("uint8")).save(out, "JPEG")
+        return out.getvalue()
+
+    rows = np.linspace(40, 90, 480)[:, None, None] * np.ones((480, 640, 3))  # a soft gradient
+    noise = np.random.default_rng(1).integers(0, 255, (480, 640, 3))  # all detail
+    assert server.view_blocked(jpeg(rows))
+    assert not server.view_blocked(jpeg(noise))
