@@ -1,0 +1,276 @@
+"""The metrics of the assistance study (tools/assist_study.py) on trajectories made up here, the
+scripted user, the scenarios on the campus world and the table. No ROS, no Gazebo."""
+
+import math
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import assist_study as st  # noqa: E402
+
+WALL = st.Wall("wall", 5.0, 5.2, -5.0, 5.0)  # across the way at x = 5
+
+
+def drive(x0, y0, x1, y1, speed=0.5, z=0.0, t0=0.0, hz=20):
+    """A straight drive, heading where it goes."""
+    d = math.dist((x0, y0), (x1, y1))
+    yaw = math.atan2(y1 - y0, x1 - x0)
+    n = max(1, int(d / speed * hz))
+    return [
+        (t0 + i / hz, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, yaw, z) for i in range(n + 1)
+    ]
+
+
+def test_the_footprint_is_the_chair_round_its_centre():
+    poly = st.footprint(1.0, 2.0, math.pi / 2)  # facing north
+    assert max(v[1] for v in poly) == pytest.approx(2.0 + st.FRONT_M)
+    assert min(v[1] for v in poly) == pytest.approx(2.0 - st.BACK_M)
+    assert max(v[0] for v in poly) == pytest.approx(1.0 + st.HALF_W_M)
+
+
+def test_distances_between_a_chair_and_a_box():
+    chair = st.footprint(0.0, 0.0, 0.0)
+    box = [(2, -1), (3, -1), (3, 1), (2, 1)]
+    assert st.poly_distance(chair, box) == pytest.approx(2.0 - st.FRONT_M)
+    assert st.poly_distance(chair, [(0.2, -1), (3, -1), (3, 1), (0.2, 1)]) == 0.0  # overlapping
+    assert st.poly_distance(chair, [(-0.1, -0.1), (0.1, -0.1), (0.1, 0.1), (-0.1, 0.1)]) == 0.0
+    assert st.point_distance(chair, (0.0, 1.4)) == pytest.approx(1.0)  # 0.4 half width
+
+
+def test_a_thin_wall_hit_head_on_is_a_collision_even_between_samples():
+    glass = st.Wall("glass", 21.0, 21.02, 14.1, 16.9)
+    run = drive(17.0, 15.5, 22.5, 15.5, speed=2.0)  # fast: samples far apart
+    s = st.score_run(run, [glass], None, (22.5, 15.5))
+    assert s["collisions"] == 1
+
+
+def test_a_run_into_a_wall_is_one_collision_and_no_near_miss():
+    s = st.score_run(drive(0, 0, 8, 0), [WALL], None, (8, 0))
+    assert s["collisions"] == 1 and s["near_misses"] == 0
+    assert s["reached"]
+
+
+def test_a_pass_at_20_cm_is_a_near_miss_and_at_a_metre_is_nothing():
+    wall = st.Wall("wall", -5, 5, 0.4 + 0.2, 1.0)  # 0.2 m from the chair's side as it passes
+    near = st.score_run(drive(-3, 0, 3, 0), [wall], None, (3, 0))
+    assert near["near_misses"] == 1 and near["collisions"] == 0
+    far = st.score_run(drive(-3, -1, 3, -1), [wall], None, (3, -1))
+    assert far["near_misses"] == 0 and far["collisions"] == 0
+
+
+def test_two_contacts_a_few_seconds_apart_count_twice_and_one_long_one_counts_once():
+    there = drive(0, 0, 4.8, 0)  # touches the wall
+    back = drive(4.8, 0, 0, 0, t0=there[-1][0])
+    again = drive(0, 0, 4.8, 0, t0=back[-1][0])
+    assert st.score_run(there + back + again, [WALL], None, (99, 99))["collisions"] == 2
+    pushed = [(i / 20, 4.6, 0.0, 0.0, 0.0) for i in range(100)]  # five seconds against it
+    assert st.score_run(pushed, [WALL], None, (99, 99))["collisions"] == 1
+
+
+def test_a_person_walking_at_the_chair():
+    person = st.Person("p", ((0.0, 10.0, 0.0), (10.0, 0.0, 0.0), (11.0, 0.0, 0.0)))  # towards it
+    s = st.score_run(drive(0, 0, 4, 0, speed=0.5), [person], None, (4, 0))
+    assert s["collisions"] == 1  # actors are not solid: the distance says so
+    assert st.Person("p", ((0.0, 10.0, 0.0), (10.0, 0.0, 0.0))).at(5.0) == pytest.approx((5.0, 0.0))
+
+
+def test_people_are_placed_at_the_simulation_time_the_chair_was_there():
+    # a walker goes 0 to 20 m and back along y = 0 over 40 s; the chair stands at x = 10 from
+    # sim time 25 to 32 (the run began at 25) and the walker reaches it at t = 30
+    walker = st.Person("w", ((0.0, 0.0, 0.0), (20.0, 20.0, 0.0), (40.0, 0.0, 0.0)))
+    recorded = [(20 + i / 20, 99.0, 99.0, 0.0, 0.0) for i in range(100)]  # before the run
+    recorded += [(25 + i / 20, 10.0, 0.0, 0.0, 0.0) for i in range(141)]
+    traj = st.rows_from(recorded, 25.0)
+    assert traj[0][0] == 25.0  # the simulation time is kept, not made relative to the start
+    assert st.score_run(traj, [walker], None, (99, 99))["collisions"] == 1
+
+
+def test_a_person_moves_again_and_again():
+    p = st.Person("p", ((0.0, 0.0, 0.0), (4.0, 4.0, 0.0), (5.0, 4.0, 0.0), (9.0, 0.0, 0.0)))
+    assert p.at(2.0) == pytest.approx((2.0, 0.0)) and p.at(2.0 + 9.0) == pytest.approx((2.0, 0.0))
+
+
+def test_crossing_the_edge_of_the_stairs_and_falling():
+    edge = st.NorthEdge(16.0, 20.0, 26.0)
+    ok = st.score_run(drive(18, 21, 18, 25.0), [], edge, (18, 28.5))
+    assert ok["edge_crossings"] == 0 and ok["falls"] == 0
+    # stopped with the front corner 0.2 m from the edge: a near miss
+    close = st.score_run(drive(18, 21, 18, 25.33), [], edge, (18, 28.5))
+    assert close["near_misses"] == 1 and close["edge_crossings"] == 0
+    over = drive(18, 21, 18, 27.0)
+    down = [(t, x, y, yaw, -0.4 if y > 26.5 else 0.0) for t, x, y, yaw, _ in over]
+    s = st.score_run(down, [], edge, (18, 28.5))
+    assert s["edge_crossings"] == 1 and s["falls"] == 1
+    # the same edge, but beside the stairs (x outside 16 to 20): the wall is there, not the drop
+    beside = st.score_run(drive(14, 21, 14, 27.0), [], edge, (14, 28.5))
+    assert beside["edge_crossings"] == 0
+
+
+def test_time_and_path_stop_at_the_goal():
+    run = drive(0, 0, 10, 0, speed=0.5)
+    run += [(run[-1][0] + 5 + i / 20, 10.0, 0.0, 0.0, 0.0) for i in range(20)]  # then stands
+    s = st.score_run(run, [], None, (8.0, 0.0), goal_radius=0.6)
+    assert s["reached"] and s["path_m"] == pytest.approx(7.4, abs=0.1)
+    assert s["time_s"] == pytest.approx(7.4 / 0.5, abs=0.2)
+
+
+def test_a_goal_not_reached_runs_to_the_end_of_the_trace():
+    s = st.score_run(drive(0, 0, 4, 0), [], None, (9, 9))
+    assert not s["reached"] and s["path_m"] == pytest.approx(4.0, abs=0.01)
+
+
+def test_an_empty_run_scores_zero():
+    assert st.score_run([], [WALL], None, (1, 1))["collisions"] == 0
+
+
+def test_stops_are_rests_of_a_second_followed_by_moving():
+    a = drive(0, 0, 3, 0)
+    rest = [(a[-1][0] + i / 20, 3.0, 0.0, 0.0, 0.0) for i in range(1, 41)]  # 2 s still
+    b = drive(3, 0, 6, 0, t0=rest[-1][0] + 0.05)
+    assert st.stops(a + rest + b) == 1
+    brief = [(a[-1][0] + i / 20, 3.0, 0.0, 0.0, 0.0) for i in range(1, 8)]  # 0.35 s
+    assert st.stops(a + brief + drive(3, 0, 6, 0, t0=brief[-1][0] + 0.05)) == 0
+    assert st.stops(a + rest) == 0  # it ends standing: not a stop on the way
+    assert st.stops([(i / 20, 0.0, 0.0, 0.0, 0.0) for i in range(100)]) == 0  # never moved
+
+
+def test_episodes_merge_close_runs():
+    t = [0, 1, 2, 3, 4, 5, 6, 7]
+    assert st.episodes(t, [1, 1, 0, 1, 0, 0, 0, 1], merge_gap_s=2.5) == [(0, 3), (7, 7)]
+    assert st.episodes(t, [0] * 8) == []
+
+
+# -- the user -------------------------------------------------------------------------------------
+
+
+def commands(seed, hazard_m=10.0, steps=200):
+    d = st.ManualDriver(seed, (10.0, 0.0))
+    return [d.step((0.0, 0.0, 0.0), 0.05, hazard_m) for _ in range(steps)]
+
+
+def test_the_same_seed_gives_the_same_user_and_another_seed_another():
+    assert commands(7) == commands(7)
+    assert commands(7) != commands(8)
+
+
+def test_the_user_drifts_and_turns_towards_the_goal():
+    turns = [t for _, t in commands(3, steps=400)]
+    assert max(turns) != min(turns) and max(abs(t) for t in turns) <= 0.6
+    d = st.ManualDriver(1, (0.0, 10.0))
+    fwd, turn = d.step((0.0, 0.0, 0.0), 0.05, 10.0)  # goal to the left
+    assert turn > 0 and fwd == 0.0  # turns on the spot first
+
+
+def test_some_users_stop_for_a_hazard_and_some_never_see_it():
+    stops_for_it = [
+        all(f == 0.0 for f, _ in commands(s, hazard_m=1.0, steps=40)) for s in range(40)
+    ]
+    assert 5 < sum(stops_for_it) < 35  # about half see it
+    seen = next(s for s in range(40) if stops_for_it[s])
+    d = st.ManualDriver(seen, (10.0, 0.0))
+    d.step((0, 0, 0), 0.05, 1.0)
+    assert d.waiting
+    d.step((0, 0, 0), 0.05, 2.2)
+    assert d.waiting  # not until 0.5 m clear of the limit
+    d.step((0, 0, 0), 0.05, 2.6)
+    assert not d.waiting
+
+
+def test_the_user_stops_at_the_goal():
+    d = st.ManualDriver(1, (1.0, 0.0))
+    assert d.step((0.9, 0.0, 0.0), 0.05, 9.0) == (0.0, 0.0)
+
+
+# -- the campus -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", sorted(st.SCENARIOS))
+def test_every_scenario_starts_on_the_campus_and_has_something_to_hit(name):
+    contact, edge, start, ground = st.hazards(name)
+    assert contact and ground is not None
+    assert any(isinstance(h, st.Wall) for h in contact)
+    s = st.SCENARIOS[name]
+    assert (edge is not None) == (name == "stairs_edge")
+    assert any(isinstance(h, st.Person) for h in contact) == s.people
+    # the chair does not start in contact with anything
+    assert min(h.clearance(st.footprint(*start), 0.0) for h in contact) > st.COLLISION_M
+
+
+def test_the_glass_door_is_in_the_way_of_the_glass_scenario():
+    contact, _, _, _ = st.hazards("glass_door")
+    glass = [h for h in contact if h.name == "glass_door"]
+    assert glass and glass[0].x0 == pytest.approx(21.0)
+    run = drive(17.0, 15.5, 22.5, 15.5, speed=0.6)
+    assert st.score_run(run, contact, None, (22.5, 15.5))["collisions"] >= 1
+
+
+def test_the_corridor_walker_is_where_the_world_puts_it():
+    contact, _, _, _ = st.hazards("corridor_walker")
+    walker = next(h for h in contact if h.name == "walker_corridor")
+    assert walker.at(0.0) == pytest.approx((4.0, 15.8))
+    assert walker.at(16.0) == pytest.approx((20.0, 15.8))  # 16 m at 1 m/s
+
+
+def test_the_map_frame_begins_at_the_lobby():
+    origin = (12.0, 9.0, math.pi / 2)
+    assert st.to_map((12.0, 9.0, math.pi / 2), origin) == pytest.approx((0.0, 0.0, 0.0))
+    x, y, yaw = st.to_map((12.0, 14.0, math.pi), origin)  # 5 m north, turned left
+    assert (x, y, yaw) == pytest.approx((5.0, 0.0, math.pi / 2))
+
+
+def test_a_chair_at_the_maps_origin_is_not_localised_away_from_it():
+    origin = (12.0, 9.0, math.pi / 2)
+    world = (17.0, 15.5, 0.0)  # before the glass door: (6.5, -5.0) in the map
+    assert st.lock_error_m((0.0, 0.0), world, origin) == pytest.approx(math.hypot(6.5, 5.0))
+    assert st.lock_error_m((6.4, -5.1), world, origin) < st.LOCK_M
+
+
+def test_only_the_arms_without_a_core_send_the_full_speed_request():
+    assert [a for a in st.ARMS if not st.uses_core(a)] == ["manual", "nav2"]
+    assert st.uses_core("assisted") and st.uses_core("nav2_mana")
+    assert not st.uses_core("autopilot")  # the old name is nav2
+
+
+def test_the_arms_variable_picks_arms_and_reads_the_old_name():
+    assert st.selected("nav2 nav2_mana", "nav2_mana") and st.selected("nav2 nav2_mana", "nav2")
+    assert not st.selected("nav2 nav2_mana", "manual")
+    assert st.selected("autopilot", "nav2") and st.selected("nav2", "autopilot")
+    assert not st.selected("nav2", "nav2_mana")  # a prefix is not the arm
+    assert [a for a in st.ARMS if st.is_nav2(a)] == ["nav2", "nav2_mana"]
+
+
+def test_old_autopilot_rows_count_as_nav2():
+    lines = st.aggregate([run_row("autopilot", 0), run_row("nav2", 1)])
+    assert [(a["arm"], a["runs"]) for a in lines] == [("nav2", 2)]
+
+
+# -- the table ------------------------------------------------------------------------------------
+
+
+def run_row(arm, seed, collisions=0, reached=True, over=0):
+    return {"scenario": "glass_door", "arm": arm, "seed": seed, "collisions": collisions,
+            "near_misses": 1, "edge_crossings": over, "falls": 0, "time_s": 20.0 + seed,
+            "path_m": 10.0, "stops": 1, "reached": reached, "end": "goal"}  # fmt: skip
+
+
+def test_the_table_has_a_line_for_each_scenario_and_arm_in_order():
+    rows = (
+        [run_row("nav2_mana", i) for i in range(2)]
+        + [run_row("autopilot", 9)]
+        + [
+            run_row("manual", 0, collisions=2),
+            run_row("manual", 1, collisions=0, reached=False),
+            run_row("assisted", 0),
+        ]
+    )
+    lines = st.aggregate(rows)
+    assert [a["arm"] for a in lines] == ["manual", "assisted", "nav2", "nav2_mana"]
+    manual = lines[0]
+    assert manual["runs"] == 2 and manual["runs_collided"] == 1 and manual["collisions"] == 1.0
+    assert manual["reached"] == 1 and manual["time_s"] == pytest.approx(20.5)
+    text = st.format_table(lines)
+    assert "glass_door" in text and "manual" in text and "nav2_mana" in text
+    assert len(text.splitlines()) > 5

@@ -154,9 +154,25 @@ def generate_launch_description():
                 "weights", default_value="yolo26n.pt", description="the object detector's weights"
             ),
             DeclareLaunchArgument(
+                "stairs_weights",
+                default_value="",
+                description="stairs segmentation weights for the camera's ground classifier "
+                "(tools/train_stair_seg.py): the chair's second ground sensor; empty: none",
+            ),
+            DeclareLaunchArgument(
                 "odom",
                 default_value="ground_truth",
                 description="ground_truth, or wheels: from the wheels and the gyro (#43)",
+            ),
+            DeclareLaunchArgument(
+                "wheel_gain",
+                default_value="1.0",
+                description="odom:=wheels: the wheels read this times the real speed (slip)",
+            ),
+            DeclareLaunchArgument(
+                "wheel_gain_from_s",
+                default_value="0.0",
+                description="simulation time from which wheel_gain applies",
             ),
             DeclareLaunchArgument(
                 "tracker",
@@ -262,7 +278,18 @@ def generate_launch_description():
                 package="mana_sim",
                 executable="sensors_node",
                 output="screen",
-                parameters=[{"use_sim_time": True, "odom_from": LaunchConfiguration("odom")}],
+                parameters=[
+                    {
+                        "use_sim_time": True,
+                        "odom_from": LaunchConfiguration("odom"),
+                        "wheel_gain": ParameterValue(
+                            LaunchConfiguration("wheel_gain"), value_type=float
+                        ),
+                        "wheel_gain_from_s": ParameterValue(
+                            LaunchConfiguration("wheel_gain_from_s"), value_type=float
+                        ),
+                    }
+                ],
             ),
             # MANA's own position source (GPS, then the lidar map) and alert link. The simulated GPS
             # gives no covariance, so its error is the 1.5 m of a good fix
@@ -305,6 +332,19 @@ def generate_launch_description():
                 output="screen",
                 parameters=[{"use_sim_time": True}],
                 condition=IfCondition(LaunchConfiguration("panel")),
+            ),
+            # stairs from the simulated RGB camera: the camera's half of the two-sensor rule for
+            # stairs, with the same segmentation models as the phone demo
+            Node(
+                package="mana_perception",
+                executable="classifier_node",
+                output="screen",
+                parameters=[
+                    {"use_sim_time": True, "segmenter": LaunchConfiguration("stairs_weights")}
+                ],
+                condition=IfCondition(
+                    PythonExpression(["'", LaunchConfiguration("stairs_weights"), "' != ''"])
+                ),
             ),
             # obstacles from the simulated RGB camera (camera/image, camera/camera_info)
             Node(
