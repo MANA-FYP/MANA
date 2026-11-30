@@ -19,6 +19,9 @@ the hazard it stands on, true distance 0 (truth_geometry.match_ground).
 Parameters: out (CSV path), run (the integer run id: calibrate.py holds out whole runs), world
 (campus, route or indoor), seed (campus variation, -1 for the default), gate_m, skip_sensors (for
 example CAMERA, the stand-in of tools/route_check.py, which is made from the world itself).
+
+Only the campus has an obstacle table: on other worlds obstacle reports are not logged. A report is
+measured from the latest pose, not the pose at its stamp, so with latency true_m is a little short.
 """
 
 import csv
@@ -34,6 +37,7 @@ from mana_sim.truth_geometry import (
     GATE_M,
     SETTLED_M,
     Tally,
+    has_obstacle_truth,
     match_ground,
     match_obstacle,
     obstacle_rects,
@@ -113,11 +117,11 @@ class TruthProbe(Node):
         sensor = SENSORS.get(m.source)
         if sensor is None or sensor in self.skip or self.pose is None or m.label == "person":
             return  # people move: see truth_geometry.TODO
-        if not math.isfinite(m.distance_m):
-            return
+        if not math.isfinite(m.distance_m) or not has_obstacle_truth(self.world):
+            return  # no obstacle table for this world: no truth, not a false report
         x, y, z, yaw = self.pose
         fx, fy = sensor_xy(x, y, yaw, sensor)
-        rects = obstacle_rects(self.campus, z - SETTLED_M, sensor) if self.world == "campus" else []
+        rects = obstacle_rects(self.campus, z - SETTLED_M, sensor)
         hit = match_obstacle(rects, fx, fy, yaw, m.bearing_rad, m.distance_m, self.gate)
         self.write(m, sensor, "OBSTACLE", m.distance_m, hit[1] if hit else None, m.trust)
 

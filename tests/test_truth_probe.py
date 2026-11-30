@@ -241,6 +241,11 @@ def test_todo_is_listed_for_every_world():
     assert tg.world_hazards("indoor") == []
 
 
+def test_obstacle_reports_have_truth_only_on_the_campus():
+    assert tg.has_obstacle_truth("campus")
+    assert not tg.has_obstacle_truth("route") and not tg.has_obstacle_truth("indoor")
+
+
 # ---- the log is what tools/calibrate.py reads
 
 
