@@ -126,9 +126,15 @@ class TrustCalibrator:
     def fit(self, trust: Sequence[float], correct: Sequence[bool]) -> "TrustCalibrator":
         if len(trust) != len(correct) or not trust:
             raise ValueError("needs the same number, at least one, of trusts and outcomes")
+        same: dict[float, list[float]] = {}  # reports with the same raw trust are one block
+        for t, ok in zip(trust, correct, strict=True):
+            row = same.setdefault(t, [0.0, 0.0, 0])
+            row[0] += t
+            row[1] += float(bool(ok))
+            row[2] += 1
         blocks = []  # [sum of trust, sum correct, count], pooled while they do not rise
-        for t, ok in sorted(zip(trust, correct, strict=True)):
-            blocks.append([t, float(bool(ok)), 1])
+        for t in sorted(same):
+            blocks.append(same[t])
             while (
                 len(blocks) > 1 and blocks[-2][1] / blocks[-2][2] >= blocks[-1][1] / blocks[-1][2]
             ):
