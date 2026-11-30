@@ -31,6 +31,7 @@ from mana_core.decision import (
     Priority,
     Source,
 )
+from mana_core.gps_trust import GpsTrust
 from mana_core.messages import (  # noqa: F401  (WAY_* and way_open: the phone's names too)
     DECISION,
     NOTICE,
@@ -108,33 +109,21 @@ class SensorState:
 
 
 class PositionSource:
-    """Leave GPS when the accuracy is worse than out_m for out_s seconds; come back when it is
-    better than back_m for back_s seconds. Between the two levels nothing changes."""
+    """GPS while mana_core.gps_trust says OUTDOOR, the indoor map otherwise (indoors or unsure).
+    With accuracy alone the levels are the old ones: leave after 3 s worse than about 15 m or
+    with no fix, come back after 5 s better than about 8 m, nothing in between."""
 
     GPS, INDOOR = "gps", "indoor"
 
-    def __init__(self, out_m=15.0, out_s=3.0, back_m=8.0, back_s=5.0):
-        self.out_m, self.out_s, self.back_m, self.back_s = out_m, out_s, back_m, back_s
+    def __init__(self):
+        self.trust = GpsTrust()
         self.source = self.GPS
-        self._since: float | None = None
 
     def update(self, accuracy_m: float | None, now: float) -> str:
         """accuracy_m is None when there is no fix at all."""
-        acc = math.inf if accuracy_m is None else accuracy_m
-        if self.source == self.GPS:
-            if acc > self.out_m:
-                self._since = now if self._since is None else self._since
-            else:
-                self._since = None
-            if self._since is not None and now - self._since >= self.out_s:
-                self.source, self._since = self.INDOOR, None
-        else:
-            if acc < self.back_m:
-                self._since = now if self._since is None else self._since
-            else:
-                self._since = None
-            if self._since is not None and now - self._since >= self.back_s:
-                self.source, self._since = self.GPS, None
+        self.source = (
+            self.GPS if self.trust.update(now, accuracy_m).state == "outdoor" else self.INDOOR
+        )
         return self.source
 
 
