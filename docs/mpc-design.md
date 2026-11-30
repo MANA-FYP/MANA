@@ -1,4 +1,4 @@
-﻿# Terrain-aware MPC for the chair: design
+# Terrain-aware MPC for the chair: design
 
 Status: a design, not an implementation. Phase IV of the plan asks for motor control with encoder feedback (PID first), then a terrain-aware constrained Model Predictive Control (MPC). This note says what we would build for the simulated stair-climbing chair in Gazebo Harmonic (ROS 2 Jazzy), how it sits under the decision core, how we would test it, and how long it would honestly take. It is research-level work: the stair part has no published recipe we could copy.
 
@@ -210,3 +210,25 @@ Total about 18 to 25 weeks. The stair model (phase 3) is the largest risk: if Ga
 - Solver time on the nonlinear model may miss the period; acados RTI is the mitigation, and the fall-back command keeps it safe.
 - Gazebo's track and step contact is approximate; tuned controllers may not carry over to hardware.
 - Estimated payload and CoM can be wrong; the margin constraint should include a safety allowance, and the core's own limits stay in force.
+
+## Phase 1-2 delivered (speed tracker, PID and linear MPC)
+
+What exists: `src/mana_sim/mana_sim/tracker.py` (numpy only) with `PidTracker` (the baseline) and `MpcTracker`, both called as `step(v_ref, v_meas, speed_limit, stop, pitch) -> u`.
+
+- **Model.** First-order lagged speed, v[k+1] = a v[k] + b u[k] + gs sin(pitch) (pitch is REP 103 as in `MotionReport.pitch_rad`: nose down positive, so uphill is negative), plus an offset estimate (low-pass of what the model missed) so the MPC has no steady error when the slope gain is off.
+- **MPC.** Horizon 30 at 0.05 s. Cost on tracking, effort and change of command; the predicted speed is kept in [0, limit] by a heavy penalty; the command is in [0, limit] m/s (a tracker never reverses the chair) and moves at most 2 m/s per second, both applied to what is sent. Accelerated projected gradient in numpy, warm-started. If it has not converged in its iteration cap, the PID's command is sent (same clips) and a counter goes up.
+- **Core rules.** The command never exceeds the core's speed limit; a stop (or limit 0) returns the braking command (0) at once and clears the state; the host also takes the smaller of the tracker's output and its own speed, so a tracker asks for less, never more.
+- **Host.** `host_node` has a parameter `tracker:=none|pid|mpc` (launch argument `tracker`, default `none`, so nothing changes unless asked). It feeds the forward speed from `odom` (the wheel encoders with `odom:=wheels`) and the pitch from `motion`. Reverse goes through unchanged. If the last odom is older than `odom_max_age_s` (default 0.5 s, the watchdog), or not a finite number, the tracker is bypassed and the host's own speed is sent, with a warning; the tracker restarts clean when odom comes back.
+- **Lab.** `lab_morning/tracker_check.sh` runs the campus drive three times (none, pid, mpc) and prints RMS error, overshoot above the limit, stopping distance, solver time and fallbacks. The campus has no 15 degree ramp (its ramps are 4.8 and 7 degrees), so the lab run uses the 4.8 degree entrance ramp with limit steps.
+
+Synthetic numbers (`tests/test_tracker.py`, lag 0.4 s, the plant feels 20 percent more slope than the MPC assumes, 15 degrees):
+
+| Case | PID | MPC |
+|---|---|---|
+| Uphill step to 0.6 m/s, integrated absolute error (m) | 0.963 | 0.936 |
+| Downhill, ref 1.0, limit 0.8: integrated error (m) | 0.564 | 0.388 |
+| Downhill: peak speed above the limit (m/s) | 0.163 | 0.000 |
+| Ramp starts at 0.8 m/s: integrated error (m) | 0.264 | 0.135 |
+| Ramp starts: deepest dip (m/s) | 0.163 | 0.067 |
+
+The uphill step gain is small (both reach the reference; the limit leaves the PID room too). The MPC's gain is in the downhill and ramp-entry cases, where it uses the pitch ahead of the speed error. These are model-on-model numbers, not Gazebo results. Solve time is about 1.1 ms per step on the laptop with no fallbacks in a 15 degree run.
