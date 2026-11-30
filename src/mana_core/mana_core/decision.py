@@ -86,6 +86,7 @@ class Priority(IntEnum):
 
 
 STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
+HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core asks before those
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
@@ -101,6 +102,9 @@ SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mod
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
+# the label of a return beside the device, outside its swept width but within a hand of it (a door
+# jamb 0.1 m from the chair): it slows the device and never stops it
+NARROW_PASSAGE = "narrow passage"
 _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
@@ -208,7 +212,9 @@ class Mount:
     camera_m: float = 0.0  # the camera, and the classifier and detector that run on its image
     depth_camera_m: float = 0.0
     lidar_m: float = 0.0
-    switch_s: float = 2.5  # the slides take this long: until then the longer front counts
+    # the slides take this long: until then the longer front counts. Keep it equal to the
+    # `switch_s` parameter of depth_node, which reads the ground past the tracks for as long
+    switch_s: float = 2.5
     # how far the chair goes after a stop is decided: at the speed it was last allowed, for
     # reaction_s, then braking at decel_mps2. A stop distance then holds where the chair stands
     # still, not where the stop was decided. 0: no allowance, as in the scripted world.
@@ -438,13 +444,18 @@ class DecisionCore:
             return 0.0
         return -slope * self.mount.stop_s(speed_limit)
 
-    def _obstacle_within(self, distance_m: float, speed_limit: float) -> bool:
+    def _obstacle_within(
+        self, distance_m: float, speed_limit: float, passage: bool = False
+    ) -> bool:
         """An obstacle this near, or this near once its approach is counted for a stop from this
-        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step."""
+        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step. Not a
+        narrow passage's (NARROW_PASSAGE), unless passage: that is beside the path, to slow for."""
         return any(
             r.distance_m <= distance_m + self._approach_m(source, speed_limit)
             for source, r in self.obstacles.items()
-            if self._ok(r) and not self._lidar_on_steps(r)
+            if self._ok(r)
+            and (passage or r.label != NARROW_PASSAGE)
+            and not self._lidar_on_steps(r)
         )
 
     def _lidar_on_steps(self, report: ObstacleReport) -> bool:
@@ -768,6 +779,18 @@ class DecisionCore:
     def _slipping(self) -> bool:
         return self._ok(self.motion) and self.motion.wheel_slip
 
+    def _step_still_ahead(self) -> GroundReport | None:
+        """On tracks for a step, the nearest step up or curb a sensor still measures ahead within
+        step_m: the tracks stay down, with the same words. Two sensors put the chair on tracks, but
+        one camera's report comes late now and then; on level ground before a curb in Gazebo, the
+        chair went from tracks to wheels and back several times a second, and the 3D camera saw
+        the tracks coming down as a step at 0 m, which stopped it."""
+        step_m = self.limits.step_m + self.mount.tip_lead_m(self.mode, self._switching())
+        near = [
+            r for r in self._grounds() if r.ground in HOLD_TRACKS_FOR and r.distance_m <= step_m
+        ]
+        return min(near, key=lambda r: r.distance_m, default=None)
+
     def _level_held(self) -> bool:
         return (
             self.level_since is not None and self.now - self.level_since >= self.limits.level_hold_s
@@ -790,6 +813,8 @@ class DecisionCore:
         # at full speed's stop time: slowing down must not shrink the reach that asked for it
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
+        if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
+            return "Narrow passage, slowing down"
         near = [
             r for r in self._grounds() if not r.distance_m > lim.step_m
         ]  # unknown distance counts
@@ -828,7 +853,7 @@ class DecisionCore:
     def _tracks(self):
         if self.down_ok and self._held("stairs down"):  # as the "going down" branch decides
             reason = "Going down the stairs on tracks"
-        elif self._confirmed_step().ground == Ground.CURB:
+        elif (self._confirmed_step() or self._step_still_ahead()).ground == Ground.CURB:
             reason = "Curb ahead, changing to tracks"
         else:
             reason = "Stairs ahead, changing to tracks"
@@ -879,7 +904,14 @@ class DecisionCore:
                     lambda: not self.automatic,
                     self._manual,
                 ),
-                branch("step", lambda: self._confirmed_step() is not None, self._tracks),
+                branch(
+                    "step",
+                    lambda: (
+                        self._confirmed_step() is not None
+                        or (self.mode == Mode.TRACKS and self._step_still_ahead() is not None)
+                    ),
+                    self._tracks,
+                ),
                 branch(
                     "slip",
                     self._slipping,
