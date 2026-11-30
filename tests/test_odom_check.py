@@ -217,6 +217,7 @@ def trace(flag_from, slip_from, until=60.0):
 def test_the_summary_says_when_it_was_flagged_and_what_was_false():
     s = ol.summarise(trace(flag_from=35, slip_from=30), slip_from_s=30)
     assert s["first_flag_t"] == 35 and s["first_flag_delay_s"] == 5
+    assert not s["flagged_before_slip"]
     assert s["false_alarm_s"] == 0 and s["flagged_s"] == 24
     assert s["degenerate_s"] == 10 and s["first_degenerate_t"] == 20
     assert s["max_gap_m"] == 0.8
@@ -224,7 +225,22 @@ def test_the_summary_says_when_it_was_flagged_and_what_was_false():
 
 def test_a_flag_before_the_slip_is_a_false_alarm():
     s = ol.summarise(trace(flag_from=10, slip_from=30), slip_from_s=30)
-    assert s["false_alarm_s"] == 20 and s["first_flag_delay_s"] == 0
+    assert s["false_alarm_s"] == 20 and s["flagged_before_slip"]
+    # the flag latched at 10 is still up at 30: the slip was not found, so there is no delay
+    assert s["first_flag_delay_s"] is None
+
+
+def test_a_flag_latched_by_a_false_alarm_does_not_read_as_finding_the_slip():
+    s = ol.summarise(trace(flag_from=5, slip_from=20), slip_from_s=20)
+    assert s["false_alarm_s"] == 15 and s["first_flag_delay_s"] is None
+
+
+def test_a_flag_raised_again_after_a_reset_times_the_slip():
+    rows = trace(flag_from=5, slip_from=30)
+    for r in rows:
+        r["trusted"] = int(not (5 <= r["t"] < 10 or r["t"] >= 33))  # reset at 10, flagged at 33
+    s = ol.summarise(rows, slip_from_s=30)
+    assert s["flagged_before_slip"] and s["first_flag_delay_s"] == 3
 
 
 def test_a_clean_run_is_never_flagged():
