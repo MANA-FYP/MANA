@@ -1147,7 +1147,11 @@ class DecisionCore:
                         self._set(Mode.WHEELS, False, 1.0, "Level ground", Priority.INFO)
                         if self._below() == Mode.WHEELS
                         else self._set(
-                            Mode.TRACKS, False, lim.slow, "On tracks after a step", Priority.INFO
+                            Mode.TRACKS,
+                            False,
+                            lim.slow,
+                            "On tracks until the ground is level",
+                            Priority.INFO,
                         )
                     ),
                 ),
