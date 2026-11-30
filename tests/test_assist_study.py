@@ -95,6 +95,38 @@ def test_a_person_moves_again_and_again():
     assert p.at(2.0) == pytest.approx((2.0, 0.0)) and p.at(2.0 + 9.0) == pytest.approx((2.0, 0.0))
 
 
+def split(s):
+    return s["collisions"], s["chair_hits"], s["walked_into"]
+
+
+def test_a_chair_driving_at_someone_is_told_from_someone_walking_into_it():
+    standing = st.Person("s", ((0.0, 3.0, 0.0), (100.0, 3.0, 0.0)))  # stands at x = 3
+    assert split(st.score_run(drive(0, 0, 3, 0), [standing], None, (99, 99))) == (1, 1, 0)
+    # the chair stands at x = 0 and someone walks at it from x = 5 at 1 m/s
+    walker = st.Person("w", ((0.0, 5.0, 0.0), (10.0, -5.0, 0.0)))
+    still = [(i / 20, 0.0, 0.0, 0.0, 0.0) for i in range(200)]
+    assert split(st.score_run(still, [walker], None, (99, 99))) == (1, 0, 1)
+    # overtaken from behind: the chair goes on at 0.37 m/s, the walker at 1 m/s
+    behind = st.Person("b", ((0.0, -4.0, 0.0), (20.0, 16.0, 0.0)))
+    assert split(st.score_run(drive(0, 0, 6, 0, speed=0.37), [behind], None, (99, 99))) == (1, 0, 1)
+    # a wall or glass does not move: a contact with it is always the chair's
+    assert split(st.score_run(drive(0, 0, 8, 0), [WALL], None, (8, 0))) == (1, 1, 0)
+
+
+def test_the_recorded_corridor_contacts_are_told_apart():
+    # 30 Nov, corridor_walker: the corridor's walker comes west along y 15.8 at 1 m/s
+    contact, _, _, _ = st.hazards("corridor_walker")
+    # assisted 1007: the chair on at the core's slow cap, 0.36 m/s, the walker dead ahead
+    drove = drive(9.066, 15.879, 10.107, 15.905, speed=0.36, t0=23.508)
+    assert split(st.score_run(drove, contact, None, (16.0, 15.5))) == (1, 1, 0)
+    # nav2_mana 1000: stopped for the walker at x 6.18 from 129.9 s, Nav2 turning it on the spot
+    # (heading -0.13 to -0.32 rad over 2 s); the walker reached it at 131.5 s
+    still = [
+        (129.85 + i / 20, 6.18, 15.498, -0.13 - 0.19 * min(i, 43) / 43, 0.965) for i in range(80)
+    ]
+    assert split(st.score_run(still, contact, None, (16.0, 15.5))) == (1, 0, 1)
+
+
 def test_crossing_the_edge_of_the_stairs_and_falling():
     edge = st.NorthEdge(16.0, 20.0, 26.0)
     ok = st.score_run(drive(18, 21, 18, 25.0), [], edge, (18, 28.5))
@@ -184,6 +216,22 @@ def test_some_users_stop_for_a_hazard_and_some_never_see_it():
 def test_the_user_stops_at_the_goal():
     d = st.ManualDriver(1, (1.0, 0.0))
     assert d.step((0.9, 0.0, 0.0), 0.05, 9.0) == (0.0, 0.0)
+
+
+def test_the_user_looks_ahead_not_at_the_walls_beside():
+    contact, _, start, _ = st.hazards("corridor_walker")
+    goal = st.SCENARIOS["corridor_walker"].goal
+    # at 16 s the walker is at the far end (x 20); the corridor's walls are 1.1 m from the chair
+    assert min(h.clearance(st.footprint(*start), 16.0) for h in contact) < 2.0
+    assert st.ahead_m(start, contact, None, 16.0) == math.inf
+    user = st.ManualDriver(1003, goal)  # 30 Nov: one of the users who stop, path 0 in every arm
+    assert user.notices and user.step(start, 0.05, st.ahead_m(start, contact, None, 16.0))[0] > 0
+    # at 0 s the walker is at x 4, 1.3 m in front of the wheels
+    assert st.ahead_m(start, contact, None, 0.0) == pytest.approx(1.3)
+    glass, _, _, _ = st.hazards("glass_door")
+    assert st.ahead_m((19.0, 15.5, 0.0), glass, None, 0.0) == pytest.approx(1.5)
+    edge = st.SCENARIOS["stairs_edge"].edge  # the stairs' top edge at y 26
+    assert st.ahead_m((18.0, 23.0, math.pi / 2), [], edge, 0.0) == pytest.approx(2.6)
 
 
 # -- the campus -----------------------------------------------------------------------------------
@@ -324,6 +372,19 @@ def test_the_table_has_a_line_for_each_scenario_and_arm_in_order():
     text = st.format_table(lines)
     assert "glass_door" in text and "manual" in text and "nav2_mana" in text
     assert len(text.splitlines()) > 5
+
+
+def test_the_table_tells_the_chairs_contacts_from_people_walking_into_it():
+    rows = [
+        run_row("assisted", 0, collisions=2) | {"chair_hits": 1, "walked_into": 1},
+        run_row("assisted", 1, collisions=1) | {"chair_hits": 0, "walked_into": 1},
+        run_row("manual", 0, collisions=1),  # scored before the split: counted as the chair's
+    ]
+    manual, assisted = st.aggregate(rows)
+    assert (assisted["runs_collided"], assisted["runs_chair_hit"]) == (2, 1)
+    assert assisted["runs_walked_into"] == 2
+    assert (manual["runs_chair_hit"], manual["runs_walked_into"]) == (1, 0)
+    assert "chair hit" in st.format_table([manual, assisted])
 
 
 def test_focus_report_reads_decisions_and_reports():
