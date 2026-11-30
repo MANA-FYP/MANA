@@ -93,6 +93,10 @@ class Priority(IntEnum):
 
 STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
 HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core asks before those
+# while the slides move after a change to wheels, the 3D camera read the chair's own tracks as a
+# curb at the front (Gazebo, 30 November: at 0 m, out of flat ground, a mode change every 0.8 s):
+# a step up this near that the 3D camera did not see come in from further out may be the slides
+SELF_READ_M = 0.3
 FLIGHT_RUN_M = 1.0  # level this far on from the yes, stairs down elsewhere are not its flight
 FLIGHT_SLACK_M = 0.2  # the travelled distance is an estimate, from the speeds allowed
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
@@ -466,6 +470,8 @@ class DecisionCore:
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
+        # the 3D camera's last step up: when, and whether it came in from past SELF_READ_M
+        self._depth_step: tuple[float, bool] | None = None
         self._seen_at: dict[str, float] = {}  # stop branch: when its hazard was last seen
         self._fault_open: set[str] = set()  # drive faults reported and not yet reported clear
         self.tilted = False  # motion known and not level: on tracks, a flight
@@ -519,7 +525,19 @@ class DecisionCore:
 
     def on_ground(self, report: GroundReport) -> None:
         self._keep(self.ground_own, report.source, report)
-        self._keep(self.ground, report.source, self._from_front(report))
+        r = self._from_front(report)
+        if (
+            r.source == Source.DEPTH_CAMERA
+            and r.ground in (Ground.STAIRS_UP, Ground.CURB)
+            and math.isfinite(r.distance_m)
+            and self._newer(self.ground.get(r.source), r)
+        ):  # a real step comes closer frame by frame: one read after another, from further out
+            last = self._depth_step
+            came_in = r.distance_m > SELF_READ_M or (
+                last is not None and last[1] and 0.0 <= r.stamp - last[0] < self.limits.hold_s
+            )
+            self._depth_step = (r.stamp, came_in)
+        self._keep(self.ground, r.source, r)
 
     def _place_m(self, source: Source) -> float:
         """Where the ground change this source reports is, along the way the device has
@@ -789,7 +807,7 @@ class DecisionCore:
         down, and only a drop at the edge, close enough to stop the chair: a ledge seen with a
         curb, or a drop further on, stays a drop (#173 review). A deeper drop, or one of unknown
         depth, still stops."""
-        found = [r for r in self.ground.values() if self._ok(r)]
+        found = [self._not_self(r) for r in self.ground.values() if self._ok(r)]
         if not self.down_ok:
             return found
         # the classifier's stairs (no way up or down) never vouch for a drop: a real 0.5 to 0.8 m
@@ -827,6 +845,32 @@ class DecisionCore:
             else r
             for r in found
         ]
+
+    def _maybe_slides(self, r: GroundReport) -> bool:
+        """While the tracks go up after a change back to wheels, a step (curb, stairs up) the 3D
+        camera reads within SELF_READ_M of the front, and did not see come in from further out,
+        may be the device's own slides (Gazebo, 30 Nov: a curb at 0 m out of flat ground about
+        0.3 s after every change to wheels, and the mode flapped). Only on wheels, so a curb
+        read while the tracks come down still counts; a drop, stairs down, a step further on,
+        or one tracked in from further on always count."""
+        return (
+            r.source == Source.DEPTH_CAMERA
+            and r.ground in (Ground.STAIRS_UP, Ground.CURB)
+            and r.distance_m <= SELF_READ_M  # NaN is never <=
+            and self.mode == Mode.WHEELS
+            and self._switching()
+            and not (self._depth_step is not None and self._depth_step[1])
+        )
+
+    def _not_self(self, r: GroundReport) -> GroundReport:
+        """A read that may be the slides is unknown here, so it never confirms a step and never
+        changes the mode (the loop); _lone_step_at_edge still stops for it. It stays a report,
+        so the 3D camera does not count as missing."""
+        return replace(r, ground=Ground.UNKNOWN) if self._maybe_slides(r) else r
+
+    def _slides_reads(self) -> list[GroundReport]:
+        """The reads _grounds made unknown because they may be the slides."""
+        return [r for r in self.ground.values() if self._ok(r) and self._maybe_slides(r)]
 
     def _descending(self) -> bool:
         """Going down stairs after a yes, the device pitched nose down on them: stairs down that
@@ -916,11 +960,15 @@ class DecisionCore:
         """A step up or a curb measured within edge_m that no second sensor confirms, as when the
         camera cannot be trusted in the dark. A change of mode needs two sensors, but a stop needs
         none, so the chair stops instead of rolling onto it on wheels. A report without a
-        distance (the camera alone, a picture of stairs) only slows down."""
+        distance (the camera alone, a picture of stairs) only slows down.
+
+        A read that may be the slides (_maybe_slides) does not confirm a step, but it still
+        stops here, at 0 m too: a short stop, until the slides have stopped and the read clears,
+        is the safe side of the flap (#328 review)."""
         edge_m = self.limits.edge_m if edge_m is None else edge_m
         return self._confirmed_step() is None and any(
             r.ground in (Ground.STAIRS_UP, Ground.CURB) and r.distance_m <= edge_m
-            for r in self._grounds()
+            for r in self._grounds() + self._slides_reads()
         )
 
     def _may_cross_a_step(self) -> bool:
