@@ -26,12 +26,16 @@ Runs recorded as "autopilot" (before the split) are read as nav2.
 
 The user (ManualDriver) steers at the goal with a heading that wanders (a seeded random drift),
 and in some runs (a seeded draw) does not see the hazard until it is in front of them; in the
-others they stop when something is within 2 m. A run ends at the goal, a fall, a stuck chair or the
-time limit. The metrics come from Gazebo's ground truth (score_run), no contact sensor:
+others they stop when something is within 2 m straight ahead (ahead_m). A run ends at the goal, a
+fall, a stuck chair or the time limit. The metrics come from Gazebo's ground truth (score_run), no
+contact sensor:
 
   collisions     the chair's footprint within 0.05 m of a wall, glass or a person (separate contacts
                  at least a second apart count apart; actors in Gazebo are not solid, so a person
-                 is judged by distance)
+                 is judged by distance). Split in two, both counted in collisions:
+    chair_hits   the chair met it: a wall or glass, or a person its own motion was closing on
+    walked_into  a person walked into the chair: it stood, went away from them, or held its line
+                 as they passed (the walkers follow a script and never give way)
   near misses    within 0.3 m of one of them, or of the stairs' edge, without touching
   edge crossings the footprint over the edge of the stairs down; falls: 0.3 m or more below start
   time, path     seconds and metres until the goal, or until the run ended
@@ -62,6 +66,11 @@ FRONT_M, BACK_M, HALF_W_M = 0.47, 0.5, 0.4
 # at x 19.898, its tracks at the glass (x 21.0), while the wheels' footprint was 0.63 m from it
 TRACKS_M = 1.1
 COLLISION_M, NEAR_MISS_M = 0.05, 0.3
+# a contact with a person is the chair's when, over the CLOSING_S before it, the chair's own motion
+# (the person held where they were) closed the gap at least this fast. In the corridor runs of
+# 30 Nov it was 0.16 to 0.65 m/s for a chair driving at a walker, and at most 0.06 for a chair
+# standing, turning on the spot or passing beside one
+CHAIR_CLOSING_MPS, CLOSING_S = 0.1, 0.5
 FALL_M = 0.3  # lower than the start by this much: fallen (the first stair is 17 cm)
 GOAL_RADIUS_M = 0.6
 PERSON_RADIUS_M = 0.25
@@ -282,13 +291,29 @@ def rows_from(traj, t0: float) -> list:
     return [r for r in traj if r[0] >= t0]
 
 
+def _chair_met(traj, reach, contact, i: int) -> bool:
+    """Whether the contact that begins at sample i is the chair's: a wall or glass always is; a
+    person when the chair's own motion over the CLOSING_S before it, with the person held where
+    they were, closed the gap at CHAIR_CLOSING_MPS or more. Otherwise the person walked into it."""
+    t = traj[i][0]
+    h = min(contact, key=lambda h: h.clearance(reach[i], t))
+    if not isinstance(h, Person):
+        return True
+    j = next((k for k in range(i, -1, -1) if traj[k][0] <= t - CLOSING_S), 0)
+    dt, t0 = t - traj[j][0], traj[j][0]
+    return (
+        dt > 0 and (h.clearance(reach[j], t0) - h.clearance(reach[i], t0)) >= CHAIR_CLOSING_MPS * dt
+    )
+
+
 def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> dict:
     """The metrics of one run. traj: rows (t, x, y, yaw, z) in order, t the simulation time (a
     Person is placed at it); contact: what the chair can hit (Wall and Person); edge: a NorthEdge
     or None; goal: x, y."""
     if not traj:
-        return {"collisions": 0, "near_misses": 0, "edge_crossings": 0, "falls": 0, "time_s": 0.0,
-                "path_m": 0.0, "stops": 0, "reached": False}  # fmt: skip
+        return {"collisions": 0, "chair_hits": 0, "walked_into": 0, "near_misses": 0,
+                "edge_crossings": 0, "falls": 0, "time_s": 0.0, "path_m": 0.0, "stops": 0,
+                "reached": False}  # fmt: skip
     at_goal = next(
         (i for i, r in enumerate(traj) if math.hypot(r[1] - goal[0], r[2] - goal[1]) < goal_radius),
         None,
@@ -302,6 +327,7 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
         for p, r in zip(reach, traj, strict=True)
     ]
     hits = episodes(times, [c < COLLISION_M for c in clear])
+    chair_hits = sum(_chair_met(traj, reach, contact, times.index(s)) for s, _ in hits)
     near = _without(episodes(times, [c < NEAR_MISS_M for c in clear]), hits)
     crossings, near_edge = [], []
     if edge is not None:
@@ -311,6 +337,8 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
     z0 = traj[0][4]
     return {
         "collisions": len(hits),
+        "chair_hits": chair_hits,
+        "walked_into": len(hits) - chair_hits,
         "near_misses": len(near) + len(near_edge),
         "edge_crossings": len(crossings),
         "falls": int(min(r[4] for r in traj) < z0 - FALL_M),
@@ -341,7 +369,7 @@ class ManualDriver:
 
     def step(self, pose, dt: float, hazard_m: float) -> tuple[float, float]:
         """(forward m/s, turn rad/s) for this moment: pose is x, y, yaw; hazard_m how far the
-        nearest hazard is."""
+        nearest hazard ahead is (ahead_m)."""
         self.drift += -self.drift * dt / self.tau_s + self.sigma * math.sqrt(dt) * self.rng.gauss(
             0, 1
         )
@@ -361,6 +389,23 @@ class ManualDriver:
         return (0.0 if abs(err) > 0.5 else min(self.top_mps, 0.5 * d)), max(
             -0.6, min(0.6, 1.5 * err)
         )
+
+
+def ahead_m(pose, contact, edge, t: float, far_m: float = 3.0, step_m: float = 0.1) -> float:
+    """What the user sees in front of them: how far the chair can go straight on from pose (x, y,
+    yaw) before its wheels' footprint meets one of contact as it is at time t, or goes over edge;
+    inf past far_m. A wall beside the way is not in front: the corridor's walls are 1.1 m from the
+    footprint, and a user who stopped for anything within 2 m never set off (path 0 in 5 of 10
+    corridor and glass door runs, 30 Nov)."""
+    x, y, yaw = pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    for i in range(int(far_m / step_m) + 1):
+        poly = footprint(x + c * i * step_m, y + s * i * step_m, yaw)
+        if any(h.clearance(poly, t) < COLLISION_M for h in contact) or (
+            edge is not None and edge.margin(poly) < 0
+        ):
+            return i * step_m
+    return math.inf
 
 
 # -- the campus ------------------------------------------------------------------------------------
@@ -411,11 +456,18 @@ def to_map(world_pose, origin):
 
 # -- the table -------------------------------------------------------------------------------------
 
-FIELDS = ["scenario", "arm", "seed", "collisions", "near_misses", "edge_crossings", "falls",
-          "time_s", "path_m", "stops", "reached", "end"]  # fmt: skip
+FIELDS = ["scenario", "arm", "seed", "collisions", "chair_hits", "walked_into", "near_misses",
+          "edge_crossings", "falls", "time_s", "path_m", "stops", "reached", "end"]  # fmt: skip
 
 
 MEANS = ("collisions", "near_misses", "time_s", "path_m", "stops")
+
+
+def _split(r: dict) -> tuple[int, int]:
+    """(chair_hits, walked_into) of a row; a row scored before the split counts every contact as
+    the chair's (rescore splits it)."""
+    n = int(r["collisions"])
+    return int(r.get("chair_hits", n)), int(r.get("walked_into", 0))
 
 
 def aggregate(rows: list[dict]) -> list[dict]:
@@ -441,6 +493,8 @@ def aggregate(rows: list[dict]) -> list[dict]:
             | mean
             | {
                 "runs_collided": sum(1 for r in g if int(r["collisions"]) > 0),
+                "runs_chair_hit": sum(1 for r in g if _split(r)[0] > 0),
+                "runs_walked_into": sum(1 for r in g if _split(r)[1] > 0),
                 "runs_over_edge": sum(
                     1 for r in g if int(r["edge_crossings"]) > 0 or int(r["falls"]) > 0
                 ),
@@ -452,19 +506,23 @@ def aggregate(rows: list[dict]) -> list[dict]:
 
 def format_table(lines: list[dict]) -> str:
     head = (
-        f"{'scenario':<16}{'arm':<11}{'runs':>5}{'collided':>9}{'coll/run':>9}{'near/run':>9}"
-        f"{'over edge':>10}{'time s':>8}{'path m':>8}{'stops':>6}{'at goal':>8}"
+        f"{'scenario':<16}{'arm':<11}{'runs':>5}{'collided':>9}{'chair hit':>10}{'walked in':>10}"
+        f"{'coll/run':>9}{'near/run':>9}{'over edge':>10}{'time s':>8}{'path m':>8}{'stops':>6}"
+        f"{'at goal':>8}"
     )
     out = [head, "-" * len(head)]
     for a in lines:
         out.append(
             f"{a['scenario']:<16}{a['arm']:<11}{a['runs']:>5}{a['runs_collided']:>9}"
+            f"{a['runs_chair_hit']:>10}{a['runs_walked_into']:>10}"
             f"{a['collisions']:>9.2f}{a['near_misses']:>9.2f}{a['runs_over_edge']:>10}"
             f"{a['time_s']:>8.1f}{a['path_m']:>8.1f}{a['stops']:>6.1f}{a['reached']:>8}"
         )
     out += [
         "",
-        "collided: runs with a contact (within 0.05 m of a wall, glass or person).",
+        "collided: runs with a contact (within 0.05 m of a wall, glass or person). chair hit: runs",
+        "where the chair met one (a wall, or a person its own motion was closing on). walked in:",
+        "runs where a person walked into the chair (standing, going away, or passing beside it).",
         "coll/run, near/run: contacts and near misses (within 0.3 m) per run. over edge: runs",
         "that crossed the stairs' edge or fell. time and path: to the goal, or to the end of the",
         "run (90 s, a fall, stuck). at goal: runs that got to the goal, behind the hazard.",
@@ -534,11 +592,7 @@ def run_user_arm(arm: str, name: str, seed: int, out: Path) -> dict:
         dt, last = t - last, t
         x, y, yaw, z = pose[0]
         traj.append((t, x, y, yaw, z))  # simulation time: score_run places the people by it
-        poly = footprint(x, y, yaw)
-        seen = min((h.clearance(poly, t) for h in contact), default=math.inf)
-        if edge is not None:
-            seen = min(seen, max(edge.margin(poly), 0.0))
-        fwd, turn = driver.step((x, y, yaw), dt, seen)
+        fwd, turn = driver.step((x, y, yaw), dt, ahead_m((x, y, yaw), contact, edge, t))
         cmd.publish(Twist(linear=Vector3(x=fwd), angular=Vector3(z=turn)))
         if not uses_core(arm):
             m = DriveRequest()
