@@ -101,6 +101,9 @@ SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mod
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
+# the label of a return beside the device, outside its swept width but within a hand of it (a door
+# jamb 0.1 m from the chair): it slows the device and never stops it
+NARROW_PASSAGE = "narrow passage"
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
@@ -432,13 +435,18 @@ class DecisionCore:
             return 0.0
         return -slope * self.mount.stop_s(speed_limit)
 
-    def _obstacle_within(self, distance_m: float, speed_limit: float) -> bool:
+    def _obstacle_within(
+        self, distance_m: float, speed_limit: float, passage: bool = False
+    ) -> bool:
         """An obstacle this near, or this near once its approach is counted for a stop from this
-        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step."""
+        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step. Not a
+        narrow passage's (NARROW_PASSAGE), unless passage: that is beside the path, to slow for."""
         return any(
             r.distance_m <= distance_m + self._approach_m(source, speed_limit)
             for source, r in self.obstacles.items()
-            if self._ok(r) and not self._lidar_on_steps(r)
+            if self._ok(r)
+            and (passage or r.label != NARROW_PASSAGE)
+            and not self._lidar_on_steps(r)
         )
 
     def _lidar_on_steps(self, report: ObstacleReport) -> bool:
@@ -760,6 +768,8 @@ class DecisionCore:
         # at full speed's stop time: slowing down must not shrink the reach that asked for it
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
+        if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
+            return "Narrow passage, slowing down"
         near = [
             r for r in self._grounds() if not r.distance_m > lim.step_m
         ]  # unknown distance counts

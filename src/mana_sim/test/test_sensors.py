@@ -90,6 +90,49 @@ def test_echoes_that_are_far_close_or_not_finite_are_ignored():
     assert c.nearest_ahead([0.1, 2.0], 0.0, 0.1, 0.5, 4.0, min_m=0.3) == pytest.approx((2.0, 0.1))
 
 
+# ---- a doorway: the wall beside it is inside the lidar's cone, but not in the chair's path
+# (Gazebo route check, classroom_out: the chair stopped 1.55 m from the 1 m door's wall)
+
+HALF, PASSAGE = 0.45, 0.25  # the chair's half width (0.8 m) and a clearance; the slow band beside
+
+
+def doorway(width, centre=0.0, wall_m=1.55):
+    """The scan of a wall wall_m ahead with a doorway of this width, its middle centre to the left,
+    from -0.5 to 0.5 rad every 0.005 (a hit is the wall's echo, open space gives none)."""
+    angles = [-0.5 + i * 0.005 for i in range(201)]
+    return [
+        math.inf if abs(wall_m * math.tan(a) - centre) < width / 2 else wall_m / math.cos(a)
+        for a in angles
+    ]
+
+
+def meets(ranges):
+    return c.nearest_in_path(ranges, -0.5, 0.005, 0.35, 4.0, 0.1, HALF, PASSAGE)
+
+
+def test_a_doorway_the_chair_fits_through_is_a_passage_not_an_obstacle():
+    distance, bearing, passage = meets(doorway(1.0))
+    assert passage and distance == pytest.approx(1.63, abs=0.01) and abs(bearing) > 0.25
+    assert c.nearest_ahead(doorway(1.0), -0.5, 0.005, 0.35, 4.0, 0.1)[0] == pytest.approx(
+        distance
+    )  # as it was: the wall beside the door was the nearest echo, and stopped the chair
+
+
+@pytest.mark.parametrize("centre", [0.15, -0.15])
+def test_a_jamb_inside_the_chairs_swept_width_still_stops_it(centre):
+    assert meets(doorway(1.0, centre))[2] is False  # 0.35 m from the middle: inside the 0.4 m half
+
+
+@pytest.mark.parametrize("width", [0.7, 0.6, 0.0])
+def test_a_doorway_too_narrow_or_a_wall_stops_it(width):
+    assert meets(doorway(width))[2] is False
+
+
+def test_a_wide_opening_with_the_walls_well_beside_is_nothing():
+    assert meets(doorway(1.7)) is None  # jambs 0.85 m off: beyond the passage band
+    assert meets([math.inf] * 201) is None
+
+
 def test_the_frames_in_the_code_are_the_ones_in_the_model():
     sdf = MODEL.read_text()
     for frame, pose in SENSORS.items():

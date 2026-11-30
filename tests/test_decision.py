@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from mana_core.decision import (
     ASK_DOWN,
+    NARROW_PASSAGE,
     NO_DEPTH,
     STEP_STOP,
     WAITING,
@@ -117,6 +118,28 @@ def test_drop_without_a_distance_slows_but_does_not_stop():
 def test_obstacle_stops_close_and_slows_further_out(distance, stop, speed):
     d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), obstacle(distance)).decision
     assert (d.stop, d.speed_limit) == (stop, speed)
+
+
+def passage(distance):
+    """A return just beside the chair's path, as the lidar sends one by a door jamb."""
+    return ObstacleReport(NOW, 0.9, LIDAR, distance, NARROW_PASSAGE)
+
+
+@pytest.mark.parametrize("distance", [0.1, 0.5, 0.8, 1.5])
+def test_a_narrow_passage_slows_down_at_any_distance_and_never_stops(distance):
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(distance)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, LIM.slow, "Narrow passage, slowing down")
+
+
+def test_a_narrow_passage_further_than_the_slow_distance_does_nothing():
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(3.0)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, 1.0, "Level ground")
+
+
+def test_an_obstacle_in_the_path_still_stops_with_a_passage_reported_beside_it():
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    both = core(*flat, passage(1.5), ObstacleReport(NOW, 0.9, DEPTH, 0.5)).decision
+    assert (both.stop, both.reason) == (True, "Obstacle ahead, stopping")
 
 
 # ---- a stop holds through one reading (#97)
