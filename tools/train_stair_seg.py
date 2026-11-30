@@ -36,81 +36,13 @@ import torch.nn.functional as F
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mana_perception"))
+from mana_perception.stair_seg import Pretrained, UNet, conv  # noqa: E402, F401 (re-exported)
+
 STAIR_ID = 15  # SANPO 'stairs' class, stored in the mask's red channel (see sanpo_to_yolo.py)
 CURB_ID = 2  # SANPO 'curb': where a pavement ends at a road, up or down (--class-id 2)
 TARGET_IDS = (STAIR_ID,)  # the classes learnt, as one: --class-id sets them
 IMG = 256  # frames are resized to this square for training
-
-
-def conv(i: int, o: int) -> nn.Sequential:
-    return nn.Sequential(
-        nn.Conv2d(i, o, 3, padding=1),
-        nn.BatchNorm2d(o),
-        nn.ReLU(inplace=True),
-        nn.Conv2d(o, o, 3, padding=1),
-        nn.BatchNorm2d(o),
-        nn.ReLU(inplace=True),
-    )
-
-
-class UNet(nn.Module):
-    """A small U-Net that outputs one stair/not-stair logit per pixel."""
-
-    def __init__(self, in_ch: int = 3):
-        super().__init__()
-        self.e1 = conv(in_ch, 32)
-        self.e2 = conv(32, 64)
-        self.e3 = conv(64, 128)
-        self.b = conv(128, 256)
-        self.u3 = nn.ConvTranspose2d(256, 128, 2, 2)
-        self.d3 = conv(256, 128)
-        self.u2 = nn.ConvTranspose2d(128, 64, 2, 2)
-        self.d2 = conv(128, 64)
-        self.u1 = nn.ConvTranspose2d(64, 32, 2, 2)
-        self.d1 = conv(64, 32)
-        self.out = nn.Conv2d(32, 1, 1)
-        self.p = nn.MaxPool2d(2)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        e1 = self.e1(x)
-        e2 = self.e2(self.p(e1))
-        e3 = self.e3(self.p(e2))
-        b = self.b(self.p(e3))
-        d = self.d3(torch.cat([self.u3(b), e3], 1))
-        d = self.d2(torch.cat([self.u2(d), e2], 1))
-        d = self.d1(torch.cat([self.u1(d), e1], 1))
-        return self.out(d)
-
-
-class Pretrained(nn.Module):
-    """torchvision's LR-ASPP on a MobileNetV3-Large backbone pretrained on ImageNet (BSD-3), with
-    one stair logit per pixel: a backbone that has seen a million photos, against the U-Net's
-    from-scratch features, for frames from walks it never saw. RGB only."""
-
-    def __init__(self, pretrained: bool = True, in_ch: int = 3):
-        super().__init__()
-        from torchvision.models import MobileNet_V3_Large_Weights
-        from torchvision.models.segmentation import lraspp_mobilenet_v3_large
-
-        weights = MobileNet_V3_Large_Weights.IMAGENET1K_V1 if pretrained else None
-        self.net = lraspp_mobilenet_v3_large(weights_backbone=weights, num_classes=1)
-        if in_ch == 4:  # RGB + depth: a fourth input plane whose weights start as the RGB mean
-            old = self.net.backbone["0"][0]
-            new = nn.Conv2d(
-                4, old.out_channels, old.kernel_size, old.stride, old.padding, bias=False
-            )
-            with torch.no_grad():
-                new.weight[:, :3] = old.weight
-                new.weight[:, 3:] = old.weight.mean(1, keepdim=True)
-            self.net.backbone["0"][0] = new
-        self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
-        self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        z = (x[:, :3] - self.mean) / self.std
-        if x.shape[1] > 3:  # depth is 0..1 (metres / CLIP_M); bring it to about the colour scale
-            z = torch.cat([z, (x[:, 3:] - 0.45) / 0.225], 1)
-        return self.net(z)["out"]
 
 
 def walk_of(frame: Path) -> str:
