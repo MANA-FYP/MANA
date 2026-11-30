@@ -436,3 +436,36 @@ def test_over_a_lower_floor_there_is_no_pitch_so_the_drop_is_still_read():
 
 def test_no_floor_in_the_bottom_rows_gives_no_pitch():
     assert dp.floor_pitch(np.full((ROWS, COLS), np.inf), CAM) is None
+
+
+def test_a_drop_with_no_imu_and_no_climb_before_it_still_reads_drop():
+    # #171: nothing is held on level ground, so a real drop is not read with a stale pitch
+    hold = dp.PitchHold()
+    for t in range(5):
+        assert hold.pitch(0.1 * t, 0.01) == 0.01  # level ground found: kept as it is
+    pitch = hold.pitch(0.5, None)  # floor not found, IMU lost
+    assert pitch == 0.0
+    r = dp.read_ground(render(step(0.6, -0.3)), CAM, chair_pitch_rad=pitch)
+    assert r.ground == dp.DROP and r.distance_m <= 0.7
+
+
+def test_the_held_climbing_pitch_expires_and_a_level_pitch_clears_it():
+    hold = dp.PitchHold(hold_s=1.0)
+    assert hold.pitch(0.0, -0.6) == -0.6
+    assert hold.pitch(0.9, None) == -0.6  # held
+    assert hold.pitch(1.1, None) == 0.0  # expired
+    assert hold.pitch(1.2, None) == 0.0  # and stays gone
+    hold.pitch(2.0, -0.6)
+    assert hold.pitch(2.1, 0.0) == 0.0  # level ground found: cleared
+    assert hold.pitch(2.2, None) == 0.0
+
+
+@pytest.mark.parametrize("height", [0.6, 0.4])
+def test_a_real_drop_on_level_floor_half_a_second_after_a_climb_reads_drop_not_stairs_up(height):
+    # the IMU is lost, the climbing pitch (-0.6) was held, the chair levels out and a drop comes
+    # up: the held pitch tilts the level floor into a rising ramp, the edge read STAIRS_UP at 0 m
+    hold = dp.PitchHold()
+    hold.pitch(0.0, -0.6)
+    pitch = hold.pitch(0.5, None)
+    r = dp.read_ground(render(step(0.6, -height)), CAM, chair_pitch_rad=pitch)
+    assert r.ground == dp.DROP, (pitch, r)
