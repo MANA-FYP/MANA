@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from demo.doorsign import DoorSign, way  # noqa: E402
+from demo.doorsign import DET_SIDE, DoorSign, way  # noqa: E402
 
 SIZES = ((0.0, 0.02, "under 2%"), (0.02, 0.05, "2 to 5%"), (0.05, 2.0, "5% or more"))
 
@@ -59,6 +59,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--upright-only", action="store_true", help="do not also read the photo turned a quarter"
     )
+    ap.add_argument(
+        "--det-side", type=int, default=DET_SIDE, help="detector short side (736: the old reader)"
+    )
+    ap.add_argument("--tiles", action="store_true", help="also read the four quarters upright")
     a = ap.parse_args(argv)
     import numpy as np
     from PIL import Image
@@ -67,10 +71,11 @@ def main(argv: list[str] | None = None) -> int:
     pos = sorted(i for i, s in side.items() if s)
     rest = sorted(i for i, s in side.items() if not s)
     neg = random.Random(0).sample(rest, min(len(pos), len(rest)))
-    reader = DoorSign.load()
+    reader = DoorSign.load(a.det_side)
     if reader is None:
         return 1
     reader.turn = not a.upright_only
+    reader.tiles = a.tiles
 
     def read(iid):
         im = Image.open(a.images / files[iid]).convert("RGB")
