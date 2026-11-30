@@ -440,6 +440,19 @@ def test_no_floor_in_the_bottom_rows_gives_no_pitch():
     assert dp.floor_pitch(np.full((ROWS, COLS), np.inf), CAM) is None
 
 
+def test_seen_to_is_how_far_ground_was_measured():
+    r = dp.read_ground(render(flat), CAM)
+    assert r.ground == dp.FLAT and math.isnan(r.distance_m)
+    assert 2.5 <= r.seen_to_m <= dp.DEFAULTS.max_range_m  # the whole visible ground
+    assert math.isnan(dp.read_ground(np.full((ROWS, COLS), np.nan), CAM).seen_to_m)
+
+
+@pytest.mark.parametrize("at", [1.2, 1.5, 2.0])
+def test_seen_to_stops_at_a_hole_and_not_at_ground_seen_past_it(at):
+    r = read(step(at, -0.25))  # the floor below shows again past a hidden stretch of hole_m
+    assert r.seen_to_m == pytest.approx(at, abs=0.1)
+
+
 def test_a_drop_with_no_imu_and_no_climb_before_it_still_reads_drop():
     # #171: nothing is held on level ground, so a real drop is not read with a stale pitch
     hold = dp.PitchHold()

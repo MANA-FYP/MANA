@@ -124,6 +124,15 @@ _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensor
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
     "stairs down": tuple(STEPS),
 }
+
+
+def _reach(r: "GroundReport") -> float:
+    """How far ahead a ground report measured ground: seen_to_m; for a ramp also where it starts."""
+    near = r.distance_m if r.ground == Ground.RAMP else math.nan
+    return max((x for x in (r.seen_to_m, near) if math.isfinite(x)), default=math.nan)
+
+
+EDGE_CLEAR_M = 1.0  # a held edge stop lets go when the ground is measured this far past the edge
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
@@ -138,6 +147,7 @@ class GroundReport:
     ground: Ground
     distance_m: float = math.nan  # to where the ground changes; NaN when unknown
     step_height_m: float = math.nan
+    seen_to_m: float = math.nan  # how far ahead ground was measured; NaN when unknown
     relabelled: bool = False  # a drop the core takes for the stairs after a yes; never a sensor's
 
 
@@ -440,6 +450,7 @@ class DecisionCore:
         self._fault_open: set[str] = set()  # drive faults reported and not yet reported clear
         self.tilted = False  # motion known and not level: on tracks, a flight
         self._latch: dict[str, set] = {}  # held stop: the sensors that saw its hazard
+        self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self.tree = self._build()
@@ -468,10 +479,14 @@ class DecisionCore:
         """The report with its distance from the device's front instead of from its sensor. A
         hazard the front has already reached is at 0 m; an unknown distance stays unknown. body:
         from the furthest point of the device, for an obstacle (Mount.ahead_of_sensor)."""
+        ahead = self.mount.ahead_of_sensor(report.source, self.mode, self._switching(), body)
+        if not ahead:
+            return report
+        if isinstance(report, GroundReport):  # NaN stays NaN
+            report = replace(report, seen_to_m=report.seen_to_m - ahead)
         if not math.isfinite(report.distance_m):
             return report
-        ahead = self.mount.ahead_of_sensor(report.source, self.mode, self._switching(), body)
-        return replace(report, distance_m=max(0.0, report.distance_m - ahead)) if ahead else report
+        return replace(report, distance_m=max(0.0, report.distance_m - ahead))
 
     def from_front_m(self, source: Source, distance_m: float) -> float:
         """A distance from a source's sensor as from the device's furthest point, as an obstacle
@@ -663,6 +678,7 @@ class DecisionCore:
             # the clock went back (a world reset, a bag played again): what was seen is gone
             self._seen_at.clear()
             self._latch.clear()
+            self._edge.clear()
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self.down_really_at, self.down_went = -math.inf, False
             self._slow_last = None
@@ -886,6 +902,50 @@ class DecisionCore:
                 )
             elif name in self._latch and self._latch[name] <= self._usable_sensors():
                 del self._latch[name]
+            self._update_edge(name, seen[name], kinds)
+
+    def _update_edge(self, name: str, seen: bool, kinds: tuple) -> None:
+        """A stop also holds where its edge is, as travelled_m plus the hazard's distance, until
+        the 3D camera measures ground at least EDGE_CLEAR_M past it. Close to the edge the camera
+        is blind (its near ground is out of view), so fresh reports of level ground there prove
+        nothing. Needs the device's speed (Mount.top_mps) to tell where the edge is. A yes to the
+        stairs down, or tracks that may cross the step, end it: those stops are not held then.
+        Nor are a drop once two sensors confirm stairs down there, or a lone step once two
+        sensors confirm the step: their own branches stop, ask or change to tracks (#323)."""
+        if self.mount.top_mps <= 0:
+            return
+        if seen:
+            near = [
+                r.distance_m
+                for r in self._grounds()
+                if r.ground in kinds and math.isfinite(r.distance_m)
+            ]
+            if near:
+                self._edge[name] = self.travelled_m + min(near)
+        elif name in self._edge:
+            past = self._edge[name] + EDGE_CLEAR_M
+            if (
+                (name == "stairs down" and self.down_ok)
+                or (name == "lone step" and self._may_cross_a_step())
+                or (  # the 3D camera's own stairs down: the classifier never vouches for a drop
+                    name == "drop"
+                    and self._stairs_down()
+                    and any(
+                        r.source == Source.DEPTH_CAMERA and r.ground == Ground.STAIRS_DOWN
+                        for r in self.ground.values()
+                        if self._ok(r)
+                    )
+                )
+                or (name == "lone step" and self._confirmed_step() is not None)
+                or any(
+                    r.source == Source.DEPTH_CAMERA
+                    and r.ground in (Ground.FLAT, Ground.RAMP)
+                    and self.travelled_m + _reach(r) >= past  # NaN never is
+                    for r in self.ground.values()
+                    if self._ok(r)
+                )
+            ):
+                del self._edge[name]
 
     def _held(self, name: str) -> bool:
         """The hazard of a stop branch was seen within hold_s: one reading over a limit, or one
@@ -893,6 +953,7 @@ class DecisionCore:
         the limit still counts as seen (#97)."""
         return (
             name in self._latch
+            or name in self._edge
             or self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
         )
 
