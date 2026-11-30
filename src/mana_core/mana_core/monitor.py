@@ -19,6 +19,7 @@ import math
 from dataclasses import dataclass
 
 from mana_core.decision import (
+    NARROW_PASSAGE,
     Command,
     Ground,
     GroundReport,
@@ -161,7 +162,10 @@ class Monitor:
                 o.distance_m + self._sensor_m(o.source) >= s - LIDAR_ON_STEPS_M for s in steps
             )
             near = self._from_front(o, body=True) <= lim.obstacle_stop_m + reach
-            if self._fresh(o, now) and near and not on_step:
+            # a return beside the path, outside the swept width (a door jamb): the core slows for
+            # it and never stops (#308), so the monitor does not stop for it either
+            beside = o.label == NARROW_PASSAGE
+            if self._fresh(o, now) and near and not on_step and not beside:
                 return "an obstacle within the stop distance"
         return None
 

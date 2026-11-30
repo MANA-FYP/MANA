@@ -6,7 +6,8 @@ the user go through a queue (messages.py): one at a time, the most urgent first.
 directions set, the node also says what is ahead, for a host with no chair such as a smart cane.
 The thresholds in Limits are ROS parameters with the same names. With the parameter controller set
 to baseline, the if-else baseline (baseline.py) decides instead, so a drive can be repeated and
-compared (#81).
+compared (#81). The device's mobility state (mobility.py: floor navigation, stair ascent,
+emergency stop, ...) goes out on mobility_state every tick, for the host's own control.
 """
 
 from dataclasses import fields, replace
@@ -15,11 +16,12 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
-from std_msgs.msg import Int32
+from std_msgs.msg import Int32, String
 
 from mana_core import decision as d
 from mana_core.baseline import BaselineController
 from mana_core.messages import Message, MessageQueue, WayTeller, direction
+from mana_core.mobility import Supervisor
 from mana_core.monitor import Monitor
 from mana_msgs.msg import (
     DriveRequest,
@@ -82,6 +84,9 @@ class CoreNode(Node):
         self.message = self.create_publisher(UserMessage, "user_message", 10)
         # how many outputs the monitor has made more cautious so far (0 for a healthy tree)
         self.overrides = self.create_publisher(Int32, "monitor_overrides", 10)
+        # the baseline has no branches or motion to read a state from
+        self.supervisor = Supervisor() if controller == "mana" else None
+        self.state = self.create_publisher(String, "mobility_state", 10)
         self.create_timer(0.1, self.tick)
 
     @staticmethod
@@ -190,6 +195,11 @@ class CoreNode(Node):
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)
+        if self.supervisor is not None:
+            state = self.supervisor.update(self.core)
+            self.state.publish(String(data=state.value))
+            if (bad := self.supervisor.illegal) and bad[-1].at_s == self.core.now:
+                self.get_logger().error(f"mobility state change not allowed: {bad[-1]}")
         seconds = now.nanoseconds / 1e9
         if dec.reason != self.last_reason:
             speak = dec.priority >= d.Priority.WARNING

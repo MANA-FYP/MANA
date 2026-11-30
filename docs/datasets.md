@@ -107,3 +107,17 @@ EfficientAT-mn10 starts from the authors' weights, which are already trained on 
 ## Our own phone recordings
 
 Walks recorded with `python -m demo.server --record` (#89, see [`demo/README.md`](../demo/README.md#record-a-walk-and-play-it-again)) are kept out of git in `recordings/`. They hold camera frames of real places and the people in them, and GPS positions, so they stay with the team. Before a frame from one goes into a report or a slide, the faces must be blurred, the GPS left out, and anyone recorded asked first.
+
+## Door hardware (push plates, pull handles)
+
+Used by tools/door_hardware_data.py for the guess in demo/door_hardware.py. None of these
+labels a pull handle apart from a lever except where a Roboflow export does; no push-plate set
+was found among the sources below, so a model trained on DoorDetect alone has no push_plate.
+
+| Dataset | Content | Licence |
+|---|---|---|
+| [DoorDetect](https://github.com/MiguelARD/DoorDetect-Dataset) (Arduengo et al., 2021), 1213 images | door, handle, cabinet door, refrigerator door boxes, YOLO format; images from Open Images V4 and MCIndoor20000 | none stated in the repository, which asks to cite the paper: research use with citation; the images keep their Open Images licences (CC BY 2.0, to be checked per image) |
+| [Open Images](https://storage.googleapis.com/openimages/web/factsfigures_v7.html) "Door handle" | handle boxes, no direction | annotations CC BY 4.0, images CC BY 2.0 (Google does not vouch for each image) |
+| [DeepDoors2](https://github.com/gasparramoa/DeepDoors2) | door masks and open/closed/semi-open classes, no handles | none stated, cite the paper; not used |
+| Roboflow Universe ("Door-detection[type,push/pull]", "door_handle_detection") | user-labelled door and handle boxes | CC BY 4.0 as listed on each page; needs a login to download, so put the export in ~/doorhw/extra/ by hand |
+| Niu et al., ICCV Workshops 2017, "A Wearable Assistive Technology for the Visually Impaired with Door Knob Detection and Real-Time Feedback for Hand-to-Handle Manipulation" | door knob and handle detection for the blind, with its own annotated set | paper only; not used |

@@ -31,8 +31,8 @@ def ground(kind=Ground.FLAT, d=math.nan, src=Source.DEPTH_CAMERA, age=0.0, trust
     return GroundReport(NOW - age, trust, src, kind, d, h)
 
 
-def obstacle(d, src=Source.LIDAR, age=0.0, trust=0.9):
-    return ObstacleReport(NOW - age, trust, src, d, "thing")
+def obstacle(d, src=Source.LIDAR, age=0.0, trust=0.9, label="thing"):
+    return ObstacleReport(NOW - age, trust, src, d, label)
 
 
 def link(connected=True, missed=0, age=0.0):
@@ -407,3 +407,10 @@ def test_the_monitor_never_raises_a_speed_or_turns_a_stop_into_motion():
             assert v.speed_limit == 0.0 and v.overridden
         caught += v.overridden
     assert caught > 100  # the random inputs did reach the rules
+
+
+def test_a_return_beside_the_path_is_not_stopped_for_as_the_core_only_slows_for_it():
+    # a door jamb outside the swept width is sent as "narrow passage" (#308); the same return
+    # in the path still stops
+    assert not watch(OK, obstacle(0.3, label="narrow passage")).check(NOW, False, 1.0).stop
+    assert watch(OK, obstacle(0.3)).check(NOW, False, 1.0).stop
