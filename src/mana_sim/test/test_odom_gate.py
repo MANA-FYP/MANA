@@ -5,11 +5,11 @@ from mana_sim.odom_logic import OdomCheck
 DT = 0.1
 
 
-def run(slip_from=None, gain=1.25, drift=(), degenerate=(), known=True, end=120.0):
+def run(slip_from=None, gain=1.25, drift=(), degenerate=(), known=True, end=120.0, latch=20.0):
     """The chair drives 1 m/s along x. a = wheels (gain times the speed from slip_from), b = lidar
     odometry (true motion, but 2 m/s over the drift span: it slides). degenerate: spans where the
     scan is degenerate. Returns (first time untrusted or None, the check)."""
-    c = OdomCheck()
+    c = OdomCheck(latch_after_s=latch)
     xa = xb = 0.0
     flagged = None
     n = int(end / DT)
@@ -30,18 +30,20 @@ def test_drift_in_degenerate_stretch_does_not_flag_afterwards():
 
 
 def test_drift_without_degeneracy_info_flags_as_before():
-    flagged, _ = run(drift=[(50, 70)], known=False)
+    flagged, _ = run(drift=[(50, 70)], known=False, latch=0.0)
     assert flagged is not None and 50 <= flagged < 55
 
 
-def test_slip_flags_within_two_windows():
+def test_slip_flags_within_latch_window_and_gate():
     flagged, _ = run(slip_from=30, degenerate=[(48, 72)])
-    assert flagged is not None and flagged - 30 <= 20
+    assert (
+        flagged is not None and flagged - 30 <= 20 + 10 + 24
+    )  # latch_after_s + a window + the 24 s gated
 
 
 def test_slip_after_a_drift_episode_still_flags():
     flagged, _ = run(slip_from=90, drift=[(50, 70)], degenerate=[(48, 72)])
-    assert flagged is not None and 90 <= flagged <= 110
+    assert flagged is not None and 90 <= flagged <= 120
 
 
 def test_gated_verdict_compares_nothing_and_restarts_window():
@@ -58,3 +60,67 @@ def test_no_degeneracy_info_is_the_old_behaviour():
         assert c1.update(t, (t, 0, 0), (b, 0, 0)) == c2.update(
             t, (t, 0, 0), (b, 0, 0), degenerate=None
         )
+
+
+def drive(c, episodes=(), gain=1.25, slip_from=None, end=120.0):
+    """a = wheels, b = lidar odometry at 1 m/s. During each episode (start, end) a reads `gain`
+    times the speed (a disagreement that ends), from slip_from on for good. Returns the first
+    time untrusted (or None) and the first time agree_recently was False."""
+    xa = xb = 0.0
+    latched = off = None
+    for i in range(1, int(end / DT) + 1):
+        t = i * DT
+        slipping = (slip_from is not None and t >= slip_from) or any(
+            a <= t < b for a, b in episodes
+        )
+        xa += DT * (gain if slipping else 1.0)
+        xb += DT
+        v = c.update(t, (xa, 0.0, 0.0), (xb, 0.0, 0.0))
+        off = t if off is None and not v.agree_recently else off
+        latched = t if latched is None and not v.trusted else latched
+    return latched, off
+
+
+def test_default_latch_is_20_s():
+    assert OdomCheck().latch_after_s == 20.0
+
+
+def test_short_disagreement_does_not_latch():
+    c = OdomCheck()
+    latched, off = drive(c, episodes=[(30, 39)])  # the clean run's 9 s
+    assert off is not None  # the windowed signal did see it
+    assert latched is None and c.trusted
+
+
+def test_sustained_slip_latches_within_latch_after_plus_a_window():
+    c = OdomCheck()
+    latched, off = drive(c, slip_from=30)
+    assert latched is not None
+    assert latched - off >= c.latch_after_s - 2 * DT
+    assert latched - 30 <= c.latch_after_s + c.window_s
+    assert not c.trusted
+
+
+def test_latch_holds_after_the_motions_agree_again_and_reset_clears_it():
+    c = OdomCheck()
+    latched, _ = drive(c, episodes=[(10, 60)])  # a long episode, then agreement
+    assert latched is not None
+    assert c.agree and not c.trusted  # windowed signal forgot, latch did not
+    c.reset()
+    assert c.trusted and c.agree and c.disagree_s == 0.0
+
+
+def test_latch_after_zero_latches_on_first_disagreement():
+    c = OdomCheck(latch_after_s=0.0)
+    latched, off = drive(c, episodes=[(30, 39)])
+    assert latched == off
+
+
+def test_degenerate_stretch_is_not_counted_as_disagreement():
+    c = OdomCheck()
+    drive(c, episodes=[(30, 45)], end=46.0)
+    before = c.disagree_s
+    assert 0 < before < c.latch_after_s
+    for k in range(1, 600):  # a long degenerate stretch
+        v = c.update(46 + k, (0, 0, 0), (0, 0, 0), degenerate=True)
+    assert v.gated and c.disagree_s == before and c.trusted

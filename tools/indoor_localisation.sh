@@ -33,6 +33,7 @@ LAPS=2
 MAPPING=1
 EKF=0
 WORLD=indoor
+LIDAR=2d
 while [ $# -gt 0 ]; do
   case "$1" in
     --map) MAP="$2"; shift ;;
@@ -41,7 +42,8 @@ while [ $# -gt 0 ]; do
     --no-mapping) MAPPING=0 ;;
     --ekf) EKF=1 ;;
     --world) WORLD="$2"; shift ;;
-    *) echo "usage: $0 [--map PATH] [--out DIR] [--laps N] [--no-mapping] [--ekf] [--world indoor|campus]" >&2; exit 2 ;;
+    --lidar) LIDAR="$2"; shift ;;
+    *) echo "usage: $0 [--map PATH] [--out DIR] [--laps N] [--no-mapping] [--ekf] [--world indoor|campus] [--lidar 2d|3d]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -78,7 +80,7 @@ start() {  # start a command in its own process group, output to a file
 run() {  # one step: the world from the start, slam_toolbox in a mode, then the drive
   local name=$1 executable=$2 config=$3 laps=$4; shift 4
   start "$OUT/$name-world.log" ros2 launch mana_sim world.launch.py \
-    world:="$WORLD_FILE" headless:=true odom:=wheels driver:=true
+    world:="$WORLD_FILE" headless:=true odom:=wheels driver:=true lidar:="$LIDAR"
   sleep 25  # Gazebo up and the sensors publishing
   start "$OUT/$name-slam.log" ros2 run slam_toolbox "$executable" \
     --ros-args --params-file "$SHARE/config/$config" "$@"

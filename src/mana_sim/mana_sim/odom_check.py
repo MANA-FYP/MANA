@@ -3,9 +3,10 @@
     ros2 run mana_sim odom_check --ros-args -p use_sim_time:=true \
         -p odom_a:=/odometry/global -p odom_b:=/kiss/odometry -p csv:=trace.csv
 
-Publishes position_trusted (Bool, latched: False from the first time the two sources' motions over
-the last window_s seconds were more than limit_m apart, until the reset_position_trust service is
-called after a relocalisation; also False while either source is older than stale_s, default 1 s),
+Publishes position_trusted (Bool, latched: False once the two sources' motions over the last
+window_s seconds have been more than limit_m apart for latch_after_s (default 20 s), until the
+reset_position_trust service is called after a relocalisation; also False while either source is
+older than stale_s, default 1 s),
 odom_agree_recently (Bool, the windowed signal alone: it reads True again a window after a slip)
 and odom_disagreement (Float64, metres). With a scan topic it
 also publishes lidar_degenerate (Bool: the scan does not fix the chair along one direction, as in
@@ -58,6 +59,7 @@ class OdomCheckNode(Node):
             p("limit_m", 0.3).value,
             p("min_span_s", 1.0).value,
             p("stale_s", 1.0).value,
+            p("latch_after_s", 20.0).value,
         )
         self.latest: dict[str, tuple | None] = {"a": None, "b": None, "gt": None}
         self.heard = {"a": 0.0, "b": 0.0}  # when each source last published, on the node clock

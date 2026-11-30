@@ -49,7 +49,9 @@ def delta_gap(a: Pose, b: Pose) -> tuple[float, float]:
 class Verdict:
     gap_m: float  # how far the two sources' motions over the window are apart
     gap_yaw_rad: float
-    trusted: bool  # latched: False from the first disagreement until reset(), and while stale
+    trusted: (
+        bool  # latched: False after latch_after_s of disagreement, until reset(); and while stale
+    )
     agree_recently: bool = True  # the windowed signal: the motions over the window agree now
     stale: bool = False  # a source has not been heard from for stale_s
     gated: bool = False  # the lidar is degenerate: nothing compared, the window restarts
@@ -62,10 +64,15 @@ class OdomCheck:
       agree_recently  the windowed signal. False when the motions over the window are more than
                       limit_m apart, True again once they are within half of it (so it does not
                       flicker at the limit). It forgets: ten seconds after a slip it reads True.
-      trusted         the position. Latched: it goes False with the first disagreement and stays
-                      False until reset() (a relocalisation), because after a slip the two poses
-                      differ for good though the motions over the window agree again. It is also
-                      False while either source is older than stale_s (not latched: it returns when
+      trusted         the position. Latched: it goes False once agree_recently has been False for
+                      latch_after_s without a break (default 20 s) and stays False until reset()
+                      (a relocalisation), because after a slip the two poses differ for good though
+                      the motions over the window agree again. One short disagreement (lidar
+                      odometry noise: 9 s in a clean campus loop) does not latch; wheels reading
+                      1.25x disagreed for 160 s of a slip run, the first window flag coming 14-18 s
+                      after the slip began, so it latches about latch_after_s after that.
+                      latch_after_s=0 latches on the first disagreeing window. Time gated as
+                      degenerate is not counted. trusted is also False while either source is older than stale_s (not latched: it returns when
                       both are fresh).
     Under min_span_s of history there is nothing to compare. While degenerate is True nothing is
     compared and the history is dropped, so after it a window of min_span_s builds up afresh and no
@@ -77,9 +84,12 @@ class OdomCheck:
         limit_m: float = 0.3,
         min_span_s: float = 1.0,
         stale_s: float = 1.0,
+        latch_after_s: float = 20.0,
     ) -> None:
         self.window_s, self.limit_m, self.min_span_s = window_s, limit_m, min_span_s
-        self.stale_s = stale_s
+        self.stale_s, self.latch_after_s = stale_s, latch_after_s
+        self.disagree_s = 0.0  # how long agree_recently has been False, compared time only
+        self._last_t: float | None = None  # the previous compared update
         self.history: deque[tuple[float, Pose, Pose]] = deque()
         self.agree = True
         self.trusted = True
@@ -89,6 +99,7 @@ class OdomCheck:
         """The position has been fixed (relocalised): trust it again and compare afresh."""
         self.history.clear()
         self.agree = self.trusted = True
+        self.disagree_s, self._last_t = 0.0, None
         self.last_gap = (0.0, 0.0)
 
     def update(
@@ -106,9 +117,11 @@ class OdomCheck:
             return Verdict(*self.last_gap, False, self.agree, True)
         if degenerate:
             self.history.clear()
+            self._last_t = None  # the gated stretch adds nothing to the run, and does not end it
             return Verdict(0.0, 0.0, self.trusted, self.agree, gated=True)
         if self.history and t < self.history[-1][0]:
             self.history.clear()  # the clock went back
+            self.disagree_s, self._last_t = 0.0, None
         self.history.append((t, a, b))
         while t - self.history[0][0] > self.window_s:
             self.history.popleft()
@@ -121,8 +134,14 @@ class OdomCheck:
             self.agree = False
         elif not self.agree and gap < self.limit_m / 2:
             self.agree = True
-        if not self.agree:
-            self.trusted = False
+        if self.agree:
+            self.disagree_s = 0.0
+        else:
+            if self._last_t is not None:
+                self.disagree_s += t - self._last_t
+            if self.disagree_s >= self.latch_after_s:
+                self.trusted = False
+        self._last_t = t
         return Verdict(gap, gap_yaw, self.trusted, self.agree)
 
 
