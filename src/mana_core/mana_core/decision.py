@@ -18,6 +18,8 @@ from enum import IntEnum
 
 import py_trees
 
+from mana_core.stability import tip_margin
+
 # Codes match the constants in mana_msgs; tests/test_decision.py checks that they stay in step.
 
 
@@ -86,6 +88,7 @@ class Priority(IntEnum):
 
 
 STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
+HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core asks before those
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
@@ -101,6 +104,12 @@ SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mod
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
+TIP_STOP = "Tipping risk, stopping"
+TIP_STAIRS = "Tipping risk on the stairs, holding the slow speed"
+TIP_SLOW = "Tilting, slowing down"
+# the label of a return beside the device, outside its swept width but within a hand of it (a door
+# jamb 0.1 m from the chair): it slows the device and never stops it
+NARROW_PASSAGE = "narrow passage"
 _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
@@ -193,6 +202,13 @@ class Limits:
     # an obstacle coming towards the device at least this fast (a person walking at it) counts
     # nearer, by how far it comes while the device stops; slower is taken for depth noise
     approach_mps: float = 0.3
+    # the static tip-over margin (stability.py): below the first the device slows down, below the
+    # second it stops, but not on a flight of stairs (see _tip). Placeholders, kept conservative
+    # until the mechanical team gives the device's own limits; they act only where the Mount knows
+    # the device's centre of mass and its support.
+    margin_slow_deg: float = 15.0
+    margin_stop_deg: float = 8.0
+    margin_release_deg: float = 2.0  # a tipping stop holds until the margin is this much above
 
 
 @dataclass(frozen=True)
@@ -208,7 +224,9 @@ class Mount:
     camera_m: float = 0.0  # the camera, and the classifier and detector that run on its image
     depth_camera_m: float = 0.0
     lidar_m: float = 0.0
-    switch_s: float = 2.5  # the slides take this long: until then the longer front counts
+    # the slides take this long: until then the longer front counts. Keep it equal to the
+    # `switch_s` parameter of depth_node, which reads the ground past the tracks for as long
+    switch_s: float = 2.5
     # how far the chair goes after a stop is decided: at the speed it was last allowed, for
     # reaction_s, then braking at decel_mps2. A stop distance then holds where the chair stands
     # still, not where the stop was decided. 0: no allowance, as in the scripted world.
@@ -236,6 +254,22 @@ class Mount:
     # to hear and react, plus 0.8 m to stop: 2.1 m (docs/results.md, 26 November). Drops only (a
     # fall): an obstacle the cane meets first. 0: none, as on a chair whose limit slows it.
     walker_reach_m: float = 0.0
+    # tip-over (stability.py): the device with its rider, from the chair's centre. All placeholders
+    # until the mechanical team gives the real masses and centre of mass (docs/decisions.md, D16).
+    # com_height_m 0, or no support for the mode: unknown, and the tip-over rule is off.
+    com_height_m: float = 0.0  # centre of mass above the ground contact
+    com_fore_m: float = 0.0  # and ahead of the chair's centre
+    com_left_m: float = 0.0  # and left of it
+    wheel_base_m: float = 0.0  # the wheels' contact rectangle: axle to axle
+    wheel_track_m: float = 0.0  # and left wheel to right wheel
+    track_length_m: float = 0.0  # the tracks' contact length, on stairs
+    track_spacing_m: float = 0.0  # and the distance between the two tracks' middles
+
+    def support_m(self, mode: Mode) -> tuple[float, float]:
+        """Length and width of the support rectangle for this mode (0: unknown)."""
+        if mode == Mode.TRACKS:
+            return self.track_length_m, self.track_spacing_m
+        return self.wheel_base_m, self.wheel_track_m
 
     def travel_m(self, speed_limit: float) -> float:
         """How far the chair goes at this speed limit, from a stop decided to standing still."""
@@ -438,13 +472,18 @@ class DecisionCore:
             return 0.0
         return -slope * self.mount.stop_s(speed_limit)
 
-    def _obstacle_within(self, distance_m: float, speed_limit: float) -> bool:
+    def _obstacle_within(
+        self, distance_m: float, speed_limit: float, passage: bool = False
+    ) -> bool:
         """An obstacle this near, or this near once its approach is counted for a stop from this
-        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step."""
+        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step. Not a
+        narrow passage's (NARROW_PASSAGE), unless passage: that is beside the path, to slow for."""
         return any(
             r.distance_m <= distance_m + self._approach_m(source, speed_limit)
             for source, r in self.obstacles.items()
-            if self._ok(r) and not self._lidar_on_steps(r)
+            if self._ok(r)
+            and (passage or r.label != NARROW_PASSAGE)
+            and not self._lidar_on_steps(r)
         )
 
     def _lidar_on_steps(self, report: ObstacleReport) -> bool:
@@ -768,6 +807,18 @@ class DecisionCore:
     def _slipping(self) -> bool:
         return self._ok(self.motion) and self.motion.wheel_slip
 
+    def _step_still_ahead(self) -> GroundReport | None:
+        """On tracks for a step, the nearest step up or curb a sensor still measures ahead within
+        step_m: the tracks stay down, with the same words. Two sensors put the chair on tracks, but
+        one camera's report comes late now and then; on level ground before a curb in Gazebo, the
+        chair went from tracks to wheels and back several times a second, and the 3D camera saw
+        the tracks coming down as a step at 0 m, which stopped it."""
+        step_m = self.limits.step_m + self.mount.tip_lead_m(self.mode, self._switching())
+        near = [
+            r for r in self._grounds() if r.ground in HOLD_TRACKS_FOR and r.distance_m <= step_m
+        ]
+        return min(near, key=lambda r: r.distance_m, default=None)
+
     def _level_held(self) -> bool:
         return (
             self.level_since is not None and self.now - self.level_since >= self.limits.level_hold_s
@@ -790,6 +841,8 @@ class DecisionCore:
         # at full speed's stop time: slowing down must not shrink the reach that asked for it
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
+        if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
+            return "Narrow passage, slowing down"
         near = [
             r for r in self._grounds() if not r.distance_m > lim.step_m
         ]  # unknown distance counts
@@ -799,6 +852,69 @@ class DecisionCore:
         if any(r.ground in STEPS for r in near):
             return "Possible step ahead, slowing down"
         return None
+
+    def _tip_margin_deg(self) -> float:
+        """The static tip-over margin now, or inf when it is unknown: no fresh motion report, or
+        no centre of mass or support for the mode in the Mount."""
+        mount = self.mount
+        length, width = mount.support_m(self.mode if self.automatic else self.user_mode)
+        if not self._ok(self.motion) or not (mount.com_height_m > 0 and length > 0 and width > 0):
+            return math.inf
+        m = self.motion
+        return tip_margin(
+            m.pitch_rad,
+            m.roll_rad,
+            mount.com_height_m,
+            length,
+            width,
+            mount.com_fore_m,
+            mount.com_left_m,
+        ).least_deg
+
+    def _on_flight(self) -> bool:
+        """On tracks, level across and tilted along, or with a step in sight: mid-flight, where a
+        stop is the worse. Rolled is never a flight: stairs go up and down, not sideways (review
+        of #282)."""
+        mode = self.mode if self.automatic else self.user_mode
+        m = self.motion if self._ok(self.motion) else None
+        if mode != Mode.TRACKS or (m is not None and abs(m.roll_rad) >= self.limits.level_rad):
+            return False
+        return self.level_since is None or self._confirmed_step() is not None
+
+    def _tipping(self) -> bool:
+        held = self.decision.reason == TIP_STOP  # a stop holds until the margin is back up
+        if held and not self._ok(self.motion):
+            return True  # the IMU dropped out: a stop is not released by what it cannot see
+        lim = self.limits
+        margin = self._tip_margin_deg()
+        release = lim.margin_release_deg if held else 0.0
+        if margin < lim.margin_stop_deg + release:
+            return True
+        # only slowing down gives way to a step or slip on wheels, which change to tracks (and
+        # slow down too): tipping stays above them for a stop, not for a slow-down (review)
+        changing = self.automatic and self.mode != Mode.TRACKS
+        return margin < lim.margin_slow_deg + release and not (
+            changing and (self._confirmed_step() is not None or self._slipping())
+        )
+
+    def _tip(self):
+        """Slow down below margin_slow_deg, stop below margin_stop_deg. On a flight of stairs a
+        stop is worse than the tilt: the device would stand tilted on the nosings, and the rider
+        cannot step off. There it holds the slow speed on tracks and says so. This is a judgement
+        for the team to review (docs/decisions.md, D16)."""
+        lim = self.limits
+        mode = self.mode if self.automatic else self.user_mode
+        speed = lim.slow if self.automatic else min(lim.slow, self.user_speed)
+        held = self.decision.reason == TIP_STOP
+        margin = self._tip_margin_deg()
+        lost = held and not self._ok(self.motion)  # the IMU dropped out: keep stopping
+        if lost or margin < lim.margin_stop_deg + (lim.margin_release_deg if held else 0.0):
+            if self._on_flight() and not lost:
+                self._set(mode, False, speed, TIP_STAIRS, Priority.WARNING)
+            else:
+                self._set(mode, True, 0.0, TIP_STOP, Priority.URGENT)
+        else:
+            self._set(mode, False, speed, TIP_SLOW, Priority.WARNING)
 
     # ---- the tree
 
@@ -828,7 +944,7 @@ class DecisionCore:
     def _tracks(self):
         if self.down_ok and self._held("stairs down"):  # as the "going down" branch decides
             reason = "Going down the stairs on tracks"
-        elif self._confirmed_step().ground == Ground.CURB:
+        elif (self._confirmed_step() or self._step_still_ahead()).ground == Ground.CURB:
             reason = "Curb ahead, changing to tracks"
         else:
             reason = "Stairs ahead, changing to tracks"
@@ -874,12 +990,24 @@ class DecisionCore:
                     lambda: self._held("stairs down") and self.down_ok,
                     self._tracks,
                 ),
+                branch(  # above manual: a driving command does not tip the device over
+                    "tipping",  # below the stairs-down question and the way down: they come first
+                    self._tipping,
+                    self._tip,
+                ),
                 branch(
                     "manual",
                     lambda: not self.automatic,
                     self._manual,
                 ),
-                branch("step", lambda: self._confirmed_step() is not None, self._tracks),
+                branch(
+                    "step",
+                    lambda: (
+                        self._confirmed_step() is not None
+                        or (self.mode == Mode.TRACKS and self._step_still_ahead() is not None)
+                    ),
+                    self._tracks,
+                ),
                 branch(
                     "slip",
                     self._slipping,
