@@ -9,6 +9,7 @@
 
   <depend>rclpy</depend>
   <depend>mana_msgs</depend>
+  <depend>std_msgs</depend>
   <exec_depend>py_trees</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
