@@ -77,6 +77,17 @@ def test_a_person_walking_at_the_chair():
     assert st.Person("p", ((0.0, 10.0, 0.0), (10.0, 0.0, 0.0))).at(5.0) == pytest.approx((5.0, 0.0))
 
 
+def test_people_are_placed_at_the_simulation_time_the_chair_was_there():
+    # a walker goes 0 to 20 m and back along y = 0 over 40 s; the chair stands at x = 10 from
+    # sim time 25 to 32 (the run began at 25) and the walker reaches it at t = 30
+    walker = st.Person("w", ((0.0, 0.0, 0.0), (20.0, 20.0, 0.0), (40.0, 0.0, 0.0)))
+    recorded = [(20 + i / 20, 99.0, 99.0, 0.0, 0.0) for i in range(100)]  # before the run
+    recorded += [(25 + i / 20, 10.0, 0.0, 0.0, 0.0) for i in range(141)]
+    traj = st.rows_from(recorded, 25.0)
+    assert traj[0][0] == 25.0  # the simulation time is kept, not made relative to the start
+    assert st.score_run(traj, [walker], None, (99, 99))["collisions"] == 1
+
+
 def test_a_person_moves_again_and_again():
     p = st.Person("p", ((0.0, 0.0, 0.0), (4.0, 4.0, 0.0), (5.0, 4.0, 0.0), (9.0, 0.0, 0.0)))
     assert p.at(2.0) == pytest.approx((2.0, 0.0)) and p.at(2.0 + 9.0) == pytest.approx((2.0, 0.0))
