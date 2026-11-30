@@ -1703,3 +1703,20 @@ def test_after_a_yes_a_short_camera_lapse_at_the_edge_does_not_end_the_descent()
     assert lapse[-1].stop and lapse[-1].reason == "Stairs down ahead, stopping"
     d = _run(c, stairs_down(0.4), NOW + 1.2, 10.0)[-1]
     assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Going down the stairs on tracks")
+
+
+@pytest.mark.parametrize("misread", [Ground.CURB, Ground.STAIRS_UP])
+def test_a_measured_drop_at_the_edge_is_not_turned_into_stairs_by_the_classifier(misread):
+    """#323 re-review: a 3D camera DROP held at the edge, then the same edge misread as a step while
+    the classifier says stairs down. The classifier is not the second sensor for a drop: the stop
+    holds and a yes does not take the chair down."""
+    c = DecisionCore(mount=BRAKES)
+    drop = GroundReport(NOW, 0.9, DEPTH, Ground.DROP, 0.4, 0.75)
+    for d in _run(c, (drop, ground(CAM, Ground.STAIRS_DOWN)), NOW, 0.5):
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+    later = (ground(DEPTH, misread, 0.3), ground(CAM, Ground.STAIRS_DOWN))
+    out = _run(c, later, NOW + 0.5, 3.0)
+    assert all(d.stop for d in out) and all(d.reason != ASK_DOWN for d in out)
+    c.on_command(Command.YES, 0.9)
+    d = fed(c, later, NOW + 3.6)
+    assert d.stop and d.reason != "Going down the stairs on tracks"

@@ -819,7 +819,15 @@ class DecisionCore:
             if (
                 (name == "stairs down" and self.down_ok)
                 or (name == "lone step" and self._may_cross_a_step())
-                or (name == "drop" and self._stairs_down())
+                or (  # the 3D camera's own stairs down: the classifier never vouches for a drop
+                    name == "drop"
+                    and self._stairs_down()
+                    and any(
+                        r.source == Source.DEPTH_CAMERA and r.ground == Ground.STAIRS_DOWN
+                        for r in self.ground.values()
+                        if self._ok(r)
+                    )
+                )
                 or (name == "lone step" and self._confirmed_step() is not None)
                 or any(
                     r.source == Source.DEPTH_CAMERA
