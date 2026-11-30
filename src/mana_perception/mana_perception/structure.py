@@ -75,6 +75,9 @@ class Settings:
     # path: 0.9 m wide at 12 degrees off the stairs' axis
     overhang_min_m: float = 0.685  # an object whose lowest edge is above this is an overhang
     drop_m: float = 0.15  # way(): floor this far below the device's own is a drop beside it
+    # pitched nose down this much, the chair is on a flight down: steeper than any ramp it drives
+    # (the ramp limit is 0.29 rad), so a low object on a slope is still an obstacle
+    flight_pitch_rad: float = 0.35
 
 
 DEFAULTS = Settings()
@@ -248,6 +251,12 @@ def find(
         hit = up & blocked[cell]
         top = float(np.percentile(rise[hit], 95))
         if top <= st.riser_max_m:
+            if chair_pitch_rad >= st.flight_pitch_rad:
+                # going down a flight the risers face away, so a rise of up to a riser is the next
+                # nosing, not a wall. Met at an angle it crosses a bin diagonally and one side of
+                # the path is a riser above the other, which is not a step across the path (a wall
+                # 0.4 to 0.9 m ahead, in Gazebo). A box taller than a riser is still an obstacle
+                continue
             # a riser far off has few points in some cells, but it raises them all; and a riser
             # whose face noise spills into the bin before it raises the floor itself just after
             touched = seen & (raised > 0)

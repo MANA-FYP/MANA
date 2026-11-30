@@ -93,6 +93,10 @@ class Priority(IntEnum):
 
 STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
 HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core asks before those
+# while the slides move after a change to wheels, the 3D camera read the chair's own tracks as a
+# curb at the front (Gazebo, 30 November: at 0 m, out of flat ground, a mode change every 0.8 s):
+# a step up this near that the 3D camera did not see come in from further out may be the slides
+SELF_READ_M = 0.3
 FLIGHT_RUN_M = 1.0  # level this far on from the yes, stairs down elsewhere are not its flight
 FLIGHT_SLACK_M = 0.2  # the travelled distance is an estimate, from the speeds allowed
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
@@ -270,6 +274,33 @@ class Limits:
     margin_slow_deg: float = 15.0
     margin_stop_deg: float = 8.0
     margin_release_deg: float = 2.0  # a tipping stop holds until the margin is this much above
+    # stopping-distance cap (stopping_cap_mps): the deceleration the cap plans for, and the
+    # distance it keeps spare. 0.5 m/s2 is gentle on purpose: a seated rider is not thrown at it,
+    # and it is below what a slow powered chair or a worn floor really gives, so the plan errs
+    # towards slower. margin_m covers distance error and the device's own length of stop.
+    # Next step: calibrate margin_m (conformal prediction) from distance errors in logged walks,
+    # as a quantile of measured-minus-true distance; until there are such logs it is a guess.
+    # brake_mps2 0: no cap. Only used when Mount.top_mps is known (speeds in m/s): with no top_mps
+    # (the phone, the scripted world) the cap is off. Honest limit: on the real chair mount
+    # (core.yaml: top 1.2 m/s, reaction 0.5 s, 3 m/s2) it is mostly inert. Nearer than about
+    # 2.7 m the tree has already slowed or stopped, further than about 3.4 m the stop fits at full
+    # speed, so it binds only for a lidar obstacle between (tests/test_stopping_cap.py pins it).
+    brake_mps2: float = 0.5
+    margin_m: float = 0.3
+
+
+def stopping_cap_mps(
+    d_free_m: float, t_react_s: float, brake_mps2: float, margin_m: float
+) -> float:
+    """The fastest forward speed v (m/s) with v*t_react + v^2/(2*brake) + margin <= d_free: the
+    device, reacting for t_react_s and then braking at brake_mps2, stands still before the margin.
+    0 when d_free does not leave room beyond the margin. Never negative, grows with d_free and
+    falls with t_react_s, so a late report only ever lowers it."""
+    room = d_free_m - margin_m
+    if not room > 0.0 or not brake_mps2 > 0.0:
+        return 0.0
+    t = max(0.0, t_react_s)
+    return brake_mps2 * (math.sqrt(t * t + 2.0 * room / brake_mps2) - t)
 
 
 @dataclass(frozen=True)
@@ -466,6 +497,8 @@ class DecisionCore:
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
+        # the 3D camera's last step up: when, and whether it came in from past SELF_READ_M
+        self._depth_step: tuple[float, bool] | None = None
         self._seen_at: dict[str, float] = {}  # stop branch: when its hazard was last seen
         self._fault_open: set[str] = set()  # drive faults reported and not yet reported clear
         self.tilted = False  # motion known and not level: on tracks, a flight
@@ -519,7 +552,19 @@ class DecisionCore:
 
     def on_ground(self, report: GroundReport) -> None:
         self._keep(self.ground_own, report.source, report)
-        self._keep(self.ground, report.source, self._from_front(report))
+        r = self._from_front(report)
+        if (
+            r.source == Source.DEPTH_CAMERA
+            and r.ground in (Ground.STAIRS_UP, Ground.CURB)
+            and math.isfinite(r.distance_m)
+            and self._newer(self.ground.get(r.source), r)
+        ):  # a real step comes closer frame by frame: one read after another, from further out
+            last = self._depth_step
+            came_in = r.distance_m > SELF_READ_M or (
+                last is not None and last[1] and 0.0 <= r.stamp - last[0] < self.limits.hold_s
+            )
+            self._depth_step = (r.stamp, came_in)
+        self._keep(self.ground, r.source, r)
 
     def _place_m(self, source: Source) -> float:
         """Where the ground change this source reports is, along the way the device has
@@ -549,7 +594,11 @@ class DecisionCore:
 
     def _own_mps(self) -> float:
         """How fast the device goes now, as far as the core knows: at the speed limit it allowed,
-        and after a stop, braking as the mount says."""
+        and after a stop, braking as the mount says. Not at all while the slides move: a change of
+        undercarriage stops the chair for switch_s (tracks_min_s). Counted on, 2.5 s at 0.36 m/s put
+        the flight 0.9 m further on than where the yes was given, and the yes ended (Gazebo)."""
+        if self._switching():
+            return 0.0
         if not self.decision.stop:
             return self.mount.speed_mps(self.decision.speed_limit, -1.0)
         return self.mount.speed_mps(self.moving_speed, self.now - self.stopped_at)
@@ -757,7 +806,8 @@ class DecisionCore:
         if self.decision.mode != self.mode:
             self.mode_changed_at = now
         if not self.decision.stop:
-            self.moving_speed = self.decision.speed_limit
+            self.moving_speed = self.decision.speed_limit  # the stop distances stay as before
+            self._cap_to_stop_in_time()
         elif not was_stop:
             self.stopped_at = now
         self.mode = self.decision.mode
@@ -765,6 +815,36 @@ class DecisionCore:
         if self.asking_down:
             self.asked_at = now
         return self.decision
+
+    def _cap_to_stop_in_time(self) -> None:
+        """A shield that only lowers the speed the tree chose (never the branch, mode or reason):
+        for each fresh, trusted hazard ahead, the device must be able to stop before it
+        (stopping_cap_mps), counting the reaction time plus how old that report is. A step or
+        stairs are no hazard on tracks, which go to them on purpose, nor a narrow passage's walls,
+        which are beside the path (NARROW_PASSAGE). Off without Mount.top_mps."""
+        lim, mount = self.limits, self.mount
+        if mount.top_mps <= 0.0 or lim.brake_mps2 <= 0.0:
+            return
+        hazards = [
+            (r.stamp, r.distance_m)
+            for r in self.obstacles.values()
+            if self._ok(r) and r.label != NARROW_PASSAGE and not self._lidar_on_steps(r)
+        ]
+        wheels = self.decision.mode == Mode.WHEELS
+        hazards += [
+            (r.stamp, r.distance_m)
+            for r in self._grounds()
+            if r.ground == Ground.DROP or (wheels and r.ground in (*STEPS, Ground.STAIRS_DOWN))
+        ]
+        caps = [
+            stopping_cap_mps(
+                d, mount.reaction_s + max(0.0, self.now - stamp), lim.brake_mps2, lim.margin_m
+            )
+            for stamp, d in hazards
+            if math.isfinite(d)
+        ]
+        if caps and min(caps) / mount.top_mps < self.decision.speed_limit:
+            self.decision = replace(self.decision, speed_limit=min(caps) / mount.top_mps)
 
     # ---- what the reports say
 
@@ -787,7 +867,7 @@ class DecisionCore:
         down, and only a drop at the edge, close enough to stop the chair: a ledge seen with a
         curb, or a drop further on, stays a drop (#173 review). A deeper drop, or one of unknown
         depth, still stops."""
-        found = [r for r in self.ground.values() if self._ok(r)]
+        found = [self._not_self(r) for r in self.ground.values() if self._ok(r)]
         if not self.down_ok:
             return found
         # the classifier's stairs (no way up or down) never vouch for a drop: a real 0.5 to 0.8 m
@@ -825,6 +905,32 @@ class DecisionCore:
             else r
             for r in found
         ]
+
+    def _maybe_slides(self, r: GroundReport) -> bool:
+        """While the tracks go up after a change back to wheels, a step (curb, stairs up) the 3D
+        camera reads within SELF_READ_M of the front, and did not see come in from further out,
+        may be the device's own slides (Gazebo, 30 Nov: a curb at 0 m out of flat ground about
+        0.3 s after every change to wheels, and the mode flapped). Only on wheels, so a curb
+        read while the tracks come down still counts; a drop, stairs down, a step further on,
+        or one tracked in from further on always count."""
+        return (
+            r.source == Source.DEPTH_CAMERA
+            and r.ground in (Ground.STAIRS_UP, Ground.CURB)
+            and r.distance_m <= SELF_READ_M  # NaN is never <=
+            and self.mode == Mode.WHEELS
+            and self._switching()
+            and not (self._depth_step is not None and self._depth_step[1])
+        )
+
+    def _not_self(self, r: GroundReport) -> GroundReport:
+        """A read that may be the slides is unknown here, so it never confirms a step and never
+        changes the mode (the loop); _lone_step_at_edge still stops for it. It stays a report,
+        so the 3D camera does not count as missing."""
+        return replace(r, ground=Ground.UNKNOWN) if self._maybe_slides(r) else r
+
+    def _slides_reads(self) -> list[GroundReport]:
+        """The reads _grounds made unknown because they may be the slides."""
+        return [r for r in self.ground.values() if self._ok(r) and self._maybe_slides(r)]
 
     def _descending(self) -> bool:
         """Going down stairs after a yes, the device pitched nose down on them: stairs down that
@@ -924,11 +1030,15 @@ class DecisionCore:
         """A step up or a curb measured within edge_m that no second sensor confirms, as when the
         camera cannot be trusted in the dark. A change of mode needs two sensors, but a stop needs
         none, so the chair stops instead of rolling onto it on wheels. A report without a
-        distance (the camera alone, a picture of stairs) only slows down."""
+        distance (the camera alone, a picture of stairs) only slows down.
+
+        A read that may be the slides (_maybe_slides) does not confirm a step, but it still
+        stops here, at 0 m too: a short stop, until the slides have stopped and the read clears,
+        is the safe side of the flap (#328 review)."""
         edge_m = self.limits.edge_m if edge_m is None else edge_m
         return self._confirmed_step() is None and any(
             r.ground in (Ground.STAIRS_UP, Ground.CURB) and r.distance_m <= edge_m
-            for r in self._grounds()
+            for r in self._grounds() + self._slides_reads()
         )
 
     def _may_cross_a_step(self) -> bool:
