@@ -2834,6 +2834,41 @@ def test_a_flight_read_up_to_where_the_ground_seen_ends_is_still_stairs_down():
     assert c.tick(NOW).reason == ASK_DOWN
 
 
+# ---- review of #336: the two guards no test held
+
+
+@pytest.mark.parametrize(
+    "said, late",
+    [
+        (Ground.STAIRS_UP, True),  # 0.7 s old: past max_age_s, within max_age_s + hold_s
+        (Ground.CURB, True),
+        (Ground.FLAT, False),  # level ground is a disagreement however late it came
+        (Ground.UNKNOWN, False),
+    ],
+)
+def test_only_a_late_step_from_the_other_sensor_counts_as_late(said, late):
+    c = DecisionCore(mount=SIM)
+    c.on_ground(GroundReport(NOW - 0.7, 0.63, CLS, said))
+    c.on_motion(MotionReport(NOW, 0.9))
+    c.tick(NOW)
+    alone = GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.0, 0.17, 2.8)
+    assert c._other_sensor_late(alone) is late
+    c.on_ground(GroundReport(NOW + 0.1, 0.63, CLS, said))  # fresh: not late, whatever it says
+    c.tick(NOW + 0.1)
+    assert not c._other_sensor_late(alone)
+
+
+def test_a_change_past_the_ground_seen_becomes_a_drop_of_unknown_depth():
+    """The reported step belongs to whatever was read past the hole, not to the edge where the
+    ground ends: kept, a 0.21 m stairs-down step would let the drop pass for a flight's riser
+    (step_height_m <= down_drop_m, riser_max_m) after a yes."""
+    c = DecisionCore(mount=SIM)
+    c.on_ground(GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, 2.7, 0.21, 1.67))
+    own = c.ground_own[DEPTH]
+    assert (own.ground, own.distance_m) == (Ground.DROP, 1.67)
+    assert math.isnan(own.step_height_m) and math.isnan(c.ground[DEPTH].step_height_m)
+
+
 # ---- #342: deep or unknown stairs down confirmed by the classifier after a yes
 
 
