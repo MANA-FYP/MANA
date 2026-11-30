@@ -384,7 +384,10 @@ def _read_steps(steps, settings) -> Reading:
         if len(same_way) == 1 and height <= settings.curb_max_m:
             return Reading(CURB, first_edge, height)
         return Reading(STAIRS_UP, first_edge, height)
-    if len(same_way) >= 2:
+    # a flight starts with a riser: a first step down taller than that is a drop (a ledge), whatever
+    # regular steps come after it. The drop in the blind zone (0 m) is the nearest ground seen, and
+    # may be the hidden risers of a flight: it is judged by what follows, as before.
+    if len(same_way) >= 2 and (height <= settings.riser_max_m or first_edge == 0.0):
         return Reading(STAIRS_DOWN, first_edge, height)
     if height <= settings.curb_max_m:
         return Reading(CURB, first_edge, height)
