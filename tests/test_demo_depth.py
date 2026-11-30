@@ -550,34 +550,90 @@ def test_the_glare_mask_finds_bright_white_pixels_only():
     assert mask[25, 35] and not mask[45, 65] and not mask[5, 5]
 
 
-def test_a_drop_is_sent_only_after_three_images_in_a_row():
-    hold = dz.Persist(3)
-    assert [hold.ok(DROP, t * 0.08) for t in range(4)] == [False, False, True, True]
-    assert hold.ok(FLAT, 0.4)  # anything else is sent at once
-    assert not hold.ok(DROP, 0.48)  # and starts the count again
-    assert not hold.ok(dz.dp.STAIRS_DOWN, 0.56) and hold.ok(DROP, 0.64)
-    assert not hold.ok(DROP, 5.0)  # a long gap between images starts over too
+def test_the_glare_fill_limit_is_pinned():
+    """The stated limit of fill_glare: a glare pixel reading over GLARE_FAR_X times the depth
+    beside it is filled, even if it is the white far side of a real drop; under it, it is kept.
+    A change to GLARE_FAR_X shows up here."""
+    assert dz.GLARE_FAR_X == 2.0
+    depth = np.ones((2, 40))
+    depth[0, 15:20], depth[1, 15:20] = 2.1, 1.9  # over and under twice the depth beside
+    mask = np.zeros(depth.shape, bool)
+    mask[:, 15:20] = True
+    out = dz.fill_glare(depth, mask)
+    assert np.allclose(out[0, 15:20], 1.0) and np.allclose(out[1, 15:20], 1.9)
 
 
-def test_an_unknown_or_missing_reading_starts_the_count_again():
-    UNKNOWN = dz.dp.UNKNOWN
-    for between in (UNKNOWN, None):
-        hold = dz.Persist(3)
-        results = [hold.ok(g, i * 0.08) for i, g in enumerate([DROP, between, DROP, between, DROP])]
-        assert results == [False, True, False, True, False] and not hold.held
-    hold = dz.Persist(3)
-    for i in range(3):
-        hold.ok(DROP, i * 0.08)
-    assert hold.held
-    hold.ok(UNKNOWN, 0.3)
-    assert not hold.held
+def test_a_far_drop_is_sent_when_two_of_the_last_three_images_say_it():
+    hold = dz.Persist(2, 3)
+    assert [hold.ok(DROP, t * 0.08, 4.0) for t in range(3)] == [False, True, True]
+    assert hold.ok(FLAT, 0.24)  # anything else is sent at once
+    assert hold.ok(DROP, 0.32, 4.0)  # still 2 of the last 3
+    assert hold.ok(FLAT, 0.40) and hold.ok(FLAT, 0.48)
+    assert not hold.ok(dz.dp.STAIRS_DOWN, 0.56, 4.0)  # one stray image changes nothing
+    assert not hold.ok(DROP, 5.0, 4.0)  # a long gap between images starts over
 
 
-def test_the_hold_is_160_ms_at_12_and_a_half_frames_per_second():
-    hold = dz.Persist(3)
+def test_a_far_drop_that_flickers_is_still_sent_from_its_second_image():
+    for between in (FLAT, dz.dp.UNKNOWN, None):
+        hold = dz.Persist(2, 3)
+        seq = [DROP, between] * 4
+        results = [hold.ok(g, i * 0.08, 4.0) for i, g in enumerate(seq)]
+        assert results == [False, True] + [True, True] * 3  # every drop image after the first
+
+
+def test_a_near_drop_or_one_with_no_distance_is_sent_at_once():
+    hold = dz.Persist(2, 3, near_m=2.1)
+    assert hold.ok(DROP, 0.0, 1.5) and hold.ok(DROP, 1.5, math.nan)
+    assert not hold.ok(DROP, 3.0, 2.5)  # beyond the walker's reach: held
+
+
+def test_the_hold_is_80_ms_at_12_and_a_half_frames_per_second():
+    hold = dz.Persist(2, 3)
     times = [i / 12.5 for i in range(5)]
-    first = next(t for t in times if hold.ok(DROP, t))
-    assert first == pytest.approx(0.16)
+    first = next(t for t in times if hold.ok(DROP, t, 4.0))
+    assert first == pytest.approx(0.08)
+
+
+class FlickeringDrop:
+    """Stands in for the depth model: level floor for three images, then a real 1 m step down
+    1.5 m ahead that the model loses on every other image, as one does when it loses an edge."""
+
+    def __init__(self, at=1.5):
+        self.flat = scene(syn.flat, scale=1.2)
+        self.drop = scene(syn.step(at, -1.0), scale=1.2, noise=0.01)
+        self.n = 0
+
+    def estimate(self, jpeg):
+        self.n += 1
+        return self.drop if self.n > 3 and self.n % 2 == 0 else self.flat
+
+
+@pytest.mark.parametrize("at", [1.5, 2.5])
+def test_a_real_drop_that_flickers_still_stops_a_walker(at):
+    """A 1 m drop that the depth loses on every other image, through the real depth_step on
+    foot with --depth-ground. Without the hold every image stops the walker; with a hold that
+    restarted on each level image none did and the walker heard "Level ground" (review of #276).
+    Near (1.5 m, inside the walker's reach) every image stops them; beyond the reach (2.5 m, still
+    inside the core's stop distance on foot), every image from the second drop image on."""
+    pytest.importorskip("aiohttp")
+    from test_demo_server import jpeg
+
+    from demo import server
+
+    app = server.build_app(depth=FlickeringDrop(at), mount=MOUNT, depth_ground=True)
+    mw = app["mw"]
+    mw.set_on_foot(True)
+    mw.gravity = (0.0, 9.81 * math.cos(PITCH), 9.81 * math.sin(PITCH))
+    for _ in range(3):  # level floor first: the scale is learned
+        server.depth_step(app, jpeg(), mw.clock())
+    stops = []
+    for _ in range(12):
+        server.depth_step(app, jpeg(), mw.clock())
+        stops.append(mw.core.tick(mw.clock()).stop)
+    if at < server.WALKER_REACH_M:
+        assert all(stops)
+    else:
+        assert all(stops[2:])
 
 
 # ---- stairs: what from the detector's box, where from the floor, which way from the depth

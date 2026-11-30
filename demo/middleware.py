@@ -474,7 +474,9 @@ SOLO_TEXT = {
 }
 NO_SENSOR_TEXT = "No sensor is on. MANA cannot make a decision, so it slows down to stay safe."
 # on foot, a drop's stop comes this much earlier: a walking pace of 1.0 m/s for 1.3 s to hear
-# "Stop" and react, and 0.8 m to stand still (Mount.walker_reach_m, docs/results.md)
+# "Stop" and react, and 0.8 m to stand still (Mount.walker_reach_m, docs/results.md). It does not
+# include the server's drop hold: a drop within it is sent at once, but one beyond it waits for a
+# second drop image (server.DEPTH_DROP_FRAMES), 80 ms at 12.5 depth images a second, 0.2 s at 5
 WALKER_REACH_M = 2.1
 
 SHOWN_DISTANCE_M = 8.0  # camera distances beyond this are too rough to write down
