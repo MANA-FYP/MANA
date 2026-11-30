@@ -179,7 +179,7 @@ def test_every_campus_start_hazard_is_found_from_its_start():
                         ("upper_floor", "STAIRS_DOWN"), ("before_upper_stairs", "STAIRS_UP"),
                         ("before_entrance_ramp", "RAMP")):  # fmt: skip
         x, y, yaw, _ = c.starts[start]
-        got = tg.match_ground(hz, x, y, yaw, kind, 0.0, gate_m=tg.MAX_RANGE_M)
+        got = tg.match_ground(hz, x, y, yaw, kind, 1.0, gate_m=tg.MAX_RANGE_M)
         assert got is not None, start
 
 
@@ -190,10 +190,15 @@ def test_slope_is_in_the_table_only_when_the_campus_has_it():
     assert ("slope_crest" in names) == (hasattr(cp, "SLOPE_Y"))
 
 
-def test_glass_is_an_obstacle_for_the_camera_not_for_the_3d_camera_or_lidar():
+def test_glass_is_an_obstacle_for_the_camera_and_the_3d_camera_not_for_the_lidar():
+    # Gazebo's depth camera ignores its visibility_mask and reads the glass (sim README, Glass)
     c = cp.build()
     x, y, yaw, z = c.starts["before_glass_door"]
-    for sensor, name in (("CAMERA", "glass_door"), ("LIDAR", "wall_"), ("DEPTH_CAMERA", "wall_")):
+    for sensor, name in (
+        ("CAMERA", "glass_door"),
+        ("LIDAR", "wall_"),
+        ("DEPTH_CAMERA", "glass_door"),
+    ):
         rects = tg.obstacle_rects(c, z, sensor)
         got = tg.match_obstacle(rects, x, y, yaw, 0.0, 4.0, gate_m=tg.MAX_RANGE_M)
         assert got is not None and got[0].name.startswith(name), sensor
@@ -250,3 +255,51 @@ def test_calibrate_reads_the_probe_csv_and_counts_a_false_report_as_wrong(tmp_pa
     assert [r.right for r in rows] == [True, False]
     assert rows[0].error_m == pytest.approx(0.1) and math.isnan(rows[1].error_m)
     assert (rows[0].run, rows[0].trust) == (0, 0.9)
+
+
+# ---- reports at 0, the steps of a flight, what the lidar's plane meets
+
+
+def test_a_report_at_zero_is_on_the_hazard_not_a_false_report():
+    h = [edge_y(10.0)]
+    # the sensor is 1.5 m past the riser (y 11.5), on the flight: the edge is behind it
+    got = tg.match_ground(h, 2.0, 11.5, NORTH, "STAIRS_UP", 0.0)
+    assert got is not None and got[1] == 0.0
+    # the edge 0.4 m ahead is in the blind zone: its true distance is kept
+    assert tg.match_ground(h, 2.0, 9.6, NORTH, "STAIRS_UP", 0.0)[1] == pytest.approx(0.4)
+    # an edge 2 m ahead is not at 0, and one 6 m behind is not under the chair
+    assert tg.match_ground(h, 2.0, 8.0, NORTH, "STAIRS_UP", 0.0) is None
+    assert tg.match_ground(h, 2.0, 16.0, NORTH, "STAIRS_UP", 0.0) is None
+    # no hazard of its kind at all (a curb on a flight) is a false report, as before
+    assert tg.match_ground(h, 2.0, 11.5, NORTH, "CURB", 0.0) is None
+
+
+def test_a_report_a_little_over_zero_is_matched_by_distance_as_before():
+    assert tg.match_ground([edge_y(10.0)], 2.0, 9.0, NORTH, "STAIRS_UP", 1.0)[1] == pytest.approx(1)
+    assert tg.match_ground([edge_y(10.0)], 2.0, 11.0, NORTH, "STAIRS_UP", 0.3) is None  # behind
+
+
+def test_every_step_of_the_upper_flight_is_an_edge():
+    c = cp.build()
+    hz = tg.campus_hazards(c)
+    y0 = cp.UPPER_STAIRS_Y + 4 * cp.TREAD  # the fifth riser, seen from the south
+    x, y = 29.5, y0 - 0.4
+    got = tg.match_ground(hz, x, y, NORTH, "STAIRS_UP", 0.4)
+    assert got is not None and got[1] == pytest.approx(0.4)
+    # going down, the next step's edge is 0.4 ahead, not only the top of the flight
+    got = tg.match_ground(hz, x, y0 + 0.4, -NORTH, "STAIRS_DOWN", 0.4)
+    assert got is not None and got[1] == pytest.approx(0.4)
+
+
+def test_the_lidar_meets_the_flight_where_a_step_reaches_its_scan_plane():
+    c = cp.build()
+    x, y, yaw, _ = c.starts["before_upper_stairs"]
+    ground = c.plaza  # the chair stands on the plaza
+    fx, fy = tg.sensor_xy(x, y, yaw, "LIDAR")
+    got = tg.match_obstacle(tg.obstacle_rects(c, ground, "LIDAR"), fx, fy, yaw, 0.0, 3.59)
+    # from the logged drive: reported 3.59 m, the fourth riser (y 8.99) from y 5.4
+    assert got is not None and got[0].name.startswith("upper_stairs_")
+    assert got[1] == pytest.approx(3.59, abs=0.05)
+    # the 3D camera reads the steps as ground, not as an obstacle
+    rects = tg.obstacle_rects(c, ground, "DEPTH_CAMERA")
+    assert not any(r.name.startswith("upper_stairs_") and "wall" not in r.name for r in rects)
