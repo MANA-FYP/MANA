@@ -1127,6 +1127,16 @@ def test_after_a_yes_the_classifiers_stairs_keep_the_yes_but_not_the_drop():
     assert (d.stop, d.mode) == (False, Mode.TRACKS)
 
 
+def test_level_at_the_top_edge_after_a_yes_the_3d_cameras_stairs_down_with_the_classifier_go_on():
+    """The 3D camera over the top of the campus's flight reads its steps as stairs down (not a
+    drop), the classifier sees the stairs: level, at 0 m, for seconds, the chair does not stop."""
+    c = said_yes_to_stairs_down()
+    steps = (ground(CLS, Ground.STAIRS_UP), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
+    for k in range(60):
+        d = fed(c, steps, NOW + 0.2 + k / 10)
+    assert (d.stop, d.mode, d.reason) == (False, Mode.TRACKS, "Going down the stairs on tracks")
+
+
 def test_without_a_yes_the_classifiers_stairs_do_not_turn_a_drop_into_stairs():
     c = core(ground(CLS, Ground.STAIRS_UP), GroundReport(NOW, 0.9, DEPTH, Ground.DROP, 0.0, 0.69))
     assert c.decision.stop and c.decision.reason == "Drop ahead, stopping"

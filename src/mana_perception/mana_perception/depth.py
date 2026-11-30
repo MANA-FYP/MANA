@@ -42,6 +42,7 @@ UNKNOWN = 255
 
 NAN = math.nan
 MAX_PITCH_RAD = math.radians(45)  # steeper than any stairs a chair climbs (Gazebo's: 39 degrees)
+LEVEL_RAD = 0.05  # a chair tilted less than this is level, as the core counts it (Limits.level_rad)
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,11 @@ class Settings:
     ramp_reach_m: float = 0.25  # a slope's change may lie this far behind the camera's foot
     ramp_rise_m: float = 0.02  # and climb or fall at least this much where it is seen
     stairs_m: float = 1.0  # look this far past the first step for more steps
+    # a flight read from its top edge (see _flight_from_the_top): the camera may be this far past
+    # the top step, as far as the chair's centre is behind it (0.35 m) and a little more, for the
+    # chair to tip nose down; the risers that hide from the camera are whole ones, to within this
+    top_past_m: float = 0.5
+    top_riser_tol_m: float = 0.04
     tilt_slope: float = 0.2  # with no pitch known, ground falling away this steadily (about 11
     # degrees), over tilt_span_m, from the nearest ground in view, is the camera pitched nose up
     tilt_span_m: float = 1.0
@@ -465,18 +471,94 @@ def read_ground(
     settings: Settings = DEFAULTS,
     chair_pitch_rad: float = 0.0,
     after_climb: bool = False,
+    flight_ahead: bool = False,
 ) -> Reading:
     """The ground ahead in one depth image, with the camera as mounted and the chair's own pitch
-    (REP 103: nose down is positive; 0 when unknown). after_climb: see classify."""
+    (REP 103: nose down is positive; 0 when unknown). after_climb: see classify. flight_ahead:
+    stairs down were read ahead just before (FlightMemory); only then may a drop at 0 m be the
+    top of a flight."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
     prof = profile(depth, seen_by, settings)
-    reading = classify(prof, settings, chair_pitch_rad, after_climb)
+    r = classify(prof, settings, chair_pitch_rad, after_climb)
     # how far the ground runs on from the nearest bin seen, up to the first hole (as classify)
     have = prof.distance_m[~np.isnan(prof.height_m)]
     holes = np.flatnonzero(np.diff(have) - settings.bin_m >= settings.hole_m)
-    return replace(
-        reading, seen_to_m=float(have[holes[0] if holes.size else -1]) if have.size else NAN
-    )
+    r = replace(r, seen_to_m=float(have[holes[0] if holes.size else -1]) if have.size else NAN)
+    if (
+        flight_ahead
+        and r.ground == DROP
+        and r.distance_m == 0.0
+        and abs(chair_pitch_rad) < LEVEL_RAD
+    ):
+        return _flight_from_the_top(r, depth, cam, settings, chair_pitch_rad)
+    return r
+
+
+@dataclass
+class FlightMemory:
+    """read_ground with the memory the top of a flight needs; depth_node owns one.
+
+    On the way to a real flight the camera reads stairs down 1.5 to 0.6 m ahead, and then the
+    edge goes into its blind zone and the hidden risers read as one drop at 0 m. A sheer ledge
+    with a landing at its foot and a flight past that reads a drop all the way in, and once the
+    ledge is in the blind zone it can pass for the top of that flight (review of #309). So a drop
+    at 0 m is read as the top of a flight only within max_age_s and max_frames of stairs down,
+    with a riser for a first step: read ahead, or a drop at 0 m read so in turn, as the chair
+    goes on over the top. A ledge approached from a drop stays a drop."""
+
+    max_age_s: float = 1.0
+    max_frames: int = 10
+    down_at_s: float = -math.inf  # when stairs down were last read
+    frames: int = 0  # frames read since
+
+    def read(
+        self,
+        depth,
+        cam: Camera,
+        settings: Settings = DEFAULTS,
+        chair_pitch_rad=0.0,
+        now_s=0.0,
+        after_climb: bool = False,
+    ) -> Reading:
+        recent = 0.0 <= now_s - self.down_at_s <= self.max_age_s and self.frames < self.max_frames
+        r = read_ground(depth, cam, settings, chair_pitch_rad, after_climb, recent)
+        self.frames += 1
+        if r.ground == STAIRS_DOWN and r.step_height_m <= settings.riser_max_m:
+            self.down_at_s, self.frames = now_s, 0
+        return r
+
+
+def _flight_from_the_top(r: Reading, depth, cam, settings, chair_pitch_rad) -> Reading:
+    """The drop at 0 m, read as the flight it is when the camera is over the top of one.
+
+    Past the top step the camera sees only the steps farther down: the nearest ground in view is
+    some risers below the chair, which is a drop, and the first riser it sees may be over a metre
+    ahead (the campus's 12-riser flight, level at the top: 0.68 m for four risers, Gazebo). That
+    is a flight, not a drop, only when the flight itself says so, in the same frame:
+    - stairs_geometry finds a flight going down: two risers or more, regular, with the treads
+      and the slope of stairs. A bare ledge, a platform edge or a deep drop has none.
+    - the drop is whole risers of that flight, so many hidden ones that the flight's top, put
+      where those risers and treads place it, is no farther behind the camera than top_past_m: a
+      level chair has its centre about 0.35 m behind the camera and cannot be farther over the
+      top. A ledge with stairs far below it puts the top far behind, and stays a drop. Nor
+      farther ahead than the camera's blind zone (nearest_ground): a top in view is seen, and
+      is no drop at 0 m. A long landing at the foot of a ledge puts it there (review of #309).
+    The drop is then read as stairs down at 0 m, as the step down at the edge always was."""
+    from mana_perception.stairs_geometry import stair_geometry  # it imports this module
+
+    g = stair_geometry(depth, cam, settings, chair_pitch_rad)
+    if g is None or g.up or not math.isfinite(r.step_height_m):
+        return r
+    hidden = round(
+        r.step_height_m / g.riser_height_m
+    )  # risers between the chair and the ground seen
+    if hidden < 1 or abs(r.step_height_m - hidden * g.riser_height_m) > settings.top_riser_tol_m:
+        return r
+    top = g.distance_m - hidden * g.tread_depth_m  # ahead of the camera
+    blind = nearest_ground(tilted(cam, chair_pitch_rad), depth.shape[0])
+    if not -settings.top_past_m <= top <= blind:
+        return r
+    return Reading(STAIRS_DOWN, r.distance_m, g.riser_height_m)
 
 
 def floor_pitch(
