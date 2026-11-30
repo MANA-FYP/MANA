@@ -99,6 +99,32 @@ def split(s):
     return s["collisions"], s["chair_hits"], s["walked_into"]
 
 
+def who(s):
+    return s["chair_hits"], s["walked_into"], s["grazed"]
+
+
+@pytest.mark.parametrize("speed", [0.05, 0.08, 0.12, 0.30])
+def test_a_chair_creeping_into_someone_standing_is_the_chairs_at_any_speed(speed):
+    # the review of #337: at 0.05 and 0.08 m/s this was scored "walked into"
+    standing = st.Person("s", ((0.0, 3.0, 0.0), (100.0, 3.0, 0.0)))  # stands at x = 3
+    s = st.score_run(drive(0, 0, 3, 0, speed=speed), [standing], None, (99, 99))
+    assert s["collisions"] == 1 and who(s) == (1, 0, 0)
+
+
+def test_a_walker_walking_into_a_stopped_chair_walked_into_it():
+    walker = st.Person("w", ((0.0, 5.0, 0.0), (10.0, -5.0, 0.0)))  # from x = 5 at 1 m/s
+    still = [(i / 20, 0.0, 0.0, 0.0, 0.0) for i in range(200)]
+    assert who(st.score_run(still, [walker], None, (99, 99))) == (0, 1, 0)
+
+
+def test_side_by_side_with_neither_closing_is_a_graze():
+    # the chair at 0.3 m/s along y = 0, a person beside it at the same speed drifting in from
+    # 0.72 to 0.62 m off its centre line (0.4 half width, 0.25 radius): they touch after 4 s
+    beside = st.Person("b", ((0.0, 0.0, 0.72), (20.0, 6.0, 0.62)))
+    s = st.score_run(drive(0, 0, 6, 0, speed=0.3), [beside], None, (99, 99))
+    assert s["collisions"] == 1 and who(s) == (0, 0, 1)
+
+
 def test_a_chair_driving_at_someone_is_told_from_someone_walking_into_it():
     standing = st.Person("s", ((0.0, 3.0, 0.0), (100.0, 3.0, 0.0)))  # stands at x = 3
     assert split(st.score_run(drive(0, 0, 3, 0), [standing], None, (99, 99))) == (1, 1, 0)
@@ -384,7 +410,14 @@ def test_the_table_tells_the_chairs_contacts_from_people_walking_into_it():
     assert (assisted["runs_collided"], assisted["runs_chair_hit"]) == (2, 1)
     assert assisted["runs_walked_into"] == 2
     assert (manual["runs_chair_hit"], manual["runs_walked_into"]) == (1, 0)
-    assert "chair hit" in st.format_table([manual, assisted])
+    text = st.format_table([manual, assisted])
+    assert "chair hit" in text and "grazed" in text and "30 Nov" in text
+
+
+def test_the_table_counts_grazes_apart():
+    rows = [run_row("assisted", 0, collisions=1) | {"chair_hits": 0, "walked_into": 0, "grazed": 1}]
+    (line,) = st.aggregate(rows)
+    assert (line["runs_chair_hit"], line["runs_walked_into"], line["runs_grazed"]) == (0, 0, 1)
 
 
 def test_focus_report_reads_decisions_and_reports():

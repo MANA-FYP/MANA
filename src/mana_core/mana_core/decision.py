@@ -474,6 +474,9 @@ class DecisionCore:
         # per source, for the last APPROACH_WINDOW_S
         self.travelled_m = 0.0
         self.stopped_at = -math.inf
+        # what the host was last sent, which the travel counts from: the decision, or the more
+        # cautious output that replaced it (on_override)
+        self.sent_stop, self.sent_speed, self._was_stop = True, 0.0, True
         self.tracks: dict[Source, list[tuple[float, float]]] = {}
         self.ground: dict[Source, GroundReport] = {}
         self.ground_own: dict[Source, GroundReport] = {}  # the same, from the sensor itself
@@ -611,8 +614,8 @@ class DecisionCore:
         the flight 0.9 m further on than where the yes was given, and the yes ended (Gazebo)."""
         if self._switching():
             return 0.0
-        if not self.decision.stop:
-            return self.mount.speed_mps(self.decision.speed_limit, -1.0)
+        if not self.sent_stop:
+            return self.mount.speed_mps(self.sent_speed, -1.0)
         return self.mount.speed_mps(self.moving_speed, self.now - self.stopped_at)
 
     def _approach_m(self, source: Source, speed_limit: float) -> float:
@@ -815,20 +818,32 @@ class DecisionCore:
             self.down_ok = False  # those stairs are behind or gone: ask at the next ones
         if not self.down_ok:
             self.down_went = False
-        was_stop = self.decision.stop
+        self._was_stop = self.sent_stop
         self.tree.tick_once()
         if self.decision.mode != self.mode:
             self.mode_changed_at = now
         if not self.decision.stop:
             self.moving_speed = self.decision.speed_limit  # the stop distances stay as before
             self._cap_to_stop_in_time()
-        elif not was_stop:
-            self.stopped_at = now
+        self._send(self.decision.stop, self.decision.speed_limit)
         self.mode = self.decision.mode
         self.asking_down = self.decision.reason == ASK_DOWN
         if self.asking_down:
             self.asked_at = now
         return self.decision
+
+    def _send(self, stop: bool, speed_limit: float) -> None:
+        if stop and not self._was_stop:
+            self.stopped_at = self.now
+        self.sent_stop, self.sent_speed = stop, speed_limit
+
+    def on_override(self, stop: bool, speed_limit: float) -> None:
+        """This tick's decision was replaced by a more cautious output (the node's monitor): the
+        travel is counted from what the host was sent, a stop braking from now on. The decision,
+        the stop distances (moving_speed) and the reason stay as the tree chose. Without it, in
+        Gazebo (30 Nov, run 10) the core counted 1.6 m in the 4.4 s the monitor held the chair,
+        which moved about 0.2 m; the flight seemed to have moved on, and the yes ended."""
+        self._send(stop, speed_limit)
 
     def _cap_to_stop_in_time(self) -> None:
         """A shield that only lowers the speed the tree chose (never the branch, mode or reason):
