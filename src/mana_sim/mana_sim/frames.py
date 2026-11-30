@@ -11,6 +11,7 @@ import math
 MAP = "map"
 ODOM = "odom"
 BASE = "base_link"
+LEVEL = "base_level"  # BASE without roll and pitch: level_frame_node
 
 # sensor frame -> (x, y, z, roll, pitch, yaw) from base_link, in metres and radians
 SENSORS = {
@@ -51,3 +52,12 @@ def quaternion(roll: float, pitch: float, yaw: float) -> tuple[float, float, flo
         cr * cp * sy - sr * sp * cy,
         cr * cp * cy + sr * sp * sy,
     )
+
+
+def level_rotation(x: float, y: float, z: float, w: float) -> tuple[float, float, float, float]:
+    """(x, y, z, w) of base_link > base_level: the tilt of the IMU's orientation taken out, so
+    base_level has the chair's heading and lies flat. Same formulas as converters.tilt."""
+    roll = math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+    pitch = math.asin(max(-1.0, min(1.0, 2.0 * (w * y - z * x))))
+    qx, qy, qz, qw = quaternion(roll, pitch, 0.0)  # the tilt; its conjugate undoes it
+    return -qx, -qy, -qz, qw

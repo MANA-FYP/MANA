@@ -3,11 +3,14 @@ untrusted sensors). Pure Python; the ROS node has its own test in src/mana_core/
 
 import math
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from mana_core.decision import (
     ASK_DOWN,
+    BUMP_SLOW,
+    NARROW_PASSAGE,
     NO_DEPTH,
     STEP_STOP,
     WAITING,
@@ -15,6 +18,7 @@ from mana_core.decision import (
     DecisionCore,
     Ground,
     GroundReport,
+    HealthReport,
     Limits,
     Link,
     LinkReport,
@@ -29,6 +33,12 @@ from mana_core.decision import (
     Priority,
     Source,
 )
+from mana_core.evaluate import run
+from mana_core.proprio import BumpVote
+from mana_core.scenarios import SCENARIOS
+from mana_core.world import World
+
+from tests.test_proprio import riser_pitch
 
 NOW = 100.0
 LIM = Limits()
@@ -117,6 +127,28 @@ def test_drop_without_a_distance_slows_but_does_not_stop():
 def test_obstacle_stops_close_and_slows_further_out(distance, stop, speed):
     d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), obstacle(distance)).decision
     assert (d.stop, d.speed_limit) == (stop, speed)
+
+
+def passage(distance):
+    """A return just beside the chair's path, as the lidar sends one by a door jamb."""
+    return ObstacleReport(NOW, 0.9, LIDAR, distance, NARROW_PASSAGE)
+
+
+@pytest.mark.parametrize("distance", [0.1, 0.5, 0.8, 1.5])
+def test_a_narrow_passage_slows_down_at_any_distance_and_never_stops(distance):
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(distance)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, LIM.slow, "Narrow passage, slowing down")
+
+
+def test_a_narrow_passage_further_than_the_slow_distance_does_nothing():
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(3.0)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, 1.0, "Level ground")
+
+
+def test_an_obstacle_in_the_path_still_stops_with_a_passage_reported_beside_it():
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    both = core(*flat, passage(1.5), ObstacleReport(NOW, 0.9, DEPTH, 0.5)).decision
+    assert (both.stop, both.reason) == (True, "Obstacle ahead, stopping")
 
 
 # ---- a stop holds through one reading (#97)
@@ -343,10 +375,12 @@ def test_back_to_wheels_only_after_level_for_two_seconds():
             c.on_ground(GroundReport(NOW + t, 0.9, r.source, r.ground))
         c.on_motion(MotionReport(NOW + t, 0.9))
         assert c.tick(NOW + t).mode == Mode.TRACKS
-    for r in flat:
-        c.on_ground(GroundReport(NOW + 2.0, 0.9, r.source, r.ground))
-    c.on_motion(MotionReport(NOW + 2.0, 0.9))
-    assert c.tick(NOW + 2.0).mode == Mode.WHEELS
+    for t in (2.0, LIM.tracks_min_s):  # level long enough, but a step was read tracks_min_s ago
+        for r in flat:
+            c.on_ground(GroundReport(NOW + t, 0.9, r.source, r.ground))
+        c.on_motion(MotionReport(NOW + t, 0.9))
+        mode = c.tick(NOW + t).mode
+        assert mode == (Mode.TRACKS if t < LIM.tracks_min_s else Mode.WHEELS)
 
 
 def test_tilt_resets_the_level_timer():
@@ -564,6 +598,37 @@ def test_with_no_mount_the_distances_are_as_reported():
 # ---- the stop distances hold where the device stands still, not where the stop is decided
 
 BRAKES = Mount(top_mps=1.2, reaction_s=0.4, decel_mps2=3.0)
+
+
+def test_on_tracks_for_a_curb_a_late_camera_report_does_not_send_the_chair_back_to_wheels():
+    """The Gazebo flap: the chair creeps up to a curb on tracks, level for seconds, and the
+    camera's report comes late. The 3D camera alone still measures the curb ahead: the tracks stay
+    down, with the same words (without it, "hold tracks" has long run out on the level ground and
+    the chair went to wheels and back several times a second)."""
+    c = DecisionCore()
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    for i in range(51):  # 5 s on tracks, level, the curb in sight of both
+        d = fed(c, both, NOW + i * 0.1)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
+    t = NOW + 5.0
+    for i in range(1, 11):  # the camera's report is late: the 3D camera alone sees the curb
+        d = fed(c, (ground(DEPTH, Ground.CURB, 1.4),), t + i * 0.1)
+        assert (d.mode, d.reason, d.stop) == (Mode.TRACKS, "Curb ahead, changing to tracks", False)
+    t += 1.0
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(1, 31):  # the curb is past: tracks until level for level_hold_s, then wheels
+        d = fed(c, flat, t + i * 0.1)
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Level ground")
+
+
+def test_on_tracks_a_lone_stairs_down_report_is_not_held_as_stairs_ahead():
+    """Stairs down are asked about, never changed to tracks for: one sensor still seeing them
+    does not hold the tracks with the words for stairs up."""
+    c = core(ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    assert c.mode == Mode.TRACKS
+    d = fed(c, (ground(DEPTH, Ground.STAIRS_DOWN, 1.4),), NOW + 0.6)  # the camera's report is late
+    assert d.reason != "Stairs ahead, changing to tracks"
+    assert c._step_still_ahead() is None
 
 
 def test_the_travel_is_the_reaction_then_the_braking():
@@ -917,7 +982,13 @@ def fed(c, reports, at, motion=None):
     for r in reports:
         c.on_ground(
             GroundReport(
-                at, r.trust, r.source, r.ground, r.distance_m, step_height_m=r.step_height_m
+                at,
+                r.trust,
+                r.source,
+                r.ground,
+                r.distance_m,
+                step_height_m=r.step_height_m,
+                seen_to_m=r.seen_to_m,
             )
         )
     c.on_motion(MotionReport(at, 0.9, pitch_rad=motion or 0.0))
@@ -1008,7 +1079,8 @@ def test_after_the_yes_a_drop_past_where_the_stairs_began_does_not_vouch():
     flat = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
     for k in range(1, 12):  # 1.1 s at 0.36 m/s
         fed(c, flat, NOW + 0.1 + k / 10, motion=0.3)
-    assert c.travelled_m - c.down_start_m > LIM.down_near_m
+    # a drop at the 3D camera's own 0 m is this far past where they began
+    assert c.travelled_m + SIM.depth_camera_m - c.down_start_m > LIM.down_near_m
     reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 1.3, 0.0, 0.6))
     assert fed(c, reports, NOW + 1.3, motion=0.3).stop
 
@@ -1302,11 +1374,129 @@ def test_a_drop_at_the_edge_stops_even_after_a_yes_to_stairs_down():
     assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
 
 
-def test_after_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_still_stop():
-    c = core(*stairs_down())
-    c.on_command(Command.YES, 0.9)
-    d = fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.4)), NOW + 0.1)
+def flight_ahead(c, left):
+    """The 3D camera's stairs down where they began when the yes was given, `left` further on,
+    from the 3D camera, with a flight's 0.17 m riser."""
+    d = max(0.0, c.down_flight_m - c.travelled_m - SIM.depth_camera_m) + left
+    return GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, d, step_height_m=0.17)
+
+
+@pytest.mark.parametrize(
+    ("left", "pitch"), [(0.4, 0.0), (0.4, 0.04), (0.4, 0.3), (0.6, 0.0), (0.6, 0.04), (0.0, 0.3)]
+)
+def test_after_a_yes_stairs_down_seen_by_one_sensor_near_the_edge_go_on_down(left, pitch):
+    """Near the top edge after the yes the camera looks over it, and the 3D camera's stairs down
+    stand alone, level or just tipping over. They are the flight the yes was for: in Gazebo
+    "Stairs down ahead, stopping" held the chair for 0.4 to 1 s there, and a latched stop would
+    hold it for good. `left`: how far further on they are than where it was asked."""
+    c = yes_at(1.0, SIM)
+    for k in range(1, 6):  # 0.5 s of it, past hold_s
+        reports = (ground(CAM, Ground.FLAT), flight_ahead(c, left))
+        d = fed(c, reports, NOW + 0.1 + k / 10, motion=pitch)
+        assert (d.stop, d.mode) == (False, Mode.TRACKS)
+
+
+@pytest.mark.parametrize("pitch", [0.0, 0.04])
+def test_after_a_yes_one_level_sensors_stairs_down_at_the_edge_still_stop(pitch):
+    """Review of #318: level at the edge itself, one sensor's stairs down do not let the chair on;
+    a second sensor's stairs down there, or the chair pitched on the flight, do."""
+    c = yes_at(1.0, SIM)
+    for k in range(1, 30):
+        d = fed(c, (ground(CAM, Ground.FLAT), flight_ahead(c, 0.0)), NOW + 0.1 + k / 10, pitch)
+        if d.stop:
+            break
     assert (d.stop, d.reason) == (True, "Stairs down ahead, stopping")
+    assert c.ground[DEPTH].distance_m <= SIM.travel_m(0.3)  # within the chair's stop of the edge
+    both = (ground(CAM, Ground.STAIRS_DOWN), flight_ahead(c, 0.0))
+    for j in range(1, 8):  # past hold_s
+        d = fed(c, both, NOW + 0.1 + (k + j) / 10, pitch)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+
+
+def test_a_pit_beside_the_flight_read_as_stairs_down_stops_even_while_the_yes_is_kept():
+    """Gazebo drop run: yes at the flight top, then 2.5 m sideways to a 0.65 m pit that the
+    sensors read as stairs down. The flight in sight kept the yes alive, but the pit is not
+    where the yes was given: it stops, whether one sensor or two read it (a drop, relabelled
+    or not, would too). The flight in sight is the camera's stairs down, which have no distance:
+    the 3D camera's, kept 1.0 m ahead for 2.5 m, are no longer where the yes was given."""
+    for both in (False, True):
+        c = yes_at(1.0, SIM)
+        flight = (ground(CAM, Ground.STAIRS_DOWN), ground(DEPTH, Ground.FLAT))
+        k, t0 = 0, c.travelled_m
+        while c.travelled_m - t0 < 2.5 and k < 100:  # on, level, 2.5 m from the yes
+            k += 1
+            fed(c, flight, NOW + 0.2 + k / 10)
+        assert c.travelled_m > 2.0
+        at = NOW + 0.3 + k / 10
+        pit = GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.3, step_height_m=0.65)
+        cam = ground(CAM, Ground.STAIRS_DOWN if both else Ground.FLAT)
+        d = fed(c, (cam, pit), at)
+        assert d.stop, both
+
+
+@pytest.mark.parametrize("gone", [0.3, 0.6, 0.9])
+@pytest.mark.parametrize("height", [0.17, 0.5, 0.65, 0.75])
+def test_after_a_yes_a_pit_near_the_flight_one_sensor_reads_as_stairs_down_stops_at_once(
+    height, gone
+):
+    """Review of #318: after the yes, on along the flight (the camera flat, the 3D camera's
+    stairs down 1.0 m ahead, risers of 0.17 m), then the 3D camera alone reads a 0.5 to 0.75 m
+    pit near where the yes was given as stairs down, 0.3 m ahead and nearing. Its step is no
+    flight's riser: it stops on the first tick and holds. With a riser's 0.17 m, as the 3D
+    camera's blind-zone reading gives a ledge, it is too near for one level sensor: it stops."""
+    c = yes_at(1.0, SIM)
+    flight = GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.0, step_height_m=0.17)
+    k, t0 = 0, c.travelled_m
+    while c.travelled_m - t0 < gone and k < 100:
+        k += 1
+        fed(c, (ground(CAM, Ground.FLAT), flight), NOW + 0.1 + k / 10)
+    assert c.travelled_m - t0 >= gone
+    t1 = c.travelled_m
+    for j in range(1, 16):  # 1.5 s
+        at = NOW + 0.1 + (k + j) / 10
+        near = max(0.0, 0.3 - (c.travelled_m - t1))
+        pit = GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, near, step_height_m=height)
+        d = fed(c, (ground(CAM, Ground.FLAT), pit), at)
+        assert (d.stop, d.reason) == (True, "Stairs down ahead, stopping"), j
+
+
+def test_after_a_yes_a_lidar_return_while_level_still_stops():
+    """The lidar is only taken for the steps pitched nose down on the flight."""
+    c = yes_at(1.0, SIM)
+    c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, 1.2))  # 0.5 m from the front
+    reports = (ground(CAM, Ground.FLAT), flight_ahead(c, 0.0))
+    d = fed(c, reports, NOW + 0.2)
+    assert (d.stop, d.reason) == (True, "Obstacle ahead, stopping")
+
+
+def test_without_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_still_stop():
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.4)).decision
+    assert (d.stop, d.reason) == (True, "Stairs down ahead, stopping")
+
+
+@pytest.mark.parametrize("height", [0.9, 1.5])
+def test_after_a_yes_stairs_down_deeper_than_a_flights_risers_still_stop(height):
+    c = yes_at(0.0, SIM)
+    deep = GroundReport(NOW + 0.2, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.2, step_height_m=height)
+    d = fed(c, (ground(CAM, Ground.FLAT), deep), NOW + 0.2)
+    assert (d.stop, d.reason) == (True, "Stairs down ahead, stopping")
+
+
+def test_after_a_yes_a_real_drop_beside_the_stairs_down_still_stops_level_or_pitched():
+    for pitch in (0.0, 0.3):
+        c = yes_at(0.0, SIM)
+        reports = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.DROP, 0.2))
+        d = fed(c, reports, NOW + 0.2, motion=pitch)
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+
+
+@pytest.mark.parametrize("pitch", [0.3, 0.6])
+def test_pitched_over_the_edge_a_lidar_return_well_nearer_than_the_steps_still_stops(pitch):
+    c = yes_at(0.0, SIM)
+    c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, SIM.lidar_height_m / math.sin(pitch) - 0.8))
+    reports = (ground(CLS, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
+    d = fed(c, reports, NOW + 0.2, motion=pitch)
+    assert (d.stop, d.reason) == (True, "Obstacle ahead, stopping")
 
 
 # ---- a step that only one sensor sees (#103): stop at the edge, as in the dark
@@ -1445,6 +1635,20 @@ def test_in_manual_mode_without_the_3d_camera_the_users_speed_is_capped():
     assert (d.speed_limit, d.reason) == (LIM.slow, NO_DEPTH)
 
 
+def test_in_manual_mode_before_the_3d_camera_has_ever_reported_the_users_speed_is_capped():
+    # found by tools/verify_tree.py (#303): the camera's level ground alone, the 3D camera not yet
+    # up, gave the user's full speed in manual mode; automatic mode waits at the slow speed
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
+    c.on_command(Command.MANUAL, 1.0)
+    c.on_ground(ground(CAM, Ground.FLAT))
+    c.on_motion(level())
+    d = c.tick(NOW)
+    assert d.speed_limit == LIM.slow and not d.stop
+    assert d.reason.startswith(WAITING)
+    c.on_ground(ground(DEPTH, Ground.FLAT))  # both up: the user's speed again
+    assert c.tick(NOW).reason == "Manual mode"
+
+
 def test_a_host_without_a_3d_camera_set_is_not_slowed_for_it():
     c = DecisionCore()  # the scripted world and the phone: depth_required False
     c.on_ground(ground(DEPTH, Ground.FLAT, age=3.0))
@@ -1564,6 +1768,392 @@ def test_a_way_report_is_measured_from_the_chairs_furthest_point():
     assert c.from_front_m(Source.DEPTH_CAMERA, 0.5) == 0.0
 
 
+# ---- the proprioceptive vote: the chair's own front meeting a riser (proprio.py, D17)
+
+FEELS = Mount(proprio_vote=True)
+DARK_CAM = ground(CAM, Ground.FLAT, trust=0.2)  # the camera cannot be trusted in the dark
+
+
+def felt(*reports, bump=True, age=0.0, trust=0.9, mount=FEELS, at=NOW, motion=None):
+    """A core of a host with the vote, fed the reports and, if bump, a bump `age` seconds old."""
+    c = DecisionCore(mount=mount)
+    for r in reports:
+        (c.on_obstacle if isinstance(r, ObstacleReport) else c.on_ground)(r)
+    c.on_motion(motion or level())
+    if bump:
+        c.proprio.vote = BumpVote(NOW - age, trust, 0.19, "jump")
+    c.tick(at)
+    return c
+
+
+def test_camera_dark_3d_camera_curb_and_a_bump_change_to_tracks():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0)).decision
+    assert (d.mode, d.stop, d.speed_limit, d.reason) == (
+        Mode.TRACKS,
+        False,
+        LIM.slow,
+        "Curb ahead, changing to tracks",
+    )
+
+
+def test_the_same_curb_without_a_bump_is_as_before():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), bump=False).decision
+    assert (d.mode, d.stop, d.reason) == (Mode.WHEELS, False, "Possible step ahead, slowing down")
+    plain = core(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0)).decision  # a host without the vote
+    assert plain == d
+
+
+def test_a_host_without_the_vote_ignores_a_bump():
+    # the vote is the host's to turn on (Mount.proprio_vote); the phone's core has none
+    c = DecisionCore()
+    assert c.proprio is None
+    c.on_ground(DARK_CAM)
+    c.on_ground(ground(DEPTH, Ground.CURB, 1.0))
+    c.on_motion(level())
+    assert c.tick(NOW).mode == Mode.WHEELS
+
+
+def test_the_stairs_up_are_confirmed_by_a_bump_too():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.STAIRS_UP, 1.0)).decision
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Stairs ahead, changing to tracks")
+
+
+def test_a_bump_needs_a_step_report_with_a_distance():
+    # the picture of stairs: the camera alone, no distance. A bump on a rough floor is not enough
+    d = felt(ground(CAM, Ground.STAIRS_UP), ground(DEPTH, Ground.FLAT)).decision
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Possible step ahead, slowing down")
+
+
+def test_a_bump_with_a_step_that_is_too_far_only_slows_down():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, LIM.step_m + 0.5)).decision
+    assert (d.mode, d.speed_limit, d.reason) == (Mode.WHEELS, LIM.slow, BUMP_SLOW)
+
+
+@pytest.mark.parametrize("age", [0.0, 1.4])
+def test_a_bump_counts_while_it_is_fresh(age):
+    assert felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), age=age).decision.mode == Mode.TRACKS
+
+
+@pytest.mark.parametrize(("age", "trust"), [(1.6, 0.9), (0.0, 0.3), (-0.8, 0.9)])
+def test_a_stale_untrusted_or_future_bump_is_no_vote(age, trust):
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), age=age, trust=trust).decision
+    assert d.mode == Mode.WHEELS
+
+
+# a bump never confirms a drop or stairs down, never releases a stop, never moves the chair alone
+
+
+def test_a_bump_with_a_drop_still_stops_and_never_changes_to_tracks():
+    d = felt(ground(CAM, Ground.CURB), ground(DEPTH, Ground.DROP, 0.3)).decision
+    assert (d.stop, d.mode, d.reason) == (True, Mode.WHEELS, "Drop ahead, stopping")
+
+
+def test_a_bump_with_a_drop_further_on_only_slows_down():
+    d = felt(ground(CAM, Ground.CURB), ground(DEPTH, Ground.DROP, 1.0)).decision
+    assert (d.stop, d.mode, d.reason) == (False, Mode.WHEELS, "Drop ahead, slowing down")
+
+
+def test_a_bump_does_not_confirm_stairs_down_one_sensor_sees():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.STAIRS_DOWN, 1.0)).decision
+    assert (d.stop, d.mode, d.reason) == (False, Mode.WHEELS, "Possible step ahead, slowing down")
+    at_the_edge = felt(DARK_CAM, ground(DEPTH, Ground.STAIRS_DOWN, 0.3)).decision
+    assert (at_the_edge.stop, at_the_edge.reason) == (True, "Stairs down ahead, stopping")
+
+
+def test_a_bump_leaves_stairs_down_that_two_sensors_see_asking():
+    both = (ground(CAM, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, 1.0))
+    assert felt(*both).decision == felt(*both, bump=False).decision
+    assert felt(*both).decision.reason == ASK_DOWN
+
+
+def test_a_bump_does_not_turn_a_curb_up_and_stairs_down_into_a_climb():
+    d = felt(ground(CAM, Ground.CURB), ground(DEPTH, Ground.STAIRS_DOWN, 1.0)).decision
+    assert d.reason == ASK_DOWN  # as in test_mixed_step_labels_with_stairs_down_still_ask
+
+
+def test_a_bump_does_not_release_the_stop_at_a_lone_step():
+    lone = (DARK_CAM, ground(DEPTH, Ground.CURB, 0.4))
+    c = felt(*lone, bump=False)
+    assert c.decision.reason == STEP_STOP
+    c.proprio.vote = BumpVote(NOW, 0.9, 0.19, "jump")
+    for r in lone:  # fresh reports a moment later, and the bump with them
+        c.on_ground(GroundReport(NOW + 0.1, r.trust, r.source, r.ground, r.distance_m))
+    c.on_motion(MotionReport(NOW + 0.1, 0.9))
+    d = c.tick(NOW + 0.1)
+    assert (d.stop, d.mode, d.reason) == (True, Mode.WHEELS, STEP_STOP)
+
+
+def test_a_bump_does_not_release_an_obstacle_stop_or_the_users():
+    reports = (DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), obstacle(0.5))
+    assert felt(*reports).decision.reason == "Obstacle ahead, stopping"
+    c = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0))
+    c.on_command(Command.STOP, 0.9)
+    assert c.tick(NOW).reason == "Stopped by you"
+
+
+def test_a_bump_does_not_change_manual_mode():
+    c = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), bump=False)
+    c.on_command(Command.MANUAL, 0.9)
+    c.proprio.vote = BumpVote(NOW, 0.9, 0.19, "jump")
+    d = c.tick(NOW)
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Manual mode")
+
+
+def test_a_bump_alone_never_starts_the_chair_or_leaves_the_stop_of_a_hazard():
+    c = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), obstacle(0.5))
+    assert c.decision.stop
+    c.on_motion(MotionReport(NOW + 0.1, 0.9))
+    c.proprio.vote = BumpVote(NOW + 0.1, 0.9, 0.19, "jump")
+    c.on_obstacle(ObstacleReport(NOW + 0.1, 0.9, LIDAR, 0.5))
+    for r in (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)):
+        c.on_ground(GroundReport(NOW + 0.1, 0.9, r.source, r.ground))
+    assert c.tick(NOW + 0.1).stop
+
+
+def test_a_bump_no_sensor_saw_only_slows_down_below_every_stop():
+    d = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)).decision
+    assert (d.stop, d.mode, d.speed_limit, d.reason) == (False, Mode.WHEELS, LIM.slow, BUMP_SLOW)
+    assert d.priority == Priority.WARNING
+    quiet = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), bump=False).decision
+    assert (quiet.speed_limit, quiet.reason) == (1.0, "Level ground")
+
+
+def test_the_slow_down_for_a_bump_comes_after_the_other_reasons_to_slow():
+    d = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.RAMP, 1.0)).decision
+    assert d.reason == "Ramp ahead, slowing down"
+
+
+# the whole way: the chair meets a curb, the IMU pitch jumps, the core changes to tracks
+
+
+def drive_at_a_curb(mount, grounds, hit=True, seconds=3.0):
+    """Tick a core every 0.05 s for as long as the chair is driven: its pitch follows the front
+    wheel meeting a 12 cm curb at 1 s (when hit), after as far as the chair has gone since."""
+    c = DecisionCore(mount=mount)
+    decisions, since = [], None
+    for i in range(int(seconds * 100)):
+        t = NOW + i / 100
+        if hit and since is None and t >= NOW + 1.0:
+            since = 0.0
+        pitch = riser_pitch(since or 0.0)
+        if since is not None:
+            since += c._own_mps() * 0.01
+        c.on_motion(MotionReport(t, 0.9, pitch_rad=pitch))
+        if i % 5 == 0:
+            for source, kind, distance, trust in grounds:
+                c.on_ground(GroundReport(t, trust, source, kind, distance))
+            decisions.append((t - NOW, c.tick(t)))
+    return decisions
+
+
+CHAIR_TOP = Mount(top_mps=1.2, proprio_vote=True)
+DARK_CURB = ((CAM, Ground.FLAT, math.nan, 0.2), (DEPTH, Ground.CURB, 1.0, 0.9))
+
+
+def test_a_curb_with_the_camera_dark_is_climbed_on_tracks_once_the_front_meets_it():
+    got = drive_at_a_curb(CHAIR_TOP, DARK_CURB)
+    before = [d for t, d in got if t < 1.0]
+    assert {d.reason for d in before} == {"Possible step ahead, slowing down"}  # one sensor
+    assert {d.mode for d in before} == {Mode.WHEELS}
+    first = next(t for t, d in got if d.mode == Mode.TRACKS)
+    assert 1.0 <= first <= 1.3  # the bump, and the tracks with it
+    assert not any(d.stop for _, d in got)
+
+
+def test_the_same_run_without_the_vote_never_leaves_the_wheels():
+    novote = Mount(top_mps=1.2)
+    got = drive_at_a_curb(novote, DARK_CURB)
+    assert {d.mode for _, d in got} == {Mode.WHEELS}
+
+
+def test_the_same_run_without_the_front_meeting_the_curb_never_leaves_the_wheels():
+    got = drive_at_a_curb(CHAIR_TOP, DARK_CURB, hit=False)
+    assert {d.mode for _, d in got} == {Mode.WHEELS}
+
+
+# the scripted scenarios play the same with and without the vote
+
+
+class NoseUpIsNegative(World):
+    """The scripted world with the pitch of REP 103 and of the Gazebo IMU (nose up is negative),
+    where the world's own pitch_rad is positive on a way up (and only the tilt counts for the
+    core). The vote reads the sign: left as it is, the end of a ramp is a jump of the nose."""
+
+    def sense(self, t):
+        return [
+            replace(r, pitch_rad=-r.pitch_rad) if isinstance(r, MotionReport) else r
+            for r in super().sense(t)
+        ]
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+@pytest.mark.parametrize(("top_mps", "world"), [(0.0, World), (1.2, NoseUpIsNegative)])
+def test_the_scripted_scenarios_decide_the_same_with_the_proprio_vote(name, top_mps, world):
+    def play(vote):
+        trace = run(
+            SCENARIOS[name],
+            controller=lambda lim: DecisionCore(lim, Mount(top_mps=top_mps, proprio_vote=vote)),
+            world=world(SCENARIOS[name].route),
+        )
+        return [(s.t, s.x_m, s.mode, s.stop, s.speed_limit, s.reason) for s in trace.samples]
+
+    assert play(True) == play(False)
+
+
+# ---- no flap on the street after the curb: the tracks' own slide is not wheel slip
+
+
+def _after_the_curb(c):
+    """On tracks past a curb, level for seconds; returns the time the chair goes back to wheels."""
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    fed(c, both, NOW)
+    assert c.mode == Mode.TRACKS
+    for i in range(1, 60):
+        d = fed(c, flat, NOW + i * 0.1)
+        if d.mode == Mode.WHEELS:
+            return NOW + i * 0.1
+    raise AssertionError("never went back to wheels")
+
+
+def _slip(c, at):
+    c.on_ground(GroundReport(at, 0.9, CAM, Ground.FLAT))
+    c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.FLAT))
+    c.on_motion(MotionReport(at, 0.9, wheel_slip=True))
+    return c.tick(at)
+
+
+def test_the_slides_moving_after_a_change_to_wheels_are_not_wheel_slip():
+    """The Gazebo street flap: the tracks retract, the wheels and the odometry disagree for a
+    moment, "Wheel slip, changing to tracks" sent them down again, and each change started the
+    slides' time over."""
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    for dt in (0.1, 0.5, 2.0):
+        d = _slip(c, t + dt)
+        assert (d.mode, d.reason) == (Mode.WHEELS, "Level ground")
+
+
+def test_real_wheel_slip_after_the_slides_have_stopped_still_changes_to_tracks():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = _slip(c, t + c.mount.switch_s + 0.1)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Wheel slip, changing to tracks")
+
+
+def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_stops():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 0.8)), t + 0.2)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(DEPTH, Ground.CURB, 0.2),), t + 0.2)  # one sensor only: a stop
+    assert d.stop and d.reason == STEP_STOP
+
+
+# ---- on tracks for a step, the chair stays on them for tracks_min_s after the last one seen
+
+
+def _obstacle_at(c, d, at):
+    c.on_obstacle(ObstacleReport(at, 0.9, LIDAR, d))
+
+
+def _at_the_curb_then_flicker(c):
+    """On tracks at a curb, then the curb confirmation lapses every 0.4 s (an oblique view) while
+    an obstacle that only slows persists, on level ground. Returns the decisions after the curb."""
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    slow_m = (LIM.obstacle_slow_m + LIM.obstacle_stop_m) / 2
+    out = []
+    for i in range(30):
+        t = NOW + i * 0.1
+        _obstacle_at(c, slow_m, t)
+        out.append(fed(c, both if i % 4 == 0 else flat, t))
+    return out
+
+
+def test_a_flickering_curb_keeps_the_tracks_and_the_slow_down():
+    out = _at_the_curb_then_flicker(DecisionCore())
+    for d in out:
+        assert d.mode == Mode.TRACKS and not d.stop
+    flicker = out[5:]  # the curb lapsed: tracks, still slow, with the slowing reason
+    assert all(d.speed_limit == LIM.slow for d in out)
+    assert any(d.reason == "Obstacle ahead, slowing down" for d in flicker)
+
+
+def test_the_tracks_go_back_to_wheels_tracks_min_s_after_the_last_step_read():
+    c = DecisionCore()
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, both, NOW)
+    last = NOW
+    for i in range(1, 80):
+        t = NOW + i * 0.1
+        d = fed(c, flat, t)
+        _obstacle_at(c, (LIM.obstacle_slow_m + LIM.obstacle_stop_m) / 2, t)
+        if d.mode == Mode.WHEELS:
+            break
+    assert t - last >= LIM.tracks_min_s - 0.1
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Obstacle ahead, slowing down")
+    assert d.speed_limit == LIM.slow
+
+
+def test_a_stop_still_stops_while_the_tracks_are_kept():
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW)
+    _obstacle_at(c, LIM.obstacle_stop_m / 2, NOW + 0.5)
+    d = fed(c, flat, NOW + 0.5)
+    assert d.stop and d.mode == Mode.TRACKS and d.reason == "Obstacle ahead, stopping"
+
+
+@pytest.mark.parametrize(
+    "battery, reason",
+    [(0.05, "Battery very low, slowing down"), (0.15, "Battery low, charge soon")],
+)
+def test_the_tracks_are_kept_after_a_curb_with_the_battery_low(battery, reason):
+    """The health branches came in from main below "hold tracks": they keep the tracks for
+    tracks_min_s too, slowly, or a low battery would bring back the flap."""
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW)
+    out = []
+    for i in range(1, 60):
+        t = NOW + i * 0.1
+        c.on_health(HealthReport(t, 0.9, battery))
+        out.append((t, fed(c, flat, t)))
+    kept = [d for t, d in out if t - NOW < LIM.tracks_min_s - 0.05]
+    assert any(d.reason == reason for d in kept)
+    assert all(d.mode == Mode.TRACKS and d.speed_limit <= LIM.slow for d in kept)
+    assert out[-1][1].mode == Mode.WHEELS and out[-1][1].reason == reason
+
+
+def test_wheels_to_tracks_is_immediate():
+    c = DecisionCore()
+    fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW)
+    assert c.mode == Mode.WHEELS
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW + 0.1)
+    assert d.mode == Mode.TRACKS
+
+
+def test_real_wheel_slip_held_for_seconds_stays_on_tracks_at_slow_speed():
+    """Review of #312: slip was ignored while the slides moved after the change to tracks that
+    the slip itself caused, so level ground sent the chair back to wheels at full speed and the
+    flap went on (67 of 70 ticks at full speed)."""
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(30):
+        fed(c, flat, 100.0 + i * 0.1)
+    assert c.mode == Mode.WHEELS
+    full = 0
+    for i in range(70):
+        d = _slip(c, 103.0 + i * 0.1)
+        assert d.mode == Mode.TRACKS and d.speed_limit <= c.limits.slow
+        full += d.speed_limit == 1.0
+    assert full == 0
+
+
 # ---- the second review of #262: nothing the camera classifier sees vouches for a drop, and a yes
 # that was never used ends
 
@@ -1663,6 +2253,21 @@ def test_on_the_chair_a_drop_seen_just_after_the_stairs_stops_at_once(pitch):
     assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
 
 
+@pytest.mark.parametrize("classifier", [False, True], ids=["camera", "classifier"])
+def test_on_the_chair_pitched_a_drop_nearer_than_where_the_stairs_begin_stops_at_once(classifier):
+    """Third review of #262, with the simulated chair's mount: pitched 0.3 rad, the 3D camera's
+    stairs down 0.5 m ahead, then a 0.75 m drop 0.1 m ahead. From the tracks' front, 0.75 m past
+    the 3D camera, both are at 0 m, so they looked like one place and the chair went on 0.29 m.
+    From the sensor's own distance the drop is 0.4 m nearer: it stops on the first tick."""
+    c = yes_at(0.5, SIM)
+    fed(c, stairs_down(0.5), NOW + 0.15, motion=0.3)
+    cls = (ground(CLS, Ground.STAIRS_UP),) if classifier else ()
+    for k in range(10):
+        at = NOW + 0.25 + k / 10
+        d = fed(c, (*cls, ground(CAM, Ground.FLAT), drop(at, 0.1, 0.75)), at, motion=0.3)
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping"), k
+
+
 def test_a_yes_never_used_ends_when_the_classifier_alone_still_sees_stairs():
     """Yes at the top, then 10 s level with the classifier's stairs and both cameras flat, then a
     flight: the yes was for the stairs it was given for, so it is asked again (second review)."""
@@ -1700,3 +2305,222 @@ def test_going_down_the_lidar_far_past_the_stop_distance_is_still_the_steps():
     c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, 2.7))  # 2 m from the front
     reports = (ground(CLS, Ground.STAIRS_UP), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
     assert not fed(c, reports, NOW + 0.2, motion=0.5).stop
+
+
+# ---- a held drop stop releases only on a fresh report that shows clear ground
+
+
+def _stopped_at_a_drop():
+    c = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.DROP, 0.4))
+    assert c.decision.stop and c.decision.reason == "Drop ahead, stopping"
+    return c
+
+
+def _silence(c, from_s, seconds, trust=None):
+    """Only the motion report arrives (or, with trust, an untrusted depth report)."""
+    out = []
+    for i in range(round(seconds * 10)):
+        t = NOW + from_s + i / 10
+        if trust is not None:
+            c.on_ground(GroundReport(t, trust, DEPTH, Ground.UNKNOWN, math.nan))
+        c.on_motion(MotionReport(t, 0.9))
+        out.append(c.tick(t))
+    return out
+
+
+def test_a_drop_stop_holds_when_the_reports_stop_arriving():
+    c = _stopped_at_a_drop()
+    out = _silence(c, 0.1, 6.0)
+    assert all(d.stop for d in out)
+    assert out[-1].reason == "Drop ahead, stopping: ground sensors not available"
+
+
+def test_a_drop_stop_holds_when_the_reports_become_untrusted():
+    c = _stopped_at_a_drop()
+    assert all(d.stop for d in _silence(c, 0.1, 6.0, trust=0.1))
+
+
+def test_a_fresh_clear_report_from_the_sensor_that_saw_the_drop_releases_the_stop():
+    c = _stopped_at_a_drop()
+    assert all(d.stop for d in _silence(c, 0.1, 3.0))
+    d = fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 3.2)
+    assert not d.stop
+
+
+def test_a_sensor_that_saw_the_drop_and_went_quiet_still_holds_the_stop():
+    """The 3D camera sees the drop and goes quiet while the camera still sees the edge: the
+    camera's clear report alone must not release the stop the 3D camera is part of."""
+    c = core(ground(CAM, Ground.STAIRS_DOWN, 0.3), ground(DEPTH, Ground.DROP, 0.3))
+    assert c.decision.stop
+    for i in range(1, 8):  # the 3D camera is silent, the camera still sees the edge
+        assert fed(c, (ground(CAM, Ground.STAIRS_DOWN, 0.3),), NOW + i / 10).stop
+    out = [fed(c, (ground(CAM, Ground.FLAT),), NOW + 0.8 + i / 10) for i in range(40)]
+    assert all(d.stop for d in out)
+    assert out[-1].reason == "Drop ahead, stopping: ground sensors not available"
+    assert not fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 5.0).stop
+
+
+def test_a_drop_never_seen_with_the_depth_camera_missing_only_slows_down():
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
+    c.on_ground(ground(CAM, Ground.FLAT))
+    d = c.tick(NOW)
+    assert not d.stop and d.reason.startswith(WAITING)
+    assert not any(d.stop for d in _silence(c, 0.1, 5.0))
+
+
+def test_the_users_stop_and_go_are_unchanged_by_a_held_drop_stop():
+    c = _stopped_at_a_drop()
+    c.on_command(Command.STOP, 0.9)
+    assert c.tick(NOW + 0.1).reason == "Stopped by you"
+    c.on_command(Command.GO, 0.9)
+    assert c.tick(NOW + 0.2).stop  # a go does not drive past a drop still held
+    assert not fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 1.0).stop
+
+
+def test_a_lone_step_stop_and_the_stairs_question_hold_without_reports():
+    c = core(ground(CAM, Ground.FLAT, trust=0.2), ground(DEPTH, Ground.CURB, 0.4))
+    assert c.decision.reason == STEP_STOP
+    assert all(d.stop for d in _silence(c, 0.1, 5.0))
+    c = core(*stairs_down())
+    assert c.decision.reason == ASK_DOWN
+    assert all(d.reason == ASK_DOWN for d in _silence(c, 0.1, 5.0))
+
+
+# ---- an edge stop also holds where its edge is, while the camera cannot see near it
+
+
+def _seen(source, kind, distance=math.nan, seen_to=math.nan, trust=0.9):
+    return GroundReport(NOW, trust, source, kind, distance, seen_to_m=seen_to)
+
+
+def _stopped_at_an_edge(kind=Ground.DROP, distance=0.9, mount=BRAKES):
+    c = DecisionCore(mount=mount)
+    c.on_ground(ground(CAM, Ground.FLAT))
+    c.on_ground(ground(DEPTH, kind, distance))
+    c.on_motion(level())
+    assert c.tick(NOW).stop
+    return c
+
+
+def _blind(c, at, distance=0.5, kind=Ground.FLAT, seen_to=math.nan, source=DEPTH):
+    return fed(c, (ground(CAM, Ground.FLAT), _seen(source, kind, distance, seen_to)), at)
+
+
+def test_a_drop_stop_holds_while_fresh_reports_show_ground_in_the_blind_zone():
+    c = _stopped_at_an_edge()
+    assert all(_blind(c, NOW + 0.1 + i / 10).stop for i in range(60))
+    assert all(_blind(c, NOW + 7.0 + i / 10, math.nan, seen_to=1.5).stop for i in range(5))
+
+
+def test_the_edge_stop_lets_go_when_the_3d_camera_measures_ground_past_the_edge():
+    c = _stopped_at_an_edge()  # the edge is 0.9 m ahead: ground must be measured to 1.9 m
+    assert _blind(c, NOW + 1.0, math.nan, seen_to=1.8).stop  # not far enough
+    assert _blind(c, NOW + 1.1, math.nan, seen_to=2.5, kind=Ground.UNKNOWN).stop  # not ground
+    assert _blind(c, NOW + 1.2, 2.0).stop  # a distance alone does not say how far ground was seen
+    c.on_ground(GroundReport(NOW + 1.3, 0.2, DEPTH, Ground.FLAT, math.nan, seen_to_m=2.5))
+    c.on_motion(level(age=-1.3))
+    assert c.tick(NOW + 1.3).stop  # untrusted
+    assert not _blind(c, NOW + 1.4, math.nan, seen_to=2.5).stop
+
+
+def test_a_ramp_measured_past_the_edge_lets_the_stop_go_by_its_distance_too():
+    c = _stopped_at_an_edge()
+    assert not _blind(c, NOW + 1.0, 2.0, kind=Ground.RAMP).stop
+
+
+def test_only_the_3d_camera_lets_an_edge_stop_go():
+    c = _stopped_at_an_edge()
+    d = _blind(c, NOW + 1.0, math.nan, seen_to=2.5, source=CAM)
+    assert d.stop
+
+
+def test_a_drop_never_seen_is_not_held_by_the_edge_latch():
+    c = DecisionCore(mount=BRAKES)
+    for i in range(20):
+        d = fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT, 0.5)), NOW + i / 10)
+        assert not d.stop
+
+
+def test_the_edge_latch_does_not_stop_the_start():
+    assert not mounted(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)).decision.stop
+
+
+def test_a_yes_still_takes_the_chair_down_stairs_held_by_the_edge_latch():
+    c = DecisionCore(mount=BRAKES)
+    for r in stairs_down():
+        c.on_ground(GroundReport(NOW, 0.9, r.source, r.ground, r.distance_m, r.step_height_m))
+    c.on_motion(level())
+    assert c.tick(NOW).reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    assert c.tick(NOW + 0.1).reason != ASK_DOWN
+
+
+def test_the_phones_core_has_no_edge_latch_so_its_false_drops_do_not_stick():
+    """The phone runs DecisionCore with the default Mount (top_mps 0): it has no travel to place
+    an edge by, so a drop that goes away is released as before (#317)."""
+    from demo.middleware import Middleware
+
+    c = Middleware().core
+    assert c.mount.top_mps == 0
+    c.on_ground(ground(DEPTH, Ground.DROP, 0.4))
+    assert c.tick(NOW).stop
+    assert not fed(c, (ground(DEPTH, Ground.FLAT),), NOW + 1.0).stop
+
+
+# ---- an edge stop lets go once its own branch handles the hazard (#323 review)
+
+
+def _run(c, reports, start, seconds):
+    return [fed(c, reports, start + i / 10) for i in range(round(seconds * 10))]
+
+
+def test_a_lone_stairs_down_at_the_edge_still_asks_once_both_sensors_see_them():
+    c = DecisionCore(mount=BRAKES)
+    first = fed(c, (ground(DEPTH, Ground.STAIRS_DOWN, 0.4),), NOW)  # the camera's report is late
+    assert (first.stop, first.reason) == (True, "Stairs down ahead, stopping")
+    out = _run(c, stairs_down(0.4), NOW + 0.1, 9.9)
+    assert all(d.stop for d in out)
+    asked = [NOW + 0.1 + i / 10 for i, d in enumerate(out) if d.reason == ASK_DOWN]
+    assert asked and asked[0] <= NOW + 0.6 and out[-1].reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    d = fed(c, stairs_down(0.4), NOW + 10.1)
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Going down the stairs on tracks")
+
+
+def test_a_lone_curb_at_the_edge_goes_onto_tracks_once_both_sensors_see_it():
+    c = DecisionCore(mount=BRAKES)
+    first = fed(c, (ground(DEPTH, Ground.CURB, 0.4),), NOW)
+    assert (first.stop, first.reason) == (True, STEP_STOP)
+    curb = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 0.4))
+    d = _run(c, curb, NOW + 0.1, 9.9)[-1]
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Curb ahead, changing to tracks")
+
+
+def test_after_a_yes_a_short_camera_lapse_at_the_edge_does_not_end_the_descent():
+    c = DecisionCore(mount=BRAKES)
+    assert fed(c, stairs_down(0.4), NOW).reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    assert _run(c, stairs_down(0.4), NOW + 0.1, 0.5)[-1].reason == "Going down the stairs on tracks"
+    lapse = _run(c, (ground(DEPTH, Ground.STAIRS_DOWN, 0.4),), NOW + 0.6, 0.6)
+    assert lapse[-1].stop and lapse[-1].reason == "Stairs down ahead, stopping"
+    # within a second: these stairs stay 0.4 m ahead while the chair drives on, and level more
+    # than FLIGHT_RUN_M on from the yes they are another place, which is asked again (#318)
+    d = _run(c, stairs_down(0.4), NOW + 1.2, 1.0)[-1]
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Going down the stairs on tracks")
+
+
+@pytest.mark.parametrize("misread", [Ground.CURB, Ground.STAIRS_UP])
+def test_a_measured_drop_at_the_edge_is_not_turned_into_stairs_by_the_classifier(misread):
+    """#323 re-review: a 3D camera DROP held at the edge, then the same edge misread as a step while
+    the classifier says stairs down. The classifier is not the second sensor for a drop: the stop
+    holds and a yes does not take the chair down."""
+    c = DecisionCore(mount=BRAKES)
+    drop = GroundReport(NOW, 0.9, DEPTH, Ground.DROP, 0.4, 0.75)
+    for d in _run(c, (drop, ground(CAM, Ground.STAIRS_DOWN)), NOW, 0.5):
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+    later = (ground(DEPTH, misread, 0.3), ground(CAM, Ground.STAIRS_DOWN))
+    out = _run(c, later, NOW + 0.5, 3.0)
+    assert all(d.stop for d in out) and all(d.reason != ASK_DOWN for d in out)
+    c.on_command(Command.YES, 0.9)
+    d = fed(c, later, NOW + 3.6)
+    assert d.stop and d.reason != "Going down the stairs on tracks"

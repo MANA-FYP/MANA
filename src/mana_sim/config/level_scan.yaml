@@ -1,0 +1,20 @@
+# pointcloud_to_laserscan: the 3D lidar's cloud cut into a level 2D scan (lidar:=3d).
+# The cut is made in base_level, the chair's frame without roll and pitch (level_frame_node), so
+# the scan stays level on ramps and stairs. base_level is at the chassis origin, 0.25 m under
+# the lidar: the band is 5 cm under the chassis to 0.5 m over it, which on level ground is from
+# 0.28 m to 0.83 m over the floor (about what the 2D lidar sees) and leaves the floor out.
+# The angles are the 2D lidar's: 180 degrees ahead, one echo a degree, 0.3 to 12 m.
+pointcloud_to_laserscan:
+  ros__parameters:
+    use_sim_time: true
+    target_frame: base_level
+    transform_tolerance: 0.1
+    min_height: -0.05
+    max_height: 0.5
+    angle_min: -1.5708
+    angle_max: 1.5708
+    angle_increment: 0.0174533
+    scan_time: 0.1
+    range_min: 0.3
+    range_max: 12.0
+    use_inf: true
