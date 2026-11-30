@@ -75,7 +75,9 @@ class Settings:
     # path: 0.9 m wide at 12 degrees off the stairs' axis
     overhang_min_m: float = 0.685  # an object whose lowest edge is above this is an overhang
     drop_m: float = 0.15  # way(): floor this far below the device's own is a drop beside it
-    flight_pitch_rad: float = 0.15  # pitched nose down this much, the chair is on a flight down
+    # pitched nose down this much, the chair is on a flight down: steeper than any ramp it drives
+    # (the ramp limit is 0.29 rad), so a low object on a slope is still an obstacle
+    flight_pitch_rad: float = 0.35
 
 
 DEFAULTS = Settings()

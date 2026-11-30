@@ -83,3 +83,12 @@ def test_a_tall_box_standing_on_the_flight_is_still_an_obstacle(pitch, past):
 
 def test_level_ground_ahead_of_a_level_chair_has_no_obstacle():
     assert st.find(render(0.0, -3.0), CAM, CHAIR, 0.0) is None
+
+
+def test_below_flight_pitch_a_low_object_is_still_an_obstacle():
+    """Pitched like a chair on a steep ramp (0.26 rad, under flight_pitch_rad), a riser-high box
+    ahead is still reported: the nosing skip is for flights only, not slopes."""
+    pitch = 0.26
+    assert pitch < st.Settings().flight_pitch_rad
+    found = st.find(render(0.0, -3.0, 0.0, [(1.0, 0.25, 0.2)]), CAM, CHAIR, pitch)
+    assert found is not None
