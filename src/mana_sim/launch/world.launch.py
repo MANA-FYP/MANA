@@ -10,6 +10,7 @@
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
     ros2 launch mana_sim world.launch.py odom:=wheels     # odom from the wheels and gyro (drifts)
     ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
+    ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
 
 The launch file sets the model path, starts Gazebo, bridges the chair's topics to ROS 2
 (config/bridge.yaml) and starts the host node, the sensors node, MANA's position and link nodes
@@ -21,6 +22,7 @@ ros2 run mana_core core_node --ros-args --params-file <mana_sim share>/config/co
 """
 
 import os
+import shutil
 import tempfile
 
 from ament_index_python.packages import get_package_share_directory
@@ -33,12 +35,12 @@ from launch.actions import (
     TimerAction,
 )
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from mana_sim.frames import depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
-from mana_sim.world_variants import without_rendering_sensors
+from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
 
 
 def bare_world(world: str) -> str:
@@ -71,6 +73,22 @@ def with_payload(world: str, payload_kg: float) -> str:
     return path
 
 
+def chair_with_3d_lidar(models: str) -> str:
+    """A folder of this user holding the chair's model with the 3D lidar in place of the 2D one,
+    to go first on the model path: the worlds still say model://mana_chair."""
+    with open(os.path.join(models, "mana_chair", "model.sdf")) as f:
+        text = with_3d_lidar(f.read())
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}", "lidar3d")
+    model = os.path.join(folder, "mana_chair")
+    os.makedirs(model, mode=0o700, exist_ok=True)
+    shutil.copy(os.path.join(models, "mana_chair", "model.config"), model)
+    fd, part = tempfile.mkstemp(dir=model, suffix=".sdf")
+    with os.fdopen(fd, "w") as out:
+        out.write(text)
+    os.replace(part, os.path.join(model, "model.sdf"))
+    return folder
+
+
 def gazebo(context):
     """Gazebo, with the window or headless. sensors:=false starts it on the world with no cameras
     and no lidar (a machine with no GPU), which is made only then."""
@@ -84,13 +102,26 @@ def gazebo(context):
         world = bare_world(world)
     headless = LaunchConfiguration("headless").perform(context) == "true"
     server = ["-s", "--headless-rendering"] if headless else []
-    return [ExecuteProcess(cmd=["gz", "sim", "-r", *server, world], output="screen")]
+    env = {}
+    if LaunchConfiguration("lidar").perform(context) == "3d":
+        models = os.path.join(get_package_share_directory("mana_sim"), "models")
+        env["GZ_SIM_RESOURCE_PATH"] = (
+            chair_with_3d_lidar(models)
+            + os.pathsep
+            + models
+            + os.pathsep
+            + os.environ.get("GZ_SIM_RESOURCE_PATH", "")
+        )
+    return [
+        ExecuteProcess(cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env)
+    ]
 
 
 def generate_launch_description():
     share = get_package_share_directory("mana_sim")
     models = os.path.join(share, "models")
     depth_height_m, depth_pitch_rad = depth_mount()
+    is_3d = PythonExpression(["'", LaunchConfiguration("lidar"), "' == '3d'"])
     return LaunchDescription(
         [
             DeclareLaunchArgument("headless", default_value="false", description="no window"),
@@ -103,6 +134,12 @@ def generate_launch_description():
                 "payload_kg",
                 default_value="0",
                 description="a rider's mass at the seat, in kg (0: none)",
+            ),
+            DeclareLaunchArgument(
+                "lidar",
+                default_value="2d",
+                description="2d, or 3d: a 16-beam lidar, cut into the same level scan (needs "
+                "pointcloud_to_laserscan)",
             ),
             DeclareLaunchArgument(
                 "stub", default_value="false", description="also start the scripted perception stub"
@@ -120,6 +157,11 @@ def generate_launch_description():
                 "odom",
                 default_value="ground_truth",
                 description="ground_truth, or wheels: from the wheels and the gyro (#43)",
+            ),
+            DeclareLaunchArgument(
+                "tracker",
+                default_value="none",
+                description="none, pid or mpc: a speed tracker between the request and the drives",
             ),
             DeclareLaunchArgument(
                 "driver",
@@ -168,6 +210,23 @@ def generate_launch_description():
                 respawn=True,
                 respawn_delay=0.5,
             ),
+            # lidar:=3d: the cloud is cut into scan_raw, in a frame without the chair's roll and
+            # pitch, so the scan stays level on ramps and stairs (config/level_scan.yaml)
+            Node(
+                package="mana_sim",
+                executable="level_frame_node",
+                output="screen",
+                parameters=[{"use_sim_time": True}],
+                condition=IfCondition(is_3d),
+            ),
+            Node(
+                package="pointcloud_to_laserscan",
+                executable="pointcloud_to_laserscan_node",
+                output="screen",
+                parameters=[os.path.join(share, "config", "level_scan.yaml")],
+                remappings=[("cloud_in", "points"), ("scan", "scan_raw")],
+                condition=IfCondition(is_3d),
+            ),
             # with a driver: who drives (supervisor or autopilot) is chosen here, then capped by
             # MANA in the host. The supervisor's keyboard runs in its own terminal.
             Node(
@@ -185,6 +244,7 @@ def generate_launch_description():
                 parameters=[
                     {
                         "use_sim_time": True,
+                        "tracker": LaunchConfiguration("tracker"),
                         "follow_driver": ParameterValue(
                             LaunchConfiguration("driver"), value_type=bool
                         ),
