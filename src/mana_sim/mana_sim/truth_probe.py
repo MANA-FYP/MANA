@@ -12,7 +12,9 @@ run,t,sensor,kind,reported_m,true_m,trust, the columns tools/calibrate.py reads.
 compatible hazard within the gate (6 m of the reported distance) is a false report: its true_m is
 empty. One with a hazard inside the gate is logged with its error, however large; the table of
 matched, large-error (over 2 m) and false reports per sensor and kind is printed at the end. Ground
-reports with no distance (the ground does not change) and level ground are not logged. A ground\nreport at 0 means the chair is on the hazard (or its edge is in the blind zone): it is matched to\nthe hazard it stands on, true distance 0 (truth_geometry.match_ground).
+reports with no distance (the ground does not change) and level ground are not logged. A ground
+report at 0 means the chair is on the hazard (or its edge is in the blind zone): it is matched to
+the hazard it stands on, true distance 0 (truth_geometry.match_ground).
 
 Parameters: out (CSV path), run (the integer run id: calibrate.py holds out whole runs), world
 (campus, route or indoor), seed (campus variation, -1 for the default), gate_m, skip_sensors (for
