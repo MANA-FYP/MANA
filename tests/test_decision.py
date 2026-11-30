@@ -1076,13 +1076,14 @@ def test_after_the_yes_a_drop_past_where_the_stairs_began_does_not_vouch():
     """The memory of the stairs down is bounded by where they began (second review of #262): the
     chair rolls on 0.4 m past the start within down_forget_s, and a drop there is a drop."""
     c = yes_at(0.0, SIM)
+    at = slides_moved(c, 0.0)
     flat = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
     for k in range(1, 12):  # 1.1 s at 0.36 m/s
-        fed(c, flat, NOW + 0.1 + k / 10, motion=0.3)
+        fed(c, flat, at + k / 10, motion=0.3)
     # a drop at the 3D camera's own 0 m is this far past where they began
     assert c.travelled_m + SIM.depth_camera_m - c.down_start_m > LIM.down_near_m
-    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 1.3, 0.0, 0.6))
-    assert fed(c, reports, NOW + 1.3, motion=0.3).stop
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(at + 1.2, 0.0, 0.6))
+    assert fed(c, reports, at + 1.2, motion=0.3).stop
 
 
 def test_on_the_flight_after_a_yes_one_sensors_stairs_down_do_not_stop_the_chair():
@@ -1401,15 +1402,16 @@ def test_after_a_yes_one_level_sensors_stairs_down_at_the_edge_still_stop(pitch)
     """Review of #318: level at the edge itself, one sensor's stairs down do not let the chair on;
     a second sensor's stairs down there, or the chair pitched on the flight, do."""
     c = yes_at(1.0, SIM)
+    at = slides_moved(c, 1.0)
     for k in range(1, 30):
-        d = fed(c, (ground(CAM, Ground.FLAT), flight_ahead(c, 0.0)), NOW + 0.1 + k / 10, pitch)
+        d = fed(c, (ground(CAM, Ground.FLAT), flight_ahead(c, 0.0)), at + k / 10, pitch)
         if d.stop:
             break
     assert (d.stop, d.reason) == (True, "Stairs down ahead, stopping")
     assert c.ground[DEPTH].distance_m <= SIM.travel_m(0.3)  # within the chair's stop of the edge
     both = (ground(CAM, Ground.STAIRS_DOWN), flight_ahead(c, 0.0))
     for j in range(1, 8):  # past hold_s
-        d = fed(c, both, NOW + 0.1 + (k + j) / 10, pitch)
+        d = fed(c, both, at + (k + j) / 10, pitch)
     assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
 
 
@@ -2328,6 +2330,15 @@ def yes_at(distance, mount=None):
     return c
 
 
+def slides_moved(c, distance):
+    """After yes_at: the slides move for switch_s with the chair still and the stairs in view.
+    The time they are done."""
+    for k in range(1, 26):
+        fed(c, stairs_down(distance), NOW + 0.1 + k / 10)
+    assert not c._switching()
+    return NOW + 2.6
+
+
 def drop(at, metres, height):
     return GroundReport(at, 0.9, DEPTH, Ground.DROP, metres, height)
 
@@ -2441,6 +2452,33 @@ def test_going_down_a_near_lidar_obstacle_stops_with_the_simulated_chairs_mount(
     reports = (ground(CLS, Ground.STAIRS_UP), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
     d = fed(c, reports, NOW + 0.2, motion=pitch)
     assert (d.stop, d.reason) == (True, "Obstacle ahead, stopping")
+
+
+def test_on_the_chair_the_yes_holds_while_the_slides_move_and_after():
+    """Gazebo, 30 November (descend_check, run 10, and the same in each run with a yes on wheels):
+    asked on wheels, yes at 46.0 s, the slides moved 2.5 s with the chair still, and at 48.8 s
+    the question came again. The core had counted 0.36 m/s through the slides, so the flight in
+    view looked 0.9 m further on than where the yes was given: stairs down elsewhere, the yes
+    ended. With the chair still while the slides move, the yes holds on to the top edge."""
+    c = DecisionCore(mount=SIM)
+    flight = 1.6  # where the flight begins, from the 3D camera, when the yes is given
+
+    def seen(at, metres):
+        reports = (
+            ground(CLS, Ground.STAIRS_UP),
+            GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, metres, 0.17),
+        )
+        return fed(c, reports, at)
+
+    for k in range(21):  # 2.1 s at the question, standing
+        assert seen(NOW + k / 10, flight).reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    yes = NOW + 2.1
+    out = []
+    for k in range(60):  # 6 s: the slides for 2.5 s, then on at 0.36 m/s to 0.34 m from the edge
+        at = yes + k / 10
+        out.append(seen(at, flight - SIM.top_mps * 0.3 * max(0.0, at - yes - SIM.switch_s)))
+    assert {(d.stop, d.reason) for d in out} == {(False, "Going down the stairs on tracks")}
 
 
 def test_going_down_the_lidar_far_past_the_stop_distance_is_still_the_steps():
