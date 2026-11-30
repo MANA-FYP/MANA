@@ -241,9 +241,16 @@ def stops(traj, rest_mps: float = 0.03, rest_s: float = 1.0, moved_m: float = 0.
     )
 
 
+def rows_from(traj, t0: float) -> list:
+    """The rows from t0 on, keeping their simulation time: a Person is placed by it, so a row
+    made relative to the run's start would put the walkers where they were not."""
+    return [r for r in traj if r[0] >= t0]
+
+
 def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> dict:
-    """The metrics of one run. traj: rows (t, x, y, yaw, z) in order; contact: what the chair can
-    hit (Wall and Person); edge: a NorthEdge or None; goal: x, y."""
+    """The metrics of one run. traj: rows (t, x, y, yaw, z) in order, t the simulation time (a
+    Person is placed at it); contact: what the chair can hit (Wall and Person); edge: a NorthEdge
+    or None; goal: x, y."""
     if not traj:
         return {"collisions": 0, "near_misses": 0, "edge_crossings": 0, "falls": 0, "time_s": 0.0,
                 "path_m": 0.0, "stops": 0, "reached": False}  # fmt: skip
@@ -476,7 +483,7 @@ def run_user_arm(arm: str, name: str, seed: int, out: Path) -> dict:
             continue
         dt, last = t - last, t
         x, y, yaw, z = pose[0]
-        traj.append((t - t0, x, y, yaw, z))
+        traj.append((t, x, y, yaw, z))  # simulation time: score_run places the people by it
         poly = footprint(x, y, yaw)
         seen = min((h.clearance(poly, t) for h in contact), default=math.inf)
         if edge is not None:
@@ -547,7 +554,7 @@ def run_autopilot(name: str, seed: int, out: Path) -> dict:
     gx, gy, gyaw = to_map((goal[0], goal[1], heading), origin)
     t0 = node.now()
     row = node.go(gx, gy, gyaw, 240.0)
-    traj = [(r[0] - t0, *r[1:]) for r in traj if r[0] >= t0]
+    traj = rows_from(traj, t0)
     why = {"reached": "goal"}.get(row["result"], row["result"])
     node.destroy_node()
     rclpy.shutdown()

@@ -220,13 +220,20 @@ def summarise(rows: list[dict], slip_from_s: float | None = None) -> dict:
     optional), degenerate (0/1), in time order. flagged_s: how long the position was called
     untrusted (latched, so to the end of the run once it flags); disagree_s: how long the windowed
     motions disagreed; false_alarm_s: of flagged_s, before the slip began (slip_from_s);
-    first_flag_delay_s: from the slip's start to the first flag."""
+    first_flag_delay_s: from the slip's start to the first flag raised at or after it, None when
+    none was (a flag latched by a false alarm before the slip does not count as finding it);
+    flagged_before_slip: a false alarm raised the flag before the slip began."""
     if not rows:
         return {}
     dt = [b["t"] - a["t"] for a, b in zip(rows, rows[1:], strict=False)] + [0.0]
     flagged = [r["t"] for r in rows if not r["trusted"]]
     before = slip_from_s if slip_from_s is not None else math.inf
-    after = [t for t in flagged if slip_from_s is not None and t >= slip_from_s]
+    raised = [
+        b["t"]
+        for a, b in zip([{"trusted": 1}, *rows], rows, strict=False)
+        if a["trusted"] and not b["trusted"]
+    ]
+    after = [t for t in raised if slip_from_s is not None and t >= slip_from_s]
     degenerate = [r["t"] for r in rows if r["degenerate"]]
     return {
         "rows": len(rows),
@@ -240,6 +247,7 @@ def summarise(rows: list[dict], slip_from_s: float | None = None) -> dict:
         ),
         "first_flag_t": flagged[0] if flagged else None,
         "first_flag_delay_s": after[0] - slip_from_s if after else None,
+        "flagged_before_slip": bool(flagged) and flagged[0] < before,
         "degenerate_s": sum(d for r, d in zip(rows, dt, strict=True) if r["degenerate"]),
         "first_degenerate_t": degenerate[0] if degenerate else None,
     }
