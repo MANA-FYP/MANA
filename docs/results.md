@@ -1442,6 +1442,46 @@ python3 tools/train_stair_seg.py --root datasets/sanpo --val-walks --arch pretra
 python3 tools/train_stair_seg.py --root datasets/sanpo --split test --arch pretrained --eval runs/pre_aug.pt
 ```
 
+## Curbs and road ends from the phone camera: not good enough yet (26 November 2026)
+
+The phone cannot read a curb or a road end from its depth (it took level floors for drops on real
+frames: see "Camera depth and stairs on real phone frames (#131)" above), so a segmentation model
+was tried, as for stairs (#223): LR-ASPP MobileNetV3, pretrained, augmented, 30 epochs, whole SANPO walks held out (`tools/train_stair_seg.py --class-id`). One seed
+each, on the lab GPU. `tools/eval_curb_in_path.py` then asks the question the phone needs: is there
+a curb in the walking path ahead, frame by frame and per approach, on 8 held-out walks (4,118
+frames). "Share" is the part of the path that must be marked. A frame with no clear answer (a
+sliver, a far curb, no depth) is left out and breaks a row and an approach, so frames are never
+joined across a gap. An approach is caught when 3 hit frames in a row lie inside it, so one of 1 or
+2 frames cannot be caught. "False calls" counts each run of clear frames with the 3-in-a-row signal
+on once. The held-out walks also picked the saved epoch (best val IoU), so the numbers are a little
+kinder than walks chosen after training would give. The share was swept over four values (0.005,
+0.01, 0.02, 0.05) on these same scored walks, not fixed beforehand, so the best row is kinder again.
+Frame order is path order (the order of the file names), which is true time order only if SANPO's
+names sort by time.
+
+The approach counts are small: 4 curb approaches for the curb model and 8 for road or curb (under
+the old counting), each from one seed. An approach is a run per walk and camera, so one real curb seen by a chest and a head
+camera counts twice; the number of distinct walks behind them is printed by the rerun. Counts
+marked "to rerun" were made with the old counting (a left-out frame did not break a row) and are
+to be rerun with the new counting (lab, `curb_eval_rerun.sh`).
+
+| model (SANPO classes) | val IoU | share | curb-ahead frames found | false on clear frames | approaches caught | false calls |
+|---|---|---|---|---|---|---|
+| curb (2) | 0.157 | 0.01 | 37.8% of 74 | 1.2% of 3,298 | to rerun | to rerun |
+| curb (2) | 0.157 | 0.02 | 32.4% of 74 | 0.9% of 3,298 | to rerun | to rerun |
+| curb (2), 3 frames in a row | 0.157 | 0.005 to 0.01 | to rerun | to rerun | to rerun | to rerun |
+| road or curb (1, 2) | 0.301 | 0.01 | 10.1% of 139 | 4.5% of 2,990 | to rerun | to rerun |
+| road or curb (1, 2) | 0.301 | 0.02 | 5.0% of 139 | 3.6% of 2,990 | to rerun | to rerun |
+
+The two models answer different questions: for the curb model a frame has a curb ahead when a
+curb is in the path; for road or curb it has one when road or curb is, so it counts 139 positives
+against 74 and the two rows are not the same test.
+
+The road-or-curb model has the higher pixel IoU but is worse at the question asked: the road is
+mostly beside or beyond the path, and marking it calls clear walkways. Neither model is used on
+the live demo. On the phone, a curb or road end is still not detected, and is said so. More curb
+data (the route's own walks) and a second seed are what is left to try.
+
 ## How early a walking person must be stopped for a drop (26 November 2026)
 
 On a chair, the core slows the chair before it stops it, and its stop distance allows for how far
