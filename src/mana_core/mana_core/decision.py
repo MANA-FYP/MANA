@@ -89,6 +89,9 @@ STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
 FLIGHT_RUN_M = 1.0  # level this far on from the yes, stairs down elsewhere are not its flight
 FLIGHT_SLACK_M = 0.2  # the travelled distance is an estimate, from the speeds allowed
 HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core asks before those
+# while the slides move, the 3D camera reads the chair's own tracks as a curb at the front (Gazebo,
+# 30 November: a mode change every 0.8 s): a step up this near is no step
+SELF_READ_M = 0.3
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
@@ -674,7 +677,7 @@ class DecisionCore:
         down, and only a drop at the edge, close enough to stop the chair: a ledge seen with a
         curb, or a drop further on, stays a drop (#173 review). A deeper drop, or one of unknown
         depth, still stops."""
-        found = [r for r in self.ground.values() if self._ok(r)]
+        found = [self._not_self(r) for r in self.ground.values() if self._ok(r)]
         if not self.down_ok:
             return found
         # the classifier's stairs (no way up or down) never vouch for a drop: a real 0.5 to 0.8 m
@@ -732,6 +735,24 @@ class DecisionCore:
                 for r in ok
             )
         )
+
+    def _not_self(self, r: GroundReport) -> GroundReport:
+        """While the tracks go up after a change back to wheels, the 3D camera's step (curb,
+        stairs up) within SELF_READ_M of the front is the device's own slides: unknown, so it
+        neither confirms a step nor stops as a lone one (Gazebo, 30 Nov: a curb at 0 m about
+        0.3 s after every change to wheels, and the mode flapped). Only on wheels, so a curb
+        read while the tracks come down still counts; a drop, stairs down, or a step further on
+        always count. It stays a report, so the 3D camera does not count as missing."""
+        near = r.distance_m <= SELF_READ_M  # NaN is never <=
+        if (
+            r.source == Source.DEPTH_CAMERA
+            and r.ground in (Ground.STAIRS_UP, Ground.CURB)
+            and near
+            and self.mode == Mode.WHEELS
+            and self._switching()
+        ):
+            return replace(r, ground=Ground.UNKNOWN)
+        return r
 
     def _really_down(self) -> bool:
         """A sensor reports stairs down itself: not a drop taken for them after a yes."""
