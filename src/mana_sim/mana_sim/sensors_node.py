@@ -51,6 +51,10 @@ class SensorsNode(Node):
         self.odom_from = p("odom_from", "ground_truth").value
         if self.odom_from not in ("ground_truth", "wheels"):
             raise ValueError(f"odom_from is ground_truth or wheels, not {self.odom_from!r}")
+        # wheel slip injected into the wheel odometry (a check for odom_check): from this
+        # simulation time the wheels read wheel_gain times the speed the chair really has
+        self.wheel_gain = p("wheel_gain", 1.0).value
+        self.wheel_gain_from_s = p("wheel_gain_from_s", 0.0).value
         self.pose = (0.0, 0.0, 0.0)  # x, y, yaw of the dead reckoning
         self.imu_t: float | None = None
 
@@ -131,6 +135,8 @@ class SensorsNode(Node):
         dt, self.imu_t = (0.0 if self.imu_t is None else t - self.imu_t), t
         wheels = self.left_rad_s + self.right_rad_s
         speed = sum(wheels) / len(wheels) * conv.WHEEL_RADIUS_M if wheels else 0.0
+        if t >= self.wheel_gain_from_s:
+            speed *= self.wheel_gain
         if 0 < dt < 0.5:
             self.pose = conv.dead_reckon(*self.pose, speed, m.angular_velocity.z, dt)
         x, y, yaw = self.pose
