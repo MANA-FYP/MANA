@@ -350,6 +350,5 @@ def test_the_reader_reads_a_slope_up_to_12_degrees_as_a_ramp(deg):
     assert len(bad) <= 1, bad  # the one known stray frame at the far foot (the reader's README)
 
 
-@pytest.mark.xfail(strict=True, reason="a slope over the reader's steep/4 (14 degrees) is no ramp")
-def test_the_reader_reads_the_campuss_15_degree_slope_as_a_ramp():
+def test_the_reader_reads_the_campuss_15_degree_slope_as_a_ramp():  # since #291
     assert len(read_over_the_slope(15)) <= 1
