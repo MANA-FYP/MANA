@@ -84,6 +84,29 @@ def test_a_slope_up_to_16_degrees_is_a_ramp_or_flat_never_a_hazard(deg):
     assert not [b for b in bad if b[1].distance_m == 0.0], bad
 
 
+def test_no_hazard_at_zero_on_the_15_degree_slope_every_5_cm():
+    # the truth drive in Gazebo (slope leg, chair centre y 8 to 21 on the campus slope, foot at
+    # y = 12): main read a curb at 0 m on the down slope, 2.3 to 3.0 m past the deck, which is
+    # where the chair stood still for 35 s (y = 20.4), and stairs up at 0 m on the up slope. Every
+    # 5 cm over the whole slope, deck and foot, nothing may read a hazard at 0 m.
+    run, height = slope_ground(15)
+    ys = np.arange(11.0, 12.0 + 2 * run + DECK_M + 1.5, 0.05)
+    bad = [
+        (y, r.ground)
+        for y, r in read_over_the_slope(15, ground=(run, height), ys=ys)
+        if r.ground not in (dp.FLAT, dp.RAMP) and r.distance_m == 0.0
+    ]
+    assert not bad, bad
+
+
+def test_standing_on_the_down_slope_reads_a_ramp_or_flat():
+    # the pose where the truth drive stood still: 2.4 m down the slope, 0.57 m from its foot
+    run, height = slope_ground(15)
+    y = 12.0 + run + DECK_M + 2.4
+    ((_, r),) = read_over_the_slope(15, ground=(run, height), ys=[y])
+    assert r.ground in (dp.FLAT, dp.RAMP), r
+
+
 def crest_ground(deg, drop_m):
     """A slope that climbs RISE_M at deg from y = 12 and ends in a drop of drop_m at its crest,
     level beyond: (the crest's y, (run, height))."""
