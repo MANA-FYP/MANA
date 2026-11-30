@@ -98,7 +98,7 @@ class Reading:
     ground: int
     distance_m: float = NAN  # to where the ground changes; NaN when it does not change
     step_height_m: float = NAN  # of the step or drop; NaN when not measured
-    seen_to_m: float = NAN  # the farthest ground measured, from the camera; NaN when none
+    seen_to_m: float = NAN  # how far ground runs on unbroken, from the camera; NaN when none
 
 
 @dataclass(frozen=True)
@@ -436,8 +436,12 @@ def read_ground(
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
     prof = profile(depth, seen_by, settings)
     reading = classify(prof, settings, chair_pitch_rad)
+    # how far the ground runs on from the nearest bin seen, up to the first hole (as classify)
     have = prof.distance_m[~np.isnan(prof.height_m)]
-    return replace(reading, seen_to_m=float(have.max()) if have.size else NAN)
+    holes = np.flatnonzero(np.diff(have) - settings.bin_m >= settings.hole_m)
+    return replace(
+        reading, seen_to_m=float(have[holes[0] if holes.size else -1]) if have.size else NAN
+    )
 
 
 def floor_pitch(
