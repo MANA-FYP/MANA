@@ -35,7 +35,7 @@ Why slam_toolbox:
 
 What slam_toolbox needs, like AMCL:
 - **A starting pose on the map** (`map_start_pose`, or the dock where the map was started).
-- **A 2D scan.** With a 3D lidar, `pointcloud_to_laserscan` (`ros-jazzy-pointcloud-to-laserscan` 2.0.2) cuts a horizontal slice. A slice taken in the device's frame tilts on the same ramps and stairs that keep `two_d_mode` off in D2, so on a slope the scan meets the floor or the ceiling. The slice should be cut level, in a frame that follows the IMU's roll and pitch, or kept short of the floor. This is to be checked in Gazebo.
+- **A 2D scan.** With a 3D lidar, `pointcloud_to_laserscan` (`ros-jazzy-pointcloud-to-laserscan` 2.0.2) cuts a horizontal slice. A slice taken in the device's frame tilts on the same ramps and stairs that keep `two_d_mode` off in D2, so on a slope the scan meets the floor or the ceiling. The slice should be cut level, in a frame that follows the IMU's roll and pitch, or kept short of the floor. This is to be checked in Gazebo. `world.launch.py lidar:=3d` does the first: `level_frame_node` publishes `base_level` (the IMU's roll and pitch taken out) and `pointcloud_to_laserscan` cuts the cloud there into `scan_raw`.
 
 FAST-LIO2 and KISS-ICP are odometry. Either could later feed the EKF below as a better motion source than the wheels on stairs, but neither answers the question MANA has to answer indoors.
 
@@ -371,6 +371,43 @@ such as a home or a ward, with its own few minutes of recordings. Sensing from t
 moving, is not covered. The demo's `/wifi` screen shows the verdict; feeding it to the core is the
 next step there.
 
+## D16. A static tip-over margin slows the device and stops it, but not on a flight of stairs
+
+**Chosen:** `mana_core/stability.py` computes the static tip-over angle margin in the pitch and
+the roll plane: from the device's pitch and roll, the height of its centre of mass (CoM) above the
+ground contact, the CoM's offset ahead and to the left, and the support rectangle (wheels: axle to
+axle and wheel to wheel; tracks: contact length and spacing). At each edge it is atan2(distance
+from the CoM to the edge, CoM height), less how far the slope tilts gravity towards that edge; the
+margin is the least of the four. Level and centred it is atan(half the rectangle / CoM height).
+A rule "tipping" sits after the stairs-down question and the way down and before manual mode, so
+a driving command does not tip the device over. Below `margin_slow_deg` (15) the core slows to
+30 % with "Tilting, slowing down"; below `margin_stop_deg` (8) it stops with "Tipping risk,
+stopping", and the stop holds until the margin is `margin_release_deg` (2) above it. **On tracks,
+level across and tilted along, or with a step in sight, it does not stop:** it holds the slow speed
+and says "Tipping risk on the stairs, holding the slow speed". Rolled is never a flight: stairs
+tilt along, so a roll below the stop margin always stops. This is a judgement for the team to
+review: a stop on the nosings leaves the device tilted with the rider on it and the way down or up
+is the way out. Only the stop is above "step" and "slip": the slow-down gives way to a confirmed
+step or wheel slip on wheels, which change to tracks (at the slow speed too), so a ramp does not
+keep the device on wheels in front of stairs. A tipping stop is held while the IMU is lost.
+Unknown geometry (`com_height_m` or the support at 0, as in the scripted world and on the phone)
+turns the rule off.
+
+**Why.** The supervisor's plan asks for balance and a minimum stability margin as a safety
+constraint. The angle margin is the simplest measure that can be explained from a picture, and it
+is the angle form of the static margin of Messuri and Klein (1985; the energy margin is the
+alternative in `docs/mpc-design.md`). The force-angle measure (Papadopoulos and Rey, 2000) would
+add inertial forces from acceleration and turning; this one does not, so it holds for a slow
+device (the core's speeds are small). A CoM height sensitivity (`margin_per_metre_of_height`)
+shows how the rider's seat height moves the margin.
+
+**Placeholders.** The mechanical team's masses and CoM are not available. The simulated chair's
+come from `model.sdf` (73 kg, CoM about 0.09 m under the chassis origin in wheels mode) plus a
+rider at the seat (0.6 m above the chassis origin, 0.1 m behind its centre), made by
+`mana_sim/payload.py` (`payload_kg:=N` on the launch). The contact is 0.37 m below the chassis
+origin; wheels 0.64 x 0.70 m, tracks 1.6 m (on stairs; the flat belt is 0.7 m) by 0.48 m. With
+100 kg the CoM is about 0.68 m up. The thresholds 15 and 8 degrees are conservative guesses. The
+rule does not yet see acceleration, a turn or a step's edge; none is measured in Gazebo.
 
 ## D17. The chair's own pitch jump is a second witness for a step up, never for a drop or a stop (roadmap item 14)
 

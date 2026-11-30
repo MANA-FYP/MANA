@@ -20,3 +20,6 @@
 - {ros_topic_name: scan_raw, gz_topic_name: /scan_raw, ros_type_name: sensor_msgs/msg/LaserScan, gz_type_name: gz.msgs.LaserScan, direction: GZ_TO_ROS}
 - {ros_topic_name: imu_raw, gz_topic_name: /imu_raw, ros_type_name: sensor_msgs/msg/Imu, gz_type_name: gz.msgs.IMU, direction: GZ_TO_ROS}
 - {ros_topic_name: gps/fix_raw, gz_topic_name: /gps/fix_raw, ros_type_name: sensor_msgs/msg/NavSatFix, gz_type_name: gz.msgs.NavSat, direction: GZ_TO_ROS}
+# the 3D lidar's cloud, with lidar:=3d only (nothing is published on it otherwise). level_scan.yaml
+# cuts it into scan_raw, the 2D lidar's topic, so the faults and everything after work unchanged
+- {ros_topic_name: points, gz_topic_name: /lidar3d/points, ros_type_name: sensor_msgs/msg/PointCloud2, gz_type_name: gz.msgs.PointCloudPacked, direction: GZ_TO_ROS}

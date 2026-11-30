@@ -17,6 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "mana_perception"))
 
+from mana_core.decision import DecisionCore, Ground, GroundReport, Source  # noqa: E402
 from mana_perception.synthetic import flat, ramp, render, stairs, step  # noqa: E402
 
 from mana_perception import depth as dp  # noqa: E402
@@ -436,3 +437,167 @@ def test_over_a_lower_floor_there_is_no_pitch_so_the_drop_is_still_read():
 
 def test_no_floor_in_the_bottom_rows_gives_no_pitch():
     assert dp.floor_pitch(np.full((ROWS, COLS), np.inf), CAM) is None
+
+
+def test_seen_to_is_how_far_ground_was_measured():
+    r = dp.read_ground(render(flat), CAM)
+    assert r.ground == dp.FLAT and math.isnan(r.distance_m)
+    assert 2.5 <= r.seen_to_m <= dp.DEFAULTS.max_range_m  # the whole visible ground
+    assert math.isnan(dp.read_ground(np.full((ROWS, COLS), np.nan), CAM).seen_to_m)
+
+
+@pytest.mark.parametrize("at", [1.2, 1.5, 2.0])
+def test_seen_to_stops_at_a_hole_and_not_at_ground_seen_past_it(at):
+    r = read(step(at, -0.25))  # the floor below shows again past a hidden stretch of hole_m
+    assert r.seen_to_m == pytest.approx(at, abs=0.1)
+
+
+def test_a_drop_with_no_imu_and_no_climb_before_it_still_reads_drop():
+    # #171: nothing is held on level ground, so a real drop is not read with a stale pitch
+    hold = dp.PitchHold()
+    for t in range(5):
+        assert hold.pitch(0.1 * t, 0.01) == 0.01  # level ground found: kept as it is
+    pitch = hold.pitch(0.5, None)  # floor not found, IMU lost
+    assert pitch == 0.0
+    r = dp.read_ground(render(step(0.6, -0.3)), CAM, chair_pitch_rad=pitch)
+    assert r.ground == dp.DROP and r.distance_m <= 0.7
+
+
+def test_the_held_climbing_pitch_expires_and_a_level_pitch_clears_it():
+    hold = dp.PitchHold(hold_s=1.0)
+    assert hold.pitch(0.0, -0.6) == -0.6
+    assert hold.pitch(0.9, None) == -0.6  # held
+    assert hold.pitch(1.1, None) == 0.0  # expired
+    assert hold.pitch(1.2, None) == 0.0  # and stays gone
+    hold.pitch(2.0, -0.6)
+    assert hold.pitch(2.1, 0.0) == 0.0  # level ground found: cleared
+    assert hold.pitch(2.2, None) == 0.0
+
+
+@pytest.mark.parametrize("height", [0.6, 0.4])
+def test_a_real_drop_on_level_floor_half_a_second_after_a_climb_reads_drop_not_stairs_up(height):
+    # the IMU is lost, the climbing pitch (-0.6) was held, the chair levels out and a drop comes
+    # up: the held pitch tilts the level floor into a rising ramp, the edge read STAIRS_UP at 0 m
+    hold = dp.PitchHold()
+    hold.pitch(0.0, -0.6)
+    pitch = hold.pitch(0.5, None)
+    r = dp.read_ground(render(step(0.6, -height)), CAM, chair_pitch_rad=pitch)
+    assert r.ground == dp.DROP, (pitch, r)
+
+
+# ---- no stairs down read from a camera pitched nose up after a climb, with no pitch known
+
+NOSE_UP = -0.45  # rad, 26 degrees: the chair on the top steps of a flight, Gazebo's imu_lost
+
+
+def nose_up_over_a_flight(pitch=NOSE_UP):
+    """The camera of a chair pitched nose up on a flight of two more risers up to a landing."""
+    cam = dp.Camera(CAM.fx, CAM.fy, CAM.cx, CAM.cy, 0.945 / math.cos(pitch), 0.6 + pitch)
+    up = lambda a: 0.17 * np.clip(np.floor((a - 0.03) / 0.33) + 1, 0, 2)  # noqa: E731
+    return render(up, cam=cam)
+
+
+def test_a_nose_up_view_read_with_pitch_0_and_nothing_said_of_it_is_stairs_down_as_before():
+    # the landing ahead falls away in a line when read as level: the bug (#284)
+    image = nose_up_over_a_flight()
+    assert dp.read_ground(image, CAM).ground == dp.STAIRS_DOWN
+
+
+def test_after_a_climb_a_nose_up_view_is_not_stairs_down():
+    r = dp.read_ground(nose_up_over_a_flight(), CAM, after_climb=True)
+    assert r.ground != dp.STAIRS_DOWN
+
+
+def test_the_lab_case_read_the_way_depth_node_reads_it_is_not_stairs_down():
+    # Gazebo imu_lost run 3: a climbing pitch was found, then no floor plane for longer than the
+    # hold; the chair is still nose up on the top steps
+    hold = dp.PitchHold()
+    hold.pitch(0.0, NOSE_UP)
+    pitch = hold.pitch(1.0, None)
+    r = dp.read_ground(
+        nose_up_over_a_flight(), CAM, chair_pitch_rad=pitch, after_climb=hold.after_climb
+    )
+    assert pitch == 0.0 and hold.after_climb and r.ground != dp.STAIRS_DOWN
+
+
+def test_with_its_pitch_known_the_same_view_is_read_as_before():
+    image = nose_up_over_a_flight()
+    assert dp.read_ground(image, CAM, chair_pitch_rad=NOSE_UP).ground not in (
+        dp.STAIRS_DOWN,
+        dp.DROP,
+    )
+
+
+@pytest.mark.parametrize("at", [0.8, 1.2, 1.5])
+def test_after_a_climb_stairs_down_seen_from_level_ground_are_still_stairs_down(at):
+    r = dp.read_ground(render(stairs(at, -0.17)), CAM, after_climb=True)
+    assert r.ground == dp.STAIRS_DOWN
+    assert r.distance_m == pytest.approx(at, abs=0.1)
+
+
+@pytest.mark.parametrize("ground", [step(0.8, -0.3), step(0.6, -0.6), step(2.0, -1.0)])
+def test_after_a_climb_a_drop_is_still_a_drop(ground):
+    assert dp.read_ground(render(ground), CAM, after_climb=True).ground == dp.DROP
+
+
+def test_the_hold_says_when_it_ran_out_after_a_climb():
+    hold = dp.PitchHold()
+    assert hold.pitch(0.0, None) == 0.0 and not hold.after_climb  # nothing held: level as before
+    assert hold.pitch(0.1, -0.5) == -0.5 and not hold.after_climb
+    assert hold.pitch(0.3, None) == -0.5 and not hold.after_climb  # held
+    assert hold.pitch(0.9, None) == 0.0 and hold.after_climb  # ran out on a nose-up pitch
+    assert hold.pitch(1.5, None) == 0.0 and hold.after_climb  # until a pitch is found
+    assert hold.pitch(1.6, 0.0) == 0.0 and not hold.after_climb  # level ground found
+    hold.pitch(2.0, 0.5)  # nose down: not a climb
+    assert hold.pitch(3.0, None) == 0.0 and not hold.after_climb
+
+
+# ---- #314 (Waqas): a level chair at the top of a flight down, with the IMU lost. The floor plane
+# is not found once the edge is within about 0.6 m (the bottom rows see it), so nothing is known
+# of the pitch there. Read the way depth_node reads it, that must still be stairs down. The
+# flights 0.10/0.40 and 0.17/0.30 are ones that read UNKNOWN on bc350d9.
+
+FLIGHTS = [(0.15, 0.28), (0.17, 0.25), (0.20, 0.25), (0.10, 0.40), (0.17, 0.30)]
+
+
+def as_depth_node(image, cam, hold, now):
+    pitch = hold.pitch(now, dp.floor_pitch(image, cam))
+    return dp.read_ground(image, cam, chair_pitch_rad=pitch, after_climb=hold.after_climb)
+
+
+@pytest.mark.parametrize("rise, run", FLIGHTS)
+@pytest.mark.parametrize(
+    "cam, rows, cols", [(CAM, ROWS, COLS), (SIM_CAM, 240, 320)], ids=["cam", "sim"]
+)
+def test_a_level_flight_down_0_2_to_0_5_m_ahead_read_as_depth_node_does_is_stairs_down(
+    rise, run, cam, rows, cols
+):
+    hold, unseen = dp.PitchHold(), 0
+    for t, at in enumerate((0.5, 0.4, 0.3, 0.2)):
+        image = render(stairs(at, -rise, run=run), cam=cam, rows=rows, cols=cols)
+        unseen += dp.floor_pitch(image, cam) is None
+        assert as_depth_node(image, cam, hold, 0.1 * t).ground == dp.STAIRS_DOWN, at
+    assert unseen  # the case: no floor plane
+
+
+@pytest.mark.parametrize("rise, run", FLIGHTS)
+def test_a_level_chair_driving_in_with_no_imu_stops_half_a_metre_before_a_flight_down(rise, run):
+    # Waqas's drive-in: depth reports as depth_node sends them (UNKNOWN at trust 0), the camera
+    # says FLAT, no motion reports; the chair goes 0.035 m a tick unless stopped. #284 stops
+    # 0.5 m before the edge; bc350d9 stopped 0.36 to 0.46 m before it on the last two flights.
+    core, hold, rng = DecisionCore(), dp.PitchHold(), np.random.default_rng(0)
+    edge, stopped_at = 2.0, None
+    for i in range(60):
+        now = 100.0 + 0.1 * i
+        r = as_depth_node(syn.noisy(render(stairs(edge, -rise, run=run)), rng), CAM, hold, now)
+        trust = 0.0 if r.ground == dp.UNKNOWN else 0.9
+        core.on_ground(
+            GroundReport(now, trust, Source.DEPTH_CAMERA, Ground(r.ground), r.distance_m)
+        )
+        core.on_ground(GroundReport(now, 0.9, Source.CAMERA, Ground.FLAT))
+        if core.tick(now).stop:
+            stopped_at = edge if stopped_at is None else stopped_at
+        else:
+            assert stopped_at is None, "a stop at the edge was let go"
+            edge -= 0.035
+    assert stopped_at is not None and stopped_at >= 0.49
