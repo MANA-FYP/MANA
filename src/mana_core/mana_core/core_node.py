@@ -9,8 +9,13 @@ parameter controller set to baseline, the if-else baseline (baseline.py) decides
 drive can be repeated and compared (#81). The device's mobility state (mobility.py: floor
 navigation, stair ascent, emergency stop, ...) goes out on mobility_state every tick, for the
 host's own control.
+
+Every change of decision is logged at INFO (time, reason, stop, speed, mode), so a run's core log
+says why the chair stopped. With the parameter report_log set to a file, every obstacle and ground
+report is also written to it as CSV (time, topic, source, kind, distance, trust): a run's timeline.
 """
 
+import math
 from dataclasses import fields, replace
 
 import rclpy
@@ -62,6 +67,10 @@ class CoreNode(Node):
         # not on the baseline, whose drives are repeated and compared as they are (#81)
         self.monitor = Monitor(limits, mount)
         self.last_reason = None
+        path = self.declare_parameter("report_log", "").value
+        self.report_log = open(path, "w", buffering=1) if path else None  # noqa: SIM115
+        if self.report_log:
+            self.report_log.write("time,topic,source,kind,distance_m,trust\n")
         # what the user hears: one message at a time, the most urgent first (see messages.py)
         self.queue = MessageQueue(
             gap_s=self.declare_parameter("message_gap_s", 1.5).value,
@@ -108,9 +117,11 @@ class CoreNode(Node):
                 d.Ground(m.ground),
                 m.distance_m,
                 m.step_height_m,
+                m.seen_to_m if m.seen_to_m > 0 else math.nan,  # 0 is a sender that never set it
             )
         except ValueError:
             return self.ignore("ground report", m)
+        self.record("ground", m, d.Source(m.source).name, d.Ground(m.ground).name, m.distance_m)
         self.core.on_ground(report)
         self.monitor.on_ground(report)
 
@@ -121,8 +132,16 @@ class CoreNode(Node):
             )
         except ValueError:
             return self.ignore("obstacle report", m)
+        self.record("obstacle", m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
         self.core.on_obstacle(report)
         self.monitor.on_obstacle(report)
+
+    def record(self, topic: str, m, source: str, kind: str, distance_m: float) -> None:
+        if self.report_log:
+            now = self.get_clock().now().nanoseconds / 1e9
+            self.report_log.write(
+                f"{now:.3f},{topic},{source},{kind},{distance_m:.2f},{m.trust:.2f}\n"
+            )
 
     def on_way(self, m: WayReport) -> None:
         """Told as a notice through the same queue as the decisions; a stale or untrusted report,
@@ -211,6 +230,10 @@ class CoreNode(Node):
             speak = dec.priority >= d.Priority.WARNING
             self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)
             self.last_reason = dec.reason
+            self.get_logger().info(
+                f"t={seconds:.2f} reason={dec.reason!r} stop={dec.stop} "
+                f"speed={dec.speed_limit:.2f} mode={dec.mode.name}"
+            )
         if self.directions:
             if ahead := direction(self.core, seconds):
                 self.queue.push(ahead, seconds)
@@ -230,5 +253,7 @@ def main(args=None):
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if node.report_log:
+            node.report_log.close()
         node.destroy_node()
         rclpy.try_shutdown()
