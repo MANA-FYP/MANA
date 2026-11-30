@@ -176,9 +176,9 @@ class Limits:
     # after that yes, a drop no deeper than this is those stairs (#52): passing the top edge of the
     # campus's 12-riser flight, the 3D camera saw four 0.17 m risers as one 0.69 m drop (Gazebo)
     down_drop_m: float = 0.8
-    # and only while a sensor's own stairs down were seen within down_forget_s, and the device is
-    # within down_near_m of where it saw them begin (second review of #262): at the chair's slow
-    # speed down_forget_s alone is half a metre, which a drop 0.1 m ahead is passed long before
+    # and only while a sensor's own stairs down were seen within down_forget_s, and the drop is
+    # within down_near_m of where it saw them begin, both from the sensor's own distance (second
+    # and third reviews of #262): at the chair's slow speed down_forget_s alone is half a metre
     down_near_m: float = 0.3
     hold_s: float = 0.5  # a stop holds this long after its hazard was last seen (#97)
     # and a slow-down this long: one camera report coming late now and then made "Possible step
