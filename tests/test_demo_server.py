@@ -111,6 +111,34 @@ def test_in_a_spoken_sentence_only_stop_acts():
     run(with_clients(go))
 
 
+def test_a_question_with_stop_in_it_asks_and_does_not_stop():
+    """ "why did you stop" contains stop, which acts in a sentence; asked as a question it must
+    not, or the answer would blame the user. "stop, why" and a bare "stop" still stop."""
+
+    async def go(client, phone, dash):
+        mw = client.server.app["mw"]
+
+        async def say(text):
+            await phone.send_json({"type": "heard", "text": text, "final": True})
+            for w in text.split():
+                await phone.send_json({"type": "word", "word": w, "confidence": 0.9})
+
+        await say("why did you stop")
+        for _ in range(4):
+            snap = await snapshot_where(dash, lambda s: True)
+            assert not snap["decision"]["stop"]
+        assert not mw.core.stopped_by_user
+        assert mw.inputs[-1]["command"] == "Question"
+        await say("stop, why is that")
+        await snapshot_where(dash, lambda s: s["decision"]["stop"])
+        await say("go")
+        await snapshot_where(dash, lambda s: not s["decision"]["stop"])
+        await say("stop")
+        await snapshot_where(dash, lambda s: s["decision"]["stop"])
+
+    run(with_clients(go))
+
+
 def test_with_the_laptop_recogniser_go_in_a_sentence_of_unknown_words_does_not_start():
     """Waqas (#196): Vosk gives "don't go" as "[unk] go"; that "go" must not start the device."""
     from demo.speech import CommandRecognizer

@@ -72,6 +72,7 @@ from demo import (  # noqa: E402
 from demo import depth as dz  # noqa: E402
 from demo import door_hardware as hw  # noqa: E402
 from demo.middleware import Middleware, in_sentence  # noqa: E402
+from mana_core import assistant  # noqa: E402
 
 warnings.filterwarnings("ignore", category=web.NotAppKeyWarning)  # plain string keys are fine here
 
@@ -430,12 +431,16 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         # the phone sends the whole phrase first ("heard"), so a word is not written down twice;
         # and in a sentence only "stop" acts: "where do I go" is not "go"
         word = str(d.get("word", ""))
-        if not app["live"].get("in_sentence") or re.sub(r"[^a-z]", "", word.lower()) == "stop":
+        # and a question ("why did you stop") only asks: its "stop" does not stop
+        letters = re.sub(r"[^a-z]", "", word.lower())
+        asking = app["live"].get("in_question")
+        if not app["live"].get("in_sentence") or (letters == "stop" and not asking):
             mw.on_word(word, float(d.get("confidence", 0.8)), now, record=False)
     elif kind == "heard":
         text, final = str(d.get("text", "")), bool(d.get("final", True))
         if final:
             app["live"]["in_sentence"] = in_sentence(text)
+            app["live"]["in_question"] = assistant.starts_question(text)
         mw.on_heard(text, now, final=final)
     elif kind == "button":
         command = BUTTONS.get(str(d.get("name", "")).lower())

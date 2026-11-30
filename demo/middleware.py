@@ -46,6 +46,7 @@ from mana_core.messages import (  # noqa: F401  (WAY_* and way_open: the phone's
 from demo.floors import label as floor_label
 from demo.navigation import COMPASS, STEP_MAX_M, Fix, Navigator, route_text, way_text
 from demo.vision import camera_trust_factor  # shared with the ROS detector node
+from mana_core import assistant
 
 # ---- sensors the phone page lists
 
@@ -324,6 +325,9 @@ FLOOR_WORDS = {
 }  # fmt: skip
 
 
+WAY_FRESH_S = 5.0  # a spoken answer on which way is open must be this fresh
+
+
 def in_sentence(text: str) -> bool:
     """Whether a finished phrase has a word that is not a command: then it is a sentence, and of
     its command words only "stop" acts ("where do I go" must not start the device)."""
@@ -557,6 +561,7 @@ class Middleware:
         self.heard: deque = deque(maxlen=10)  # what the queue let out, newest last
         self._heard_n = 0
         self._way = None  # the last frame's answer on which way is open
+        self._way_t = -1e9  # when it was given
         self.clock = clock
         self.sensors = {s.id: SensorState(s) for s in SENSORS}
         self.position = PositionSource()
@@ -1110,11 +1115,13 @@ class Middleware:
         words = re.findall(r"[a-z']+", text)
         # in a sentence only "stop" acts (the server drops the rest), so only it is written down
         sentence = in_sentence(text)
+        asks = assistant.starts_question(text)  # "why did you stop" asks, it does not stop
         found = [
             COMMAND_TEXT[WORD_COMMANDS[w]]
             for w in words
             if w in WORD_COMMANDS and (not sentence or WORD_COMMANDS[w] == Command.STOP)
-        ]
+            and not (asks and w == "stop")
+        ]  # fmt: skip
         said = " ".join(words)
         if said == "mark" or any(p in said for p in MARK_PHRASES):
             self.mark_place(now)
@@ -1136,6 +1143,12 @@ class Middleware:
             )
             self._decide(now, "floor", f"On {name}.", Priority.INFO)
             found.append(f"Floor {floor_label(floor)}")
+        elif sentence and assistant.is_question(text):
+            # a question only reads the core; it goes out as a notice, behind any urgent message
+            way = self._way if now - self._way_t <= WAY_FRESH_S else None  # no stale answer
+            reply = assistant.answer(text, self.core, now, way, None, self.on_foot)
+            self._decide(now, "ask", reply, Priority.INFO)
+            found.append("Question")
         self.inputs.append(
             {"t": round(self._since_start(now), 1), "text": text, "command": ", ".join(found)}
         )
@@ -1217,6 +1230,7 @@ class Middleware:
         now = self.clock() if now is None else now
         text = way_open(left_m, middle_m, right_m)
         last, self._way = self._way, text
+        self._way_t = now
         if text is not None and text == last:
             self._decide(now, "way", text)
 
