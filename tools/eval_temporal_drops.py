@@ -139,7 +139,7 @@ def moge2_depths(jpegs, moge_name: str, **_):
     return run()
 
 
-def vda_depths(jpegs, vda_repo: str, vda_ckpt: str | None, chunk: int = 96, **_):
+def vda_depths(jpegs, vda_repo: str, vda_ckpt: str | None, chunk: int = 32, **_):
     """Video Depth Anything small, metric. Chunks of `chunk` frames go through together (it keeps
     its own memory inside a chunk); the model starts again at each chunk."""
     import torch
@@ -249,6 +249,8 @@ def main(argv=None) -> int:
     p.add_argument("--merge-s", type=float, default=1.0)
     p.add_argument("--vda-repo", default="~/models/Video-Depth-Anything")
     p.add_argument("--vda-ckpt")
+    # 96 frames at once needed over 10 GB on the lab GPU (out of memory, 30 Nov); 32 fits
+    p.add_argument("--chunk", type=int, default=32, help="Video Depth Anything: frames at once")
     p.add_argument("--moge-name", default="Ruicheng/moge-2-vits-normal")
     p.add_argument("--out", type=Path, help="the numbers, as JSON")
     a = p.parse_args(argv)
