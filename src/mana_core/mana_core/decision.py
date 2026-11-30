@@ -272,12 +272,15 @@ class Mount:
         from a glass door (#240). The ground is met where the wheels or tracks touch it."""
         front = {Mode.WHEELS: self.front_wheels_m, Mode.TRACKS: self.front_tracks_m}
         at = max(front.values()) if switching or body else front[mode]
-        sensor = {
+        return at - self.sensor_m(source)
+
+    def sensor_m(self, source: Source) -> float:
+        """How far the sensor of this source is ahead of the device's own point."""
+        return {
             Source.CAMERA: self.camera_m,
             Source.DEPTH_CAMERA: self.depth_camera_m,
             Source.LIDAR: self.lidar_m,
         }[SENSOR_OF.get(source, source)]
-        return at - sensor
 
     def front_m(self, mode: Mode, switching: bool, body: bool = False) -> float:
         """How far the front is ahead of the device's own point (its centre): the one a report's
@@ -340,6 +343,7 @@ class DecisionCore:
         self.stopped_at = -math.inf
         self.tracks: dict[Source, list[tuple[float, float]]] = {}
         self.ground: dict[Source, GroundReport] = {}
+        self.ground_own: dict[Source, GroundReport] = {}  # the same, from the sensor itself
         self.obstacles: dict[Source, ObstacleReport] = {}
         self.motion: MotionReport | None = None
         self.positions: dict[PositionSource, PositionReport] = {}
@@ -355,7 +359,7 @@ class DecisionCore:
         self.down_ok = False  # the user said yes to the stairs down in sight
         self.down_went = False  # and the device went down pitched since that yes
         self.down_really_at = -math.inf  # a sensor's own stairs down last seen: when, and
-        self.down_start_m = 0.0  # where they begin, as far as the device had travelled
+        self.down_start_m = 0.0  # where they begin, along the way the device has travelled
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -403,7 +407,15 @@ class DecisionCore:
         return max(0.0, distance_m - ahead)
 
     def on_ground(self, report: GroundReport) -> None:
+        self._keep(self.ground_own, report.source, report)
         self._keep(self.ground, report.source, self._from_front(report))
+
+    def _place_m(self, source: Source) -> float:
+        """Where the ground change this source reports is, along the way the device has
+        travelled, from the sensor's own distance: from the front, the clamp at 0 m makes
+        everything the front has passed one place (third review of #262). NaN when unknown."""
+        own = self.ground_own[source].distance_m
+        return self.travelled_m + self.mount.sensor_m(source) + own
 
     def on_obstacle(self, report: ObstacleReport) -> None:
         if self._newer(self.obstacles.get(report.source), report) and self.mount.top_mps > 0:
@@ -570,15 +582,15 @@ class DecisionCore:
         self._seen_at.update({name: now for name, s in seen.items() if s})
         if self._really_down():  # a sensor's own stairs down: where, for _grounds' recent memory
             self.down_really_at = now
-            self.down_start_m = self.travelled_m + min(
+            self.down_start_m = min(
                 (
-                    r.distance_m
-                    for r in self.ground.values()
+                    self._place_m(s)
+                    for s, r in self.ground_own.items()
                     if self._ok(r)
                     and r.ground == Ground.STAIRS_DOWN
                     and math.isfinite(r.distance_m)
                 ),
-                default=0.0,
+                default=self.travelled_m + self.mount.front_m(self.mode, self._switching()),
             )
         if self.down_ok and self._descending():
             self.down_went = True
@@ -641,11 +653,14 @@ class DecisionCore:
         # over it, sees the level floor far below, and its stairs are gone just as the 3D camera
         # reads the hidden risers as one drop; the chair stopped and went there by turns (Gazebo)
         # (a curb seen is a ledge, not those stairs: #173 review); and only near where they began
-        # (second review of #262). Such a drop is marked: it is the stairs for going on, but no
+        # (second review of #262), the drop's place and theirs both from the sensor's own
+        # distance (third review), and not while a drop's stop holds: the chair braking on counts
+        # as travel, and a drop the 3D camera still reads at the same distance would come to
+        # look like their place. Such a drop is marked: it is the stairs for going on, but no
         # sensor's agreement that they are stairs down, so the classifier cannot confirm it
         recent = (
             self.now - self.down_really_at <= lim.down_forget_s
-            and abs(self.travelled_m - self.down_start_m) <= lim.down_near_m
+            and not self._held("drop")
             and not any(r.ground == Ground.CURB for r in found)
         )
         return [
@@ -657,7 +672,10 @@ class DecisionCore:
             if r.ground == Ground.DROP
             and r.step_height_m <= lim.down_drop_m
             and r.distance_m <= edge
-            and (down - {SENSOR_OF.get(r.source, r.source)} or recent)
+            and (
+                down - {SENSOR_OF.get(r.source, r.source)}
+                or (recent and abs(self._place_m(r.source) - self.down_start_m) <= lim.down_near_m)
+            )
             else r
             for r in found
         ]
