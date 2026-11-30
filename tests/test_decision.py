@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from mana_core.decision import (
     ASK_DOWN,
+    NARROW_PASSAGE,
     NO_DEPTH,
     STEP_STOP,
     WAITING,
@@ -117,6 +118,28 @@ def test_drop_without_a_distance_slows_but_does_not_stop():
 def test_obstacle_stops_close_and_slows_further_out(distance, stop, speed):
     d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), obstacle(distance)).decision
     assert (d.stop, d.speed_limit) == (stop, speed)
+
+
+def passage(distance):
+    """A return just beside the chair's path, as the lidar sends one by a door jamb."""
+    return ObstacleReport(NOW, 0.9, LIDAR, distance, NARROW_PASSAGE)
+
+
+@pytest.mark.parametrize("distance", [0.1, 0.5, 0.8, 1.5])
+def test_a_narrow_passage_slows_down_at_any_distance_and_never_stops(distance):
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(distance)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, LIM.slow, "Narrow passage, slowing down")
+
+
+def test_a_narrow_passage_further_than_the_slow_distance_does_nothing():
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(3.0)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, 1.0, "Level ground")
+
+
+def test_an_obstacle_in_the_path_still_stops_with_a_passage_reported_beside_it():
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    both = core(*flat, passage(1.5), ObstacleReport(NOW, 0.9, DEPTH, 0.5)).decision
+    assert (both.stop, both.reason) == (True, "Obstacle ahead, stopping")
 
 
 # ---- a stop holds through one reading (#97)
@@ -566,6 +589,37 @@ def test_with_no_mount_the_distances_are_as_reported():
 BRAKES = Mount(top_mps=1.2, reaction_s=0.4, decel_mps2=3.0)
 
 
+def test_on_tracks_for_a_curb_a_late_camera_report_does_not_send_the_chair_back_to_wheels():
+    """The Gazebo flap: the chair creeps up to a curb on tracks, level for seconds, and the
+    camera's report comes late. The 3D camera alone still measures the curb ahead: the tracks stay
+    down, with the same words (without it, "hold tracks" has long run out on the level ground and
+    the chair went to wheels and back several times a second)."""
+    c = DecisionCore()
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    for i in range(51):  # 5 s on tracks, level, the curb in sight of both
+        d = fed(c, both, NOW + i * 0.1)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
+    t = NOW + 5.0
+    for i in range(1, 11):  # the camera's report is late: the 3D camera alone sees the curb
+        d = fed(c, (ground(DEPTH, Ground.CURB, 1.4),), t + i * 0.1)
+        assert (d.mode, d.reason, d.stop) == (Mode.TRACKS, "Curb ahead, changing to tracks", False)
+    t += 1.0
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(1, 31):  # the curb is past: tracks until level for level_hold_s, then wheels
+        d = fed(c, flat, t + i * 0.1)
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Level ground")
+
+
+def test_on_tracks_a_lone_stairs_down_report_is_not_held_as_stairs_ahead():
+    """Stairs down are asked about, never changed to tracks for: one sensor still seeing them
+    does not hold the tracks with the words for stairs up."""
+    c = core(ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    assert c.mode == Mode.TRACKS
+    d = fed(c, (ground(DEPTH, Ground.STAIRS_DOWN, 1.4),), NOW + 0.6)  # the camera's report is late
+    assert d.reason != "Stairs ahead, changing to tracks"
+    assert c._step_still_ahead() is None
+
+
 def test_the_travel_is_the_reaction_then_the_braking():
     assert BRAKES.travel_m(1.0) == pytest.approx(1.2 * 0.4 + 1.2**2 / 6)  # 0.72 m
     assert BRAKES.travel_m(0.3) == pytest.approx(0.36 * 0.4 + 0.36**2 / 6)  # 0.17 m
@@ -1008,7 +1062,8 @@ def test_after_the_yes_a_drop_past_where_the_stairs_began_does_not_vouch():
     flat = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
     for k in range(1, 12):  # 1.1 s at 0.36 m/s
         fed(c, flat, NOW + 0.1 + k / 10, motion=0.3)
-    assert c.travelled_m - c.down_start_m > LIM.down_near_m
+    # a drop at the 3D camera's own 0 m is this far past where they began
+    assert c.travelled_m + SIM.depth_camera_m - c.down_start_m > LIM.down_near_m
     reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 1.3, 0.0, 0.6))
     assert fed(c, reports, NOW + 1.3, motion=0.3).stop
 
@@ -1445,6 +1500,20 @@ def test_in_manual_mode_without_the_3d_camera_the_users_speed_is_capped():
     assert (d.speed_limit, d.reason) == (LIM.slow, NO_DEPTH)
 
 
+def test_in_manual_mode_before_the_3d_camera_has_ever_reported_the_users_speed_is_capped():
+    # found by tools/verify_tree.py (#303): the camera's level ground alone, the 3D camera not yet
+    # up, gave the user's full speed in manual mode; automatic mode waits at the slow speed
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
+    c.on_command(Command.MANUAL, 1.0)
+    c.on_ground(ground(CAM, Ground.FLAT))
+    c.on_motion(level())
+    d = c.tick(NOW)
+    assert d.speed_limit == LIM.slow and not d.stop
+    assert d.reason.startswith(WAITING)
+    c.on_ground(ground(DEPTH, Ground.FLAT))  # both up: the user's speed again
+    assert c.tick(NOW).reason == "Manual mode"
+
+
 def test_a_host_without_a_3d_camera_set_is_not_slowed_for_it():
     c = DecisionCore()  # the scripted world and the phone: depth_required False
     c.on_ground(ground(DEPTH, Ground.FLAT, age=3.0))
@@ -1663,6 +1732,21 @@ def test_on_the_chair_a_drop_seen_just_after_the_stairs_stops_at_once(pitch):
     assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
 
 
+@pytest.mark.parametrize("classifier", [False, True], ids=["camera", "classifier"])
+def test_on_the_chair_pitched_a_drop_nearer_than_where_the_stairs_begin_stops_at_once(classifier):
+    """Third review of #262, with the simulated chair's mount: pitched 0.3 rad, the 3D camera's
+    stairs down 0.5 m ahead, then a 0.75 m drop 0.1 m ahead. From the tracks' front, 0.75 m past
+    the 3D camera, both are at 0 m, so they looked like one place and the chair went on 0.29 m.
+    From the sensor's own distance the drop is 0.4 m nearer: it stops on the first tick."""
+    c = yes_at(0.5, SIM)
+    fed(c, stairs_down(0.5), NOW + 0.15, motion=0.3)
+    cls = (ground(CLS, Ground.STAIRS_UP),) if classifier else ()
+    for k in range(10):
+        at = NOW + 0.25 + k / 10
+        d = fed(c, (*cls, ground(CAM, Ground.FLAT), drop(at, 0.1, 0.75)), at, motion=0.3)
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping"), k
+
+
 def test_a_yes_never_used_ends_when_the_classifier_alone_still_sees_stairs():
     """Yes at the top, then 10 s level with the classifier's stairs and both cameras flat, then a
     flight: the yes was for the stairs it was given for, so it is asked again (second review)."""
@@ -1700,3 +1784,82 @@ def test_going_down_the_lidar_far_past_the_stop_distance_is_still_the_steps():
     c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, 2.7))  # 2 m from the front
     reports = (ground(CLS, Ground.STAIRS_UP), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
     assert not fed(c, reports, NOW + 0.2, motion=0.5).stop
+
+
+# ---- a held drop stop releases only on a fresh report that shows clear ground
+
+
+def _stopped_at_a_drop():
+    c = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.DROP, 0.4))
+    assert c.decision.stop and c.decision.reason == "Drop ahead, stopping"
+    return c
+
+
+def _silence(c, from_s, seconds, trust=None):
+    """Only the motion report arrives (or, with trust, an untrusted depth report)."""
+    out = []
+    for i in range(round(seconds * 10)):
+        t = NOW + from_s + i / 10
+        if trust is not None:
+            c.on_ground(GroundReport(t, trust, DEPTH, Ground.UNKNOWN, math.nan))
+        c.on_motion(MotionReport(t, 0.9))
+        out.append(c.tick(t))
+    return out
+
+
+def test_a_drop_stop_holds_when_the_reports_stop_arriving():
+    c = _stopped_at_a_drop()
+    out = _silence(c, 0.1, 6.0)
+    assert all(d.stop for d in out)
+    assert out[-1].reason == "Drop ahead, stopping: ground sensors not available"
+
+
+def test_a_drop_stop_holds_when_the_reports_become_untrusted():
+    c = _stopped_at_a_drop()
+    assert all(d.stop for d in _silence(c, 0.1, 6.0, trust=0.1))
+
+
+def test_a_fresh_clear_report_from_the_sensor_that_saw_the_drop_releases_the_stop():
+    c = _stopped_at_a_drop()
+    assert all(d.stop for d in _silence(c, 0.1, 3.0))
+    d = fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 3.2)
+    assert not d.stop
+
+
+def test_a_sensor_that_saw_the_drop_and_went_quiet_still_holds_the_stop():
+    """The 3D camera sees the drop and goes quiet while the camera still sees the edge: the
+    camera's clear report alone must not release the stop the 3D camera is part of."""
+    c = core(ground(CAM, Ground.STAIRS_DOWN, 0.3), ground(DEPTH, Ground.DROP, 0.3))
+    assert c.decision.stop
+    for i in range(1, 8):  # the 3D camera is silent, the camera still sees the edge
+        assert fed(c, (ground(CAM, Ground.STAIRS_DOWN, 0.3),), NOW + i / 10).stop
+    out = [fed(c, (ground(CAM, Ground.FLAT),), NOW + 0.8 + i / 10) for i in range(40)]
+    assert all(d.stop for d in out)
+    assert out[-1].reason == "Drop ahead, stopping: ground sensors not available"
+    assert not fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 5.0).stop
+
+
+def test_a_drop_never_seen_with_the_depth_camera_missing_only_slows_down():
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
+    c.on_ground(ground(CAM, Ground.FLAT))
+    d = c.tick(NOW)
+    assert not d.stop and d.reason.startswith(WAITING)
+    assert not any(d.stop for d in _silence(c, 0.1, 5.0))
+
+
+def test_the_users_stop_and_go_are_unchanged_by_a_held_drop_stop():
+    c = _stopped_at_a_drop()
+    c.on_command(Command.STOP, 0.9)
+    assert c.tick(NOW + 0.1).reason == "Stopped by you"
+    c.on_command(Command.GO, 0.9)
+    assert c.tick(NOW + 0.2).stop  # a go does not drive past a drop still held
+    assert not fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 1.0).stop
+
+
+def test_a_lone_step_stop_and_the_stairs_question_hold_without_reports():
+    c = core(ground(CAM, Ground.FLAT, trust=0.2), ground(DEPTH, Ground.CURB, 0.4))
+    assert c.decision.reason == STEP_STOP
+    assert all(d.stop for d in _silence(c, 0.1, 5.0))
+    c = core(*stairs_down())
+    assert c.decision.reason == ASK_DOWN
+    assert all(d.reason == ASK_DOWN for d in _silence(c, 0.1, 5.0))

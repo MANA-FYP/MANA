@@ -1442,6 +1442,71 @@ python3 tools/train_stair_seg.py --root datasets/sanpo --val-walks --arch pretra
 python3 tools/train_stair_seg.py --root datasets/sanpo --split test --arch pretrained --eval runs/pre_aug.pt
 ```
 
+## Stair geometry from one depth frame (synthetic)
+
+`mana_perception.stairs_geometry.stair_geometry` measures a flight from one depth frame: riser
+height, tread depth, steps seen, slope, up or down and the distance to the first riser. It needs
+two risers that are plausible stairs (risers 0.10 to 0.22 m, treads 0.22 to 0.40 m, from building
+codes), and gives None for a level floor, a curb, a ramp, a wall or two curbs far apart. The
+decision core does not use it yet.
+
+Largest error over 8 noise seeds (0 to 7; pinned by `test_the_results_table_over_eight_seeds`; 1 % of the depth, 10 % of pixels missing), rendered for the
+planned camera (1.0 m up, tilted 0.6 rad down), risers 0.17 and 0.15 m, treads 0.28 and 0.32 m:
+
+| Flight | First riser at | Riser error | Tread error | Distance error | Steps seen |
+|---|---|---|---|---|---|
+| Up | 0.8 m | 0.1 cm | 0.2 cm | 0.1 cm | 4 to 6 |
+| Up | 1.2 m | 0.1 cm | 0.2 cm | 0.2 cm | 4 to 5 |
+| Up | 1.6 m | 0.1 cm | 0.2 cm | 0.4 cm | 3 to 4 |
+| Up | 2.0 m | 0.2 cm | 0.3 cm | 0.4 cm | 3 |
+| Down | 0.6 m | 0.1 cm | 0.2 cm | 0.7 cm | 5 to 7 |
+| Down | 1.0 m | 0.1 cm | 0.3 cm | 0.5 cm | 2 to 5 |
+
+Going down the camera sees the treads only when it is close: from 1 m up, the sight line to the
+first nosing runs along the stairs' slope (31 degrees), so the treads below it are hidden. Past
+about 1.0 to 1.4 m from the first nosing the reader gives None, not a wrong number. These are
+rendered frames; real depth, carpet and worn nosings are for the lab check.
+
+## Curbs and road ends from the phone camera: not good enough yet (26 November 2026)
+
+The phone cannot read a curb or a road end from its depth (it took level floors for drops on real
+frames: see "Camera depth and stairs on real phone frames (#131)" above), so a segmentation model
+was tried, as for stairs (#223): LR-ASPP MobileNetV3, pretrained, augmented, 30 epochs, whole SANPO walks held out (`tools/train_stair_seg.py --class-id`). One seed
+each, on the lab GPU. `tools/eval_curb_in_path.py` then asks the question the phone needs: is there
+a curb in the walking path ahead, frame by frame and per approach, on 8 held-out walks (4,118
+frames). "Share" is the part of the path that must be marked. A frame with no clear answer (a
+sliver, a far curb, no depth) is left out and breaks a row and an approach, so frames are never
+joined across a gap. An approach is caught when 3 hit frames in a row lie inside it, so one of 1 or
+2 frames cannot be caught. "False calls" counts each run of clear frames with the 3-in-a-row signal
+on once. The held-out walks also picked the saved epoch (best val IoU), so the numbers are a little
+kinder than walks chosen after training would give. The share was swept over four values (0.005,
+0.01, 0.02, 0.05) on these same scored walks, not fixed beforehand, so the best row is kinder again.
+Frame order is path order (the order of the file names), which is true time order only if SANPO's
+names sort by time.
+
+The approach counts are small: 4 curb approaches for the curb model and 8 for road or curb (under
+the old counting), each from one seed. An approach is a run per walk and camera, so one real curb seen by a chest and a head
+camera counts twice; the number of distinct walks behind them is printed by the rerun. Counts
+marked "to rerun" were made with the old counting (a left-out frame did not break a row) and are
+to be rerun with the new counting (lab, `curb_eval_rerun.sh`).
+
+| model (SANPO classes) | val IoU | share | curb-ahead frames found | false on clear frames | approaches caught | false calls |
+|---|---|---|---|---|---|---|
+| curb (2) | 0.157 | 0.01 | 37.8% of 74 | 1.2% of 3,298 | to rerun | to rerun |
+| curb (2) | 0.157 | 0.02 | 32.4% of 74 | 0.9% of 3,298 | to rerun | to rerun |
+| curb (2), 3 frames in a row | 0.157 | 0.005 to 0.01 | to rerun | to rerun | to rerun | to rerun |
+| road or curb (1, 2) | 0.301 | 0.01 | 10.1% of 139 | 4.5% of 2,990 | to rerun | to rerun |
+| road or curb (1, 2) | 0.301 | 0.02 | 5.0% of 139 | 3.6% of 2,990 | to rerun | to rerun |
+
+The two models answer different questions: for the curb model a frame has a curb ahead when a
+curb is in the path; for road or curb it has one when road or curb is, so it counts 139 positives
+against 74 and the two rows are not the same test.
+
+The road-or-curb model has the higher pixel IoU but is worse at the question asked: the road is
+mostly beside or beyond the path, and marking it calls clear walkways. Neither model is used on
+the live demo. On the phone, a curb or road end is still not detected, and is said so. More curb
+data (the route's own walks) and a second seed are what is left to try.
+
 ## How early a walking person must be stopped for a drop (26 November 2026)
 
 On a chair, the core slows the chair before it stops it, and its stop distance allows for how far
@@ -1520,7 +1585,7 @@ python3 tools/eval_door_signs.py --ann TextOCR_0.1_train.json TextOCR_0.1_val.js
 python3 tools/door_sign_sizes.py --root datasets/gsds --hard
 ```
 
-## Down the campus flight with the chair's own two ground sensors (26 November 2026)
+## Down the campus flight with the chair's own two ground sensors: the rules, the flight needs #309 (26 November 2026)
 
 The chair's camera now runs the phone demo's stairs segmentation model (`stairs_plain.pt`, trained
 on SANPO's real walks) as its ground classifier (`classifier_node`, `segmenter` parameter;
@@ -1535,7 +1600,7 @@ comes, it took these changes to reach the plaza:
 |---|---|
 | The classifier says "stairs" with no way up or down, so after the yes its stairs did not count as stairs down, and the chair stopped on the flight | after a yes, the classifier's stairs keep the yes while the 3D camera reads the top edge as a drop. They are never a second sensor's stairs down and never vouch for a drop: that was the first version, and the review showed it carried the chair over a real 0.5 to 0.75 m drop |
 | Past the top edge the 3D camera read four hidden risers as one 0.69 m drop | `down_drop_m` 0.6 to 0.8 |
-| At the top edge the camera looks over it at the floor below and says level, so the drop stopped the chair, by turns | after a yes, a drop up to `down_drop_m` is those stairs when the camera's own stairs down are in the same frame, or, pitched nose down, when a sensor's own stairs down were seen within `down_forget_s` and the chair is within `down_near_m` (0.3 m) of where they began; never with a curb in sight (a ledge). A drop taken for the stairs this way is no sensor's agreement. Level, with only the classifier's stairs, it stops, so the top edge may stop the chair there again until the runs are repeated |
+| At the top edge the camera looks over it at the floor below and says level, so the drop stopped the chair, by turns | after a yes, a drop up to `down_drop_m` is those stairs when the camera's own stairs down are in the same frame, or, pitched nose down, when a sensor's own stairs down were seen within `down_forget_s` and the drop is within `down_near_m` (0.3 m) of where they began, both from the sensor's own distance (from the tracks' front, 0.75 m past the 3D camera, everything nearer is clamped to one place), and no drop's stop holds; never with a curb in sight (a ledge). A drop taken for the stairs this way is no sensor's agreement. Level, with only the classifier's stairs, it stops, so the top edge may stop the chair there again until the runs are repeated |
 | Two-thirds of the way down the camera sees the level floor at the foot; the 3D camera's stairs down alone stopped the chair on the stairs | after a yes, pitched nose down on the flight, one sensor's stairs down do not stop it; a drop still does |
 | The lidar, pitched down, meets the steps below | going down after a yes, the lidar's obstacle is the steps only from where its plane meets the ground (`lidar_height_m / tan(pitch) - 0.3 m`) and never nearer than the stop distance: with the simulated chair's mount the ground line alone ignored a person 0.2 to 0.5 m ahead at 0.4 to 0.55 rad (the lidar sends no scan above 0.17 rad in Gazebo, so it never showed there) |
 | A yes that was never used ended never: the classifier's stairs alone kept it, and a flight 3.6 m on was gone down unasked | the classifier's stairs keep the yes only while the 3D camera reads a drop no deeper than `down_drop_m`; after going down pitched, level for `level_hold_s` ends it, so the next flight is asked |
@@ -1556,6 +1621,62 @@ shorter than `level_hold_s` (2 s, about 0.7 m at the slow speed) does not end th
 nose down, a drop within `down_near_m` of where the stairs began, within `down_forget_s`, is still
 taken for them.
 
+These rules alone do not take the chair down the flight. On the lab PC on 30 November, this branch
+alone went down in 0 of 3 runs with a yes (it stayed at the top edge); with #309 on top, 10 of 12;
+with the full stack (`lab/descend-all`), 12 of 12. The descent needs #309. Those runs predate the
+third review's change above (where the stairs began, from the sensor's own distance), so they will
+be repeated, and their commands and logs added here.
+
+## Inclines up to 15 degrees: the depth reader on a slope
+
+The specification asks for inclines up to 15 degrees. The depth reader capped a ramp at a slope of
+0.25 (14 degrees), and a pitch past 0.25 counted as climbing stairs, so a 15 degree slope read as
+a drop, a curb or stairs at the foot and again at the far end. The cap is now 0.29 (16 degrees: the
+15 and a margin); for a chair pitched nose down, a slope that rises ahead of the plane carried on
+may meet it up to 0.25 m behind the camera's foot (the far foot of a way down); and where the last
+bins climb in a straight line, the top row of the image meets the slope sooner than level ground,
+so the ground ending there is no hole. On level ground a step, curb, flight or drop is unchanged:
+the existing tests for them pass, and so do the Gazebo frames. Wheels over a slope with a 3 m level
+deck, the chair pitched by its two axles, a frame every 25 cm (`tests/test_depth_slope.py`):
+
+| Slope (degrees) | Frames | Hazard before | At 0 m before | Hazard after | At 0 m after |
+|---|---|---|---|---|---|
+| 5 | 110 | 0 | 0 | 0 | 0 |
+| 10 | 73 | 1 | 1 | 0 | 0 |
+| 12 | 67 | 1 | 1 | 0 | 0 |
+| 13 | 64 | 3 | 2 | 0 | 0 |
+| 14 | 62 | 4 | 2 | 0 | 0 |
+| 14.5 | 61 | 18 | 16 | 0 | 0 |
+| 15 | 60 | 17 | 14 | 1 | 0 |
+| 16 | 59 | 20 | 17 | 1 | 0 |
+
+The one frame left at 15 and 16 degrees is the crest of the way down, a change of slope read at
+2.7 m. A curb of 0.20 m or more is read as stairs, as before.
+
+A drop or a curb right after the crest of a 12 to 15 degree ramp is the case the reach must not
+hide: the chair is nose up, and with the plane carried on the lower ground past the crest looks
+like a way down. An earlier form of the change, which allowed that reach nose up as well, read a
+0.3 m drop at the crest of a 15 degree ramp as a ramp when it was 0.90 and 0.85 m ahead of the
+chair's centre, and a 0.15 m curb as flat or ramp over the last 0.9 m. The reach now applies only
+nose down. Frames every 5 cm from 4 m out to 0.35 m (the front axle, 0.3 m ahead of the centre,
+still on the ramp), counting those within 2 m that read as ramp or flat instead of a drop, a curb
+or stairs down (`tests/test_depth_slope.py`):
+
+| Slope (degrees) | Drop at the crest (m) | Main | Before the fix | After the fix |
+|---|---|---|---|---|
+| 12 | 0.15 | 5 (0.9 to 0.7 m) | 10 (0.9 to 0.45 m) | 5 (0.9 to 0.7 m) |
+| 12 | 0.3 | 0 | 0 | 0 |
+| 14 | 0.15 | 7 (0.9 to 0.6 m) | 12 (0.9 to 0.35 m) | 7 (0.9 to 0.6 m) |
+| 14 | 0.3 | 0 | 0 | 0 |
+| 15 | 0.15 | 30 (1.95 to 0.45 m) | 12 (0.9 to 0.35 m) | 8 (0.9 to 0.55 m) |
+| 15 | 0.3 | 21 (1.95 to 0.95 m) | 2 (0.9 and 0.85 m) | 0 |
+
+Main reads the 15 degree ramp itself as stairs or a curb, which is why its count is high there. At
+12 and 14 degrees the fix gives main's frames back exactly; at 15 degrees the hazard is read from
+as far as on main or farther. Inside 0.35 m the front axle is at or past the edge, and the chair
+is pitched by it: a 0.3 m drop is then read as a ramp or stairs up at 0.30 to 0.20 m (12
+degrees), 0.30 and 0.25 m (14) and 0.25 and 0.20 m (15). That is the same before and after the
+fix; main reads some of those frames as a curb.
 
 ## Glass walls and doors, found pixel by pixel
 
