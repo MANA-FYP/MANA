@@ -75,18 +75,44 @@ def nearest_ahead(
     cone_rad: float,
     max_m: float,
     min_m: float = 0.0,
+    half_m: float | None = None,
 ) -> tuple[float, float] | None:
     """(distance, bearing) of the nearest echo within cone_rad of straight ahead, or None. Bearing
     is positive to the left. Echoes that are not finite, closer than min_m or farther than max_m are
-    ignored."""
+    ignored. With half_m, so are echoes more than half_m to either side of the line straight ahead:
+    a wall beside a doorway is inside the cone a few metres out, and is not in the way."""
     best = None
     for i, r in enumerate(ranges):
         bearing = angle_min + i * angle_increment
         if abs(bearing) > cone_rad or not math.isfinite(r) or not min_m <= r <= max_m:
             continue
+        if half_m is not None and abs(r * math.sin(bearing)) > half_m:
+            continue
         if best is None or r < best[0]:
             best = (r, bearing)
     return best
+
+
+def nearest_in_path(
+    ranges: list[float],
+    angle_min: float,
+    angle_increment: float,
+    cone_rad: float,
+    max_m: float,
+    min_m: float,
+    half_m: float,
+    passage_m: float,
+) -> tuple[float, float, bool] | None:
+    """(distance, bearing, passage) of what the device meets: the nearest echo within half_m of the
+    line straight ahead (the device's half width and a clearance), which stops it. With none, the
+    nearest within passage_m more (passage True): a door jamb a hand from the chair, which only
+    slows it. None when neither."""
+    args = (ranges, angle_min, angle_increment, cone_rad, max_m, min_m)
+    found = nearest_ahead(*args, half_m=half_m)
+    if found is not None:
+        return (*found, False)
+    found = nearest_ahead(*args, half_m=half_m + passage_m)
+    return None if found is None else (*found, True)
 
 
 def scan_is_level(pitch_rad: float | None, roll_rad: float | None, max_rad: float) -> bool:

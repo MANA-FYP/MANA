@@ -15,6 +15,7 @@ The layout (metres; x east, y north; the street at z = 0):
                   corridor at its east end
     terrace       x -26 to -12, y 6 to 20 (further north when its ramp is long), a drop above
                   the plaza on three sides, a ramp up from the south
+    slope         x -8 to -5, y 12 to 21: up a 15 degree ramp (0.8 m), a level deck, down again
     upper floor   x 26 to 35, from y 11.63 to 30, 12 risers above the plaza: a flight of stairs
                   up from the south (x 28 to 31, from y 8), walled on both sides; walls round
                   the floor, open only at the top of the stairs
@@ -38,6 +39,11 @@ WALL_T = 0.2
 TREAD = 0.33  # the depth of a step, as on the route
 UPPER_RISERS = 12  # the flight up to the upper floor: about 2 m at 17 cm, a storey's half landing
 UPPER_STAIRS_Y = 8.0  # where its first riser is
+SLOPE_DEG = 15.0  # the inclined plane of the supervisor's plan: far steeper than a public ramp
+SLOPE_RISE_M = 0.8  # its rise: a slope about 3 m long, so the chair is on it for several seconds
+SLOPE_X = (-8.0, -5.0)  # across (3 m wide), on the open plaza west of the building
+SLOPE_Y = 12.0  # where its foot is, on the plaza
+SLOPE_DECK_M = 3.0  # the level top between the way up and the way down
 # Glass: the camera sees it, but the 3D camera and the lidar look through it, as their light
 # mostly passes through real glass. Its visuals carry this flag, and the chair's depth camera and
 # lidar leave it out of their visibility mask (models/mana_chair/model.sdf); it still collides.
@@ -305,6 +311,17 @@ def build(v: Variation | None = None) -> Campus:
     B(Box("terrace_edge_stripe", -26, -12, ty + 13.8, ty + 14, t, t + 0.004, stripe, collide=False))
     entrance_run = (f - p) / math.tan(math.radians(v.entrance_ramp_deg))
 
+    # the inclined plane: up a 15 degree ramp, over a level deck, down the same slope (a hump on
+    # the open plaza, so there is no drop at its ends). Its sides are drops of SLOPE_RISE_M
+    slope_run = SLOPE_RISE_M / math.tan(math.radians(SLOPE_DEG))
+    sx0, sx1 = SLOPE_X
+    up_end = SLOPE_Y + slope_run
+    down_start = up_end + SLOPE_DECK_M
+    R(Ramp("slope_up", sx0, sx1, SLOPE_Y, up_end, p, p + SLOPE_RISE_M, "+y", ramp_c))
+    B(Box("slope_deck", sx0, sx1, up_end, down_start, p, p + SLOPE_RISE_M, paving))
+    R(Ramp("slope_down", sx0, sx1, down_start, down_start + slope_run, p, p + SLOPE_RISE_M, "-y",
+           ramp_c))  # fmt: skip
+
     # the upper floor: a flight of UPPER_RISERS risers up from the south, the floor its last rise.
     # Each step is a box to the top of the flight, as the building's steps, so the highest one
     # under a point is the step there
@@ -334,6 +351,7 @@ def build(v: Variation | None = None) -> Campus:
         # 3 m before a ramp, but on the plaza, not in the street below its curb
         "before_entrance_ramp": (14.0, max(6 - entrance_run - 3, -5.0), math.pi / 2),
         "lobby": (12.0, 9.0, math.pi / 2),
+        "classroom": (22.0, 9.5, math.pi),  # in the room, facing its 1 m door
         "corridor": (2.0, 15.5, 0.0),
         "before_glass_door": (17.0, 15.5, 0.0),  # 4 m before the glass door, facing it
         # 5 m before the plaza's planter, just west of its middle: blocked ahead and to the right,
@@ -344,6 +362,7 @@ def build(v: Variation | None = None) -> Campus:
         "behind_building": (18.0, 31.0, -math.pi / 2),  # facing the stairs up from the north
         "before_terrace_ramp": (-19.0, max(ty - terrace_run - 3, -5.0), math.pi / 2),
         "terrace": (-19.0, ty + 7, math.pi / 2),  # facing the north edge, the drop
+        "before_slope": (sum(SLOPE_X) / 2, SLOPE_Y - 4.0, math.pi / 2),  # 4 m before its foot
         "before_upper_stairs": (29.5, UPPER_STAIRS_Y - 3.0, math.pi / 2),  # 3 m before the flight
         "upper_floor": (29.5, top_y + 4.0, -math.pi / 2),  # facing the flight down, 4 m before it
     }
@@ -464,7 +483,8 @@ def to_sdf(c: Campus, start: str = "plaza", seed: int | None = None, walkers=Fal
   (python -m mana_sim.campus, seed {seed}). Do not edit by hand.
 
   Steps {v.riser_m} m, curb {v.curb_m} m, entrance ramp {v.entrance_ramp_deg} deg,
-  terrace ramp {v.terrace_ramp_deg} deg, drop {v.drop_m} m, sun {v.sun}, floor shade {v.shade}.
+  terrace ramp {v.terrace_ramp_deg} deg, slope {SLOPE_DEG:g} deg, drop {v.drop_m} m, sun {v.sun},
+  floor shade {v.shade}.
   Heights: street 0, plaza {_f(c.plaza)}, building floor {_f(c.floor)}, terrace {_f(c.terrace)},
   upper floor {_f(c.upper)}.
 

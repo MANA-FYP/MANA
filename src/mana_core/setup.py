@@ -1,3 +1,5 @@
+from glob import glob
+
 from setuptools import setup
 
 package_name = "mana_core"
@@ -10,6 +12,7 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", ["launch/demo.launch.py"]),
+        ("share/" + package_name + "/config/profiles", glob("config/profiles/*.yaml")),
     ],
     install_requires=["setuptools"],
     extras_require={"test": ["pytest"]},  # tells colcon to run the tests with pytest
