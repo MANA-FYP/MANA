@@ -20,3 +20,42 @@ def without_rendering_sensors(sdf: str) -> str:
         raise ValueError(f"expected one Sensors system in the world, found {len(found)}")
     world.remove(found[0])
     return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
+# A Velodyne-VLP-16-like lidar in place of the chair's 2D one: 16 beams from -15 to +15 degrees,
+# all round, 10 Hz, 0.3 to 30 m. Same name, pose and frame as the 2D sensor; the cloud comes out
+# on lidar3d/points (config/bridge.yaml).
+LIDAR_3D = """
+<sensor name="lidar" type="gpu_lidar">
+  <pose>0.4 0 0.25 0 0 0</pose>
+  <gz_frame_id>lidar_link</gz_frame_id>
+  <topic>lidar3d</topic>
+  <update_rate>10</update_rate>
+  <always_on>true</always_on>
+  <lidar>
+    <scan>
+      <horizontal>
+        <samples>900</samples><resolution>1</resolution>
+        <min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
+      </horizontal>
+      <vertical>
+        <samples>16</samples><resolution>1</resolution>
+        <min_angle>-0.2618</min_angle><max_angle>0.2618</max_angle>
+      </vertical>
+    </scan>
+    <range><min>0.3</min><max>30</max><resolution>0.01</resolution></range>
+    <visibility_mask>4294967293</visibility_mask>
+  </lidar>
+</sensor>
+"""
+
+
+def with_3d_lidar(model_sdf: str) -> str:
+    """The chair's model with its 2D lidar swapped for LIDAR_3D. Comments are kept."""
+    root = ET.fromstring(model_sdf, ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    for link in root.iter("link"):
+        for i, sensor in enumerate(link):
+            if sensor.tag == "sensor" and sensor.get("name") == "lidar":
+                link[i] = ET.fromstring(LIDAR_3D)
+                return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+    raise ValueError("no sensor named lidar in the model")
