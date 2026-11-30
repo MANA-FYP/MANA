@@ -343,10 +343,12 @@ def test_back_to_wheels_only_after_level_for_two_seconds():
             c.on_ground(GroundReport(NOW + t, 0.9, r.source, r.ground))
         c.on_motion(MotionReport(NOW + t, 0.9))
         assert c.tick(NOW + t).mode == Mode.TRACKS
-    for r in flat:
-        c.on_ground(GroundReport(NOW + 2.0, 0.9, r.source, r.ground))
-    c.on_motion(MotionReport(NOW + 2.0, 0.9))
-    assert c.tick(NOW + 2.0).mode == Mode.WHEELS
+    for t in (2.0, LIM.tracks_min_s):  # level long enough, but a step was read tracks_min_s ago
+        for r in flat:
+            c.on_ground(GroundReport(NOW + t, 0.9, r.source, r.ground))
+        c.on_motion(MotionReport(NOW + t, 0.9))
+        mode = c.tick(NOW + t).mode
+        assert mode == (Mode.TRACKS if t < LIM.tracks_min_s else Mode.WHEELS)
 
 
 def test_tilt_resets_the_level_timer():
@@ -1879,3 +1881,119 @@ def test_a_lone_step_stop_and_the_stairs_question_hold_without_reports():
     c = core(*stairs_down())
     assert c.decision.reason == ASK_DOWN
     assert all(d.reason == ASK_DOWN for d in _silence(c, 0.1, 5.0))
+
+
+# ---- no flap on the street after the curb: the tracks' own slide is not wheel slip
+
+
+def _after_the_curb(c):
+    """On tracks past a curb, level for seconds; returns the time the chair goes back to wheels."""
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    fed(c, both, NOW)
+    assert c.mode == Mode.TRACKS
+    for i in range(1, 60):
+        d = fed(c, flat, NOW + i * 0.1)
+        if d.mode == Mode.WHEELS:
+            return NOW + i * 0.1
+    raise AssertionError("never went back to wheels")
+
+
+def _slip(c, at):
+    c.on_ground(GroundReport(at, 0.9, CAM, Ground.FLAT))
+    c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.FLAT))
+    c.on_motion(MotionReport(at, 0.9, wheel_slip=True))
+    return c.tick(at)
+
+
+def test_the_slides_moving_after_a_change_to_wheels_are_not_wheel_slip():
+    """The Gazebo street flap: the tracks retract, the wheels and the odometry disagree for a
+    moment, "Wheel slip, changing to tracks" sent them down again, and each change started the
+    slides' time over."""
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    for dt in (0.1, 0.5, 2.0):
+        d = _slip(c, t + dt)
+        assert (d.mode, d.reason) == (Mode.WHEELS, "Level ground")
+
+
+def test_real_wheel_slip_after_the_slides_have_stopped_still_changes_to_tracks():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = _slip(c, t + c.mount.switch_s + 0.1)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Wheel slip, changing to tracks")
+
+
+def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_stops():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 0.8)), t + 0.2)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(DEPTH, Ground.CURB, 0.2),), t + 0.2)  # one sensor only: a stop
+    assert d.stop and d.reason == STEP_STOP
+
+
+# ---- on tracks for a step, the chair stays on them for tracks_min_s after the last one seen
+
+
+def _obstacle_at(c, d, at):
+    c.on_obstacle(ObstacleReport(at, 0.9, LIDAR, d))
+
+
+def _at_the_curb_then_flicker(c):
+    """On tracks at a curb, then the curb confirmation lapses every 0.4 s (an oblique view) while
+    an obstacle that only slows persists, on level ground. Returns the decisions after the curb."""
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    slow_m = (LIM.obstacle_slow_m + LIM.obstacle_stop_m) / 2
+    out = []
+    for i in range(30):
+        t = NOW + i * 0.1
+        _obstacle_at(c, slow_m, t)
+        out.append(fed(c, both if i % 4 == 0 else flat, t))
+    return out
+
+
+def test_a_flickering_curb_keeps_the_tracks_and_the_slow_down():
+    out = _at_the_curb_then_flicker(DecisionCore())
+    for d in out:
+        assert d.mode == Mode.TRACKS and not d.stop
+    flicker = out[5:]  # the curb lapsed: tracks, still slow, with the slowing reason
+    assert all(d.speed_limit == LIM.slow for d in out)
+    assert any(d.reason == "Obstacle ahead, slowing down" for d in flicker)
+
+
+def test_the_tracks_go_back_to_wheels_tracks_min_s_after_the_last_step_read():
+    c = DecisionCore()
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, both, NOW)
+    last = NOW
+    for i in range(1, 80):
+        t = NOW + i * 0.1
+        d = fed(c, flat, t)
+        _obstacle_at(c, (LIM.obstacle_slow_m + LIM.obstacle_stop_m) / 2, t)
+        if d.mode == Mode.WHEELS:
+            break
+    assert t - last >= LIM.tracks_min_s - 0.1
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Obstacle ahead, slowing down")
+    assert d.speed_limit == LIM.slow
+
+
+def test_a_stop_still_stops_while_the_tracks_are_kept():
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW)
+    _obstacle_at(c, LIM.obstacle_stop_m / 2, NOW + 0.5)
+    d = fed(c, flat, NOW + 0.5)
+    assert d.stop and d.mode == Mode.TRACKS and d.reason == "Obstacle ahead, stopping"
+
+
+def test_wheels_to_tracks_is_immediate():
+    c = DecisionCore()
+    fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW)
+    assert c.mode == Mode.WHEELS
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW + 0.1)
+    assert d.mode == Mode.TRACKS
