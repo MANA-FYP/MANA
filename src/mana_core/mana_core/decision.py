@@ -739,7 +739,11 @@ class DecisionCore:
         return f"{SOMEONE_NEAR}{where}, slowing down"
 
     def _slipping(self) -> bool:
-        return self._ok(self.motion) and self.motion.wheel_slip
+        """Wheel slip, but not while the slides move: the tracks coming down or going up pull the
+        wheels against the odometry, and that is no slip. In Gazebo, on the street past the curb,
+        the chair went to wheels, "slipped" 0.1 s later, went back to tracks, and each change
+        started the slides' time again."""
+        return self._ok(self.motion) and self.motion.wheel_slip and not self._switching()
 
     def _step_still_ahead(self) -> GroundReport | None:
         """On tracks for a step, the nearest step up or curb a sensor still measures ahead within
