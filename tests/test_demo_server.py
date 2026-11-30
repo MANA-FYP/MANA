@@ -111,6 +111,34 @@ def test_in_a_spoken_sentence_only_stop_acts():
     run(with_clients(go))
 
 
+def test_a_question_with_stop_in_it_asks_and_does_not_stop():
+    """ "why did you stop" contains stop, which acts in a sentence; asked as a question it must
+    not, or the answer would blame the user. "stop, why" and a bare "stop" still stop."""
+
+    async def go(client, phone, dash):
+        mw = client.server.app["mw"]
+
+        async def say(text):
+            await phone.send_json({"type": "heard", "text": text, "final": True})
+            for w in text.split():
+                await phone.send_json({"type": "word", "word": w, "confidence": 0.9})
+
+        await say("why did you stop")
+        for _ in range(4):
+            snap = await snapshot_where(dash, lambda s: True)
+            assert not snap["decision"]["stop"]
+        assert not mw.core.stopped_by_user
+        assert mw.inputs[-1]["command"] == "Question"
+        await say("stop, why is that")
+        await snapshot_where(dash, lambda s: s["decision"]["stop"])
+        await say("go")
+        await snapshot_where(dash, lambda s: not s["decision"]["stop"])
+        await say("stop")
+        await snapshot_where(dash, lambda s: s["decision"]["stop"])
+
+    run(with_clients(go))
+
+
 def test_with_the_laptop_recogniser_go_in_a_sentence_of_unknown_words_does_not_start():
     """Waqas (#196): Vosk gives "don't go" as "[unk] go"; that "go" must not start the device."""
     from demo.speech import CommandRecognizer
@@ -608,3 +636,83 @@ def test_a_stairs_model_that_takes_depth_is_asked_with_the_frames_depth():
         assert asked == [None]
 
     run(with_clients(go, classifier=DepthSegmenter()))
+
+
+def test_a_page_that_takes_no_message_is_dropped_and_holds_up_no_one(monkeypatch):
+    """A dashboard left with a dead connection: its send never ends. The tick still ends within
+    about SEND_TIMEOUT_S, the page is dropped, and the next tick does not wait for it (26 Nov)."""
+    import time
+
+    from demo import server
+
+    monkeypatch.setattr(server, "DASHBOARD_SEND_TIMEOUT_S", server.SEND_TIMEOUT_S)  # quick
+
+    class Stuck:
+        closed = False
+
+        async def send_json(self, message):
+            await asyncio.sleep(3600)
+
+        async def close(self):
+            self.closed = True
+
+    class Fine:
+        def __init__(self):
+            self.got = []
+
+        async def send_json(self, message):
+            self.got.append(message["type"])
+
+    async def go():
+        app = build_app()
+        stuck, fine = Stuck(), Fine()
+        app["dashboards"].update({stuck, fine})
+        start = time.monotonic()
+        await server.broadcast(app)
+        first = time.monotonic() - start
+        start = time.monotonic()
+        await server.broadcast(app)
+        second = time.monotonic() - start
+        await asyncio.sleep(0.05)
+        return first, second, stuck, fine, app
+
+    first, second, stuck, fine, app = run(go())
+    assert first < server.SEND_TIMEOUT_S + 0.4 and second < 0.3, (first, second)
+    assert stuck not in app["dashboards"] and stuck.closed
+    assert fine.got == ["snapshot", "snapshot"]
+
+
+def test_a_stuck_dashboard_does_not_delay_the_phone(monkeypatch):
+    """The phone gets its state at once while a dashboard's send never ends, and the dashboard
+    gets a longer wait than the phone before it is dropped."""
+    import time
+
+    from demo import server
+
+    assert server.DASHBOARD_SEND_TIMEOUT_S > server.SEND_TIMEOUT_S
+
+    class Stuck:
+        async def send_json(self, message):
+            await asyncio.sleep(3600)
+
+        async def close(self):
+            pass
+
+    class Phone:
+        got_at = None
+
+        async def send_json(self, message):
+            self.got_at = time.monotonic()
+
+    async def go():
+        app = build_app()
+        phone = Phone()
+        app["dashboards"].add(Stuck())
+        app["phones"].add(phone)
+        start = time.monotonic()
+        await server.broadcast(app)
+        return phone.got_at - start
+
+    monkeypatch.setattr(server, "DASHBOARD_SEND_TIMEOUT_S", 0.6)
+    delay = run(go())
+    assert delay < 0.2, delay
