@@ -1512,7 +1512,7 @@ def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_
     assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
     c = DecisionCore()
     t = _after_the_curb(c)
-    d = fed(c, (ground(DEPTH, Ground.CURB, 0.4),), t + 0.2)  # one sensor only: a stop
+    d = fed(c, (ground(DEPTH, Ground.CURB, 0.2),), t + 0.2)  # one sensor only: a stop
     assert d.stop and d.reason == STEP_STOP
 
 
@@ -1643,3 +1643,92 @@ def test_real_wheel_slip_held_for_seconds_stays_on_tracks_at_slow_speed():
         assert d.mode == Mode.TRACKS and d.speed_limit <= c.limits.slow
         full += d.speed_limit == 1.0
     assert full == 0
+
+
+# ---- #328 review: a real curb just after going back to wheels still stops the chair
+
+SEAT = Mount(
+    front_wheels_m=0.45,
+    front_tracks_m=1.1,
+    camera_m=0.35,
+    depth_camera_m=0.35,
+    top_mps=1.2,
+    reaction_s=0.4,
+    decel_mps2=3.0,
+)
+
+
+def _second_curb(first_m, cam_sees=False, manual=False):
+    """The review's run: on tracks for a curb, level until back on wheels at t, then a second,
+    real curb first seen at t+0.3 s first_m from the tracks' tip, by the 3D camera (and the
+    camera if cam_sees). The chair moves by each decision (Mount.speed_mps, braking after a
+    stop), a report every 0.05 s. Returns the decisions and how far short the wheels are at
+    the end (below 0: they reached the curb)."""
+    c = DecisionCore(mount=SEAT)
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    t = NOW
+    fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), t)
+    while c.mode == Mode.TRACKS:
+        t += 0.05
+        fed(c, flat, t)
+    back, x, curb, out = t, 0.0, None, []
+    if manual:
+        c.on_command(Command.WHEELS, 0.9)
+    while t < back + 6.0:
+        t += 0.05
+        x += c._own_mps() * 0.05
+        if curb is None and t >= back + 0.3 - 1e-9:
+            curb = x + SEAT.front_tracks_m + first_m
+        if curb is not None and x + SEAT.front_wheels_m >= curb:
+            return out, curb - x - SEAT.front_wheels_m
+        if curb is None:
+            fed(c, flat, t)
+            continue
+        cam = ground(CAM, Ground.CURB if cam_sees else Ground.FLAT)
+        out.append(fed(c, (cam, ground(DEPTH, Ground.CURB, curb - x - SEAT.depth_camera_m)), t))
+    return out, curb - x - SEAT.front_wheels_m
+
+
+@pytest.mark.parametrize("first_m", [0.4, 0.6, 0.8, 1.0])
+def test_a_curb_seen_coming_in_after_going_back_to_wheels_stops_short(first_m):
+    """The review's table: the read drops under SELF_READ_M while the stop holds, and the stop
+    let go at full speed into the curb."""
+    out, short_m = _second_curb(first_m)
+    assert short_m > 0.2 and out[-1].stop and out[-1].reason == STEP_STOP
+    first = next(i for i, d in enumerate(out) if d.stop)
+    assert all(d.stop and d.reason == STEP_STOP for d in out[first:])
+
+
+@pytest.mark.parametrize("first_m", [0.1, 0.2, 0.3])
+def test_a_curb_first_seen_near_the_tip_after_going_back_to_wheels_stops(first_m):
+    """Seen first within SELF_READ_M out of flat ground: it may be the slides, so it does not
+    change to tracks, but it stops, and the stop holds as the read comes down to 0 m."""
+    out, short_m = _second_curb(first_m)
+    assert out[0].stop and out[0].reason == STEP_STOP
+    assert all(d.stop and d.reason == STEP_STOP for d in out)
+    assert short_m >= -1e-9
+
+
+@pytest.mark.parametrize("first_m", [0.1, 0.2])
+def test_a_curb_near_the_tip_both_sensors_see_stops_or_changes_to_tracks_at_once(first_m):
+    """The 3D camera's read may be the slides, so it is no confirmation: a stop, never wheels
+    going on (the camera alone only slows down)."""
+    out, _ = _second_curb(first_m, cam_sees=True)
+    assert out[0].stop or out[0].mode == Mode.TRACKS
+    assert all(d.stop or d.mode == Mode.TRACKS for d in out)
+
+
+@pytest.mark.parametrize("first_m", [0.1, 0.25])
+def test_manual_wheels_do_not_roll_onto_a_curb_near_the_tip_after_a_change(first_m):
+    out, short_m = _second_curb(first_m, manual=True)
+    assert all(d.stop and d.reason == STEP_STOP for d in out)
+    assert short_m >= -1e-9
+
+
+def test_the_slides_own_curb_at_0_m_only_slows_down():
+    """The read recorded in Gazebo, at the front itself out of flat ground: no stop and no
+    change to tracks (the loop), but slower until it has gone."""
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(DEPTH, Ground.CURB, 0.0),), t + 0.3)
+    assert (d.mode, d.stop, d.speed_limit) == (Mode.WHEELS, False, LIM.slow)
