@@ -44,6 +44,13 @@ from PIL import Image
 
 DATASET = "6kffmjt7g2"
 API = f"https://data.mendeley.com/public-api/datasets/{DATASET}"
+
+
+def _request(url: str) -> urllib.request.Request:
+    """Python's default user agent gets 403 Forbidden from Mendeley (lab PC, 30 Nov)."""
+    return urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (dataset download)"})
+
+
 STAIR_ID = 15  # as tools/train_stair_seg.py
 BLOCK = 60  # files per session
 
@@ -134,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         listing = json.loads(a.listing.read_text())["files"]
     else:
         try:
-            with urllib.request.urlopen(API, timeout=120) as r:
+            with urllib.request.urlopen(_request(API), timeout=120) as r:
                 listing = json.load(r)["files"]
         except Exception as e:  # no network, or the API moved
             print(f"cannot read Mendeley's listing {API}: {e}", file=sys.stderr)
@@ -144,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
         p = cache / e["folder_id"] / e["filename"]
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
-            urllib.request.urlretrieve(e["content_details"]["download_url"], p)
+            with urllib.request.urlopen(_request(e["content_details"]["download_url"])) as r:
+                p.write_bytes(r.read())
         return p
 
     roles = folder_roles(listing, fetch)
