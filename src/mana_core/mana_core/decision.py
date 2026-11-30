@@ -106,6 +106,7 @@ _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensor
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
     "stairs down": tuple(STEPS),
 }
+EDGE_CLEAR_M = 1.0  # a held edge stop lets go when the ground is measured this far past the edge
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
@@ -352,6 +353,7 @@ class DecisionCore:
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
         self._seen_at: dict[str, float] = {}  # stop branch: when its hazard was last seen
         self._latch: dict[str, set] = {}  # held stop: the sensors that saw its hazard
+        self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self.tree = self._build()
@@ -547,6 +549,7 @@ class DecisionCore:
             # the clock went back (a world reset, a bag played again): what was seen is gone
             self._seen_at.clear()
             self._latch.clear()
+            self._edge.clear()
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self._slow_last = None
         self._seen_at.update({name: now for name, s in seen.items() if s})
@@ -693,6 +696,38 @@ class DecisionCore:
                 }
             elif name in self._latch and self._latch[name] <= self._usable_sensors():
                 del self._latch[name]
+            self._update_edge(name, seen[name], kinds)
+
+    def _update_edge(self, name: str, seen: bool, kinds: tuple) -> None:
+        """A stop also holds where its edge is, as travelled_m plus the hazard's distance, until
+        the 3D camera measures ground at least EDGE_CLEAR_M past it. Close to the edge the camera
+        is blind (its near ground is out of view), so fresh reports of level ground there prove
+        nothing. Needs the device's speed (Mount.top_mps) to tell where the edge is. A yes to the
+        stairs down, or tracks that may cross the step, end it: those stops are not held then."""
+        if self.mount.top_mps <= 0:
+            return
+        if seen:
+            near = [
+                r.distance_m
+                for r in self._grounds()
+                if r.ground in kinds and math.isfinite(r.distance_m)
+            ]
+            if near:
+                self._edge[name] = self.travelled_m + min(near)
+        elif name in self._edge:
+            past = self._edge[name] + EDGE_CLEAR_M
+            if (
+                (name == "stairs down" and self.down_ok)
+                or (name == "lone step" and self._may_cross_a_step())
+                or any(
+                    r.source == Source.DEPTH_CAMERA
+                    and r.ground in (Ground.FLAT, Ground.RAMP)
+                    and self.travelled_m + r.distance_m >= past  # NaN never is
+                    for r in self.ground.values()
+                    if self._ok(r)
+                )
+            ):
+                del self._edge[name]
 
     def _held(self, name: str) -> bool:
         """The hazard of a stop branch was seen within hold_s: one reading over a limit, or one
@@ -700,6 +735,7 @@ class DecisionCore:
         the limit still counts as seen (#97)."""
         return (
             name in self._latch
+            or name in self._edge
             or self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
         )
 

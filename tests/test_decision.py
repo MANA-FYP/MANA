@@ -1495,3 +1495,66 @@ def test_a_lone_step_stop_and_the_stairs_question_hold_without_reports():
     c = core(*stairs_down())
     assert c.decision.reason == ASK_DOWN
     assert all(d.reason == ASK_DOWN for d in _silence(c, 0.1, 5.0))
+
+
+# ---- an edge stop also holds where the edge is, while the camera cannot see near it
+
+
+def _stopped_at_an_edge(kind=Ground.DROP, distance=0.9):
+    c = DecisionCore(mount=BRAKES)
+    c.on_ground(ground(CAM, Ground.FLAT))
+    c.on_ground(ground(DEPTH, kind, distance))
+    c.on_motion(level())
+    assert c.tick(NOW).stop
+    return c
+
+
+def _blind(c, at, distance=0.5, kind=Ground.FLAT):
+    return fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, kind, distance)), at)
+
+
+def test_a_drop_stop_holds_while_fresh_reports_show_ground_in_the_blind_zone():
+    c = _stopped_at_an_edge()
+    assert all(_blind(c, NOW + 0.1 + i / 10).stop for i in range(60))
+    assert _blind(c, NOW + 7.0, kind=Ground.FLAT, distance=math.nan).stop
+
+
+def test_the_edge_stop_lets_go_when_the_3d_camera_measures_ground_past_the_edge():
+    c = _stopped_at_an_edge()
+    assert _blind(c, NOW + 1.0).stop
+    assert _blind(c, NOW + 1.1, distance=1.5).stop  # 0.6 m past the edge: not far enough
+    assert _blind(c, NOW + 1.2, distance=2.0, kind=Ground.UNKNOWN).stop  # not ground
+    c.on_ground(GroundReport(NOW + 1.3, 0.2, DEPTH, Ground.FLAT, 2.0))  # untrusted
+    c.on_motion(level(age=-1.3))
+    assert c.tick(NOW + 1.3).stop
+    assert not _blind(c, NOW + 1.4, distance=2.0).stop
+
+
+def test_only_the_3d_camera_lets_an_edge_stop_go():
+    c = _stopped_at_an_edge()
+    assert fed(c, (ground(CAM, Ground.FLAT, 2.0), ground(DEPTH, Ground.FLAT, 0.5)), NOW + 1.0).stop
+
+
+def test_a_drop_never_seen_is_not_held_by_the_edge_latch():
+    c = DecisionCore(mount=BRAKES)
+    for i in range(20):
+        d = fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT, 0.5)), NOW + i / 10)
+        assert not d.stop
+
+
+def test_the_edge_latch_does_not_stop_the_start():
+    assert not mounted(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)).decision.stop
+
+
+def test_a_yes_still_takes_the_chair_down_stairs_held_by_the_edge_latch():
+    c = DecisionCore(mount=BRAKES)
+    reports = [
+        GroundReport(NOW, 0.9, r.source, r.ground, r.distance_m, r.step_height_m)
+        for r in stairs_down()
+    ]
+    for r in reports:
+        c.on_ground(r)
+    c.on_motion(level())
+    assert c.tick(NOW).reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    assert c.tick(NOW + 0.1).reason != ASK_DOWN
