@@ -1512,3 +1512,20 @@ def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_
     t = _after_the_curb(c)
     d = fed(c, (ground(DEPTH, Ground.CURB, 0.2),), t + 0.2)  # one sensor only: a stop
     assert d.stop and d.reason == STEP_STOP
+
+
+def test_real_wheel_slip_held_for_seconds_stays_on_tracks_at_slow_speed():
+    """Review of #312: slip was ignored while the slides moved after the change to tracks that
+    the slip itself caused, so level ground sent the chair back to wheels at full speed and the
+    flap went on (67 of 70 ticks at full speed)."""
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(30):
+        fed(c, flat, 100.0 + i * 0.1)
+    assert c.mode == Mode.WHEELS
+    full = 0
+    for i in range(70):
+        d = _slip(c, 103.0 + i * 0.1)
+        assert d.mode == Mode.TRACKS and d.speed_limit <= c.limits.slow
+        full += d.speed_limit == 1.0
+    assert full == 0
