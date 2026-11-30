@@ -92,6 +92,8 @@ class Priority(IntEnum):
 
 STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
 HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core asks before those
+FLIGHT_RUN_M = 1.0  # level this far on from the yes, stairs down elsewhere are not its flight
+FLIGHT_SLACK_M = 0.2  # the travelled distance is an estimate, from the speeds allowed
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
@@ -231,6 +233,9 @@ class Limits:
     # within down_near_m of where it saw them begin, both from the sensor's own distance (second
     # and third reviews of #262): at the chair's slow speed down_forget_s alone is half a metre
     down_near_m: float = 0.3
+    # a step down no taller than this is a flight's riser (as the 3D camera's reader has it): only
+    # stairs down with such a step are the flight a yes was for (review of #318)
+    riser_max_m: float = 0.25
     hold_s: float = 0.5  # a stop holds this long after its hazard was last seen (#97)
     # and a slow-down this long: one camera report coming late now and then made "Possible step
     # ahead, slowing down" and "Level ground" take turns several times a second (Gazebo)
@@ -443,6 +448,8 @@ class DecisionCore:
         self.down_went = False  # and the device went down pitched since that yes
         self.down_really_at = -math.inf  # a sensor's own stairs down last seen: when, and
         self.down_start_m = 0.0  # where they begin, along the way the device has travelled
+        self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
+        self.down_yes_m = 0.0  # and how far the device had travelled then
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -638,6 +645,8 @@ class DecisionCore:
             self.asking_down or self.now - self.asked_at <= self.limits.answer_s
         ):
             self.down_ok = True  # also just after the question, which one reading can end
+            self.down_flight_m = self.down_start_m
+            self.down_yes_m = self.travelled_m
         elif command in (Command.SPEED_UP, Command.SLOW_DOWN):
             self.automatic = False
             step = SPEED_STEP if command == Command.SPEED_UP else -SPEED_STEP
@@ -698,6 +707,23 @@ class DecisionCore:
                 ),
                 default=self.travelled_m + self.mount.front_m(self.mode, self._switching()),
             )
+        if (
+            self.down_ok
+            and not self.down_went
+            and not self._descending()
+            and self.travelled_m - self.down_yes_m > FLIGHT_RUN_M
+            and any(
+                r.ground == Ground.STAIRS_DOWN
+                and math.isfinite(r.distance_m)
+                and not self._where_yes_was_given(r)
+                for r in self.ground.values()
+                if self._ok(r)
+            )
+        ):
+            # level, never gone down, a good way on from the yes, and a sensor's stairs down are
+            # somewhere else: a pit beside the flight read as stairs down (Gazebo). The yes was
+            # for the flight; ask again
+            self.down_ok = False
         if self.down_ok and self._descending():
             self.down_went = True
         elif self.down_went and self._level_held():
@@ -825,8 +851,38 @@ class DecisionCore:
         edge_m = self.limits.edge_m if edge_m is None else edge_m
         return any(
             (r.distance_m <= edge_m or (self.mount.unknown_drop_stops and math.isnan(r.distance_m)))
-            and (r.ground == Ground.DROP or (r.ground == Ground.STAIRS_DOWN and not confirmed))
+            and (
+                r.ground == Ground.DROP
+                or (r.ground == Ground.STAIRS_DOWN and not confirmed and not self._the_flight(r))
+            )
             for r in self._grounds()
+        )
+
+    def _the_flight(self, report: GroundReport) -> bool:
+        """After the yes, a sensor's own stairs down are the flight the yes was for, level at the
+        top edge as well as pitched on it: in Gazebo the 3D camera alone saw them there, the
+        classifier looking over the edge, and "Stairs down ahead, stopping" held the chair for
+        0.4 to 1 s, for good once a stop latches. Not a drop taken for them (relabelled), and only
+        with a step a flight's riser can be (riser_max_m; an unknown one is not known to be): a
+        0.5 to 0.75 m pit near the flight, read as stairs down, still stops (review of #318). And
+        only while the chair can still stand still short of them: at the edge itself one level
+        sensor never lets it on; a second sensor's stairs down or the chair pitched on the flight
+        do. And only where the yes was given: stairs down 2 to 3 m on, a pit beside the flight
+        read as stairs down, are another place, however long the yes is kept alive."""
+        return (
+            self.down_ok
+            and not report.relabelled
+            and report.step_height_m <= self.limits.riser_max_m
+            and report.distance_m > self.mount.travel_m(self.moving_speed)
+            and self._where_yes_was_given(report)
+        )
+
+    def _where_yes_was_given(self, report: GroundReport) -> bool:
+        """The stairs down are where they began when the yes was given, along the way the device
+        has travelled, from the sensor's own distance (an unknown distance is not known to be)."""
+        return (
+            abs(self._place_m(report.source) - self.down_flight_m)
+            <= 2 * self.limits.down_near_m + FLIGHT_SLACK_M
         )
 
     def _drop_reason(self) -> str:
