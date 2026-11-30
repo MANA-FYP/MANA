@@ -469,3 +469,55 @@ def test_a_real_drop_on_level_floor_half_a_second_after_a_climb_reads_drop_not_s
     pitch = hold.pitch(0.5, None)
     r = dp.read_ground(render(step(0.6, -height)), CAM, chair_pitch_rad=pitch)
     assert r.ground == dp.DROP, (pitch, r)
+
+
+# ---- no stairs down read from a camera pitched nose up, with no pitch known
+
+NOSE_UP = -0.45  # rad, 26 degrees: the chair on the top steps of a flight, Gazebo's imu_lost
+
+
+def nose_up_over_a_flight(pitch=NOSE_UP):
+    """The camera of a chair pitched nose up on a flight of two more risers up to a landing."""
+    cam = dp.Camera(CAM.fx, CAM.fy, CAM.cx, CAM.cy, 0.945 / math.cos(pitch), 0.6 + pitch)
+    up = lambda a: 0.17 * np.clip(np.floor((a - 0.03) / 0.33) + 1, 0, 2)  # noqa: E731
+    return render(up, cam=cam)
+
+
+def test_a_nose_up_view_read_with_pitch_0_and_nothing_said_of_it_is_stairs_down_as_before():
+    # the landing ahead falls away in a line when read as level: the bug (#284)
+    image = nose_up_over_a_flight()
+    assert dp.read_ground(image, CAM).ground == dp.STAIRS_DOWN
+
+
+def test_with_no_pitch_known_a_nose_up_view_is_not_stairs_down():
+    r = dp.read_ground(nose_up_over_a_flight(), CAM, pitch_known=False)
+    assert r.ground != dp.STAIRS_DOWN
+
+
+def test_with_its_pitch_known_the_same_view_is_read_as_before():
+    image = nose_up_over_a_flight()
+    assert dp.read_ground(image, CAM, chair_pitch_rad=NOSE_UP, pitch_known=True).ground not in (
+        dp.STAIRS_DOWN,
+        dp.DROP,
+    )
+
+
+@pytest.mark.parametrize("at", [0.8, 1.2, 1.5])
+def test_with_no_pitch_known_stairs_down_seen_from_level_ground_are_still_stairs_down(at):
+    r = dp.read_ground(render(stairs(at, -0.17)), CAM, pitch_known=False)
+    assert r.ground == dp.STAIRS_DOWN
+    assert r.distance_m == pytest.approx(at, abs=0.1)
+
+
+@pytest.mark.parametrize("ground", [step(0.8, -0.3), step(0.6, -0.6), step(2.0, -1.0)])
+def test_with_no_pitch_known_a_drop_is_still_a_drop(ground):
+    assert dp.read_ground(render(ground), CAM, pitch_known=False).ground == dp.DROP
+
+
+def test_the_hold_says_when_it_has_no_pitch_to_go_by():
+    hold = dp.PitchHold()
+    assert hold.pitch(0.0, None) == 0.0 and hold.unknown
+    assert hold.pitch(0.1, -0.5) == -0.5 and not hold.unknown
+    assert hold.pitch(0.3, None) == -0.5 and not hold.unknown  # held
+    assert hold.pitch(0.9, None) == 0.0 and hold.unknown  # expired
+    assert hold.pitch(1.0, 0.0) == 0.0 and not hold.unknown  # level ground found: known

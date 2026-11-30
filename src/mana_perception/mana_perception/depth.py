@@ -86,6 +86,10 @@ class Settings:
     # (the mount's height is known to about 2 cm)
     ramp_rise_m: float = 0.02  # and climb or fall at least this much where it is seen
     stairs_m: float = 1.0  # look this far past the first step for more steps
+    tilt_slope: float = 0.2  # with no pitch known, ground falling away this steadily (about 11
+    # degrees), over tilt_span_m, from the nearest ground in view, is the camera pitched nose up
+    tilt_span_m: float = 1.0
+    tilt_fit_m: float = 0.03  # how closely that ground follows its line: stairs are off it by 5 cm
 
 
 DEFAULTS = Settings()
@@ -283,7 +287,23 @@ def _slope_from_blind_zone(d, h, changes, settings):
     return float(np.clip(-at_zero / slope, 0.0, d[0]))  # where the line meets the chair's level
 
 
-def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: float = 0.0) -> Reading:
+def _steady_fall(d, h, settings) -> bool:
+    """The ground in view is one straight line falling away from the nearest bin: what level ground
+    ahead looks like when the camera is pitched nose up more than the pitch it is read with. A
+    flight of stairs down is no straight line: its treads are flat, off it by about 5 cm."""
+    if d.size < 2 or d[-1] - d[0] < settings.tilt_span_m:
+        return False
+    slope, at_zero = np.polyfit(d, h, 1)
+    rms = np.sqrt(np.mean((slope * d + at_zero - h) ** 2))
+    return slope <= -settings.tilt_slope and rms <= settings.tilt_fit_m
+
+
+def classify(
+    prof: Profile,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    pitch_known: bool = True,
+) -> Reading:
     """One ground reading from a profile: the nearest change in the ground ahead.
 
     chair_pitch_rad is the chair's own pitch, already in the profile's camera (tilted()). Heights
@@ -292,6 +312,11 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
     blind-zone check compares the nearest ground with the plane the chair stands on, carried on
     ahead, and allows for a slope that starts in the blind zone, at the foot or the crest of a
     ramp, before the chair has tilted (_slope_from_blind_zone).
+
+    pitch_known is False when the IMU is lost and neither the floor plane nor a held climbing pitch
+    gives one (PitchHold.unknown). Read with pitch 0 then, a camera pitched nose up sees level
+    ground ahead fall away in a line, and its steps read as stairs down: that is UNKNOWN, not stairs
+    down. A drop is not touched, nor stairs down seen over level ground.
     """
     have = ~np.isnan(prof.height_m)
     d, h = prof.distance_m[have], prof.height_m[have]
@@ -305,6 +330,7 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
     changes = np.flatnonzero(np.abs(np.diff(h)) >= settings.step_m / 2)
     if changes.size:
         near[changes[0] + 1 :] = False
+    fall = (d, h)  # the profile as seen, for _steady_fall
     level = float(np.median(h[near]))  # height of the nearest ground seen, against the chair's
     # the plane the chair stands on, carried on ahead: higher ahead going up (nose up). Only on a
     # ramp does that plane go on. Nose up steeper than a steep ramp, the chair can only be climbing
@@ -366,7 +392,10 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
             later = [s for s in steps if s[0] > edge + 1e-9]  # the jump across the hole is this one
             steps = [(edge, lower - float(h[i]))] + later
     if steps:
-        return _read_steps(steps, settings)
+        r = _read_steps(steps, settings)
+        if r.ground == STAIRS_DOWN and not pitch_known and _steady_fall(*fall, settings):
+            return Reading(UNKNOWN)
+        return r
     if ramp_from is not None:
         return Reading(RAMP, ramp_from)
     ramp = _ramp(d, h, settings)
@@ -409,12 +438,16 @@ def to_metres(encoding: str, rows: int, cols: int, step: int, data, big_endian=F
 
 
 def read_ground(
-    depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS, chair_pitch_rad: float = 0.0
+    depth: np.ndarray,
+    cam: Camera,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    pitch_known: bool = True,
 ) -> Reading:
     """The ground ahead in one depth image, with the camera as mounted and the chair's own pitch
-    (REP 103: nose down is positive; 0 when unknown)."""
+    (REP 103: nose down is positive; 0 when unknown, and then pitch_known is False)."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
-    return classify(profile(depth, seen_by, settings), settings, chair_pitch_rad)
+    return classify(profile(depth, seen_by, settings), settings, chair_pitch_rad, pitch_known)
 
 
 def floor_pitch(
@@ -474,13 +507,15 @@ class PitchHold:
     def __init__(self, hold_s: float = 0.45, min_rad: float = math.radians(6)):
         self.hold_s, self.min_rad = hold_s, min_rad
         self.last: tuple[float, float] | None = None  # (pitch, seconds when found)
+        self.unknown = True  # the last pitch() had nothing to go by and gave 0
 
     def pitch(self, now_s: float, found: float | None) -> float:
         """`found` (IMU or floor plane) if any, else the held pitch if recent, else 0."""
+        self.unknown = False
         if found is not None:
             self.last = (found, now_s) if abs(found) > self.min_rad else None
             return found
         if self.last is not None and 0 <= now_s - self.last[1] <= self.hold_s:
             return self.last[0]
-        self.last = None
+        self.last, self.unknown = None, True
         return 0.0
