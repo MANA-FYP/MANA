@@ -61,6 +61,7 @@ class DepthNode(Node):
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.chair_roll = 0.0  # with the pitch, from the same report
         self.cam: dp.Camera | None = None
+        self.flight = dp.FlightMemory()  # stairs down read just before: the top of a flight
         self.last: Time | None = None
         self.warned: set[str] = set()
         self.create_subscription(CameraInfo, "depth/camera_info", self.on_info, 10)
@@ -121,7 +122,7 @@ class DepthNode(Node):
             return
         self.last = now
         pitch = self.pitch_now(now, image)
-        r = dp.read_ground(image, self.cam, self.settings, pitch)
+        r = self.flight.read(image, self.cam, self.settings, pitch, now.nanoseconds / 1e9)
         msg = GroundReport(
             trust=0.0 if r.ground == dp.UNKNOWN else self.trust,
             source=GroundReport.DEPTH_CAMERA,
