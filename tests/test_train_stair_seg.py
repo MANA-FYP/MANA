@@ -155,3 +155,22 @@ def test_an_augmented_frame_keeps_its_mask_on_its_stairs_and_its_depth_uncoloure
         if sa.any() and (sa == 0).any():
             assert xa[:3, sa == 1].mean() > xa[:3, sa == 0].mean()  # mask still on the bright part
         assert torch.allclose(xa[3], torch.full_like(xa[3], 0.25))  # depth is not recoloured
+
+
+def test_the_classes_learnt_are_an_argument_not_a_module_global(tmp_path):
+    root = tmp_path / "t" / "s1" / "camera_chest"
+    (root / "video_frames").mkdir(parents=True)
+    (root / "segmentation_masks").mkdir(parents=True)
+    Image.new("RGB", (64, 48)).save(root / "video_frames" / "000000.png")
+    mask = np.full((48, 64, 3), 0, np.uint8)
+    mask[..., 0] = 2  # all curb
+    Image.fromarray(mask).save(root / "segmentation_masks" / "000000.png")
+    pair = [(root / "video_frames" / "000000.png", root / "segmentation_masks" / "000000.png")]
+    assert tss.TARGET_IDS == (tss.STAIR_ID,)
+    assert float(tss.StairSeg(pair)[0][1].mean()) == 0.0  # the default still learns stairs
+    ds = tss.StairSeg(pair, target_ids=(2,))
+    tss.TARGET_IDS = (99,)  # a worker that re-imported the module would see something else
+    try:
+        assert float(ds[0][1].mean()) == 1.0
+    finally:
+        tss.TARGET_IDS = (tss.STAIR_ID,)

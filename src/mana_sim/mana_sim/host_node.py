@@ -7,18 +7,30 @@ watchdog_s seconds the chair stops: a host must never keep driving on an old req
 With follow_driver true, it also follows cmd_vel (geometry_msgs/Twist: linear.x forward, angular.z
 turn) from whoever drives, capped by the drive request. Without it the chair drives straight at the
 speed limit, as the scripted scenarios need.
+
+With tracker pid or mpc (default none, which changes nothing), the forward speed the host would
+send is passed through a speed tracker (mana_sim.tracker) that uses the speed from odom and the
+pitch from motion (REP 103, as sent). The tracker is clipped to the request's speed limit, never
+reverses, and a stop bypasses it. If odom is older than odom_max_age_s the tracker is bypassed and
+the host's own speed is sent, with a warning.
 """
+
+import math
+from dataclasses import replace
 
 import rclpy
 from geometry_msgs.msg import Twist, Vector3
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import Float64
 
-from mana_msgs.msg import DriveRequest
-from mana_sim.host import TRACKS, WATCHDOG_S, WHEELS, Host, HostCommand
+from mana_msgs.msg import DriveRequest, MotionReport
+from mana_sim.host import TOP_SPEED, TRACKS, WATCHDOG_S, WHEELS, Host, HostCommand
+from mana_sim.tracker import MpcTracker, PidTracker, track_speed
 
 CHAIR = "/model/mana_chair"
+TICK_S = 0.05
 
 
 class HostNode(Node):
@@ -27,12 +39,23 @@ class HostNode(Node):
         self.watchdog_s = self.declare_parameter("watchdog_s", WATCHDOG_S).value
         self.follow_driver = self.declare_parameter("follow_driver", False).value
         self.host = Host()
+        kind = self.declare_parameter("tracker", "none").value
+        self.tracker = {"pid": PidTracker, "mpc": MpcTracker}.get(kind)
+        if kind not in ("none", "pid", "mpc"):
+            self.get_logger().warning(f"unknown tracker {kind!r}: using none")
+        if self.tracker:
+            self.tracker = self.tracker(dt=TICK_S, top_speed=TOP_SPEED)
+        self.odom_max_age_s = self.declare_parameter("odom_max_age_s", WATCHDOG_S).value
+        self.v_meas, self.pitch = 0.0, 0.0
+        self.odom_at = -math.inf  # no odom yet counts as stale
         self.request: tuple[int, bool, float] | None = None
         self.received_at = 0.0
         self.driver: tuple[float, float] | None = None
         self.driver_at = 0.0
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         self.create_subscription(Twist, "cmd_vel", self.on_driver, 10)
+        self.create_subscription(Odometry, "odom", self.on_odom, 10)
+        self.create_subscription(MotionReport, "motion", self.on_motion, 10)
         self.wheels = self.create_publisher(Twist, f"{CHAIR}/wheels_cmd_vel", 10)
         self.tracks = self.create_publisher(Twist, f"{CHAIR}/tracks_cmd_vel", 10)
         self.wheel_lift = self.create_publisher(Float64, f"{CHAIR}/joint/wheel_lift/cmd_pos", 10)
@@ -40,7 +63,7 @@ class HostNode(Node):
             self.create_publisher(Float64, f"{CHAIR}/joint/track_lift_{side}/cmd_pos", 10)
             for side in ("left", "right")
         ]
-        self.create_timer(0.05, self.tick)
+        self.create_timer(TICK_S, self.tick)
 
     def now(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
@@ -58,6 +81,13 @@ class HostNode(Node):
     def on_driver(self, m: Twist) -> None:
         self.driver, self.driver_at = (float(m.linear.x), float(m.angular.z)), self.now()
 
+    def on_odom(self, m: Odometry) -> None:
+        self.v_meas = float(m.twist.twist.linear.x)  # the encoders' forward speed
+        self.odom_at = self.now()
+
+    def on_motion(self, m: MotionReport) -> None:
+        self.pitch = float(m.pitch_rad)
+
     def tick(self) -> None:
         now = self.now()  # the simulation clock (use_sim_time): the slides move on it
         command = self.host.follow(
@@ -69,7 +99,45 @@ class HostNode(Node):
             self.driver_at,
             self.follow_driver,
         )
-        self.send(command)
+        self.send(self.track(command))
+
+    def track(self, c: HostCommand) -> HostCommand:
+        """Pass the forward speed through the tracker. Never above what the host would send: the
+        tracker is clipped to the core's speed limit; a stop or a reverse goes through as it is."""
+        if self.tracker is None or self.request is None:
+            return c
+        mode, stop, limit = self.request
+        wheels = c.wheels_mps if mode == WHEELS else c.tracks_mps
+        if wheels < 0.0 or mode not in (WHEELS, TRACKS):
+            self.tracker.reset()
+            return c
+        u, bypassed = track_speed(
+            self.tracker,
+            wheels,
+            self.v_meas,
+            self.now() - self.odom_at,
+            self.odom_max_age_s,
+            limit,
+            stop,
+            self.pitch,
+        )
+        if bypassed:
+            self.get_logger().warning(
+                f"odom older than {self.odom_max_age_s} s: tracker bypassed",
+                throttle_duration_sec=5.0,
+            )
+        if mode == WHEELS:
+            return replace(c, wheels_mps=u)
+        return replace(c, tracks_mps=u)
+
+    def report_tracker(self) -> None:
+        """One line for the lab check (scripts tracker_inner.sh reads it from the log)."""
+        t = self.tracker
+        if t is not None:
+            solves, ms = getattr(t, "solves", 0), 1000 * getattr(t, "solve_s", 0.0)
+            mean = ms / solves if solves else 0.0
+            fb = getattr(t, "fallbacks", 0)
+            print(f"TRACKER_STATS solves={solves} mean_ms={mean:.3f} fallbacks={fb}", flush=True)
 
     def send(self, c: HostCommand) -> None:
         self.wheel_lift.publish(Float64(data=c.wheel_lift))
@@ -87,6 +155,7 @@ def main(args=None):
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        node.report_tracker()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

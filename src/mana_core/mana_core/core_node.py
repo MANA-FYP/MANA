@@ -6,7 +6,9 @@ Messages for the user go through a queue (messages.py): one at a time, the most 
 With the parameter directions set, the node also says what is ahead, for a host with no chair such
 as a smart cane. The thresholds in Limits are ROS parameters with the same names. With the
 parameter controller set to baseline, the if-else baseline (baseline.py) decides instead, so a
-drive can be repeated and compared (#81).
+drive can be repeated and compared (#81). The device's mobility state (mobility.py: floor
+navigation, stair ascent, emergency stop, ...) goes out on mobility_state every tick, for the
+host's own control.
 """
 
 from dataclasses import fields
@@ -15,10 +17,12 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
+from std_msgs.msg import String
 
 from mana_core import decision as d
 from mana_core.baseline import BaselineController
-from mana_core.messages import Message, MessageQueue, direction
+from mana_core.messages import Message, MessageQueue, WayTeller, direction
+from mana_core.mobility import Supervisor
 from mana_msgs.msg import (
     DriveRequest,
     GroundReport,
@@ -30,6 +34,7 @@ from mana_msgs.msg import (
     PresenceReport,
     UserCommand,
     UserMessage,
+    WayReport,
 )
 
 
@@ -71,8 +76,14 @@ class CoreNode(Node):
         self.create_subscription(PresenceReport, "presence", self.on_presence, 10)
         self.create_subscription(HealthReport, "health", self.on_health, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
+        # which way is open when the way ahead is blocked, from the 3D camera's three corridors
+        self.way = WayTeller()
+        self.create_subscription(WayReport, "way", self.on_way, 10)
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
+        # the baseline has no branches or motion to read a state from
+        self.supervisor = Supervisor() if controller == "mana" else None
+        self.state = self.create_publisher(String, "mobility_state", 10)
         self.create_timer(0.1, self.tick)
 
     @staticmethod
@@ -104,6 +115,21 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("obstacle report", m)
         self.core.on_obstacle(report)
+
+    def on_way(self, m: WayReport) -> None:
+        """Told as a notice through the same queue as the decisions; a stale or untrusted report,
+        or the baseline in place of the core, says nothing."""
+        now = self.get_clock().now().nanoseconds / 1e9
+        if (
+            self.controller != "mana"
+            or m.trust < self.core.limits.min_trust
+            or now - self.measured(m) > 1.0
+        ):
+            return
+        lanes = (m.left_m, m.ahead_m, m.right_m)
+        left, ahead, right = (self.core.from_front_m(d.Source.DEPTH_CAMERA, x) for x in lanes)
+        if said := self.way.on_frame(left, ahead, right, now, self.queue):
+            self.queue.push(said, now)
 
     def on_motion(self, m: MotionReport) -> None:
         self.core.on_motion(
@@ -153,6 +179,11 @@ class CoreNode(Node):
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)
+        if self.supervisor is not None:
+            state = self.supervisor.update(self.core)
+            self.state.publish(String(data=state.value))
+            if (bad := self.supervisor.illegal) and bad[-1].at_s == self.core.now:
+                self.get_logger().error(f"mobility state change not allowed: {bad[-1]}")
         seconds = now.nanoseconds / 1e9
         if dec.reason != self.last_reason:
             speak = dec.priority >= d.Priority.WARNING
