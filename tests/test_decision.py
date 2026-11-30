@@ -2705,3 +2705,130 @@ def test_a_measured_drop_at_the_edge_is_not_turned_into_stairs_by_the_classifier
     c.on_command(Command.YES, 0.9)
     d = fed(c, later, NOW + 3.6)
     assert d.stop and d.reason != "Going down the stairs on tracks"
+
+
+# ---- the Gazebo stairs-down check on main (30 Nov): stops at the top edge after the yes, and a pit
+# asked about as stairs. Built from the runs' report logs (reports.csv), on the simulated chair
+
+
+def _top_edge(c, start, seconds, classifier=Ground.STAIRS_UP, quiet_from=math.inf):
+    """After the yes, on the way over the top edge as in run 6: the 3D camera's stairs down (0.17 m
+    risers) 1.65 m ahead of it where the yes was given, nearer as the chair goes on, at 0 m once the
+    edge is in its blind zone (0.8 m), with a curb at 0 m for 0.6 s on the way; the classifier's
+    report every 0.27 s, stamped 0.35 s before it arrives (0.55 s old at times), until
+    quiet_from."""
+    t0, out = c.travelled_m, []
+    for i in range(round(seconds * 10)):
+        at = start + i / 10
+        if (i * 10) % 27 < 10 and at < quiet_from:  # one every 0.27 s
+            c.on_ground(GroundReport(at - 0.35, 0.63, CLS, classifier))
+        moved = c.travelled_m - t0
+        ahead = 1.65 - moved
+        if 0.6 <= moved < 0.8:
+            depth = GroundReport(at - 0.05, 0.9, DEPTH, Ground.CURB, 0.0, 0.18, 2.97)
+        else:
+            near = ahead if ahead >= 0.8 else 0.0
+            depth = GroundReport(at - 0.05, 0.9, DEPTH, Ground.STAIRS_DOWN, near, 0.17, 2.8)
+        c.on_ground(depth)
+        c.on_motion(MotionReport(at, 0.9))
+        out.append(c.tick(at))
+    return out
+
+
+def _yes_at_the_flight(c):
+    """Asked 1.65 m before the flight, the yes, and the slides down: the time after."""
+    for k in range(3):
+        c.on_ground(GroundReport(NOW + k / 10, 0.63, CLS, Ground.STAIRS_UP))
+        c.on_ground(GroundReport(NOW + k / 10, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62))
+        c.on_motion(MotionReport(NOW + k / 10, 0.9))
+        d = c.tick(NOW + k / 10)
+    assert d.reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    for k in range(3, 30):  # the slides, 2.5 s, the chair still
+        c.on_ground(GroundReport(NOW + k / 10, 0.63, CLS, Ground.STAIRS_UP))
+        c.on_ground(GroundReport(NOW + k / 10, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62))
+        c.on_motion(MotionReport(NOW + k / 10, 0.9))
+        assert not c.tick(NOW + k / 10).stop
+    return NOW + 3.0
+
+
+def test_at_the_top_edge_after_a_yes_a_late_classifier_report_does_not_stop_the_chair():
+    """Runs 2, 6 and 10: each "Stairs down ahead, stopping" at the top edge came 0.20 to 0.39 s
+    after the classifier's last report, with the 3D camera alone reading the flight 0 to 0.2 m from
+    the tracks' front. The restarts counted travel the chair never made, the yes ended, and the
+    drop held by the next such stop kept the hidden risers, read as a drop as the chair tipped,
+    from being the stairs: the chair stopped pitched on the flight."""
+    c = DecisionCore(mount=SIM)
+    out = _top_edge(c, _yes_at_the_flight(c), 5.0)
+    assert c.travelled_m > 1.5  # over the edge, short of tipping (about 2 m in Gazebo)
+    assert all(not d.stop and d.mode == Mode.TRACKS for d in out), [d.reason for d in out]
+    assert c.down_ok and out[-1].reason == "Going down the stairs on tracks"
+
+
+def test_at_the_top_edge_after_a_yes_a_classifier_gone_quiet_or_saying_level_still_stops():
+    """Late is not gone: with no classifier report for longer than max_age_s + hold_s the 3D
+    camera's stairs down alone at the edge stop the chair, as before; one that says level ground
+    stops it as soon as it is used (review of #318)."""
+    c = DecisionCore(mount=SIM)
+    start = _yes_at_the_flight(c)
+    out = _top_edge(c, start, 6.0, quiet_from=start + 4.0)
+    assert not any(d.stop for d in out[:40])
+    assert any(d.stop and d.reason == "Stairs down ahead, stopping" for d in out[40:52])
+    c = DecisionCore(mount=SIM)
+    out = _top_edge(c, _yes_at_the_flight(c), 6.0, classifier=Ground.FLAT)
+    assert any(d.stop and d.reason == "Stairs down ahead, stopping" for d in out)
+
+
+def _pit(at, kind, metres, height, seen):
+    return GroundReport(at, 0.9, DEPTH, kind, metres, height, seen)
+
+
+def test_a_pit_read_past_where_the_ground_seen_ends_is_a_drop_there_not_stairs_to_ask_about():
+    """Runs 4 and 8: on tracks, 2.5 m from a 0.65 m pit, the 3D camera saw the floor end 1.62 to
+    1.67 m ahead and read the pit's far side 1 m further on, now as stairs down (0.16 to 0.21 m),
+    now as a curb or a drop. With the classifier's stairs (it sees the flight beside) that was
+    stairs down two sensors agree on: "Stairs down ahead. Say yes to go down on tracks", held for
+    good by the edge latch. Read past where the ground ends, the change is a drop there."""
+    c = DecisionCore(mount=SIM)
+    seq = [  # run 4, 60.1 to 61.4 s, every 0.2 s: what the 3D camera said
+        (Ground.CURB, 2.05, 0.08, 2.97),
+        (Ground.FLAT, math.nan, math.nan, 1.67),
+        (Ground.STAIRS_DOWN, 2.70, 0.21, 1.67),
+        (Ground.CURB, 1.70, 0.16, 1.67),
+        (Ground.CURB, 2.80, 0.19, 1.67),
+        (Ground.STAIRS_DOWN, 2.70, 0.21, 1.67),
+        (Ground.CURB, 2.75, 0.19, 1.67),
+        (Ground.DROP, 2.70, 0.65, 1.62),
+    ]
+    for k, (kind, metres, height, seen) in enumerate(seq * 2):
+        at = NOW + k / 5
+        c.on_ground(GroundReport(at - 0.3, 0.62, CLS, Ground.STAIRS_UP))
+        c.on_ground(_pit(at, kind, metres, height, seen))
+        c.on_motion(MotionReport(at, 0.9))
+        d = c.tick(at)
+        assert d.reason != ASK_DOWN, k
+        if metres >= seen + 0.3:
+            own = c.ground_own[DEPTH]
+            assert (own.ground, own.distance_m) == (Ground.DROP, seen)
+    at = NOW + len(seq) * 2 / 5
+    c.on_ground(GroundReport(at - 0.3, 0.62, CLS, Ground.STAIRS_UP))
+    c.on_ground(_pit(at, Ground.STAIRS_DOWN, 1.7, 0.21, 0.6))  # nearer: the edge within the stop
+    c.on_motion(MotionReport(at, 0.9))
+    d = c.tick(at)
+    assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+    c.on_command(Command.YES, 0.9)  # no question was asked: a yes does nothing
+    for k in range(1, 11):
+        pit = _pit(0, Ground.DROP, 1.6, 0.65, 0.6)
+        d = fed(c, (ground(CLS, Ground.STAIRS_UP), pit), at + k / 10)
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+
+
+def test_a_flight_read_up_to_where_the_ground_seen_ends_is_still_stairs_down():
+    """Of 1,285 stairs down the 3D camera read in the twelve runs, none were past where the ground
+    it saw ended: on the way to the flight (1.65 m, ground seen to 2.62 m) it is still asked
+    about."""
+    c = DecisionCore(mount=SIM)
+    c.on_ground(GroundReport(NOW, 0.63, CLS, Ground.STAIRS_UP))
+    c.on_ground(_pit(NOW, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62))
+    c.on_motion(MotionReport(NOW, 0.9))
+    assert c.tick(NOW).reason == ASK_DOWN
