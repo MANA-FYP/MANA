@@ -3,7 +3,7 @@
 monocular model spoils them; a stand-in returns them to the server's own depth_step.
 
 A drop that only the depth says is slowed for ("Uncertain ground ahead, slowing down") from as far
-as a confirmed drop would have stopped the walker, and stops them inside 2 m. A confirmed drop
+as a confirmed drop would have stopped the walker, and stops them inside 2.5 m. A confirmed drop
 stops as it always did.
 """
 
@@ -64,7 +64,7 @@ def test_a_confirmed_drop_stops_the_walker_at_the_same_distance_as_before():
     assert first_stop(GRID, True, DecisionCore) == pytest.approx(0.5)  # the chair, no reach
 
 
-def test_a_drop_the_depth_alone_says_still_stops_the_walker_inside_2_m():
+def test_a_drop_the_depth_alone_says_still_stops_the_walker_inside_2_5_m():
     assert first_stop(GRID, False) == pytest.approx(2.5)  # 2.1 m of reach and 0.4 m of margin
     assert first_stop(GRID, False, DecisionCore) == pytest.approx(0.5)  # the chair: unchanged
 
@@ -145,18 +145,24 @@ def test_the_direction_does_not_tell_an_unconfirmed_drop_as_a_fact_when_it_is_on
 
 
 @pytest.mark.parametrize(
-    ("margin", "distance", "says"),
+    ("margin", "distance", "says", "before"),
     [
-        (0.4, 2.55, "Uncertain ground ahead"),  # slowed, not stopped: told
-        (0.2, 2.4, "Uncertain ground ahead"),  # the smaller margin's band
-        (0.2, 2.55, "Uncertain ground ahead"),
-        (0.4, 2.4, None),  # stopped by the core, as a confirmed one this far is not told
-        (0.4, 2.1, None),
-        (0.4, 2.8, None),  # past the walker's own stopping distance: nothing yet
+        (0.4, 2.55, "Uncertain ground ahead", None),  # slowed, not stopped: told
+        (0.2, 2.4, "Uncertain ground ahead", None),  # the smaller margin's band
+        (0.2, 2.55, "Uncertain ground ahead", None),
+        (0.4, 2.4, None, None),  # stopped by the core, as a confirmed one this far is not told
+        (0.4, 2.1, None, None),
+        (0.4, 2.8, None, None),  # past the walker's own stopping distance: nothing yet
+        # the core holds a drop stop (the drop counts up to release_m further, and the stop holds
+        # for hold_s): still stopped, so "Slow." is not said after "Stop" (review of #306)
+        (0.4, 2.55, None, (2.45, False)),
+        (0.4, 2.58, None, (2.45, False)),
+        (0.4, 2.55, None, (2.55, True)),
+        (0.4, 2.65, None, (2.45, False)),
     ],
 )
 def test_a_walker_hears_uncertain_ground_in_the_band_where_it_only_slows_them(
-    margin, distance, says
+    margin, distance, says, before
 ):
     from mana_core.decision import Limits
     from mana_core.messages import direction
@@ -165,7 +171,10 @@ def test_a_walker_hears_uncertain_ground_in_the_band_where_it_only_slows_them(
         Limits(unconfirmed_margin_m=margin),
         Mount(unknown_drop_stops=True, walker_reach_m=WALKER_REACH_M),
     )
+    if before is not None:
+        assert decide(core, before[0], confirmed=before[1], at=99.9).stop
     d = decide(core, distance, confirmed=False)
+    assert d.stop is (says is None and (before is not None or distance <= 2.5))
     said = direction(core, 100.0)
     assert (said.text.split(",")[0] if said else None) == says, d.reason
     assert said is None or said.text.endswith(". Slow.")
@@ -268,8 +277,8 @@ def drive(frames, check=True, stairs=None):
         "mw": mw,
         "depth_model": Frames(frames),
         "depth_reader": reader_on(scale=1.2),
-        "depth_hold": dz.Persist(server.DEPTH_DROP_FRAMES),
-        "drop_check": tc.DropCheck(server.DEPTH_DROP_FRAMES) if check else Always(),
+        "depth_hold": dz.Persist(*server.DEPTH_DROP_FRAMES, near_m=server.WALKER_REACH_M),
+        "drop_check": tc.DropCheck(3) if check else Always(),
         "depth_ground": True,
         "live": {"stairs": stairs},
         "depth": {"seq": 0, "jpeg": b"", "seen": None, "t": None, "busy": False},

@@ -226,6 +226,10 @@ def direction(core: DecisionCore, now: float) -> Message | None:
             and known
             and r.distance_m > core._sure_stop_m(stops_m)
         )
+        # while the core holds a stop (a drop up to release_m past the limit, or for hold_s after
+        # it was seen) the walker is stopped: "Slow." would contradict "Stop", so nothing is said
+        if unsure and core.decision.stop:
+            continue
         # a drop only one cue says is told from as far as the core slows for it (the warn distance
         # stops_m), which on foot is past step_m
         near = r is step or not r.distance_m > (max(stops_m, lim.step_m) if unsure else lim.step_m)
