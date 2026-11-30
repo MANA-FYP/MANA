@@ -1302,11 +1302,65 @@ def test_a_drop_at_the_edge_stops_even_after_a_yes_to_stairs_down():
     assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
 
 
-def test_after_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_still_stop():
-    c = core(*stairs_down())
-    c.on_command(Command.YES, 0.9)
-    d = fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.4)), NOW + 0.1)
+@pytest.mark.parametrize("pitch", [0.0, 0.04, 0.3])
+@pytest.mark.parametrize("distance", [0.0, 0.4, 0.6])
+def test_after_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_go_on_down(distance, pitch):
+    """At the top edge after the yes the camera looks over it, and the 3D camera's stairs down
+    stand alone, level or just tipping over. They are the flight the yes was for: in Gazebo
+    "Stairs down ahead, stopping" held the chair for 0.4 to 1 s there, and a latched stop would
+    hold it for good."""
+    c = yes_at(0.0, SIM)
+    for k in range(1, 6):  # 0.5 s of it, past hold_s
+        d = fed(
+            c,
+            (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, distance)),
+            NOW + 0.1 + k / 10,
+            motion=pitch,
+        )
+        assert (d.stop, d.mode) == (False, Mode.TRACKS)
+
+
+def test_without_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_still_stop():
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.4)).decision
     assert (d.stop, d.reason) == (True, "Stairs down ahead, stopping")
+
+
+@pytest.mark.parametrize("height", [0.9, 1.5])
+def test_after_a_yes_stairs_down_deeper_than_a_flights_risers_still_stop(height):
+    c = yes_at(0.0, SIM)
+    deep = GroundReport(NOW + 0.2, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.2, step_height_m=height)
+    d = fed(c, (ground(CAM, Ground.FLAT), deep), NOW + 0.2)
+    assert (d.stop, d.reason) == (True, "Stairs down ahead, stopping")
+
+
+def test_after_a_yes_a_real_drop_beside_the_stairs_down_still_stops_level_or_pitched():
+    for pitch in (0.0, 0.3):
+        c = yes_at(0.0, SIM)
+        reports = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.DROP, 0.2))
+        d = fed(c, reports, NOW + 0.2, motion=pitch)
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+
+
+@pytest.mark.parametrize("pitch", [0.3, 0.5, 0.6, 0.7])
+def test_pitching_over_the_top_edge_the_lidars_return_off_the_steps_below_is_not_an_obstacle(pitch):
+    """Nose down at the lip, the lidar's plane meets the steps below at h / sin(pitch) along the
+    beam, 1.0 to 2.1 m for the simulated chair: nearer than its stop distance plus reach, so it
+    stopped the chair 0.7 s past the edge (Gazebo, "Obstacle ahead, stopping")."""
+    c = yes_at(0.0, SIM)
+    on_steps = SIM.lidar_height_m / math.sin(pitch)
+    c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, on_steps))
+    reports = (ground(CLS, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
+    d = fed(c, reports, NOW + 0.2, motion=pitch)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+
+
+@pytest.mark.parametrize("pitch", [0.3, 0.6])
+def test_pitched_over_the_edge_a_lidar_return_well_nearer_than_the_steps_still_stops(pitch):
+    c = yes_at(0.0, SIM)
+    c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, SIM.lidar_height_m / math.sin(pitch) - 0.8))
+    reports = (ground(CLS, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))
+    d = fed(c, reports, NOW + 0.2, motion=pitch)
+    assert (d.stop, d.reason) == (True, "Obstacle ahead, stopping")
 
 
 # ---- a step that only one sensor sees (#103): stop at the edge, as in the dark
@@ -1683,11 +1737,12 @@ def test_a_yes_ends_when_the_classifier_alone_keeps_it_further_on_than_down_rece
     assert not c.down_ok
 
 
-@pytest.mark.parametrize("pitch", [0.4, 0.5, 0.55])
-@pytest.mark.parametrize("metres", [0.2, 0.5])
+@pytest.mark.parametrize(("pitch", "metres"), [(0.4, 0.2), (0.4, 0.5), (0.5, 0.2), (0.55, 0.2)])
 def test_going_down_a_near_lidar_obstacle_stops_with_the_simulated_chairs_mount(metres, pitch):
     """From the chair's front, 0.2 and 0.5 m: a person on the steps, not the steps. The cut at
-    where the plane meets the ground left these unseen at 0.4 to 0.55 rad (second review)."""
+    where the plane meets the ground left these unseen at 0.4 to 0.55 rad (second review). At 0.5
+    and 0.55 rad a return 0.5 m ahead is where the plane meets the steps (h / sin(pitch)), which
+    one lidar cannot tell from a person there: the 3D camera's obstacle stops it."""
     c = yes_at(0.0, SIM)
     c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, metres + 0.7))
     reports = (ground(CLS, Ground.STAIRS_UP), ground(DEPTH, Ground.STAIRS_DOWN, 0.0))

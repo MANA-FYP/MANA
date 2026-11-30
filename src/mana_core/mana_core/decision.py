@@ -474,7 +474,12 @@ class DecisionCore:
             # but a person on them (second review of #262)
             stop = self.limits.obstacle_stop_m + self.mount.travel_m(self.moving_speed)
             ahead = self.mount.ahead_of_sensor(Source.LIDAR, self.mode, self._switching(), True)
-            return h > 0 and own >= max(h / math.tan(pitch) - LIDAR_ON_STEPS_M, stop + ahead)
+            if h > 0 and own >= max(h / math.tan(pitch) - LIDAR_ON_STEPS_M, stop + ahead):
+                return True
+            # the plane meets the steps below at h / sin(pitch) along the beam: pitching over the
+            # top edge that is nearer than the stop distance, and was taken for an obstacle (the
+            # chair stopped 0.7 s past the edge in Gazebo). A return that close to it is them
+            return h > 0 and abs(own - h / math.sin(pitch)) <= LIDAR_ON_STEPS_M / 3
         sw = self._switching()
         steps = [
             g.distance_m + self.mount.front_m(self.mode, sw)
@@ -701,8 +706,23 @@ class DecisionCore:
         edge_m = self.limits.edge_m if edge_m is None else edge_m
         return any(
             (r.distance_m <= edge_m or (self.mount.unknown_drop_stops and math.isnan(r.distance_m)))
-            and (r.ground == Ground.DROP or (r.ground == Ground.STAIRS_DOWN and not confirmed))
+            and (
+                r.ground == Ground.DROP
+                or (r.ground == Ground.STAIRS_DOWN and not confirmed and not self._the_flight(r))
+            )
             for r in self._grounds()
+        )
+
+    def _the_flight(self, report: GroundReport) -> bool:
+        """After the yes, a sensor's own stairs down are the flight the yes was for, level at the
+        top edge as well as pitched on it: in Gazebo the 3D camera alone saw them there, the
+        classifier looking over the edge, and "Stairs down ahead, stopping" held the chair for
+        0.4 to 1 s, for good once a stop latches. Not a drop taken for them (relabelled), and not
+        stairs reported deeper than a flight's risers: those still stop."""
+        return (
+            self.down_ok
+            and not report.relabelled
+            and not report.step_height_m > self.limits.down_drop_m
         )
 
     def _drop_reason(self) -> str:
