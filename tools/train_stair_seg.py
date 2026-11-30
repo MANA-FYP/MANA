@@ -180,6 +180,8 @@ def fill_depth(frames: list[Path], folder: str) -> int:
 
 
 def depth_channel(path: Path) -> np.ndarray:
+    # a hole (NaN, as prep_mendeley_stairs writes them) becomes 0 m here: there is no validity
+    # mask, so with --depth-source dataset or auto the Mendeley holes train as very near
     d = np.nan_to_num(np.load(path).astype(np.float32), nan=0.0, posinf=CLIP_M, neginf=0.0)
     d = np.clip(d, 0.0, CLIP_M) / CLIP_M
     img = Image.fromarray((d * 255).astype(np.uint8)).resize((IMG, IMG))

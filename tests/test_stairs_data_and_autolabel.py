@@ -120,3 +120,29 @@ def test_frames_are_a_seeded_random_cap_of_the_video_frames(tmp_path):
     a = al.find_frames(tmp_path, 4, 0)
     assert len(a) == 4 and all("video_frames" in p.parts for p in a)
     assert a == al.find_frames(tmp_path, 4, 0)
+
+
+def test_frames_with_the_same_number_in_two_sessions_keep_their_own_labels(tmp_path):
+    root = tmp_path / "train"
+    for session, shade in (("t1", 40), ("t2", 200)):
+        d = root / session / "camera_chest" / "video_frames"
+        d.mkdir(parents=True)
+        Image.new("RGB", (8, 8), (shade, shade, shade)).save(d / "000000.png")
+    frames = sorted(al.find_frames(root, 10, 0))
+    assert [p.name for p in frames] == ["000000.png", "000000.png"]
+    out = tmp_path / "out"
+    (out / "labels").mkdir(parents=True)
+    tri = [0.1, 0.1, 0.9, 0.1, 0.5, 0.9]
+    labelled = [(frames[0], [(0, tri)]), (frames[1], [(1, tri)])]
+    for fp, polys in labelled:
+        al.save_labels(out, root, fp, polys)
+    rows = [(frames[0], "curb", 0.5, "curb"), (frames[1], "stairs_down", 0.6, "step down")]
+    al.write_tables(out, root, rows, labelled, 0)
+
+    t1, t2 = "t1_camera_chest_video_frames_000000", "t2_camera_chest_video_frames_000000"
+    labels = {p.stem: p.read_text().split()[0] for p in (out / "labels").glob("*.txt")}
+    assert labels == {t1: "0", t2: "1"}  # neither overwrote the other
+    table = list(csv.DictReader((out / "labels.csv").open()))
+    assert {(r["frame"], r["class"]) for r in table} == {(t1, "curb"), (t2, "stairs_down")}
+    check = list(csv.DictReader((out / "check.csv").open()))
+    assert {(r["frame"], r["class"]) for r in check} == {(t1, "curb"), (t2, "stairs_down")}

@@ -12,7 +12,8 @@ it returns goes to SAM 2 as a prompt, and the mask becomes a YOLO-seg polygon. C
 bare "stairs" or "step": the direction is not known, it may be stairs up, so it is not used for
 training until a person has checked it). No auto-label is trained on before the precision sample
 is scored, including a check for stairs-up frames labelled stairs_down. It writes
-<out>/labels/<frame>.txt (YOLO-seg), <out>/labels.csv (frame, class, score, the phrase),
+<out>/labels/<frame>.txt (YOLO-seg; <frame> is its path under --frames joined by _, as SANPO
+numbers frames within each session), <out>/labels.csv (frame, class, score, the phrase),
 <out>/contact_sheet.jpg (a seeded random 50 labelled frames, numbered, masks drawn) and
 <out>/check.csv (one row per label of those 50: fill the last column with ok or bad). These are
 machine labels: nothing here has been looked at until check.csv is filled, and the precision
@@ -132,6 +133,37 @@ def find_frames(root: Path, cap: int, seed: int) -> list[Path]:
     return fs[:cap]
 
 
+def frame_name(fp: Path, root: Path) -> str:
+    """A frame's name in the outputs: its path under --frames, joined by _ and without the suffix
+    (t1/camera_chest/video_frames/000000.png -> t1_camera_chest_video_frames_000000). SANPO
+    numbers frames within each session, so the file name alone is not unique."""
+    return "_".join(fp.relative_to(root).with_suffix("").parts)
+
+
+def save_labels(out: Path, root: Path, fp: Path, polys: list[tuple[int, list[float]]]) -> None:
+    lines = [f"{c} " + " ".join(f"{v:.5f}" for v in poly) for c, poly in polys]
+    (out / "labels" / f"{frame_name(fp, root)}.txt").write_text("\n".join(lines) + "\n")
+
+
+def write_tables(out: Path, root: Path, rows, labelled, seed: int) -> list:
+    """labels.csv (rows: frame path, class, score, phrase), the contact sheet and check.csv of a
+    seeded sample of the labelled frames; frames named by frame_name. Returns the sample."""
+    with (out / "labels.csv").open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["frame", "class", "score", "phrase"])
+        w.writerows([(frame_name(fp, root), *r) for fp, *r in rows])
+    sample = random.Random(seed).sample(labelled, min(SHEET_N, len(labelled)))
+    if sample:
+        contact_sheet(sample, out / "contact_sheet.jpg")
+        with (out / "check.csv").open("w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["tile", "class", "frame", "verdict"])
+            for k, (fp, polys) in enumerate(sample):
+                for cls, _ in polys:
+                    w.writerow([k, NAMES[cls], frame_name(fp, root), ""])
+    return sample
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
@@ -189,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     text = ". ".join(PROMPTS) + "."
 
     (a.out / "labels").mkdir(parents=True, exist_ok=True)
-    rows: list[tuple[str, str, float, str]] = []
+    rows: list[tuple[Path, str, float, str]] = []
     labelled: list[tuple[Path, list[tuple[int, list[float]]]]] = []
     for n, fp in enumerate(frames):
         img = Image.open(fp).convert("RGB")
@@ -221,27 +253,14 @@ def main(argv: list[str] | None = None) -> int:
                     poly = polygon(m[0].numpy().astype(bool))
                     if poly:
                         polys.append((class_of(p), poly))
-                        rows.append((fp.name, NAMES[class_of(p)], round(s, 3), p))
+                        rows.append((fp, NAMES[class_of(p)], round(s, 3), p))
         if polys:
-            lines = [f"{c} " + " ".join(f"{v:.5f}" for v in poly) for c, poly in polys]
-            (a.out / "labels" / f"{fp.stem}.txt").write_text("\n".join(lines) + "\n")
+            save_labels(a.out, a.frames, fp, polys)
             labelled.append((fp, polys))
         if n % 100 == 0:
             print(f"{n}/{len(frames)} frames, {len(labelled)} with a label", flush=True)
 
-    with (a.out / "labels.csv").open("w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["frame", "class", "score", "phrase"])
-        w.writerows(rows)
-    sample = random.Random(a.seed).sample(labelled, min(SHEET_N, len(labelled)))
-    if sample:
-        contact_sheet(sample, a.out / "contact_sheet.jpg")
-        with (a.out / "check.csv").open("w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["tile", "class", "frame", "verdict"])
-            for k, (fp, polys) in enumerate(sample):
-                for cls, _ in polys:
-                    w.writerow([k, NAMES[cls], fp.name, ""])
+    sample = write_tables(a.out, a.frames, rows, labelled, a.seed)
     counts = {n: sum(r[1] == n for r in rows) for n in NAMES}
     print(
         f"{len(frames)} frames, {len(labelled)} with a label, labels {counts}; "
