@@ -15,6 +15,7 @@ says why the chair stopped. With the parameter report_log set to a file, every o
 report is also written to it as CSV (time, topic, source, kind, distance, trust): a run's timeline.
 """
 
+import math
 from dataclasses import fields, replace
 
 import rclpy
@@ -116,6 +117,7 @@ class CoreNode(Node):
                 d.Ground(m.ground),
                 m.distance_m,
                 m.step_height_m,
+                m.seen_to_m if m.seen_to_m > 0 else math.nan,  # 0 is a sender that never set it
             )
         except ValueError:
             return self.ignore("ground report", m)
