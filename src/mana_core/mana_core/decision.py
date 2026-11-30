@@ -716,7 +716,9 @@ class DecisionCore:
         the 3D camera measures ground at least EDGE_CLEAR_M past it. Close to the edge the camera
         is blind (its near ground is out of view), so fresh reports of level ground there prove
         nothing. Needs the device's speed (Mount.top_mps) to tell where the edge is. A yes to the
-        stairs down, or tracks that may cross the step, end it: those stops are not held then."""
+        stairs down, or tracks that may cross the step, end it: those stops are not held then.
+        Nor are a drop once two sensors confirm stairs down there, or a lone step once two
+        sensors confirm the step: their own branches stop, ask or change to tracks (#323)."""
         if self.mount.top_mps <= 0:
             return
         if seen:
@@ -732,6 +734,8 @@ class DecisionCore:
             if (
                 (name == "stairs down" and self.down_ok)
                 or (name == "lone step" and self._may_cross_a_step())
+                or (name == "drop" and self._stairs_down())
+                or (name == "lone step" and self._confirmed_step() is not None)
                 or any(
                     r.source == Source.DEPTH_CAMERA
                     and r.ground in (Ground.FLAT, Ground.RAMP)

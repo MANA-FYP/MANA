@@ -1596,3 +1596,43 @@ def test_the_phones_core_has_no_edge_latch_so_its_false_drops_do_not_stick():
     c.on_ground(ground(DEPTH, Ground.DROP, 0.4))
     assert c.tick(NOW).stop
     assert not fed(c, (ground(DEPTH, Ground.FLAT),), NOW + 1.0).stop
+
+
+# ---- an edge stop lets go once its own branch handles the hazard (#323 review)
+
+
+def _run(c, reports, start, seconds):
+    return [fed(c, reports, start + i / 10) for i in range(round(seconds * 10))]
+
+
+def test_a_lone_stairs_down_at_the_edge_still_asks_once_both_sensors_see_them():
+    c = DecisionCore(mount=BRAKES)
+    first = fed(c, (ground(DEPTH, Ground.STAIRS_DOWN, 0.4),), NOW)  # the camera's report is late
+    assert (first.stop, first.reason) == (True, "Stairs down ahead, stopping")
+    out = _run(c, stairs_down(0.4), NOW + 0.1, 9.9)
+    assert all(d.stop for d in out)
+    asked = [NOW + 0.1 + i / 10 for i, d in enumerate(out) if d.reason == ASK_DOWN]
+    assert asked and asked[0] <= NOW + 0.6 and out[-1].reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    d = fed(c, stairs_down(0.4), NOW + 10.1)
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Going down the stairs on tracks")
+
+
+def test_a_lone_curb_at_the_edge_goes_onto_tracks_once_both_sensors_see_it():
+    c = DecisionCore(mount=BRAKES)
+    first = fed(c, (ground(DEPTH, Ground.CURB, 0.4),), NOW)
+    assert (first.stop, first.reason) == (True, STEP_STOP)
+    curb = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 0.4))
+    d = _run(c, curb, NOW + 0.1, 9.9)[-1]
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Curb ahead, changing to tracks")
+
+
+def test_after_a_yes_a_short_camera_lapse_at_the_edge_does_not_end_the_descent():
+    c = DecisionCore(mount=BRAKES)
+    assert fed(c, stairs_down(0.4), NOW).reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    assert _run(c, stairs_down(0.4), NOW + 0.1, 0.5)[-1].reason == "Going down the stairs on tracks"
+    lapse = _run(c, (ground(DEPTH, Ground.STAIRS_DOWN, 0.4),), NOW + 0.6, 0.6)
+    assert lapse[-1].stop and lapse[-1].reason == "Stairs down ahead, stopping"
+    d = _run(c, stairs_down(0.4), NOW + 1.2, 10.0)[-1]
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Going down the stairs on tracks")
