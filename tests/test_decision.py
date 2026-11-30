@@ -1512,7 +1512,7 @@ def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_
     assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
     c = DecisionCore()
     t = _after_the_curb(c)
-    d = fed(c, (ground(DEPTH, Ground.CURB, 0.2),), t + 0.2)  # one sensor only: a stop
+    d = fed(c, (ground(DEPTH, Ground.CURB, 0.4),), t + 0.2)  # one sensor only: a stop
     assert d.stop and d.reason == STEP_STOP
 
 
@@ -1578,3 +1578,51 @@ def test_wheels_to_tracks_is_immediate():
     assert c.mode == Mode.WHEELS
     d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW + 0.1)
     assert d.mode == Mode.TRACKS
+
+
+# ---- the slides' own read while they move (Gazebo, 30 November)
+
+
+def test_the_slides_own_curb_at_0_m_while_they_move_does_not_start_a_loop():
+    """Recorded: wheels at t, the 3D camera reads a curb at 0 m at t+0.33, the classifier stairs
+    up at t+0.35, then both flat, over and over. It stays on wheels, with no step stop."""
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    reports = [(0.33, DEPTH, Ground.CURB, 0.0), (0.35, CAM, Ground.STAIRS_UP, math.nan)]
+    reports += [(0.55, DEPTH, Ground.CURB, 0.0), (0.57, CAM, Ground.STAIRS_UP, math.nan)]
+    reports += [(0.85, DEPTH, Ground.FLAT, math.nan), (0.87, CAM, Ground.FLAT, math.nan)]
+    reports += [(1.15, DEPTH, Ground.CURB, 0.0), (1.2, CAM, Ground.STAIRS_UP, math.nan)]
+    for dt, src, kind, dist in reports:
+        d = fed(c, (ground(src, kind, dist),), t + dt)
+        assert (d.mode, d.stop) == (Mode.WHEELS, False) and d.reason != STEP_STOP
+
+
+def test_the_slides_own_curb_alone_is_no_lone_step_stop():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(DEPTH, Ground.CURB, 0.0),), t + 0.3)
+    assert not d.stop and d.reason != STEP_STOP and d.mode == Mode.WHEELS
+
+
+def test_a_real_curb_seen_further_on_while_the_slides_move_still_counts():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 0.6)), t + 0.3)
+    assert d.mode == Mode.TRACKS
+
+
+def test_a_drop_at_0_m_while_the_slides_move_still_stops():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(DEPTH, Ground.DROP, 0.0),), t + 0.3)
+    assert d.stop and d.reason == "Drop ahead, stopping"
+
+
+def test_a_curb_at_0_m_after_the_slides_stopped_still_changes_to_tracks_or_stops():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    later = t + c.mount.switch_s + 0.5
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 0.0)), later)
+    assert d.mode == Mode.TRACKS
+    d = fed(DecisionCore(), (ground(DEPTH, Ground.CURB, 0.0),), NOW)
+    assert d.stop and d.reason == STEP_STOP
