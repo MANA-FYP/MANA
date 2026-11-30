@@ -1312,7 +1312,9 @@ class Middleware:
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
             if near and trust >= self.core.limits.min_trust:
-                if source in self._edge_once:
+                # a farther drop never takes the place of a nearer edge still remembered, or the
+                # next level report would clear the near one with it (#256 review)
+                if source in self._edge_once and (kept is None or distance_m <= kept[1]):
                     self._edges[source] = Edge(walked + distance_m, walked, heading, ground, trust)
                 self._edge_once.add(source)
             else:

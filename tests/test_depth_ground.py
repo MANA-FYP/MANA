@@ -153,7 +153,8 @@ def test_an_edge_down_in_the_blind_zone_is_reported_no_farther_than_it_is(at):
         (step(at, -0.3), (dp.DROP,)),
         (step(at, -3.0), (dp.DROP,)),  # a ledge: the floor below is out of range
     ):
-        r = dp.read_ground(render(shape), CAM)
+        # as reached: stairs down read ahead just before (FlightMemory), the worst case for a drop
+        r = dp.read_ground(render(shape), CAM, flight_ahead=True)
         assert r.ground in kinds, (at, r)
         assert r.distance_m <= at, (at, r)  # never farther than the real edge
 
@@ -554,15 +555,26 @@ def test_the_hold_says_when_it_ran_out_after_a_climb():
 
 # ---- #314 (Waqas): a level chair at the top of a flight down, with the IMU lost. The floor plane
 # is not found once the edge is within about 0.6 m (the bottom rows see it), so nothing is known
-# of the pitch there. Read the way depth_node reads it, that must still be stairs down. The
-# flights 0.10/0.40 and 0.17/0.30 are ones that read UNKNOWN on bc350d9.
+# of the pitch there. Read the way depth_node reads it (PitchHold, FlightMemory, frame by frame on
+# the way in), that must still be stairs down. The flights 0.10/0.40 and 0.17/0.30 are ones that
+# read UNKNOWN on bc350d9.
 
 FLIGHTS = [(0.15, 0.28), (0.17, 0.25), (0.20, 0.25), (0.10, 0.40), (0.17, 0.30)]
 
 
-def as_depth_node(image, cam, hold, now):
+def as_depth_node(image, cam, hold, memory, now):
     pitch = hold.pitch(now, dp.floor_pitch(image, cam))
-    return dp.read_ground(image, cam, chair_pitch_rad=pitch, after_climb=hold.after_climb)
+    return memory.read(image, cam, chair_pitch_rad=pitch, now_s=now, after_climb=hold.after_climb)
+
+
+def top_past_the_blind_zone(cam, rise, run, at):
+    """With the sim camera 0.3 m before the 0.20/0.25 flight, the camera sees two risers' drop
+    and then the third: a first step down taller than a riser is a drop (#310). Its hidden risers
+    put the top 0.55 m ahead, past the blind zone (0.53 m), so _flight_from_the_top does not vouch
+    for it and it stays a drop at 0 m. No bound there tells it from a ledge with a landing: their
+    tops land at 0.52 to 0.56 m too (review of #310). The flight is read stairs down from 1.15 m,
+    so the chair has asked before; after the yes this drop stops it at the top, never lets it on."""
+    return cam is SIM_CAM and (rise, run) == (0.20, 0.25) and at == 0.3
 
 
 @pytest.mark.parametrize("rise, run", FLIGHTS)
@@ -572,12 +584,20 @@ def as_depth_node(image, cam, hold, now):
 def test_a_level_flight_down_0_2_to_0_5_m_ahead_read_as_depth_node_does_is_stairs_down(
     rise, run, cam, rows, cols
 ):
-    hold, unseen = dp.PitchHold(), 0
-    for t, at in enumerate((0.5, 0.4, 0.3, 0.2)):
+    hold, memory, unseen, ahead = dp.PitchHold(), dp.FlightMemory(), 0, False
+    for t in range(27):  # from 1.5 m in, 0.05 m a frame at 10 Hz
+        at = round(1.5 - 0.05 * t, 2)
         image = render(stairs(at, -rise, run=run), cam=cam, rows=rows, cols=cols)
+        r = as_depth_node(image, cam, hold, memory, 0.1 * t)
+        ahead |= r.ground == dp.STAIRS_DOWN and at > 0.6  # read ahead: the chair asks first
+        if at > 0.5:
+            continue
         unseen += dp.floor_pitch(image, cam) is None
-        assert as_depth_node(image, cam, hold, 0.1 * t).ground == dp.STAIRS_DOWN, at
-    assert unseen  # the case: no floor plane
+        if top_past_the_blind_zone(cam, rise, run, at):
+            assert r.ground == dp.DROP and r.distance_m == 0.0, (at, r)
+        else:
+            assert r.ground == dp.STAIRS_DOWN, (at, r)
+    assert ahead and unseen  # the case: no floor plane
 
 
 @pytest.mark.parametrize("rise, run", FLIGHTS)
@@ -585,11 +605,12 @@ def test_a_level_chair_driving_in_with_no_imu_stops_half_a_metre_before_a_flight
     # Waqas's drive-in: depth reports as depth_node sends them (UNKNOWN at trust 0), the camera
     # says FLAT, no motion reports; the chair goes 0.035 m a tick unless stopped. #284 stops
     # 0.5 m before the edge; bc350d9 stopped 0.36 to 0.46 m before it on the last two flights.
-    core, hold, rng = DecisionCore(), dp.PitchHold(), np.random.default_rng(0)
-    edge, stopped_at = 2.0, None
+    core, hold, memory = DecisionCore(), dp.PitchHold(), dp.FlightMemory()
+    rng, edge, stopped_at = np.random.default_rng(0), 2.0, None
     for i in range(60):
         now = 100.0 + 0.1 * i
-        r = as_depth_node(syn.noisy(render(stairs(edge, -rise, run=run)), rng), CAM, hold, now)
+        image = syn.noisy(render(stairs(edge, -rise, run=run)), rng)
+        r = as_depth_node(image, CAM, hold, memory, now)
         trust = 0.0 if r.ground == dp.UNKNOWN else 0.9
         core.on_ground(
             GroundReport(now, trust, Source.DEPTH_CAMERA, Ground(r.ground), r.distance_m)
