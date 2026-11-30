@@ -70,7 +70,9 @@ class CoreNode(Node):
         path = self.declare_parameter("report_log", "").value
         self.report_log = open(path, "w", buffering=1) if path else None  # noqa: SIM115
         if self.report_log:
-            self.report_log.write("time,topic,source,kind,distance_m,trust\n")
+            self.report_log.write(
+                "time,topic,source,kind,distance_m,trust,step_height_m,seen_to_m,pitch_rad\n"
+            )
         # what the user hears: one message at a time, the most urgent first (see messages.py)
         self.queue = MessageQueue(
             gap_s=self.declare_parameter("message_gap_s", 1.5).value,
@@ -121,7 +123,15 @@ class CoreNode(Node):
             )
         except ValueError:
             return self.ignore("ground report", m)
-        self.record("ground", m, d.Source(m.source).name, d.Ground(m.ground).name, m.distance_m)
+        self.record(
+            "ground",
+            m,
+            d.Source(m.source).name,
+            d.Ground(m.ground).name,
+            m.distance_m,
+            step_m=report.step_height_m,
+            seen_m=report.seen_to_m,
+        )
         self.core.on_ground(report)
         self.monitor.on_ground(report)
 
@@ -136,11 +146,25 @@ class CoreNode(Node):
         self.core.on_obstacle(report)
         self.monitor.on_obstacle(report)
 
-    def record(self, topic: str, m, source: str, kind: str, distance_m: float) -> None:
+    def record(
+        self,
+        topic: str,
+        m,
+        source: str,
+        kind: str,
+        distance_m: float,
+        step_m: float = math.nan,
+        seen_m: float = math.nan,
+        pitch_rad: float = math.nan,
+    ) -> None:
+        """One CSV row per report: the step height and how far ground was seen for a ground
+        report, the pitch for a motion one, so a held or released stop can be read against them
+        beside the core log (Gazebo, 30 Nov)."""
         if self.report_log:
             now = self.get_clock().now().nanoseconds / 1e9
             self.report_log.write(
-                f"{now:.3f},{topic},{source},{kind},{distance_m:.2f},{m.trust:.2f}\n"
+                f"{now:.3f},{topic},{source},{kind},{distance_m:.2f},{m.trust:.2f},"
+                f"{step_m:.2f},{seen_m:.2f},{pitch_rad:.3f}\n"
             )
 
     def on_way(self, m: WayReport) -> None:
@@ -159,6 +183,8 @@ class CoreNode(Node):
             self.queue.push(said, now)
 
     def on_motion(self, m: MotionReport) -> None:
+        kind = "slip" if m.wheel_slip else "-"
+        self.record("motion", m, "MOTION", kind, math.nan, pitch_rad=m.pitch_rad)
         self.core.on_motion(
             d.MotionReport(self.measured(m), m.trust, m.pitch_rad, m.roll_rad, m.wheel_slip)
         )

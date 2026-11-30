@@ -267,5 +267,7 @@ def test_reports_are_written_to_the_report_log(ros, tmp_path):
         node.destroy_node()
 
     header, first = path.read_text().splitlines()[:2]
-    assert header == "time,topic,source,kind,distance_m,trust"
-    assert first.split(",")[1:] == ["obstacle", "DETECTOR", "person", "2.40", "0.80"]
+    assert header == "time,topic,source,kind,distance_m,trust,step_height_m,seen_to_m,pitch_rad"
+    cols = first.split(",")[1:]
+    assert cols[:5] == ["obstacle", "DETECTOR", "person", "2.40", "0.80"]
+    assert cols[5:] == ["nan", "nan", "nan"]  # step, seen to and pitch belong to other reports
