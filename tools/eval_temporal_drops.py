@@ -251,16 +251,18 @@ def main(argv=None) -> int:
     p.add_argument("--vda-ckpt")
     # 96 frames at once needed over 10 GB on the lab GPU (out of memory, 30 Nov); 32 fits
     p.add_argument("--chunk", type=int, default=32, help="Video Depth Anything: frames at once")
+    # its temporal attention asked for 4.3 GB more on top of 7.3 GB (lab, 30 Nov): 10 GB is short
+    p.add_argument("--gpu-gb", type=float, default=10.0, help="GPU memory this run may use")
     p.add_argument("--moge-name", default="Ruicheng/moge-2-vits-normal")
     p.add_argument("--out", type=Path, help="the numbers, as JSON")
     a = p.parse_args(argv)
 
-    try:  # the GPU is shared: stay under 10 GB
+    try:  # the GPU is shared: stay under --gpu-gb (Video Depth Anything needs about 12 GB)
         import torch
 
         if torch.cuda.is_available():
             total = torch.cuda.get_device_properties(0).total_memory / 2**30
-            torch.cuda.set_per_process_memory_fraction(min(1.0, 10 / total))
+            torch.cuda.set_per_process_memory_fraction(min(1.0, a.gpu_gb / total))
     except ImportError:
         pass
     frames = frames_of(a.source, a.step_s, a.pitch_deg, a.max_frames)
