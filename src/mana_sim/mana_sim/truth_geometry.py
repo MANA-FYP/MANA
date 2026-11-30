@@ -209,6 +209,12 @@ def obstacle_rects(c: cp.Campus, ground_z: float, sensor: str = "") -> list[Rect
     return out
 
 
+def has_obstacle_truth(world: str) -> bool:
+    """Only the campus has an obstacle table; on the route and indoor worlds an obstacle report has
+    no truth, so it is not logged (an empty true_m would count it as a wrong report)."""
+    return world == "campus"
+
+
 def match_obstacle(rects, px, py, yaw, bearing_rad, reported_m, gate_m: float = GATE_M):
     """The (box, true distance) of the first box along the heading turned by the bearing, if that
     is within the gate of the reported distance; None for a false report."""
