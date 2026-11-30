@@ -186,7 +186,7 @@ docker run --rm -it ghcr.io/mana-fyp/mana:v0.1.0-mid ros2 run mana_core core_nod
 ├── requirements-ml.txt  pinned packages for the model work
 ├── ruff.toml            lint settings
 ├── pytest.ini           test settings
-├── docs/                datasets (datasets.md) and system diagrams
+├── docs/                datasets (datasets.md), the navigation literature review and roadmap (navigation-literature.md) and system diagrams
 ├── Dockerfile           release image: the ROS 2 workspace, built
 ├── README.md
 ├── CONTRIBUTING.md
@@ -249,10 +249,10 @@ The node listens on `ground`, `obstacle`, `motion`, `position`, `link`, `presenc
    Stops 2 to 4 hold for 0.5 s after the hazard was last seen, and while they hold a hazard up to 0.1 m past its limit still counts, so one noisy reading does not release them. Choosing tracks to cross a step, a yes, and the user's own go are not held, and a yes up to 2 s after the question was last asked still answers it.
 
 5. Manual mode: follow the user's mode and speed
-6. Stairs up or a curb seen by both cameras, or wheel slip: tracks, slow
+6. Stairs up or a curb seen by both cameras, or by one of them with a bump of the chair's own front (a pitch jump in the last 1.5 s, on a chair with `proprio_vote`; never for a drop or stairs down, never for a stop: D17), or wheel slip: tracks, slow
 7. On tracks and not yet level for 2 s: stay on tracks
 8. No trusted ground report: slow down
-9. An obstacle, drop, ramp or possible step ahead: slow down
+9. An obstacle, drop, ramp or possible step ahead, or a bump no sensor saw: slow down
 10. A person sensed by Wi-Fi in the last 2.5 s: slow down, and never stop for it. Wi-Fi gives a zone, not a distance, so every hazard the cameras or the lidar place comes first (D15).
 11. Fewer of the host's ground sensors have reported than it has, as at start-up: slow down
 12. No link could carry an alert, or neither GPS nor the lidar map has a recent, trusted position: slow down. Only when the host runs a link or position module; these reports come about once a second, so they count as recent for 2.5 s, and odometry alone does not count because it drifts. In manual mode the user drives and the warning waits.

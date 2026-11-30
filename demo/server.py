@@ -70,12 +70,20 @@ from demo import (  # noqa: E402
     wifi,
 )
 from demo import depth as dz  # noqa: E402
+from demo import door_hardware as hw  # noqa: E402
 from demo.middleware import WALKER_REACH_M, Middleware, in_sentence  # noqa: E402
+from mana_core import assistant  # noqa: E402
 
 warnings.filterwarnings("ignore", category=web.NotAppKeyWarning)  # plain string keys are fine here
 
 WEB = Path(__file__).parent / "web"
 TICK_S = 0.1
+# A page that cannot take a message within this long is dropped, and its page connects again. On
+# 26 Nov, after the lab PC's network dropped, a dashboard left with a dead connection held 2.5 MB
+# unsent; each send to it waited, and as the decisions are ticked in the same loop, the phone got
+# no decision and no stream for everyone, until a restart.
+DASHBOARD_SEND_TIMEOUT_S = 2.0  # a slow-but-live dashboard is not evicted in a loop
+SEND_TIMEOUT_S = 0.5  # phones: the safety channel
 BUTTONS = {
     "stop": Command.STOP,
     "go": Command.GO,
@@ -117,6 +125,7 @@ def build_app(
     frame_ms=200,
     door_signs=None,
     glass=None,
+    door_hardware=None,
 ) -> web.Application:
     """key: what a request must carry (demo.access); None for none, as in the tests."""
     checks = [no_cache] if key is None else [access.middleware(key), no_cache]
@@ -125,6 +134,7 @@ def build_app(
     app["detector"], app["classifier"], app["recognizer"] = detector, classifier, recognizer
     app["listener"] = listener  # sirens and horns on the microphone (demo.sounds), or None
     app["frame_ms"] = frame_ms  # told to the phone: how often to send a camera frame
+    app["door_hardware"] = door_hardware  # door parts (vision.Detector) or None
     app["door_signs"] = door_signs  # reads PUSH or PULL on a door seen (demo.doorsign), or None
     app["glass"] = glass  # glass in the path, pixel by pixel (vision.GlassSegmenter), or None
     # depth from the camera image (#131): the model, how the camera is held, the last result
@@ -424,12 +434,16 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         # the phone sends the whole phrase first ("heard"), so a word is not written down twice;
         # and in a sentence only "stop" acts: "where do I go" is not "go"
         word = str(d.get("word", ""))
-        if not app["live"].get("in_sentence") or re.sub(r"[^a-z]", "", word.lower()) == "stop":
+        # and "why did you stop" only asks: its "stop" does not stop (any other phrase's does)
+        letters = re.sub(r"[^a-z]", "", word.lower())
+        asking = app["live"].get("in_question")
+        if not app["live"].get("in_sentence") or (letters == "stop" and not asking):
             mw.on_word(word, float(d.get("confidence", 0.8)), now, record=False)
     elif kind == "heard":
         text, final = str(d.get("text", "")), bool(d.get("final", True))
         if final:
             app["live"]["in_sentence"] = in_sentence(text)
+            app["live"]["in_question"] = assistant.asks_why_stopped(text)
         mw.on_heard(text, now, final=final)
     elif kind == "button":
         command = BUTTONS.get(str(d.get("name", "")).lower())
@@ -565,6 +579,7 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         mw.on_detections([(d.label, nearest.get(d.label)) for d in detections], now)
         stairs_seen(app, detections, w, h, now)
         door_sign(app, jpeg, detections, now)
+        door_hardware_cue(app, jpeg, detections, now)
         frame["boxes"] = [
             {"label": d.label, "confidence": round(d.confidence, 2), "x1": d.x1, "y1": d.y1,
              "x2": d.x2, "y2": d.y2,
@@ -729,8 +744,9 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
             if side is None and box is not None:
                 # the detector may box another door than the one with the sign, or the sign may
                 # be on the wall beside it: on a door photo with PULL drawn on, the detector boxed
-                # the door next to it, and only the whole frame read the sign
-                side, _ = reader.read(jpeg)
+                # the door next to it, and only the whole frame read the sign. Not turned: turning
+                # is only inside the door's box, so a cycle is at most 3 + 1 OCR passes, not 6
+                side, _ = reader.read(jpeg, turn=False)
             # with a door boxed it is a door's sign, even when found beside its box; with none,
             # the text may be on anything, so only what it says is told
             if side is not None and loop is not None:
@@ -743,6 +759,29 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
             live["door_reading"] = False
 
     threading.Thread(target=read, daemon=True).start()
+
+
+HARDWARE_S = 1.0  # the hardware model runs this often, not on every frame
+HARDWARE_CONFIDENCE = 0.3  # of the model; hw.MIN_CONFIDENCE then picks the parts
+
+
+def door_hardware_cue(app: web.Application, jpeg: bytes, detections, now: float) -> None:
+    """With --door-hardware: a push plate or a pull handle on a door says which way it opens, when
+    no sign was read (the middleware drops it if one was). Runs in the analysis thread."""
+    model, live = app["door_hardware"], app["live"]
+    if model is None or live["door_reading"]:  # a sign being read may still say it
+        return
+    last = live.get("hardware_at")
+    if last is not None and now - last < HARDWARE_S:
+        return
+    live["hardware_at"] = now
+    found, _, _ = model.detect(jpeg, HARDWARE_CONFIDENCE)
+    box = lambda d: (d.x1, d.y1, d.x2, d.y2)  # noqa: E731
+    doors = [box(d) for d in [*detections, *found] if d.label in DOORS or d.label == hw.DOOR]
+    parts = [(d.label, d.confidence, box(d)) for d in found]
+    side = hw.way(doors, parts)
+    if side is not None:
+        app["mw"].on_door_hardware(side)
 
 
 STAIRS_CONFIDENCE = 0.3  # YOLOE's stairs: no false alarm on 16 real level and ramp frames
@@ -1066,6 +1105,9 @@ def floor_step(app: web.Application, snap: dict) -> dict:
     for the pages."""
     tr, mw = app["floors"], app["mw"]
     now = mw.clock()
+    # Hook for the barometer: the phone sends no pressure (Chrome gives a web page no such
+    # sensor), so nothing feeds mana_core.floor.FloorEstimator yet. Once a reading exists, call
+    # est.update(now, hpa, on_stairs, stepping) here and add its Estimate to the view below.
     tr.on_steps(now, mw.nav.track.steps)
     tr.on_position_source(now, snap["position"]["track"]["source"])
     seen = app["live"]["stairs"]
@@ -1080,6 +1122,26 @@ def floor_step(app: web.Application, snap: dict) -> dict:
         tr.set_floor(now, said[0], "said by the user", "voice")
     tr.tick(now)
     return tr.view(now)
+
+
+async def send_all(clients: set, message: dict, timeout: float | None = None) -> None:
+    """Send one message to every page in clients at once; a page that cannot take it within
+    timeout (default SEND_TIMEOUT_S) is dropped and closed, so it never holds up the others
+    or the next tick."""
+    limit = SEND_TIMEOUT_S if timeout is None else timeout
+
+    async def one(ws) -> None:
+        try:
+            await asyncio.wait_for(ws.send_json(message), limit)
+        except (ConnectionError, RuntimeError):
+            pass
+        except TimeoutError:
+            clients.discard(ws)
+            print(f"send: a page took no message in {limit} s and was dropped", file=sys.stderr)
+            closing = asyncio.ensure_future(asyncio.wait_for(ws.close(), SEND_TIMEOUT_S))
+            closing.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+    await asyncio.gather(*(one(ws) for ws in list(clients)))
 
 
 async def broadcast(app: web.Application) -> None:
@@ -1098,21 +1160,17 @@ async def broadcast(app: web.Application) -> None:
     snap["frame"] = {"seq": app["frame"]["seq"], "w": app["frame"]["w"], "h": app["frame"]["h"],
                      "boxes": app["frame"]["boxes"]}  # fmt: skip
     snap["depth"] = app["depth"].get("view")
-    for ws in list(app["dashboards"]):
-        with contextlib.suppress(ConnectionError, RuntimeError):
-            await ws.send_json({"type": "snapshot", **snap})
-    if app["caregivers"]:
-        care = caregiver_view(app, snap)
-        for ws in list(app["caregivers"]):
-            with contextlib.suppress(ConnectionError, RuntimeError):
-                await ws.send_json(care)
     state = {"type": "state", "sensors": snap["sensors"], "decision": snap["decision"],
              "link": snap["link"], "position": snap["position"],
              "manual": snap["manual"], "models": snap["models"],
              "heard": snap["heard"]}  # fmt: skip
-    for ws in list(app["phones"]):
-        with contextlib.suppress(ConnectionError, RuntimeError):
-            await ws.send_json(state)
+    # all three at once: a stuck dashboard must not delay the phone, the safety channel
+    slow = DASHBOARD_SEND_TIMEOUT_S
+    sends = [send_all(app["phones"], state),
+             send_all(app["dashboards"], {"type": "snapshot", **snap}, slow)]  # fmt: skip
+    if app["caregivers"]:
+        sends.append(send_all(app["caregivers"], caregiver_view(app, snap), slow))
+    await asyncio.gather(*sends)
 
 
 async def loop(app: web.Application) -> None:
@@ -1210,6 +1268,8 @@ def main(argv=None) -> None:
     )
     p.add_argument("--door-signs", action="store_true",
                    help="read PUSH or PULL on doors seen (needs rapidocr_onnxruntime)")  # fmt: skip
+    p.add_argument("--door-hardware", metavar="WEIGHTS",
+                   help="guess a door's way from its plate or handle")  # fmt: skip
     p.add_argument("--sounds", metavar="EFFICIENTAT",
                    help="EfficientAT checkout, to hear sirens and horns")  # fmt: skip
     p.add_argument("--depth", nargs="?", const=dz.MODEL, metavar="MODEL",
@@ -1286,6 +1346,7 @@ def main(argv=None) -> None:
         laptop_wifi=wifi.LaptopWifi(),
         wifi_sensing=wifi_sensing_from(a),
         door_signs=doorsign.DoorSign.load() if a.door_signs else None,
+        door_hardware=vision.Detector.load(a.door_hardware, a.imgsz) if a.door_hardware else None,
         glass=vision.GlassSegmenter.load(a.glass_seg) if a.glass_seg else None,
     )
     if a.record:

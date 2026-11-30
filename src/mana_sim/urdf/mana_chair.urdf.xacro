@@ -1,0 +1,370 @@
+<?xml version="1.0"?>
+<!--
+  The MANA test chair as a URDF: the same geometry, masses, inertias, joints and sensor frames as
+  models/mana_chair/model.sdf, written with the numbers as properties so that the mechanical
+  team's CAD export can replace them (see the README, "Chair from a URDF").
+
+  Frames: base_link is the chassis (mana_sim/frames.py); every sensor frame has the name frames.py
+  gives it. x forward, y left, z up; a positive pitch looks down.
+
+  Joints:
+    wheel_lift, track_lift_left, track_lift_right   prismatic slides, held by lift_pid (effort)
+    wheel_fl/fr/rl/rr_joint                         continuous, driven by diff_drive_controller
+  The tracks are driven by the Gazebo tracked-vehicle plugin (topic below), not by ros2_control,
+  because a track belt is a contact surface and not a joint.
+
+  Run it with launch/chair_control.launch.py. xacro arguments:
+    controllers_file   the controller_manager parameter file (config/chair_controllers.yaml)
+    model_name         the Gazebo model name, which the track and odometry topics are under
+    sensors            false leaves out the cameras and the lidar (a machine with no GPU)
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="mana_chair">
+  <xacro:arg name="controllers_file" default="" />
+  <xacro:arg name="model_name" default="mana_chair" />
+  <xacro:arg name="sensors" default="true" />
+
+  <!-- ===== chassis (placeholder box; swap for the CAD mesh) ===== -->
+  <xacro:property name="chassis_size" value="0.9 0.34 0.2" />
+  <xacro:property name="chassis_mass" value="25" />
+  <xacro:property name="chassis_ixx" value="1.2" />
+  <xacro:property name="chassis_iyy" value="3.0" />
+  <xacro:property name="chassis_izz" value="3.4" />
+  <!-- seat and backrest: visual only -->
+  <xacro:property name="seat_xyz" value="-0.1 0 0.22" />
+  <xacro:property name="seat_size" value="0.45 0.3 0.25" />
+  <xacro:property name="back_xyz" value="-0.32 0 0.5" />
+  <xacro:property name="back_size" value="0.06 0.3 0.4" />
+
+  <!-- ===== slides ===== -->
+  <xacro:property name="lift_effort" value="3000" />
+  <xacro:property name="lift_velocity" value="0.3" />
+  <xacro:property name="lift_damping" value="200" />
+  <xacro:property name="wheel_lift_upper" value="0.35" />
+  <xacro:property name="track_lift_upper" value="0.15" />
+  <!-- the tracks start lifted, as in the SDF (wheels mode) -->
+  <xacro:property name="track_lift_start" value="0.15" />
+
+  <!-- ===== wheels ===== -->
+  <xacro:property name="carrier_mass" value="2" />
+  <xacro:property name="carrier_inertia" value="0.05" />
+  <xacro:property name="wheel_radius" value="0.15" />
+  <xacro:property name="wheel_width" value="0.06" />
+  <xacro:property name="wheel_mass" value="1.5" />
+  <xacro:property name="wheel_ixx" value="0.0185" />
+  <xacro:property name="wheel_izz" value="0.0169" />
+  <xacro:property name="wheel_mu" value="1.0" />
+  <!-- the wheel centres, from base_link -->
+  <xacro:property name="wheel_x" value="0.32" />
+  <xacro:property name="wheel_y" value="0.35" />
+  <xacro:property name="wheel_z" value="-0.22" />
+  <!-- not in the SDF (it has no limit): 1.5 m/s at 0.15 m radius is 10 rad/s -->
+  <xacro:property name="wheel_max_velocity" value="20" />
+  <xacro:property name="wheel_max_effort" value="100" />
+
+  <!-- ===== tracks ===== -->
+  <xacro:property name="track_y" value="0.24" />
+  <xacro:property name="track_z" value="-0.28" />
+  <xacro:property name="track_mass" value="20" />
+  <xacro:property name="track_ixx" value="0.1" />
+  <xacro:property name="track_iyy" value="1.0" />
+  <xacro:property name="track_izz" value="1.0" />
+  <xacro:property name="belt_size" value="0.7 0.1 0.18" />
+  <xacro:property name="incline_size" value="0.8 0.1 0.1" />
+  <xacro:property name="incline_x" value="0.7088" />
+  <xacro:property name="incline_z" value="0.0938" />
+  <xacro:property name="incline_pitch" value="0.3491" />
+  <xacro:property name="track_mu" value="0.8" />
+  <xacro:property name="track_mu2" value="150" />
+  <xacro:property name="tracks_separation" value="0.48" />
+  <xacro:property name="tracks_height" value="0.18" />
+  <xacro:property name="tracks_max_velocity" value="1.5" />
+
+  <!-- ===== drive limits (the same as the SDF) ===== -->
+  <xacro:property name="max_linear_velocity" value="1.5" />
+
+  <!-- ===== sensors: pose from base_link (the same as mana_sim/frames.py SENSORS) ===== -->
+  <xacro:property name="camera_xyz" value="0.35 0 0.65" />
+  <xacro:property name="camera_rpy" value="0 0.3 0" />
+  <xacro:property name="depth_xyz" value="0.35 0 0.6" />
+  <xacro:property name="depth_rpy" value="0 0.6 0" />
+  <xacro:property name="lidar_xyz" value="0.4 0 0.25" />
+  <xacro:property name="lidar_rpy" value="0 0 0" />
+  <xacro:property name="imu_xyz" value="0 0 0" />
+  <xacro:property name="imu_rpy" value="0 0 0" />
+  <xacro:property name="gps_xyz" value="-0.3 0 0.75" />
+  <xacro:property name="gps_rpy" value="0 0 0" />
+  <!-- all but glass (mana_sim/campus.py GLASS_FLAG): the 3D camera and the lidar look through it -->
+  <xacro:property name="no_glass_mask" value="4294967293" />
+
+  <!-- ===== macros ===== -->
+  <xacro:macro name="inertial" params="mass ixx iyy izz">
+    <inertial>
+      <mass value="${mass}" />
+      <inertia ixx="${ixx}" iyy="${iyy}" izz="${izz}" ixy="0" ixz="0" iyz="0" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="sensor_frame" params="name xyz rpy">
+    <link name="${name}" />
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link" />
+      <child link="${name}" />
+      <origin xyz="${xyz}" rpy="${rpy}" />
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="wheel" params="name x y">
+    <link name="${name}">
+      <xacro:inertial mass="${wheel_mass}" ixx="${wheel_ixx}" iyy="${wheel_ixx}" izz="${wheel_izz}" />
+      <collision>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}" /></geometry>
+      </collision>
+      <visual>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}" /></geometry>
+        <material name="tyre"><color rgba="0.1 0.1 0.1 1" /></material>
+      </visual>
+    </link>
+    <!-- the cylinder is turned to lie on its side; the axis is then +y of the carrier -->
+    <joint name="${name}_joint" type="continuous">
+      <parent link="wheel_carrier" />
+      <child link="${name}" />
+      <origin xyz="${x} ${y} ${wheel_z}" rpy="${-pi / 2} 0 0" />
+      <axis xyz="0 0 1" />
+      <limit effort="${wheel_max_effort}" velocity="${wheel_max_velocity}" />
+    </joint>
+    <gazebo reference="${name}">
+      <mu1>${wheel_mu}</mu1>
+      <mu2>${wheel_mu}</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="track_box" params="suffix xyz rpy size">
+    <collision name="${suffix}">
+      <origin xyz="${xyz}" rpy="${rpy}" />
+      <geometry><box size="${size}" /></geometry>
+    </collision>
+    <visual name="${suffix}_visual">
+      <origin xyz="${xyz}" rpy="${rpy}" />
+      <geometry><box size="${size}" /></geometry>
+      <material name="track"><color rgba="0.9 0.5 0.1 1" /></material>
+    </visual>
+  </xacro:macro>
+
+  <!-- the belt is flat; the front and the rear end slope up at 20 degrees, so it rides up a step -->
+  <xacro:macro name="track" params="side y">
+    <link name="${side}_track">
+      <xacro:inertial mass="${track_mass}" ixx="${track_ixx}" iyy="${track_iyy}" izz="${track_izz}" />
+      <xacro:track_box suffix="belt" xyz="0 0 0" rpy="0 0 0" size="${belt_size}" />
+      <xacro:track_box suffix="front_incline" xyz="${incline_x} 0 ${incline_z}"
+                       rpy="0 ${-incline_pitch} 0" size="${incline_size}" />
+      <xacro:track_box suffix="rear_incline" xyz="${-incline_x} 0 ${incline_z}"
+                       rpy="0 ${incline_pitch} 0" size="${incline_size}" />
+    </link>
+    <joint name="track_lift_${side}" type="prismatic">
+      <parent link="base_link" />
+      <child link="${side}_track" />
+      <origin xyz="0 ${y} ${track_z}" rpy="0 0 0" />
+      <axis xyz="0 0 1" />
+      <limit lower="0" upper="${track_lift_upper}" effort="${lift_effort}" velocity="${lift_velocity}" />
+      <dynamics damping="${lift_damping}" />
+    </joint>
+    <gazebo reference="${side}_track">
+      <mu1>${track_mu}</mu1>
+      <mu2>${track_mu2}</mu2>
+      <fdir1>0 1 0</fdir1>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- ===== links and joints ===== -->
+  <link name="base_link">
+    <xacro:inertial mass="${chassis_mass}" ixx="${chassis_ixx}" iyy="${chassis_iyy}" izz="${chassis_izz}" />
+    <collision>
+      <geometry><box size="${chassis_size}" /></geometry>
+    </collision>
+    <visual>
+      <geometry><box size="${chassis_size}" /></geometry>
+      <material name="chassis"><color rgba="0.2 0.35 0.8 1" /></material>
+    </visual>
+    <visual>
+      <origin xyz="${seat_xyz}" rpy="0 0 0" />
+      <geometry><box size="${seat_size}" /></geometry>
+      <material name="seat"><color rgba="0.15 0.15 0.15 1" /></material>
+    </visual>
+    <visual>
+      <origin xyz="${back_xyz}" rpy="0 0 0" />
+      <geometry><box size="${back_size}" /></geometry>
+      <material name="seat" />
+    </visual>
+  </link>
+
+  <link name="wheel_carrier">
+    <xacro:inertial mass="${carrier_mass}" ixx="${carrier_inertia}" iyy="${carrier_inertia}"
+                    izz="${carrier_inertia}" />
+  </link>
+  <joint name="wheel_lift" type="prismatic">
+    <parent link="base_link" />
+    <child link="wheel_carrier" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="0" upper="${wheel_lift_upper}" effort="${lift_effort}" velocity="${lift_velocity}" />
+    <dynamics damping="${lift_damping}" />
+  </joint>
+
+  <xacro:wheel name="wheel_fl" x="${wheel_x}" y="${wheel_y}" />
+  <xacro:wheel name="wheel_fr" x="${wheel_x}" y="${-wheel_y}" />
+  <xacro:wheel name="wheel_rl" x="${-wheel_x}" y="${wheel_y}" />
+  <xacro:wheel name="wheel_rr" x="${-wheel_x}" y="${-wheel_y}" />
+
+  <xacro:track side="left" y="${track_y}" />
+  <xacro:track side="right" y="${-track_y}" />
+
+  <xacro:sensor_frame name="camera_link" xyz="${camera_xyz}" rpy="${camera_rpy}" />
+  <xacro:sensor_frame name="depth_link" xyz="${depth_xyz}" rpy="${depth_rpy}" />
+  <xacro:sensor_frame name="lidar_link" xyz="${lidar_xyz}" rpy="${lidar_rpy}" />
+  <xacro:sensor_frame name="imu_link" xyz="${imu_xyz}" rpy="${imu_rpy}" />
+  <xacro:sensor_frame name="gps_link" xyz="${gps_xyz}" rpy="${gps_rpy}" />
+
+  <!-- ===== ros2_control: wheels by velocity, slides by effort (lift_pid does the position) ===== -->
+  <ros2_control name="mana_chair_system" type="system">
+    <hardware>
+      <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+    </hardware>
+    <xacro:macro name="wheel_interface" params="name">
+      <joint name="${name}_joint">
+        <command_interface name="velocity">
+          <param name="min">-${wheel_max_velocity}</param>
+          <param name="max">${wheel_max_velocity}</param>
+        </command_interface>
+        <state_interface name="position" />
+        <state_interface name="velocity" />
+      </joint>
+    </xacro:macro>
+    <xacro:macro name="lift_interface" params="name start">
+      <joint name="${name}">
+        <command_interface name="effort">
+          <param name="min">-${lift_effort}</param>
+          <param name="max">${lift_effort}</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${start}</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+    </xacro:macro>
+    <xacro:wheel_interface name="wheel_fl" />
+    <xacro:wheel_interface name="wheel_fr" />
+    <xacro:wheel_interface name="wheel_rl" />
+    <xacro:wheel_interface name="wheel_rr" />
+    <xacro:lift_interface name="wheel_lift" start="0.0" />
+    <xacro:lift_interface name="track_lift_left" start="${track_lift_start}" />
+    <xacro:lift_interface name="track_lift_right" start="${track_lift_start}" />
+  </ros2_control>
+
+  <!-- ===== Gazebo: plugins ===== -->
+  <gazebo>
+    <plugin filename="gz_ros2_control-system"
+            name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers_file)</parameters>
+    </plugin>
+
+    <!-- tracks mode: tracked vehicle on the two tracks (the same as the SDF) -->
+    <plugin filename="gz-sim-tracked-vehicle-system" name="gz::sim::systems::TrackedVehicle">
+      <left_track><link>left_track</link></left_track>
+      <right_track><link>right_track</link></right_track>
+      <tracks_separation>${tracks_separation}</tracks_separation>
+      <tracks_height>${tracks_height}</tracks_height>
+      <steering_efficiency>0.5</steering_efficiency>
+      <topic>/model/$(arg model_name)/tracks_cmd_vel</topic>
+    </plugin>
+    <plugin filename="gz-sim-track-controller-system" name="gz::sim::systems::TrackController">
+      <link>left_track</link>
+      <min_velocity>-${tracks_max_velocity}</min_velocity>
+      <max_velocity>${tracks_max_velocity}</max_velocity>
+    </plugin>
+    <plugin filename="gz-sim-track-controller-system" name="gz::sim::systems::TrackController">
+      <link>right_track</link>
+      <min_velocity>-${tracks_max_velocity}</min_velocity>
+      <max_velocity>${tracks_max_velocity}</max_velocity>
+    </plugin>
+
+    <!-- where the chair really is -->
+    <plugin filename="gz-sim-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <odom_topic>/model/$(arg model_name)/ground_truth</odom_topic>
+      <odom_publish_frequency>20</odom_publish_frequency>
+      <dimensions>3</dimensions>
+    </plugin>
+  </gazebo>
+
+  <!-- ===== Gazebo: sensors (the same topics as the SDF; gz_frame_id is the frame id the bridge
+       puts in each ROS 2 message) ===== -->
+  <gazebo reference="camera_link">
+    <xacro:if value="$(arg sensors)">
+      <sensor name="camera" type="camera">
+        <gz_frame_id>camera_link</gz_frame_id>
+        <topic>camera/image_raw</topic>
+        <update_rate>15</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+          <clip><near>0.1</near><far>30</far></clip>
+        </camera>
+      </sensor>
+    </xacro:if>
+  </gazebo>
+  <gazebo reference="depth_link">
+    <xacro:if value="$(arg sensors)">
+      <sensor name="depth_camera" type="depth_camera">
+        <gz_frame_id>depth_link</gz_frame_id>
+        <topic>depth/image_raw</topic>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image><width>320</width><height>240</height><format>R_FLOAT32</format></image>
+          <clip><near>0.3</near><far>6</far></clip>
+          <visibility_mask>${no_glass_mask}</visibility_mask>
+        </camera>
+      </sensor>
+    </xacro:if>
+  </gazebo>
+  <gazebo reference="lidar_link">
+    <xacro:if value="$(arg sensors)">
+      <sensor name="lidar" type="gpu_lidar">
+        <gz_frame_id>lidar_link</gz_frame_id>
+        <topic>scan_raw</topic>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>180</samples><resolution>1</resolution>
+              <min_angle>-1.5708</min_angle><max_angle>1.5708</max_angle>
+            </horizontal>
+          </scan>
+          <range><min>0.3</min><max>12</max><resolution>0.01</resolution></range>
+          <visibility_mask>${no_glass_mask}</visibility_mask>
+        </lidar>
+      </sensor>
+    </xacro:if>
+  </gazebo>
+  <gazebo reference="imu_link">
+    <sensor name="imu" type="imu">
+      <gz_frame_id>imu_link</gz_frame_id>
+      <topic>imu_raw</topic>
+      <update_rate>100</update_rate>
+      <always_on>true</always_on>
+    </sensor>
+  </gazebo>
+  <gazebo reference="gps_link">
+    <sensor name="gps" type="navsat">
+      <gz_frame_id>gps_link</gz_frame_id>
+      <topic>gps/fix_raw</topic>
+      <update_rate>5</update_rate>
+      <always_on>true</always_on>
+    </sensor>
+  </gazebo>
+</robot>

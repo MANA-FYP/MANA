@@ -14,10 +14,12 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/PositionReport.msg"
   "msg/LinkReport.msg"
   "msg/PresenceReport.msg"
+  "msg/HealthReport.msg"
   "msg/UserCommand.msg"
   # decision core -> host and user
   "msg/DriveRequest.msg"
   "msg/UserMessage.msg"
+  "msg/WayReport.msg"
   # simulation only
   "srv/SetFault.srv"
   DEPENDENCIES std_msgs geometry_msgs
