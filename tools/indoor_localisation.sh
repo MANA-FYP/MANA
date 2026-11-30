@@ -33,6 +33,7 @@ LAPS=2
 MAPPING=1
 EKF=0
 WORLD=indoor
+ROUTE=
 while [ $# -gt 0 ]; do
   case "$1" in
     --map) MAP="$2"; shift ;;
@@ -41,7 +42,8 @@ while [ $# -gt 0 ]; do
     --no-mapping) MAPPING=0 ;;
     --ekf) EKF=1 ;;
     --world) WORLD="$2"; shift ;;
-    *) echo "usage: $0 [--map PATH] [--out DIR] [--laps N] [--no-mapping] [--ekf] [--world indoor|campus]" >&2; exit 2 ;;
+    --route) ROUTE="$2"; shift ;;
+    *) echo "usage: $0 [--map PATH] [--out DIR] [--laps N] [--no-mapping] [--ekf] [--world indoor|campus] [--route NAME]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -103,7 +105,7 @@ run() {  # one step: the world from the start, slam_toolbox in a mode, then the 
     # the drive's first row waits for map > odom itself (loop_driver), so nothing is polled here
   fi
   echo "--- $name"
-  ros2 run mana_sim loop_driver --laps "$laps" --csv "$OUT/$name.csv" --route "$WORLD"
+  ros2 run mana_sim loop_driver --laps "$laps" --csv "$OUT/$name.csv" --route "${ROUTE:-$WORLD}"
 }
 
 status=0

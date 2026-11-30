@@ -221,6 +221,32 @@ def test_the_map_frame_begins_at_the_lobby():
     assert (x, y, yaw) == pytest.approx((5.0, 0.0, math.pi / 2))
 
 
+def test_a_chair_at_the_maps_origin_is_not_localised_away_from_it():
+    origin = (12.0, 9.0, math.pi / 2)
+    world = (17.0, 15.5, 0.0)  # before the glass door: (6.5, -5.0) in the map
+    assert st.lock_error_m((0.0, 0.0), world, origin) == pytest.approx(math.hypot(6.5, 5.0))
+    assert st.lock_error_m((6.4, -5.1), world, origin) < st.LOCK_M
+
+
+def test_only_the_arms_without_a_core_send_the_full_speed_request():
+    assert [a for a in st.ARMS if not st.uses_core(a)] == ["manual", "nav2"]
+    assert st.uses_core("assisted") and st.uses_core("nav2_mana")
+    assert not st.uses_core("autopilot")  # the old name is nav2
+
+
+def test_the_arms_variable_picks_arms_and_reads_the_old_name():
+    assert st.selected("nav2 nav2_mana", "nav2_mana") and st.selected("nav2 nav2_mana", "nav2")
+    assert not st.selected("nav2 nav2_mana", "manual")
+    assert st.selected("autopilot", "nav2") and st.selected("nav2", "autopilot")
+    assert not st.selected("nav2", "nav2_mana")  # a prefix is not the arm
+    assert [a for a in st.ARMS if st.is_nav2(a)] == ["nav2", "nav2_mana"]
+
+
+def test_old_autopilot_rows_count_as_nav2():
+    lines = st.aggregate([run_row("autopilot", 0), run_row("nav2", 1)])
+    assert [(a["arm"], a["runs"]) for a in lines] == [("nav2", 2)]
+
+
 # -- the table ------------------------------------------------------------------------------------
 
 
@@ -231,16 +257,20 @@ def run_row(arm, seed, collisions=0, reached=True, over=0):
 
 
 def test_the_table_has_a_line_for_each_scenario_and_arm_in_order():
-    rows = [run_row("autopilot", i) for i in range(2)] + [
-        run_row("manual", 0, collisions=2),
-        run_row("manual", 1, collisions=0, reached=False),
-        run_row("assisted", 0),
-    ]
+    rows = (
+        [run_row("nav2_mana", i) for i in range(2)]
+        + [run_row("autopilot", 9)]
+        + [
+            run_row("manual", 0, collisions=2),
+            run_row("manual", 1, collisions=0, reached=False),
+            run_row("assisted", 0),
+        ]
+    )
     lines = st.aggregate(rows)
-    assert [a["arm"] for a in lines] == ["manual", "assisted", "autopilot"]
+    assert [a["arm"] for a in lines] == ["manual", "assisted", "nav2", "nav2_mana"]
     manual = lines[0]
     assert manual["runs"] == 2 and manual["runs_collided"] == 1 and manual["collisions"] == 1.0
     assert manual["reached"] == 1 and manual["time_s"] == pytest.approx(20.5)
     text = st.format_table(lines)
-    assert "glass_door" in text and "manual" in text and "autopilot" in text
+    assert "glass_door" in text and "manual" in text and "nav2_mana" in text
     assert len(text.splitlines()) > 5
