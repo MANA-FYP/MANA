@@ -9,6 +9,7 @@
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
     ros2 launch mana_sim world.launch.py odom:=wheels     # odom from the wheels and gyro (drifts)
+    ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
     ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
 
 The launch file sets the model path, starts Gazebo, bridges the chair's topics to ROS 2
@@ -38,6 +39,7 @@ from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from mana_sim.frames import depth_mount
+from mana_sim.payload import MODEL, params_yaml, with_rider
 from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
 
 
@@ -53,6 +55,21 @@ def bare_world(world: str) -> str:
         out.write(text)
     path = os.path.join(folder, "mana_route_no_rendering.sdf")
     os.replace(part, path)
+    return path
+
+
+def with_payload(world: str, payload_kg: float) -> str:
+    """A copy of the world with a rider on the chair, and next to it the core's parameters for
+    that rider (core_payload.yaml: a second --params-file for core_node). Paths as in bare_world."""
+    with open(world) as f:
+        text = with_rider(f.read(), MODEL.read_text(), payload_kg)
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    with open(os.path.join(folder, "core_payload.yaml"), "w") as out:
+        out.write(params_yaml(payload_kg))
+    path = os.path.join(folder, "mana_route_payload.sdf")
+    with open(path, "w") as out:
+        out.write(text)
     return path
 
 
@@ -78,6 +95,9 @@ def gazebo(context):
     world = LaunchConfiguration("world").perform(context) or os.path.join(
         get_package_share_directory("mana_sim"), "worlds", "mana_route.sdf"
     )
+    payload_kg = float(LaunchConfiguration("payload_kg").perform(context))
+    if payload_kg > 0:
+        world = with_payload(world, payload_kg)
     if LaunchConfiguration("sensors").perform(context) == "false":
         world = bare_world(world)
     headless = LaunchConfiguration("headless").perform(context) == "true"
@@ -109,6 +129,11 @@ def generate_launch_description():
                 "sensors",
                 default_value="true",
                 description="false: no cameras and no lidar (a machine with no GPU)",
+            ),
+            DeclareLaunchArgument(
+                "payload_kg",
+                default_value="0",
+                description="a rider's mass at the seat, in kg (0: none)",
             ),
             DeclareLaunchArgument(
                 "lidar",
