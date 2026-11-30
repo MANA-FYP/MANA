@@ -24,3 +24,10 @@ def test_stop_wins_and_chair_halts():
     assert out[39][1] > 0.5
     assert all(u == 0.0 for u, _ in out[40:])
     assert out[-1][1] < 0.01
+
+
+def test_a_limit_that_drops_cuts_the_command_at_once():
+    mpc = SpeedMpc()
+    out = simulate(mpc, v_ref=1.0, limits=[1.0] * 40 + [0.3] * 10)
+    assert out[39][0] > 0.8  # it was running near 1.0
+    assert all(u <= 0.3 + 1e-9 for u, _ in out[40:])  # no ramp down: the very next command

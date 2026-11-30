@@ -10,33 +10,33 @@ I searched for MPC on tracked robots and stair-climbing chairs, tip-over margins
 - Tracked-vehicle MPC mostly uses a **slip-based or kinematic model** and adds robustness for slip. Cost is the main limit.
 - Tip-over is usually measured with the **energy stability margin** (Messuri and Klein, 1985, legged vehicles) or the **force-angle measure** (Papadopoulos and Rey). Both come from the centre of mass (CoM) and the support polygon, so they can be written for our chair.
 - Adaptive MPC for payload mostly estimates mass and CoM online with recursive least squares or a Kalman filter. Found for legged and wheeled robots in simulation, not for chairs.
-- Solvers: acados reports about 1 ms per iteration against about 60 ms for IPOPT through CasADi on its benchmark. Nav2's MPPI is a different method (sampling-based), see section 5.
+- Solvers: the acados authors report, on a chain-of-masses benchmark (their Table 5), a median of 1.05 ms per iteration against 59.84 ms for IPOPT called through CasADi. Nav2's MPPI is a different method (sampling-based), see section 5.
 
 ### References
 
 Only works I found by search. I read abstracts and summaries, not every full text; where I only saw a summary it is marked.
 
-1. Verschueren, Frison, et al. "acados: a modular open-source framework for fast embedded optimal control." *Mathematical Programming Computation* 14, 147-183, 2022. https://arxiv.org/abs/1910.13753 . Source of the 1 ms against 60 ms figure.
+1. Verschueren, Frison, et al. "acados: a modular open-source framework for fast embedded optimal control." *Mathematical Programming Computation* 14, 147-183, 2022. https://arxiv.org/abs/1910.13753 . Table 5 (chain of masses, closed loop): median 1.05 ms per iteration for acados, 59.84 ms for IPOPT through CasADi, as reported by the authors; not measured on our hardware.
 2. Andersson, Gillis, Horn, Rawlings, Diehl. "CasADi: a software framework for nonlinear optimization and optimal control." *Mathematical Programming Computation* 11(1), 1-36, 2019. https://doi.org/10.1007/s12532-018-0139-4 (abstract only).
 3. Stellato, Banjac, Goulart, Bemporad, Boyd. "OSQP: an operator splitting solver for quadratic programs." *Mathematical Programming Computation* 12(4), 637-672, 2020. https://arxiv.org/abs/1711.08013 . Warm starts and factorisation caching suit MPC.
 4. Ferreau, Kirches, Potschka, Bock, Diehl. "qpOASES: a parametric active-set algorithm for quadratic programming." *Mathematical Programming Computation* 6(4), 327-363, 2014. https://doi.org/10.1007/s12532-014-0071-1 . Written for MPC.
 5. Fiedler, Karg, Lueken, Brandner, Heinlein, Brabender, Lucia. "do-mpc: towards FAIR nonlinear and robust model predictive control." *Control Engineering Practice* 140, 105676, 2023. https://doi.org/10.1016/j.conengprac.2023.105676 . Python toolbox on CasADi/IPOPT, good for prototyping.
 6. Messuri, Klein. "Automatic body regulation for maintaining stability of a legged vehicle during rough-terrain locomotion." *IEEE Journal of Robotics and Automation* 1(3), 132-141, 1985. https://dblp.uni-trier.de/rec/journals/trob/MessuriK85.html . Origin of the energy stability margin (I saw later papers' description of it, not the original text).
-7. Papadopoulos, Rey. "The force-angle measure of tipover stability margin for mobile manipulators." *Vehicle System Dynamics* 33(1), 2000. Found through a search listing (https://acnpsearch.tweb-dev.unibo.it/singlejournalindex/69730595); sensitive to CoM height, cheap to compute.
+7. Papadopoulos, Rey. "The force-angle measure of tipover stability margin for mobile manipulators." *Vehicle System Dynamics* 33(1), 2000. https://doi.org/10.1076/0042-3114(200001)33:1;1-5;FT029 ; sensitive to CoM height, cheap to compute.
 8. Gocer, Baslamisli. Slip-based MPC for trajectory following of unmanned tracked vehicles. *Machines* 13(9), 817, 2025. https://www.mdpi.com/2075-1702/13/9/817 (summary only; check the exact title before citing).
 9. Focchi et al. "Pseudo-kinematic trajectory control and planning of tracked vehicles." arXiv 2409.18641. https://arxiv.org/abs/2409.18641 . Control-oriented track model with Lyapunov control, not MPC.
-10. "Real-time nonlinear model predictive control of heavy-duty skid-steered mobile platform for trajectory tracking tasks." arXiv 2510.02976, 2025. https://arxiv.org/abs/2510.02976 . Multiple-shooting NMPC at real-time rate (authors not recorded).
+10. "Real-time nonlinear model predictive control of heavy-duty skid-steered mobile platform for trajectory tracking tasks." Paz, Mustalahti, Dastranj, Mattila. arXiv 2510.02976, 2025. https://arxiv.org/abs/2510.02976 . Multiple-shooting NMPC at real-time rate.
 11. Zhu et al. Comparison of PD, sliding mode, control-Lyapunov, NMPC, tube NMPC and model-predictive sliding mode on a skid-steer robot. *Robotics and Autonomous Systems*, 2023. https://macsphere.mcmaster.ca/bitstream/11375/31150/2/081-1-s2.0-S0921889023000039-main.pdf (summary only; title and exact authors not confirmed). A model for our baseline comparison.
-12. "Model predictive control for aggressive driving over uneven terrain." arXiv 2311.12284. https://arxiv.org/abs/2311.12284 . Rollover and ditch-crossing constraints; notes a 3D rigid-body NMPC ran below 3 Hz.
+12. "Model predictive control for aggressive driving over uneven terrain." arXiv 2311.12284. https://arxiv.org/abs/2311.12284 . Rollover and ditch-crossing constraints; the paper says that an earlier work it cites ran a 3D rigid-body model with tire forces in MPC at a control rate of 3 Hz, about a tenth of its own target rate.
 13. "High-speed, all-terrain autonomy: ensuring safety at the limits of mobility." arXiv 2603.20525. https://arxiv.org/abs/2603.20525 . Energy-based rollover constraint on non-planar terrain.
 14. Quaglia et al. Stair-climbing wheelchair design, Politecnico di Torino (RAAD 2018). https://iris.polito.it/bitstream/11583/2848712/5/quaglia%20paper%20043%20raad%202018%20eng%20revdef.pdf . CoM must sit over the step contacts when climbing (summary only; title not confirmed).
 15. Pitch-angle control of an inverted-pendulum stair-climbing wheelchair. *ROBOMECH Journal*, 2020. https://link.springer.com/content/pdf/10.1186/s40648-020-00171-4.pdf . Pitch control to stop the wheels running away on stairs; no MPC.
 16. Nonlinear MPC for a self-balancing wheelchair. *IEEE Access*, 2024. https://doaj.org/article/4823dd6e911a4a1fa0efa2788db1ac34 (listing only; title as found).
-17. Adaptive MPC for wheeled mobile robots with unknown inertia, recursive least squares update, simulation only. arXiv 2603.08831. https://arxiv.org/abs/2603.08831 .
+17. Amanzadeh, Chunawala, Fawcett, Leonessa, Akbari Hamed. "Predictive Control with Indirect Adaptive Laws for Payload Transportation by Quadrupedal Robots." arXiv 2603.08831. https://arxiv.org/abs/2603.08831 . A quadruped: an adaptive estimator of the payload-dependent walking-model properties feeds a predictive planner with a stability constraint. Not a wheeled or tracked robot.
 18. Trivedi et al. Stochastic MPC with Gaussian-process skid-steer models. arXiv 2411.03289. https://arxiv.org/abs/2411.03289 . Learned terrain model with chance constraints; a later idea, not a first step.
 19. Nav2 MPPI controller documentation. https://docs.nav2.org/configuration/packages/configuring-mppic.html . It cites "Information theoretic model predictive control" (Williams et al.); I did not verify that paper's details here.
 
-Items 8, 11, 14, 16 and 17 need their titles and authors checked against the source before they go in the report.
+Items 8, 11, 14 and 16 need their titles and authors checked against the source before they go in the report.
 
 ## 2. Where it sits
 
@@ -128,7 +128,7 @@ I have not benchmarked any of these on our model. The timings above are from the
 1. **PID.** Per-drive speed PID on encoder feedback, with feed-forward from the speed command. This is the phase-one deliverable and the floor to beat.
 2. **State feedback.** LQR on the linearised pitch-plane model, with pitch and speed states. Shows what MPC adds over a single linear gain.
 3. **Non-adaptive MPC.** The same MPC with fixed nominal mass and CoM. Isolates the value of the adaptive part.
-4. **Adaptive terrain-aware MPC.** The proposal: payload mass and CoM estimated online (recursive least squares or a Kalman filter on the drive torque and pitch, as in references 17 and the legged work), and the terrain (slope, step height and depth) from perception.
+4. **Adaptive terrain-aware MPC.** The proposal: payload mass and CoM estimated online (recursive least squares or a Kalman filter on the drive torque and pitch, in the manner of reference 17, a quadruped, and the other legged work), and the terrain (slope, step height and depth) from perception.
 
 All four get the same reference and the same disturbances.
 
@@ -163,7 +163,7 @@ A controller passes only if the hard limits hold in every run. Report where each
 
 ### Now, with the SDF's numbers
 
-From `src/mana_sim/models/mana_chair/model.sdf`: body 25 kg, four wheels at 1.5 kg each, two tracks at 20 kg each (so about 71 kg before a user), the wheel and track lift limits, and the track geometry in the model (track bodies 0.7 m long with 0.8 m angled links, spaced 0.48 m apart). That is enough for:
+From `src/mana_sim/models/mana_chair/model.sdf`: body 25 kg, four wheels at 1.5 kg each, two tracks at 20 kg each (so 73 kg before a user: 25 + 2 for the carrier + 4 x 1.5 + 2 x 20), the wheel and track lift limits, and the track geometry in the model (track bodies 0.7 m long with 0.8 m angled links, spaced 0.48 m apart). That is enough for:
 
 - the flat and slope controller (section 3.1) with lag and slip fitted to Gazebo
 - the pitch-plane model with **placeholder** CoM and inertia computed from the SDF links plus a point mass for the user
@@ -187,7 +187,7 @@ Without these the stair model is a template and its limits are placeholders. Do 
 
 ### Sketch
 
-`tools/mpc_sketch.py` is a small speed-tracking MPC in numpy only (scipy is not in the demo venv). It uses a lagged speed model, a condensed problem solved by accelerated projected gradient, the core's limit as an upper bound, an acceleration limit on the command, and a stop that overrides the solver. `tests/test_mpc_sketch.py` checks that the command never exceeds the limit or the acceleration bound, and that a stop gives zero command and a halted chair. It shows the structure fits; it is not the stair MPC and it makes no claim about the real chair.
+`tools/mpc_sketch.py` is a small speed-tracking MPC in numpy only (scipy is not in the demo venv). It uses a lagged speed model, a condensed problem solved by accelerated projected gradient, the core's limit as an upper bound, an acceleration limit on the command (it applies to rises: when the core's limit drops, the command drops to it at once, which is the safe direction), and a stop that overrides the solver. `tests/test_mpc_sketch.py` checks that the command never exceeds the limit, that rises obey the acceleration bound, that a limit dropping from 1.0 to 0.3 cuts the command at the next step, and that a stop gives zero command and a halted chair. It shows the structure fits; it is not the stair MPC and it makes no claim about the real chair.
 
 ## 9. Phased plan
 
