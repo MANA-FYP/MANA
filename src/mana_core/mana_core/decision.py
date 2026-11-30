@@ -18,6 +18,8 @@ from enum import IntEnum
 
 import py_trees
 
+from mana_core.stability import tip_margin
+
 # Codes match the constants in mana_msgs; tests/test_decision.py checks that they stay in step.
 
 
@@ -102,6 +104,17 @@ SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mod
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
+TIP_STOP = "Tipping risk, stopping"
+TIP_STAIRS = "Tipping risk on the stairs, holding the slow speed"
+TIP_SLOW = "Tilting, slowing down"
+# the label of a return beside the device, outside its swept width but within a hand of it (a door
+# jamb 0.1 m from the chair): it slows the device and never stops it
+NARROW_PASSAGE = "narrow passage"
+_LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
+    "drop": (Ground.DROP, Ground.STAIRS_DOWN),
+    "lone step": (Ground.STAIRS_UP, Ground.CURB),
+    "stairs down": tuple(STEPS),
+}
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
@@ -189,6 +202,13 @@ class Limits:
     # an obstacle coming towards the device at least this fast (a person walking at it) counts
     # nearer, by how far it comes while the device stops; slower is taken for depth noise
     approach_mps: float = 0.3
+    # the static tip-over margin (stability.py): below the first the device slows down, below the
+    # second it stops, but not on a flight of stairs (see _tip). Placeholders, kept conservative
+    # until the mechanical team gives the device's own limits; they act only where the Mount knows
+    # the device's centre of mass and its support.
+    margin_slow_deg: float = 15.0
+    margin_stop_deg: float = 8.0
+    margin_release_deg: float = 2.0  # a tipping stop holds until the margin is this much above
 
 
 @dataclass(frozen=True)
@@ -234,6 +254,22 @@ class Mount:
     # to hear and react, plus 0.8 m to stop: 2.1 m (docs/results.md, 26 November). Drops only (a
     # fall): an obstacle the cane meets first. 0: none, as on a chair whose limit slows it.
     walker_reach_m: float = 0.0
+    # tip-over (stability.py): the device with its rider, from the chair's centre. All placeholders
+    # until the mechanical team gives the real masses and centre of mass (docs/decisions.md, D16).
+    # com_height_m 0, or no support for the mode: unknown, and the tip-over rule is off.
+    com_height_m: float = 0.0  # centre of mass above the ground contact
+    com_fore_m: float = 0.0  # and ahead of the chair's centre
+    com_left_m: float = 0.0  # and left of it
+    wheel_base_m: float = 0.0  # the wheels' contact rectangle: axle to axle
+    wheel_track_m: float = 0.0  # and left wheel to right wheel
+    track_length_m: float = 0.0  # the tracks' contact length, on stairs
+    track_spacing_m: float = 0.0  # and the distance between the two tracks' middles
+
+    def support_m(self, mode: Mode) -> tuple[float, float]:
+        """Length and width of the support rectangle for this mode (0: unknown)."""
+        if mode == Mode.TRACKS:
+            return self.track_length_m, self.track_spacing_m
+        return self.wheel_base_m, self.wheel_track_m
 
     def travel_m(self, speed_limit: float) -> float:
         """How far the chair goes at this speed limit, from a stop decided to standing still."""
@@ -349,6 +385,7 @@ class DecisionCore:
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
         self._seen_at: dict[str, float] = {}  # stop branch: when its hazard was last seen
+        self._latch: dict[str, set] = {}  # held stop: the sensors that saw its hazard
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self.tree = self._build()
@@ -435,13 +472,18 @@ class DecisionCore:
             return 0.0
         return -slope * self.mount.stop_s(speed_limit)
 
-    def _obstacle_within(self, distance_m: float, speed_limit: float) -> bool:
+    def _obstacle_within(
+        self, distance_m: float, speed_limit: float, passage: bool = False
+    ) -> bool:
         """An obstacle this near, or this near once its approach is counted for a stop from this
-        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step."""
+        speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step. Not a
+        narrow passage's (NARROW_PASSAGE), unless passage: that is beside the path, to slow for."""
         return any(
             r.distance_m <= distance_m + self._approach_m(source, speed_limit)
             for source, r in self.obstacles.items()
-            if self._ok(r) and not self._lidar_on_steps(r)
+            if self._ok(r)
+            and (passage or r.label != NARROW_PASSAGE)
+            and not self._lidar_on_steps(r)
         )
 
     def _lidar_on_steps(self, report: ObstacleReport) -> bool:
@@ -543,9 +585,11 @@ class DecisionCore:
         if any(at > now for at in (*self._seen_at.values(), self.down_seen_at, self.asked_at)):
             # the clock went back (a world reset, a bag played again): what was seen is gone
             self._seen_at.clear()
+            self._latch.clear()
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self._slow_last = None
         self._seen_at.update({name: now for name, s in seen.items() if s})
+        self._update_latch(seen)
         if seen["stairs down"] and self._really_down():
             self.down_seen_at = now  # only a sensor's own stairs down keeps a yes alive
         elif self.down_ok and now - self.down_seen_at > lim.down_forget_s:
@@ -625,6 +669,8 @@ class DecisionCore:
         kinds = {r.ground for r in self.ground.values() if self._ok(r)}  # as the sensors said
         if Ground.STAIRS_DOWN in kinds and Ground.DROP not in kinds:
             return "Stairs down ahead, stopping"
+        if "drop" in self._latch and not self._latch["drop"] <= self._usable_sensors():
+            return "Drop ahead, stopping: ground sensors not available"
         return "Drop ahead, stopping"
 
     def _lone_step_at_edge(self, edge_m: float | None = None) -> bool:
@@ -670,11 +716,31 @@ class DecisionCore:
             r.ground == Ground.STAIRS_DOWN for r in self._grounds()
         )
 
+    def _usable_sensors(self) -> set:
+        return {SENSOR_OF.get(r.source, r.source) for r in self.ground.values() if self._ok(r)}
+
+    def _update_latch(self, seen: dict[str, bool]) -> None:
+        """A drop, lone step or stairs down stop holds past hold_s, until every sensor that saw
+        the hazard gives a fresh, trusted report that no longer shows it. Reports gone stale,
+        missing or untrusted never let the device drive on towards an edge it stopped at."""
+        for name, kinds in _LATCHED.items():
+            if seen[name]:
+                self._latch[name] = {
+                    SENSOR_OF.get(r.source, r.source)
+                    for r in self.ground.values()
+                    if self._ok(r) and r.ground in kinds
+                }
+            elif name in self._latch and self._latch[name] <= self._usable_sensors():
+                del self._latch[name]
+
     def _held(self, name: str) -> bool:
         """The hazard of a stop branch was seen within hold_s: one reading over a limit, or one
         lost report, does not release the stop, and while it holds a hazard up to release_m past
         the limit still counts as seen (#97)."""
-        return self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
+        return (
+            name in self._latch
+            or self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
+        )
 
     def _position_lost(self) -> bool:
         """A position module reports, but neither GPS nor the lidar map has a recent, trusted
@@ -781,6 +847,8 @@ class DecisionCore:
         # at full speed's stop time: slowing down must not shrink the reach that asked for it
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
+        if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
+            return "Narrow passage, slowing down"
         near = [
             r for r in self._grounds() if not r.distance_m > lim.step_m
         ]  # unknown distance counts
@@ -791,6 +859,69 @@ class DecisionCore:
             return "Possible step ahead, slowing down"
         return None
 
+    def _tip_margin_deg(self) -> float:
+        """The static tip-over margin now, or inf when it is unknown: no fresh motion report, or
+        no centre of mass or support for the mode in the Mount."""
+        mount = self.mount
+        length, width = mount.support_m(self.mode if self.automatic else self.user_mode)
+        if not self._ok(self.motion) or not (mount.com_height_m > 0 and length > 0 and width > 0):
+            return math.inf
+        m = self.motion
+        return tip_margin(
+            m.pitch_rad,
+            m.roll_rad,
+            mount.com_height_m,
+            length,
+            width,
+            mount.com_fore_m,
+            mount.com_left_m,
+        ).least_deg
+
+    def _on_flight(self) -> bool:
+        """On tracks, level across and tilted along, or with a step in sight: mid-flight, where a
+        stop is the worse. Rolled is never a flight: stairs go up and down, not sideways (review
+        of #282)."""
+        mode = self.mode if self.automatic else self.user_mode
+        m = self.motion if self._ok(self.motion) else None
+        if mode != Mode.TRACKS or (m is not None and abs(m.roll_rad) >= self.limits.level_rad):
+            return False
+        return self.level_since is None or self._confirmed_step() is not None
+
+    def _tipping(self) -> bool:
+        held = self.decision.reason == TIP_STOP  # a stop holds until the margin is back up
+        if held and not self._ok(self.motion):
+            return True  # the IMU dropped out: a stop is not released by what it cannot see
+        lim = self.limits
+        margin = self._tip_margin_deg()
+        release = lim.margin_release_deg if held else 0.0
+        if margin < lim.margin_stop_deg + release:
+            return True
+        # only slowing down gives way to a step or slip on wheels, which change to tracks (and
+        # slow down too): tipping stays above them for a stop, not for a slow-down (review)
+        changing = self.automatic and self.mode != Mode.TRACKS
+        return margin < lim.margin_slow_deg + release and not (
+            changing and (self._confirmed_step() is not None or self._slipping())
+        )
+
+    def _tip(self):
+        """Slow down below margin_slow_deg, stop below margin_stop_deg. On a flight of stairs a
+        stop is worse than the tilt: the device would stand tilted on the nosings, and the rider
+        cannot step off. There it holds the slow speed on tracks and says so. This is a judgement
+        for the team to review (docs/decisions.md, D16)."""
+        lim = self.limits
+        mode = self.mode if self.automatic else self.user_mode
+        speed = lim.slow if self.automatic else min(lim.slow, self.user_speed)
+        held = self.decision.reason == TIP_STOP
+        margin = self._tip_margin_deg()
+        lost = held and not self._ok(self.motion)  # the IMU dropped out: keep stopping
+        if lost or margin < lim.margin_stop_deg + (lim.margin_release_deg if held else 0.0):
+            if self._on_flight() and not lost:
+                self._set(mode, False, speed, TIP_STAIRS, Priority.WARNING)
+            else:
+                self._set(mode, True, 0.0, TIP_STOP, Priority.URGENT)
+        else:
+            self._set(mode, False, speed, TIP_SLOW, Priority.WARNING)
+
     # ---- the tree
 
     def _set(self, mode, stop, speed, reason, priority):
@@ -800,14 +931,20 @@ class DecisionCore:
         self._set(self.mode, True, 0.0, reason, Priority.URGENT)
 
     def _manual(self):
-        """The user drives, on the undercarriage they chose. With no ground sensor at all, or no
-        3D camera now on a host that has one, MANA cannot see a drop, so it slows down as in
-        automatic mode (#85)."""
-        if self._grounds() and not self._depth_missing():
+        """The user drives, on the undercarriage they chose. With no ground sensor at all, not all
+        of the host's ground sensors up yet, or no 3D camera now on a host that has one, MANA
+        cannot see a drop, so it slows down as in automatic mode (#85; the start-up case found by
+        tools/verify_tree.py, #303)."""
+        if self._grounds() and not self._waiting_for_ground() and not self._depth_missing():
             self._set(self.user_mode, False, self.user_speed, "Manual mode", Priority.INFO)
         else:
             speed = min(self.user_speed, self.limits.slow)
-            reason = NO_DEPTH if self._grounds() else NO_GROUND
+            if not self._grounds():
+                reason = NO_GROUND
+            elif self._waiting_for_ground():
+                reason = self._waiting_reason()
+            else:
+                reason = NO_DEPTH
             self._set(self.user_mode, False, speed, reason, Priority.WARNING)
 
     def _tracks(self):
@@ -858,6 +995,11 @@ class DecisionCore:
                     "going down",
                     lambda: self._held("stairs down") and self.down_ok,
                     self._tracks,
+                ),
+                branch(  # above manual: a driving command does not tip the device over
+                    "tipping",  # below the stairs-down question and the way down: they come first
+                    self._tipping,
+                    self._tip,
                 ),
                 branch(
                     "manual",

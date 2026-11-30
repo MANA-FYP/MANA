@@ -186,7 +186,7 @@ docker run --rm -it ghcr.io/mana-fyp/mana:v0.1.0-mid ros2 run mana_core core_nod
 ├── requirements-ml.txt  pinned packages for the model work
 ├── ruff.toml            lint settings
 ├── pytest.ini           test settings
-├── docs/                datasets (datasets.md) and system diagrams
+├── docs/                datasets (datasets.md), the navigation literature review and roadmap (navigation-literature.md) and system diagrams
 ├── Dockerfile           release image: the ROS 2 workspace, built
 ├── README.md
 ├── CONTRIBUTING.md

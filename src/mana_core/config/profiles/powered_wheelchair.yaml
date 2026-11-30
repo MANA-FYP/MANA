@@ -1,0 +1,29 @@
+name: powered_wheelchair
+kind: powered_wheelchair
+on_foot: false
+width_m: 0.7
+max_curb_up_m: 0.05
+max_curb_down_m: 0.05
+max_slope_deg: 4.8
+max_gap_m: 0.013
+door_clearance_m: 0.1
+top_speed_mps: 1.5
+braking_decel_mps2: 1.5
+reaction_s: 0.5
+can_climb_stairs: false
+needs_ask_stairs_down: false
+notes: Planning limits from accessibility guidance, not the chair's own climb rating (ISO 7176-10 tests
+  ratings up to 200 mm, per chair).
+sources:
+  width_m: 'standard: typical unoccupied 700 mm (UK DfT annex 2, citing ISO/TR 13570-2)'
+  max_curb_up_m: 'literature: commercial powered chairs climb curbs up to 50 mm (step-climbing power wheelchairs
+    review); another paper gives up to 76 mm, lower taken'
+  max_curb_down_m: 'estimate: same as up'
+  max_slope_deg: 'standard: 2010 ADA Standards 405.2: running slope 1:12 (4.76 degrees); a building-code
+    value, a conservative stand-in, not the device''s capability'
+  max_gap_m: 'standard: 2010 ADA Standards 302.3: openings under 1/2 in (13 mm); a building-code value,
+    a conservative stand-in, not the device''s capability'
+  door_clearance_m: 'estimate: ISO 7193 asks 50 mm a side (UK DfT annex 2)'
+  top_speed_mps: estimate
+  braking_decel_mps2: estimate
+  reaction_s: estimate

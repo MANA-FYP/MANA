@@ -1,0 +1,67 @@
+# ros2_control controllers for the chair spawned from urdf/mana_chair.urdf.xacro
+# (launch/chair_control.launch.py). Read by the gz_ros2_control plugin inside Gazebo.
+
+controller_manager:
+  ros__parameters:
+    update_rate: 100  # Hz, the simulation steps at 250 Hz
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    # the four wheels, as one differential drive (wheels mode)
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+    # the three slides: wheel_lift, track_lift_left, track_lift_right
+    lift_pid:
+      type: pid_controller/PidController
+
+joint_state_broadcaster:
+  ros__parameters:
+    use_sim_time: true
+
+diff_drive_controller:
+  ros__parameters:
+    use_sim_time: true
+    left_wheel_names: [wheel_fl_joint, wheel_rl_joint]
+    right_wheel_names: [wheel_fr_joint, wheel_rr_joint]
+    wheel_separation: 0.7  # m, between the left and the right wheel centres (the SDF's DiffDrive)
+    wheel_radius: 0.15  # m
+    odom_frame_id: odom
+    base_frame_id: base_link
+    # the gz odometry publisher and MANA's sensors node own odom > base_link; turn this on when
+    # nothing else does
+    enable_odom_tf: false
+    cmd_vel_timeout: 0.5  # s, the wheels stop when no command arrives
+    publish_rate: 50.0
+    linear:
+      x:
+        max_velocity: 1.5  # m/s
+        min_velocity: -1.5
+        max_acceleration: 3.0  # m/s^2
+        min_acceleration: -3.0
+    angular:
+      z:
+        max_velocity: 1.5  # rad/s
+        min_velocity: -1.5
+
+# Position control of the slides. The gz_ros2_control position interface sets a joint's position
+# directly, with no dynamics, so the slides take an effort command and this PID closes the loop
+# on the measured position, as the SDF's JointPositionController does (same gains and limit).
+# Command it with control_msgs/msg/MultiDOFCommand on /lift_pid/reference.
+lift_pid:
+  ros__parameters:
+    use_sim_time: true
+    dof_names: [wheel_lift, track_lift_left, track_lift_right]
+    command_interface: effort
+    reference_and_state_interfaces: [position]
+    gains:
+      # P: 20000 N/m. Gravity on a slide is up to 65 kg x 9.81 = 640 N (the whole chair on the
+      # wheels), so it sags about 3 cm, as in the SDF. No I: it would wind up while a slide is
+      # against its stop.
+      # D: 800 N s/m, about half of critical damping for 25 kg, to stop it ringing.
+      # u_clamp: the slide's effort limit, N.
+      wheel_lift: {p: 20000.0, i: 0.0, d: 800.0, u_clamp_max: 3000.0, u_clamp_min: -3000.0}
+      track_lift_left: {p: 20000.0, i: 0.0, d: 800.0, u_clamp_max: 3000.0, u_clamp_min: -3000.0}
+      track_lift_right: {p: 20000.0, i: 0.0, d: 800.0, u_clamp_max: 3000.0, u_clamp_min: -3000.0}
