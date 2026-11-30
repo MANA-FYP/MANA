@@ -277,7 +277,7 @@ def drive(frames, check=True, stairs=None):
         "mw": mw,
         "depth_model": Frames(frames),
         "depth_reader": reader_on(scale=1.2),
-        "depth_hold": dz.Persist(*server.DEPTH_DROP_FRAMES, near_m=server.WALKER_REACH_M),
+        "depth_hold": dz.Persist(*server.DEPTH_DROP_FRAMES),
         "drop_check": tc.DropCheck(3) if check else Always(),
         "depth_ground": True,
         "live": {"stairs": stairs},
