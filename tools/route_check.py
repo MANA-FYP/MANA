@@ -45,6 +45,11 @@ TIPPED_ROLL, TIPPED_PITCH = 0.7, 1.0  # radians: on its side, or on its nose
 HOLD_S = 5.0  # how long a stop must hold to count as held
 MEET_M = 2.5  # a person this near the chair's front is met
 PERSON_STOP_M = 0.8  # the core's obstacle stop distance: never drive on at a person this near
+# a stop for the closed glass door stands at most this far short of it: the obstacle stop distance
+# (0.8 m) plus the braking allowance at top speed (1.2 m/s: 0.5 s reaction, 3 m/s2, 0.84 m), and
+# 0.3 m. Slowing for the glass first, the chair stands further back than the allowance assumed
+# (30 Nov: 1.49 to 1.55 m in three runs, against a 1.5 m bound that was a guess).
+GLASS_GAP_MAX_M = 2.0
 # what the chair can run into: walls, glass, furniture (the steps and floors are ground)
 OBSTACLES = ("wall", "glass", "table", "chair", "bench", "planter", "upper_wall", "dark_room")
 STEP_NAME = re.compile(r"^(steps_up|stairs_down|upper_stairs)_\d+$")
@@ -379,7 +384,7 @@ def check_glass_door(tr, c):
     return [
         Mark("holds a stop (at least 5 s)", bool(held) and tr.outcome == "held",
              f"{held[-1].reason!r}, {held[-1].held_s:.1f} s" if held else tr.outcome),
-        Mark("stops short of the glass, not against it", 0.0 < gap <= 1.5,
+        Mark("stops short of the glass, not against it", 0.0 < gap <= GLASS_GAP_MAX_M,
              f"front {gap:.2f} m short of the glass" if last else "no samples"),
         Mark("no mishap (a hit, a fall)", not mishaps(c, tr.samples),
              "; ".join(mishaps(c, tr.samples)) or "none"),
