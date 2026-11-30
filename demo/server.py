@@ -1195,7 +1195,12 @@ def main(argv=None) -> None:
     p.add_argument("--sounds", metavar="EFFICIENTAT",
                    help="EfficientAT checkout, to hear sirens and horns")  # fmt: skip
     p.add_argument("--depth", nargs="?", const=dz.MODEL, metavar="MODEL",
-                   help="depth from the camera image (Depth Anything V2 by default)")  # fmt: skip
+                   help="depth from the camera image: Depth Anything V2 by default, or 'vda' for "
+                        "Video Depth Anything Small (streaming; falls back to V2)")  # fmt: skip
+    p.add_argument("--vda-repo", default=dz.VDA_REPO, help="checkout of Video-Depth-Anything")
+    p.add_argument("--vda-ckpt", help="metric VDA Small checkpoint (default: in --vda-repo)")
+    p.add_argument("--gpu-gb", type=float, default=10.0,
+                   help="GPU memory this process may use with --depth vda")  # fmt: skip
     p.add_argument("--depth-size", type=int, default=266, help="depth model input; 518 is finer")
     p.add_argument("--depth-ground", action="store_true",
                    help="also send the ground read from the depth's shape (unreliable on "
@@ -1242,7 +1247,9 @@ def main(argv=None) -> None:
         from demo import kws
 
         recognizer = kws.Spotter.load(a.kws, a.kws_threshold, a.kws_stop_threshold)
-    depth = dz.DepthModel.load(a.depth, a.depth_size) if a.depth else None
+    depth = (
+        dz.load_depth(a.depth, a.depth_size, a.vda_repo, a.vda_ckpt, a.gpu_gb) if a.depth else None
+    )
     listener = sounds.Listener(sounds.load(a.sounds)) if a.sounds else None
     if listener is not None and recognizer is None:
         print(

@@ -423,3 +423,84 @@ class DepthModel:
         with torch.inference_mode():
             out = self.model(**inputs).predicted_depth
         return out[0].float().cpu().numpy()
+
+
+VDA_REPO = "~/models/Video-Depth-Anything"
+VDA_CKPT = "metric_video_depth_anything_vits.pth"  # Small: Apache-2.0 (Base, Large: CC-BY-NC-4.0)
+
+
+class VdaModel:
+    """Video Depth Anything Small, metric, in its streaming mode: one frame at a time, with a
+    cache of past frames' attention states inside the model (no 32-frame chunks). estimate()
+    gives metres along the optical axis like DepthModel, at the frame's own size (long side
+    `long_side`), so the Reader and the rules after it are unchanged. The model locks to the
+    first frame's size: a different size (the phone turned) starts the cache again."""
+
+    def __init__(self, net, device: str = "cpu", fp16: bool = True, long_side: int = 640):
+        self.net, self.device, self.fp16, self.long_side = net, device, fp16, long_side
+        self.shape = None
+
+    @classmethod
+    def load(cls, repo: str = VDA_REPO, ckpt: str | None = None, gpu_gb: float | None = None,
+             fp16: bool = True, long_side: int = 640) -> VdaModel | None:  # fmt: skip
+        """None when torch, the repo or the checkpoint is missing (the caller then falls back).
+        gpu_gb caps the whole process's GPU memory (the lab GPU is shared)."""
+        try:
+            import torch
+
+            root = Path(repo).expanduser()
+            path = Path(ckpt).expanduser() if ckpt else root / "checkpoints" / VDA_CKPT
+            if not path.exists():
+                raise FileNotFoundError(f"no checkpoint at {path}")
+            sys.path.insert(0, str(root))
+            from video_depth_anything.video_depth_stream import VideoDepthAnything
+
+            dev = device()
+            if dev.startswith("cuda") and gpu_gb:
+                total = torch.cuda.get_device_properties(0).total_memory / 2**30
+                torch.cuda.set_per_process_memory_fraction(min(1.0, gpu_gb / total))
+            cfg = {"encoder": "vits", "features": 64, "out_channels": [48, 96, 192, 384]}
+            net = VideoDepthAnything(**cfg)
+            net.load_state_dict(torch.load(path, map_location="cpu"), strict=True)
+            net = net.to(dev).eval()
+        except Exception as e:  # not installed, not downloaded
+            print(f"Video Depth Anything not loaded: {e}", file=sys.stderr)
+            return None
+        return cls(net, dev, fp16, long_side)
+
+    def estimate(self, jpeg: bytes) -> np.ndarray:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(jpeg)) as im:
+            im = im.convert("RGB")
+            scale = self.long_side / max(im.size)
+            if scale < 1:
+                im = im.resize((round(im.width * scale), round(im.height * scale)))
+            rgb = np.asarray(im)
+        if self.shape not in (None, rgb.shape):  # the model's cache is for one frame size
+            self.net.transform, self.net.id = None, -1
+            self.net.frame_id_list, self.net.frame_cache_list = [], []
+        self.shape = rgb.shape
+        out = self.net.infer_video_depth_one(
+            rgb, input_size=518, device=self.device, fp32=not self.fp16
+        )
+        return np.asarray(out, dtype=np.float32)
+
+
+def load_depth(spec: str, size: int = 266, repo: str = VDA_REPO, ckpt: str | None = None,
+               gpu_gb: float | None = None, loaders: dict | None = None):  # fmt: skip
+    """The depth model for --depth: "vda" is Video Depth Anything Small, anything else a Depth
+    Anything V2 name. VDA that cannot load falls back to Depth Anything V2 (same units), with a
+    line saying so; None when nothing loads. `loaders` swaps the loaders (tests)."""
+    load = {
+        "vda": lambda: VdaModel.load(repo, ckpt, gpu_gb),
+        "dav2": lambda: DepthModel.load(size=size),
+        **(loaders or {}),
+    }
+    if spec != "vda":
+        return load["dav2"]() if spec == MODEL else DepthModel.load(spec, size)
+    model = load["vda"]()
+    if model is None:
+        print("depth: falling back to Depth Anything V2", file=sys.stderr)
+        model = load["dav2"]()
+    return model
