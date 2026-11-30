@@ -1,6 +1,8 @@
 """The metrics of the assistance study (tools/assist_study.py) on trajectories made up here, the
 scripted user, the scenarios on the campus world and the table. No ROS, no Gazebo."""
 
+import csv
+import json
 import math
 import sys
 from pathlib import Path
@@ -240,6 +242,34 @@ def test_a_heading_from_the_spawn_is_not_localised_in_the_lobbys_map():
         assert st.lock_error_rad(heading + 0.1, world, origin) < st.LOCK_RAD
     # the hall faces north as the lobby does: heading 0 there was right (its goal is off the map)
     assert st.lock_error_rad(0.0, campus_start("stairs_edge"), origin) < st.LOCK_RAD
+
+
+def glass_run():
+    # RERUN13b glass_door nav2 1000: to x 19.898 in 9 s, then pressed on the glass for 230 s
+    return drive(17.0, 15.5, 19.898, 15.425, speed=0.32, t0=116.7) + [
+        (126.0 + i, 19.898, 15.425, 0.0, 0.964) for i in range(230)
+    ]
+
+
+def test_the_tracks_against_the_glass_are_a_collision():
+    contact, edge, _, _ = st.hazards("glass_door")
+    row = st.score_run(glass_run(), contact, edge, (22.5, 15.5))
+    assert row["collisions"] == 1 and not row["reached"]
+    # the wheels' footprint alone is 0.63 m short of the glass: scored as no contact before
+    wheels = st.footprint(19.898, 15.425, 0.0)
+    assert min(h.clearance(wheels, 0.0) for h in contact) > st.NEAR_MISS_M
+
+
+def test_rescore_scores_the_saved_runs_again(tmp_path):
+    traj = glass_run()
+    old = {"scenario": "glass_door", "arm": "nav2", "seed": 1000, "collisions": 0}
+    old["end"] = "timed out"
+    (tmp_path / "glass_door_nav2_1000.json").write_text(json.dumps(old))
+    with open(tmp_path / "glass_door_nav2_1000.csv", "w", newline="") as f:
+        csv.writer(f).writerows([["t", "x", "y", "yaw", "z"], *traj])
+    assert st.rescore(tmp_path) == 1
+    row = json.loads((tmp_path / "glass_door_nav2_1000.json").read_text())
+    assert row["collisions"] == 1 and row["end"] == "timed out"
 
 
 def campus_start(scn: str) -> tuple[float, float, float]:

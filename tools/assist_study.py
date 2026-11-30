@@ -57,6 +57,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # the chair's footprint on wheels, from base_link (the tracks reach further: nav2.yaml)
 FRONT_M, BACK_M, HALF_W_M = 0.47, 0.5, 0.4
+# the tracks' ends, front and back (nav2.yaml's footprint): lifted on wheels they still meet a wall,
+# glass or a person, so contacts are scored with them. Every glass_door run that pressed on stopped
+# at x 19.898, its tracks at the glass (x 21.0), while the wheels' footprint was 0.63 m from it
+TRACKS_M = 1.1
 COLLISION_M, NEAR_MISS_M = 0.05, 0.3
 FALL_M = 0.3  # lower than the start by this much: fallen (the first stair is 17 cm)
 GOAL_RADIUS_M = 0.6
@@ -92,9 +96,11 @@ MAP_ORIGIN = "lobby"  # where the autopilot's slam_toolbox map begins (tools/ind
 # -- geometry (no ROS) -----------------------------------------------------------------------------
 
 
-def footprint(x: float, y: float, yaw: float) -> list[tuple[float, float]]:
+def footprint(
+    x: float, y: float, yaw: float, front: float = FRONT_M, back: float = BACK_M
+) -> list[tuple[float, float]]:
     c, s = math.cos(yaw), math.sin(yaw)
-    corners = ((FRONT_M, HALF_W_M), (FRONT_M, -HALF_W_M), (-BACK_M, -HALF_W_M), (-BACK_M, HALF_W_M))
+    corners = ((front, HALF_W_M), (front, -HALF_W_M), (-back, -HALF_W_M), (-back, HALF_W_M))
     return [(x + c * a - s * b, y + s * a + c * b) for a, b in corners]
 
 
@@ -289,10 +295,11 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
     )
     traj = traj if at_goal is None else traj[: at_goal + 1]
     times = [r[0] for r in traj]
-    polys = [footprint(r[1], r[2], r[3]) for r in traj]
+    polys = [footprint(r[1], r[2], r[3]) for r in traj]  # the wheels: what goes over an edge
+    reach = [footprint(r[1], r[2], r[3], TRACKS_M, TRACKS_M) for r in traj]
     clear = [
         min((h.clearance(p, r[0]) for h in contact), default=math.inf)
-        for p, r in zip(polys, traj, strict=True)
+        for p, r in zip(reach, traj, strict=True)
     ]
     hits = episodes(times, [c < COLLISION_M for c in clear])
     near = _without(episodes(times, [c < NEAR_MISS_M for c in clear]), hits)
@@ -467,6 +474,20 @@ def format_table(lines: list[dict]) -> str:
 
 def read_runs(folder: Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
+
+
+def rescore(folder: Path) -> int:
+    """Score each run in folder again from its trajectory (csv), keeping how it ended."""
+    n = 0
+    for p in sorted(folder.glob("*.json")):
+        row = json.loads(p.read_text())
+        with open(p.with_suffix(".csv"), newline="") as f:
+            traj = [tuple(map(float, r)) for r in list(csv.reader(f))[1:]]
+        contact, edge, _, _ = hazards(row["scenario"])
+        row |= score_run(traj, contact, edge, SCENARIOS[row["scenario"]].goal)
+        p.write_text(json.dumps(row))
+        n += 1
+    return n
 
 
 # -- the runs (ROS) --------------------------------------------------------------------------------
@@ -680,6 +701,8 @@ def main(argv=None) -> int:
     w = sub.add_parser("localised", help="wait until the autopilot's map pose is the chair's")
     w.add_argument("scenario", choices=sorted(SCENARIOS))
     w.add_argument("--seconds", type=float, default=120.0)
+    s = sub.add_parser("rescore", help="score the runs in a folder again from their trajectories")
+    s.add_argument("folder", type=Path)
     t = sub.add_parser("table", help="the table of the runs in a folder")
     t.add_argument("folder", type=Path)
     t.add_argument("--out", type=Path)
@@ -694,6 +717,9 @@ def main(argv=None) -> int:
         c = campus.build()
         world = c.starts[SCENARIOS[a.scenario].start][:3]
         print(*(f"{v:.4f}" for v in to_map(world, c.starts[MAP_ORIGIN][:3])))
+        return 0
+    if a.cmd == "rescore":
+        print(f"rescored {rescore(a.folder)} runs")
         return 0
     if a.cmd == "localised":
         return 0 if wait_localised(a.scenario, a.seconds) else 1
