@@ -1,6 +1,6 @@
 """OdomCheck on synthetic pose streams: lidar drift in a degenerate stretch, wheel slip, no info."""
 
-from mana_sim.odom_logic import OdomCheck
+from mana_sim.odom_logic import OdomCheck, summarise
 
 DT = 0.1
 
@@ -124,3 +124,33 @@ def test_degenerate_stretch_is_not_counted_as_disagreement():
     for k in range(1, 600):  # a long degenerate stretch
         v = c.update(46 + k, (0, 0, 0), (0, 0, 0), degenerate=True)
     assert v.gated and c.disagree_s == before and c.trusted
+
+
+def rows(c, episodes=(), slip_from=None, gain=1.25, end=120.0):
+    """The run's trace as summarise reads it, from the same drive as drive()."""
+    xa = xb = 0.0
+    out = []
+    for i in range(1, int(end / DT) + 1):
+        t = i * DT
+        slipping = (slip_from is not None and t >= slip_from) or any(
+            a <= t < b for a, b in episodes
+        )
+        xa += DT * (gain if slipping else 1.0)
+        xb += DT
+        v = c.update(t, (xa, 0.0, 0.0), (xb, 0.0, 0.0))
+        out.append({"t": t, "gap_m": v.gap_m, "trusted": int(v.trusted), "degenerate": 0})
+    return out
+
+
+def test_the_summary_times_a_slip_from_the_latch():
+    c = OdomCheck()
+    s = summarise(rows(c, slip_from=30), slip_from_s=30)
+    assert not s["flagged_before_slip"]
+    assert c.latch_after_s - 2 * DT <= s["first_flag_delay_s"] <= c.latch_after_s + c.window_s
+
+
+def test_a_false_alarm_latched_before_the_slip_gives_no_delay():
+    c = OdomCheck()
+    s = summarise(rows(c, episodes=[(5, 40)], slip_from=60), slip_from_s=60)
+    assert s["flagged_before_slip"] and s["false_alarm_s"] > 0
+    assert s["first_flag_delay_s"] is None  # the latch was up from the false alarm, not the slip
