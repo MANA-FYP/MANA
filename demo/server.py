@@ -721,8 +721,9 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
             if side is None and box is not None:
                 # the detector may box another door than the one with the sign, or the sign may
                 # be on the wall beside it: on a door photo with PULL drawn on, the detector boxed
-                # the door next to it, and only the whole frame read the sign
-                side, _ = reader.read(jpeg)
+                # the door next to it, and only the whole frame read the sign. Not turned: turning
+                # is only inside the door's box, so a cycle is at most 3 + 1 OCR passes, not 6
+                side, _ = reader.read(jpeg, turn=False)
             # with a door boxed it is a door's sign, even when found beside its box; with none,
             # the text may be on anything, so only what it says is told
             if side is not None and loop is not None:

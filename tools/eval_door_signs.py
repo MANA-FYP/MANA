@@ -56,6 +56,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--images", type=Path, required=True)
     ap.add_argument("--width", type=int, default=0, help="shrink photos to this width first")
     ap.add_argument("--sheet", type=Path, help="write the positives as a contact sheet")
+    ap.add_argument(
+        "--upright-only", action="store_true", help="do not also read the photo turned a quarter"
+    )
     a = ap.parse_args(argv)
     import numpy as np
     from PIL import Image
@@ -67,12 +70,13 @@ def main(argv: list[str] | None = None) -> int:
     reader = DoorSign.load()
     if reader is None:
         return 1
+    reader.turn = not a.upright_only
 
     def read(iid):
         im = Image.open(a.images / files[iid]).convert("RGB")
         if a.width and im.width > a.width:
             im = im.resize((a.width, round(im.height * a.width / im.width)))
-        return way(reader.words(np.asarray(im))), im
+        return reader.read_array(np.asarray(im)), im
 
     right = wrong = missed = false = 0
     by_size = {label: [0, 0] for *_, label in SIZES}  # label -> [right, of]
