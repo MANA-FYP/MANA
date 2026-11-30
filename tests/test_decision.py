@@ -2175,7 +2175,9 @@ def test_after_a_yes_a_short_camera_lapse_at_the_edge_does_not_end_the_descent()
     assert _run(c, stairs_down(0.4), NOW + 0.1, 0.5)[-1].reason == "Going down the stairs on tracks"
     lapse = _run(c, (ground(DEPTH, Ground.STAIRS_DOWN, 0.4),), NOW + 0.6, 0.6)
     assert lapse[-1].stop and lapse[-1].reason == "Stairs down ahead, stopping"
-    d = _run(c, stairs_down(0.4), NOW + 1.2, 10.0)[-1]
+    # within a second: these stairs stay 0.4 m ahead while the chair drives on, and level more
+    # than FLIGHT_RUN_M on from the yes they are another place, which is asked again (#318)
+    d = _run(c, stairs_down(0.4), NOW + 1.2, 1.0)[-1]
     assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Going down the stairs on tracks")
 
 
