@@ -213,3 +213,37 @@ def test_each_frame_tells_the_core_which_way_is_free(ros):
     assert abs(w.ahead_m - 1.2) < 0.1 and w.trust == pytest.approx(0.9)
     assert w.left_m == float("inf") and w.right_m == float("inf")
     assert w.header.stamp.sec > 0
+
+
+def test_with_no_imu_a_level_chair_at_the_top_of_a_flight_down_reports_stairs_down(ros):
+    """#314: with no motion report and the edge 0.4 m ahead, the bottom rows see the edge and the
+    floor plane is not found. Nothing was held from a climb, so the flight is still stairs down,
+    sent with the node's trust, not UNKNOWN at trust 0."""
+    node, probe = DepthNode(), rclpy.create_node("probe")
+    reports = []
+    probe.create_subscription(GroundReport, "ground", reports.append, 10)
+    info_pub = probe.create_publisher(CameraInfo, "depth/camera_info", 10)
+    image_pub = probe.create_publisher(Image, "depth/image", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    executor.add_node(probe)
+
+    info = CameraInfo(width=syn.COLS, height=syn.ROWS)
+    info.k = [CAM.fx, 0.0, CAM.cx, 0.0, CAM.fy, CAM.cy, 0.0, 0.0, 1.0]
+    metres = syn.render(syn.stairs(0.4, -0.17, run=0.3)).astype("<f4")
+    image = Image(height=syn.ROWS, width=syn.COLS, encoding="32FC1", is_bigendian=0)
+    image.step = syn.COLS * 4
+    image.data = metres.tobytes()
+
+    end = time.monotonic() + 4.0
+    while time.monotonic() < end and len(reports) < 5:
+        info_pub.publish(info)
+        image_pub.publish(image)
+        executor.spin_once(timeout_sec=0.05)
+    for n in (node, probe):
+        n.destroy_node()
+
+    assert dp.floor_pitch(metres, CAM) is None  # the case: no floor plane
+    assert reports, "no ground report was published"
+    assert all(r.ground == GroundReport.STAIRS_DOWN for r in reports)
+    assert reports[-1].trust == pytest.approx(0.9)
