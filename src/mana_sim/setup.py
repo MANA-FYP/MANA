@@ -53,6 +53,8 @@ setup(
             "panel_node = mana_sim.panel_node:main",
             "loop_driver = mana_sim.loop_driver_node:main",
             "zone_node = mana_sim.zone_node:main",
+            "odom_check = mana_sim.odom_check:main",
+            "scan_cloud = mana_sim.scan_cloud:main",
         ]
     },
 )
