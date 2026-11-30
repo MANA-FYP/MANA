@@ -27,6 +27,7 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", glob("launch/*.py")),
         ("share/" + package_name + "/worlds", glob("worlds/*.sdf")),
+        ("share/" + package_name + "/urdf", glob("urdf/*.xacro")),
         (
             "share/" + package_name + "/config",
             glob("config/*.yaml") + glob("config/*.rviz") + glob("config/*.xml"),
@@ -54,6 +55,7 @@ setup(
             "loop_driver = mana_sim.loop_driver_node:main",
             "zone_node = mana_sim.zone_node:main",
             "hil_bridge = mana_sim.hil_bridge:main",
+            "level_frame_node = mana_sim.level_frame_node:main",
         ]
     },
 )
