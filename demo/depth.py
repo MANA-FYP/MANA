@@ -24,6 +24,7 @@ import io
 import math
 import os
 import sys
+from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -104,8 +105,8 @@ def stairs_ground(
     bottom edge meets the floor, from the camera's height and tilt (NaN without a tilt). Up or
     down comes from the depth when a scaled one is there: the middle of the box above the floor
     is steps up, below it steps down; without depth, steps up. A box says what is there; the
-    floor and the depth say where and which way. `held`: the depth's drop reading has held for
-    its images in a row (Persist.held); only then does a stairs box in the lower half count as
+    floor and the depth say where and which way. `held`: the depth has read a drop on enough of
+    its last images (Persist.held); only then does a stairs box in the lower half count as
     stairs down."""
     distance = math.nan
     if pitch_rad is not None:
@@ -338,28 +339,30 @@ def fill_glare(depth: np.ndarray, glare: np.ndarray) -> np.ndarray:
 
 
 class Persist:
-    """A drop or stairs down from the depth is sent only when `frames` depth images in a row say
-    it (like glass, GLASS_FRAMES). One stray frame on a glossy floor then changes nothing. The
-    count is of depth images processed, so the delay is (frames - 1) / the depth rate: 160 ms at
-    12.5 images a second, 0.4 s at 5. Anything else, including no reading or an unknown one,
-    starts the count again, as does a gap of more than `gap_s` between images."""
+    """A drop or stairs down from the depth is sent when `frames` of the last `window` depth
+    images say it (2 of 3 by default), and at once when it is within `near_m` or its distance is
+    not known (NaN). One stray far image on a glossy floor then changes nothing, but a real drop
+    whose reading flickers (drop, level, drop, ...) is still sent on its drop images, from the
+    second one on when far and on every one when near. The count is of depth images processed,
+    so a far drop seen on every image waits one image: 80 ms at 12.5 images a second, 0.2 s at 5.
+    Anything else is sent at once. A gap of more than `gap_s` between images starts over."""
 
-    def __init__(self, frames: int = 3, gap_s: float = 1.0):
-        self.frames, self.gap_s = frames, gap_s
-        self.run, self.last = 0, None
+    def __init__(self, frames: int = 2, window: int = 3, near_m: float = 0.0, gap_s: float = 1.0):
+        self.frames, self.near_m, self.gap_s = frames, near_m, gap_s
+        self.recent: deque[bool] = deque(maxlen=window)
+        self.last: float | None = None
 
     @property
     def held(self) -> bool:
-        return self.run >= self.frames
+        return sum(self.recent) >= self.frames
 
-    def ok(self, ground: int, now: float) -> bool:
-        if ground not in (dp.DROP, dp.STAIRS_DOWN):
-            self.run = 0
-            return True
-        gap = self.last is not None and now - self.last > self.gap_s
-        self.run = 1 if gap or self.run == 0 else self.run + 1
+    def ok(self, ground: int | None, now: float, distance_m: float = math.inf) -> bool:
+        if self.last is not None and now - self.last > self.gap_s:
+            self.recent.clear()
         self.last = now
-        return self.run >= self.frames
+        drop = ground in (dp.DROP, dp.STAIRS_DOWN)
+        self.recent.append(drop)
+        return not drop or self.held or not distance_m > self.near_m  # NaN: not known, sent
 
 
 def floor_plane(depth: np.ndarray, cam: dp.Camera, rows_share=0.15, strip=0.3,

@@ -71,7 +71,7 @@ from demo import (  # noqa: E402
     wifi,
 )
 from demo import depth as dz  # noqa: E402
-from demo.middleware import Middleware, in_sentence  # noqa: E402
+from demo.middleware import WALKER_REACH_M, Middleware, in_sentence  # noqa: E402
 
 warnings.filterwarnings("ignore", category=web.NotAppKeyWarning)  # plain string keys are fine here
 
@@ -131,9 +131,10 @@ def build_app(
     # depth from the camera image (#131): the model, how the camera is held, the last result
     app["depth_model"], app["mount"] = depth, mount or dz.Mount()
     app["depth_reader"] = dz.Reader(app["mount"])  # holds the scale learned from level floor
-    # on a glossy corridor, 60 stray drops in 3 minutes of one route walk; a real drop lasts
-    app["depth_hold"] = dz.Persist(DEPTH_DROP_FRAMES)
-    app["drop_check"] = two_cue.DropCheck(DEPTH_DROP_FRAMES)  # a second cue for the depth's drop
+    # on a glossy corridor, 60 stray drops in 3 minutes of one route walk; a real drop lasts.
+    # A drop within the walker's reach is never held back.
+    app["depth_hold"] = dz.Persist(*DEPTH_DROP_FRAMES, near_m=WALKER_REACH_M)
+    app["drop_check"] = two_cue.DropCheck(3)  # a second cue for the depth's drop: 3 steady images
     # the ground read from the depth's shape goes to the core only when asked: on real phone
     # frames it took level floors for ramps and drops (docs/results.md, #131)
     app["depth_ground"] = depth_ground
@@ -664,9 +665,10 @@ async def walk_geojson(request: web.Request) -> web.Response:
 
 
 GLASS = "glass (pixels)"  # the glass segmenter's glass on the dashboard
-# depth images in a row that must say drop or stairs down before it is sent: 2 more images than
-# today, 160 ms at the phone's 12.5 frames per second
-DEPTH_DROP_FRAMES = 3
+# a far drop or stairs down from the depth is sent when 2 of the last 3 depth images say it (one
+# image later than without the hold, 80 ms at the phone's 12.5 frames per second), so a real drop
+# whose reading flickers is still sent; a near one is sent at once (dz.Persist)
+DEPTH_DROP_FRAMES = 2, 3
 # frames in a row with glass in the path before it is told: on a real walk at home, 7 of the 13
 # times it called a glossy wardrobe or a screen glass lasted 1 or 2 frames (docs/results.md)
 GLASS_FRAMES = 3
@@ -886,9 +888,11 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
     now = mw.clock() if taken is None else taken
     r = seen.reading
-    # a drop or stairs down from the depth must hold for DEPTH_DROP_FRAMES images in a row: every
-    # image is counted, and no reading or an unknown one starts the count again
-    held = app["depth_hold"].ok(None if r is None else r.ground, now)
+    # a far drop or stairs down from the depth must be on 2 of the last 3 images (every image is
+    # counted); a near one, or one with no distance, is sent at once
+    held = app["depth_hold"].ok(
+        None if r is None else r.ground, now, math.inf if r is None else r.distance_m
+    )
     # a drop that only the depth says (no floor-plane break, no steady depth, no stairs box) is told
     # as unconfirmed: the core slows for it from afar and stops only when it is near
     stairs_box = app["live"]["stairs"]
