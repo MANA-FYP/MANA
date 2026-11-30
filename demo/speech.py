@@ -31,7 +31,10 @@ PHRASE_WORDS = (
 
 def grammar() -> str:
     """The word list Vosk is limited to, as JSON. "[unk]" absorbs everything else."""
-    return json.dumps([*COMMAND_WORDS, *PHRASE_WORDS, "[unk]"])
+    # the questions (ask MANA): words outside the grammar come back as [unk], never heard
+    from mana_core.assistant import VOCAB
+
+    return json.dumps(list(dict.fromkeys([*COMMAND_WORDS, *PHRASE_WORDS, *VOCAB, "[unk]"])))
 
 
 def phrase_of(text: str) -> str:

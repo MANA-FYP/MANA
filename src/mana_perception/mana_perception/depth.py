@@ -74,16 +74,18 @@ class Settings:
     near_max_m: float = 1.2  # level ground seen only beyond this is missing data: UNKNOWN
     blind_m: float = 0.06  # nearest ground this far off the chair's level: an edge out of view
     step_m: float = 0.04  # a height change this big between bins can be a step
-    steep: float = 1.0  # a riser climbs at least half this per metre, a steep ramp a quarter
+    steep: float = 1.0  # a riser climbs at least half this per metre, a run of bins a quarter
     riser_bins: int = 4  # a step's height change spans at most this many bins
     curb_max_m: float = 0.2  # a single step up to this height is a curb
     riser_max_m: float = 0.25  # a rise taller than this is a wall or an object, not a step
     hole_m: float = 0.3  # this much missing ground the camera should see is a drop
     ramp_slope: float = 0.05  # a slope above this (about 3 degrees) is a ramp
+    ramp_max: float = 0.29  # steepest ramp, 16 degrees: the specified 15 and a margin
     ramp_fit_m: float = 0.015  # how closely the ground must follow the ramp's line
     ramp_bins: int = 6  # a ramp must be seen over at least this many bins
     ramp_join_m: float = 0.03  # a slope from the blind zone meets the chair's level within this
     # (the mount's height is known to about 2 cm)
+    ramp_reach_m: float = 0.25  # a slope's change may lie this far behind the camera's foot
     ramp_rise_m: float = 0.02  # and climb or fall at least this much where it is seen
     stairs_m: float = 1.0  # look this far past the first step for more steps
 
@@ -106,6 +108,8 @@ class Profile:
     visible_until_m: float  # how far ahead the camera can see the ground at all
     nearest_m: float = 0.0  # the nearest flat ground in view: closer is the camera's blind zone
     far_points: int = 0  # valid points beyond max_range_m: the image is not empty
+    top_tan: float = NAN  # slope below level of the image's top row's ray
+    cam_height_m: float = NAN  # the camera's height above the ground under it
 
 
 def tilted(cam: Camera, chair_pitch_rad: float) -> Camera:
@@ -190,6 +194,8 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
         visible_until(cam, rows, settings.max_range_m),
         nearest_ground(cam, rows),
         int(np.count_nonzero(ahead >= settings.max_range_m)),
+        math.tan(max(cam.pitch_rad + math.atan(-cam.cy / cam.fy), 1e-6)),
+        cam.height_m,
     )
 
 
@@ -255,7 +261,7 @@ def _ramp(d, h, settings):
     return start, slope
 
 
-def _slope_from_blind_zone(d, h, changes, settings):
+def _slope_from_blind_zone(d, h, changes, settings, tan_pitch=0.0):
     """Where a slope that starts in the blind zone starts, or None. h is measured from the plane
     the chair stands on, carried on ahead.
 
@@ -275,9 +281,14 @@ def _slope_from_blind_zone(d, h, changes, settings):
     slope, at_zero = np.polyfit(x, y, 1)
     if np.sqrt(np.mean((slope * x + at_zero - y) ** 2)) > settings.ramp_fit_m:
         return None
-    if not settings.ramp_slope <= abs(slope) <= settings.steep / 4:
+    if not settings.ramp_slope <= abs(slope) <= settings.ramp_max:
         return None
-    if at_zero * np.sign(slope) > settings.ramp_join_m:  # above level climbing, below falling
+    # a chair nose down (tan_pitch > 0, REP 103) on a slope that may end under it sees the ground
+    # ahead rise from the plane carried on: slope and plane then meet up to ramp_reach_m behind
+    # the camera's foot, tan_pitch * that off the plane. Not nose up: a lower plateau past a crest
+    # would look like a down slope from there, and a drop or a curb down would read as a ramp.
+    reach = abs(tan_pitch) * settings.ramp_reach_m if slope > 0 and tan_pitch > 0 else 0.0
+    if at_zero * np.sign(slope) > settings.ramp_join_m + reach:
         return None
     if (slope * x[0] + at_zero) * slope <= 0:  # it meets that level only past the ground seen
         return None
@@ -314,7 +325,7 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
     # ground ahead is measured from level. Not nose down: going down the stairs the landing below
     # is still under the nosings' line, and measured from level the next tread reads as a drop.
     tan_pitch = math.tan(chair_pitch_rad)
-    climbing = -tan_pitch > settings.steep / 4
+    climbing = -tan_pitch > settings.ramp_max
     under = np.zeros_like(d) if climbing else -d * tan_pitch
     slope_m = float(np.median(under[near]))
     if level - slope_m > settings.riser_max_m:
@@ -328,7 +339,7 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
     blind = []
     ramp_from = None
     if abs(level - slope_m) > settings.blind_m:  # off the plane the chair stands on
-        ramp_from = _slope_from_blind_zone(d, h - under, changes, settings)
+        ramp_from = _slope_from_blind_zone(d, h - under, changes, settings, tan_pitch)
         if ramp_from is None:
             blind = [(0.0, level - slope_m)]
     elif d[0] > settings.near_max_m:
@@ -343,7 +354,15 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
             d, h, visible = d[keep], h[keep], edge
             break
 
-    # ground the camera should see but does not
+    # ground the camera should see but does not. visible_until is for level ground; where the last
+    # bins climb in a straight line (a ramp), the top row meets it sooner, so it ends sooner.
+    if d.size >= settings.ramp_bins and not math.isnan(prof.top_tan):
+        n = settings.ramp_bins
+        slope, at_zero = np.polyfit(d[-n:], h[-n:], 1)
+        fit = np.sqrt(np.mean((slope * d[-n:] + at_zero - h[-n:]) ** 2))
+        if fit <= settings.ramp_fit_m and settings.ramp_slope <= slope <= settings.ramp_max:
+            ends = (prof.cam_height_m - level - at_zero) / (prof.top_tan + slope)
+            visible = min(visible, ends)
     hole = None
     seen_to = d[-1]
     gaps = np.diff(d)

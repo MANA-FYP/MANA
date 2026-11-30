@@ -1348,6 +1348,20 @@ def test_in_manual_mode_without_the_3d_camera_the_users_speed_is_capped():
     assert (d.speed_limit, d.reason) == (LIM.slow, NO_DEPTH)
 
 
+def test_in_manual_mode_before_the_3d_camera_has_ever_reported_the_users_speed_is_capped():
+    # found by tools/verify_tree.py (#303): the camera's level ground alone, the 3D camera not yet
+    # up, gave the user's full speed in manual mode; automatic mode waits at the slow speed
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
+    c.on_command(Command.MANUAL, 1.0)
+    c.on_ground(ground(CAM, Ground.FLAT))
+    c.on_motion(level())
+    d = c.tick(NOW)
+    assert d.speed_limit == LIM.slow and not d.stop
+    assert d.reason.startswith(WAITING)
+    c.on_ground(ground(DEPTH, Ground.FLAT))  # both up: the user's speed again
+    assert c.tick(NOW).reason == "Manual mode"
+
+
 def test_a_host_without_a_3d_camera_set_is_not_slowed_for_it():
     c = DecisionCore()  # the scripted world and the phone: depth_required False
     c.on_ground(ground(DEPTH, Ground.FLAT, age=3.0))
