@@ -737,50 +737,36 @@ def test_a_stuck_dashboard_does_not_delay_the_phone(monkeypatch):
     assert delay < 0.2, delay
 
 
-def test_an_obstacle_beyond_the_stop_distance_is_told_only_after_frames_in_a_row():
+def seen_frames(pattern, distance=2.0, stop=0.8):
+    """Which frames of a pattern of 1 (obstacle in the path) and 0 (none) the core is told in."""
     from demo import server, vision
 
-    live, stop = {"streak": 0}, 0.8
-    chair, person = (
-        vision.Obstacle("chair", 0.9, 2.0, 0.0),
-        vision.Obstacle("person", 0.9, 2.0, 0.0),
-    )
-    n = server.OBSTACLE_FRAMES
-    # the label flips between frames: it is the path that counts, so it still reaches 3
-    told = [server.persistent(live, [chair if i % 2 else person], stop) for i in range(n)]
-    assert [bool(t) for t in told] == [False] * (n - 1) + [True]
-    assert server.persistent(live, [], stop) == [] and live["streak"] == 0  # an empty frame ends it
-    assert server.persistent(live, [chair], stop) == []
+    live = {"seen": server.collections.deque(maxlen=server.OBSTACLE_WINDOW)}
+    chair = vision.Obstacle("chair", 0.9, distance, 0.0)
+    person = vision.Obstacle("person", 0.9, distance, 0.0)
+    return [
+        bool(server.persistent(live, [person if i % 2 else chair] if f else [], stop))
+        for i, f in enumerate(pattern)
+    ]
+
+
+def test_an_obstacle_beyond_the_stop_distance_is_told_after_3_frames_whatever_its_label():
+    # the label flips between frames: it is the path that counts
+    assert seen_frames([1, 1, 1, 1]) == [False, False, True, True]
+
+
+def test_a_detector_that_misses_frames_on_a_real_obstacle_still_gets_told():
+    assert True in seen_frames([1, 0] * 4)  # 1 frame in 2: told by the 5th frame
+    assert True in seen_frames([1, 1, 0] * 3)  # 2 frames in 3
+    assert seen_frames([1, 1, 1, 0, 0, 0])[3:4] == [False]  # an empty frame is not told in
+    assert not any(seen_frames([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]))  # lone glimpses are not
 
 
 def test_an_obstacle_within_the_stop_distance_or_without_a_distance_is_told_at_once():
     from demo import server, vision
 
-    live, stop = {"streak": 0}, 0.8
+    live, stop = {"seen": server.collections.deque(maxlen=server.OBSTACLE_WINDOW)}, 0.8
     close = vision.Obstacle("person", 0.9, 0.7, 0.0)
     far = vision.Obstacle("chair", 0.9, 2.0, 0.0)
     unknown = vision.Obstacle("something", 0.9, float("nan"), 0.0)
     assert server.persistent(live, [close, far, unknown], stop) == [close, unknown]  # first frame
-
-
-def test_a_frame_with_no_texture_is_told_to_the_light_as_dark_and_a_busy_one_is_not():
-    import asyncio
-    import io
-
-    import numpy as np
-    from PIL import Image
-
-    from demo import server
-
-    def jpeg(a):
-        out = io.BytesIO()
-        Image.fromarray(a.astype("uint8")).save(out, "JPEG")
-        return out.getvalue()
-
-    soft = np.linspace(100, 140, 480)[:, None, None] * np.ones((480, 640, 3))  # a covered lens
-    busy = np.random.default_rng(1).integers(0, 255, (480, 640, 3))
-    app = server.build_app()
-    asyncio.run(server.on_frame(app, jpeg(soft), 1.0))
-    assert app["mw"].brightness == 0.0
-    asyncio.run(server.on_frame(app, jpeg(busy), 2.0))
-    assert app["mw"].brightness > 0.2

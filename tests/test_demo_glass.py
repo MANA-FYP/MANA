@@ -88,51 +88,56 @@ def test_glass_seen_in_one_frame_and_gone_in_the_next_is_not_told():
     assert server.glass_ahead(app, jpeg(), 640, 480) is not None
 
 
-def test_glass_that_starts_at_the_feet_is_the_floor_not_a_door():
-    # a glossy floor is segmented from the bottom of the picture up: never seen coming
-    seg = Fixed(mask(slice(10, 320), slice(110, 210)))
-    app = server.build_app(glass=seg)
-    app["mw"].gravity = tilted(20)
-    for _ in range(server.GLASS_FRAMES + 5):
-        assert server.glass_ahead(app, jpeg(), 640, 480) is None
+FLOOR = mask(slice(10, 320), slice(110, 210))  # fills the picture from the feet up
 
 
-def test_glass_seen_coming_stays_when_it_reaches_the_feet_and_the_user_waits():
-    seg = Fixed(mask(slice(40, 240), slice(110, 210)))
+def start(seg, headings=None, rates=None):
+    """An app with a clock the test sets, and the phone's heading or turning rate just before."""
     app = server.build_app(glass=seg)
     app["mw"].gravity = tilted(20)
     now = [100.0]
     app["mw"].clock = lambda: now[0]
-    for _ in range(server.GLASS_FRAMES):
-        far = server.glass_ahead(app, jpeg(), 640, 480)
-    assert far is not None
-    seg.fixed = mask(slice(10, 320), slice(110, 210))  # the door fills the picture
+    for h in headings or []:
+        now[0] += 0.25
+        app["live"]["yaw"].append((now[0], h))
+    for r in rates or []:
+        now[0] += 0.1
+        app["live"]["rot"].append((now[0], r))
+    return app, now
+
+
+def told(app, frames=None):
+    out = [server.glass_ahead(app, jpeg(), 640, 480) for _ in range(frames or server.GLASS_FRAMES)]
+    return out[-1] is not None
+
+
+def test_glass_that_starts_at_the_feet_on_a_straight_walk_is_the_floor_not_a_door():
+    app, _ = start(Fixed(FLOOR), headings=[10, 12, 11, 13, 12, 11, 12, 13])
+    assert not told(app, server.GLASS_FRAMES + 5)
+    app, _ = start(Fixed(FLOOR), rates=[3.0] * 20)  # no heading, a steady phone
+    assert not told(app, server.GLASS_FRAMES + 5)
+
+
+def test_glass_at_the_feet_after_a_turn_toward_it_is_told():
+    assert told(start(Fixed(FLOOR), headings=[10, 20, 35, 50, 70, 85, 100, 110])[0])
+    assert told(start(Fixed(FLOOR), headings=[350, 355, 0, 5, 10, 15, 20, 25])[0])  # across north
+    assert told(start(Fixed(FLOOR), rates=[90.0] * 20)[0])  # no heading: the turning rate
+
+
+def test_glass_is_told_as_before_when_the_phone_gives_no_heading_or_turning_rate():
+    assert told(start(Fixed(FLOOR))[0])
+
+
+def test_glass_seen_coming_stays_when_it_reaches_the_feet_and_the_user_waits():
+    seg = Fixed(mask(slice(40, 240), slice(110, 210)))
+    app, now = start(seg, headings=[10] * 8)
+    assert told(app)
+    seg.fixed = FLOOR  # the door fills the picture
     for _ in range(40):  # and the user stands at it for 20 s
         now[0] += 0.5
         assert server.glass_ahead(app, jpeg(), 640, 480) is not None
     seg.fixed = np.zeros((S, S), np.float32)  # it goes out of the path, then is at the feet
     server.glass_ahead(app, jpeg(), 640, 480)
     now[0] += 10
-    seg.fixed = mask(slice(10, 320), slice(110, 210))
-    for _ in range(server.GLASS_FRAMES + 2):
-        assert server.glass_ahead(app, jpeg(), 640, 480) is None
-
-
-def test_glass_at_the_feet_after_a_turn_toward_it_is_told_and_after_a_straight_walk_is_not():
-    floor = mask(slice(10, 320), slice(110, 210))  # fills the picture from the feet up
-
-    def run(headings):
-        app = server.build_app(glass=Fixed(floor))
-        app["mw"].gravity = tilted(20)
-        now = [100.0]
-        app["mw"].clock = lambda: now[0]
-        for h in headings:  # the phone's compass over the last 2 s
-            now[0] += 0.25
-            app["live"]["yaw"].append((now[0], h))
-        out = [server.glass_ahead(app, jpeg(), 640, 480) for _ in range(server.GLASS_FRAMES)]
-        return out[-1]
-
-    assert run([10, 12, 11, 13, 12, 11, 12, 13]) is None  # a straight corridor
-    assert run([10, 20, 35, 50, 70, 85, 100, 110]) is not None  # turned toward a door 1 m away
-    assert run([350, 355, 0, 5, 10, 15, 20, 25]) is not None  # across north (wraps at 360)
-    assert run([]) is None  # no heading known: as a straight walk
+    seg.fixed = FLOOR
+    assert not told(app, server.GLASS_FRAMES + 2)

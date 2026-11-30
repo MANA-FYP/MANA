@@ -161,7 +161,8 @@ def build_app(
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
         "glass_coming": None,  # when glass was last seen coming (GLASS_COMING_M), or kept up
-        "streak": 0,  # frames in a row with any obstacle in the path (OBSTACLE_FRAMES)
+        "seen": collections.deque(maxlen=OBSTACLE_WINDOW),  # per frame: anything in the path?
+        "rot": collections.deque(maxlen=400),  # (time, turning rate in deg/s) of the phone
         "yaw": collections.deque(
             maxlen=200
         ),  # (time, compass heading) of the phone, for turned_lately
@@ -416,6 +417,8 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         t = d.get("t")
         phone_t = None if t is None else float(t)
         rot = d.get("rot")
+        if rot is not None and number(rot) is not None:
+            app["live"]["rot"].append((now, float(rot)))
         mw.on_motion(
             float(d["ax"]),
             float(d["ay"]),
@@ -539,9 +542,7 @@ async def hear_task(app: web.Application, now: float) -> None:
 async def on_frame(app: web.Application, jpeg: bytes, now: float) -> None:
     mw: Middleware = app["mw"]
     try:
-        # a covered lens or a black frame (dz.texture) is told to the light as the dark: the camera
-        # reports are then below the core's trust limit, not read as an obstacle ahead
-        mw.on_light(0.0 if dz.texture(jpeg) < dz.NO_TEXTURE else brightness_of(jpeg), now)
+        mw.on_light(brightness_of(jpeg), now)
     except Exception:  # not a decodable frame
         return
     frame = app["frame"]
@@ -701,25 +702,40 @@ GLASS = "glass (pixels)"  # the glass segmenter's glass on the dashboard
 # frames in a row with glass in the path before it is told: on a real walk at home, 7 of the 13
 # times it called a glossy wardrobe or a screen glass lasted 1 or 2 frames (docs/results.md)
 GLASS_FRAMES = 3
-# Glass is only believed at the user's feet when it was seen coming: a glossy floor under ceiling
-# lights is segmented as glass from the bottom of the picture up, and at that range it says "Glass
-# wall: no way through" all down a corridor (the route walk, 90 to 102 s). A real door or wall
-# comes into view with its bottom edge on the floor ahead first, and then closes in.
+# Glass whose bottom edge is out of the picture (at the feet) is believed only when it was seen
+# coming, or the phone has turned toward it: a glossy floor under ceiling lights is segmented as
+# glass from the bottom of the picture up, and said "Glass wall: no way through" all down a
+# corridor (the route walk, 90 to 102 s). A real door or wall comes into view with its bottom edge
+# on the floor ahead first and then closes in; glass once told keeps itself up while it stays.
+# With no heading and no turning rate from the phone, nothing is known: as before, it is believed.
 GLASS_FEET = 0.95  # its bottom edge this share of the way down the picture or lower: at the feet
-GLASS_COMING_M = 1.5  # seen with its bottom edge on the floor at least this far counts as coming
-GLASS_COMING_S = 4.0  # and holds for this long, renewed while the glass stays in the path
+GLASS_COMING_M = 1.0  # seen with its bottom edge on the floor at least this far counts as coming
+GLASS_COMING_S = 4.0  # and holds for this long, renewed whenever the glass is told
 # A user who turns toward a door a metre away never sees it coming: glass at the feet is believed
-# too when the phone's heading changed this much in the last TURN_S seconds. A straight walk
-# changes it by 10 degrees or less in 90% of the 2 s windows (2026-11-10_steps_fix, 685 windows).
+# too when the phone's heading changed TURN_DEG in the last TURN_S seconds (the compass, or the
+# orientation's alpha), or, for a phone without a heading, when its turning rate added up to
+# TURN_ROT_DEG. A straight walk changes the heading by 10 degrees or less in 90% of the 2 s windows
+# (2026-11-10_steps_fix, 685 windows; 95%: 38) and its turning rate adds up to 43 or less.
 TURN_DEG = 30.0
+TURN_ROT_DEG = 120.0
 TURN_S = 2.0
 
 
+def turn_known(live: dict) -> bool:
+    return bool(live["yaw"] or live["rot"])
+
+
 def turned_lately(live: dict, now: float) -> bool:
-    """The phone's heading changed by TURN_DEG or more over the last TURN_S seconds (the compass
-    from the phone's orientation readings; none, none known)."""
+    """The phone turned in the last TURN_S seconds: its heading changed by TURN_DEG or more, or
+    (with no heading readings in that time) its turning rate added up to TURN_ROT_DEG."""
     recent = [h for t, h in live["yaw"] if now - t <= TURN_S]
-    return len(recent) > 1 and abs((recent[-1] - recent[0] + 180.0) % 360.0 - 180.0) >= TURN_DEG
+    if len(recent) > 1:
+        return abs((recent[-1] - recent[0] + 180.0) % 360.0 - 180.0) >= TURN_DEG
+    rates = [(t, r) for t, r in live["rot"] if now - t <= TURN_S]
+    if len(rates) < 2:
+        return False
+    span = rates[-1][0] - rates[0][0]
+    return sum(r for _, r in rates) / len(rates) * span >= TURN_ROT_DEG
 
 
 def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
@@ -737,20 +753,24 @@ def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
         live["glass_frames"] = 0
         return None
     live["glass_frames"] += 1
+    now = mw.clock()
+    distance = dz.floor_at(app["mount"].camera(w, h, pitch), box.y2)
+    feet = box.y2 >= GLASS_FEET * h
+    if distance is not None and not feet and distance >= GLASS_COMING_M:
+        live["glass_coming"] = now  # seen coming: its bottom edge on the floor ahead
     if live["glass_frames"] < GLASS_FRAMES:
         return None
-    distance = dz.floor_at(app["mount"].camera(w, h, pitch), box.y2)
     if distance is None:  # its bottom edge above the horizon: not on the floor ahead
         return None
-    now = mw.clock()
     coming = live["glass_coming"]
-    if box.y2 >= GLASS_FEET * h:  # at the feet: believed only if it came from farther away
-        if (coming is None or now - coming > GLASS_COMING_S) and not turned_lately(live, now):
-            return None
-        coming = now
-    elif distance >= GLASS_COMING_M:
-        coming = now
-    live["glass_coming"] = now if coming is not None and now - coming <= GLASS_COMING_S else coming
+    if (
+        feet
+        and (coming is None or now - coming > GLASS_COMING_S)
+        and turn_known(live)
+        and not turned_lately(live, now)
+    ):
+        return None
+    live["glass_coming"] = now  # told: kept up while it stays in the path
     bearing = vision.bearing_rad((box.x1 + box.x2) / 2.0, w)
     return vision.Obstacle("glass", box.confidence, distance, bearing)
 
@@ -981,22 +1001,24 @@ def obstacles(
     return sorted(found, key=lambda o: o.distance_m)
 
 
-# Frames in a row with something in the path before the core hears of an obstacle still beyond
-# its stop distance. One or two frames of a railing named chair or desk, or of a far person's box,
-# set off "Obstacle ahead" on the route walk; anything really there stays much longer (the
-# detector runs about 5 times a second here: 3 frames is about 0.6 s). Frames count with any
-# obstacle in the path, whatever its label, so a box flipping between person and chair does not
-# start over. One within the stop distance, or without a distance, is told at once: a person
-# stepping out in front must not wait.
+# An obstacle still beyond the core's stop distance is told once something was in the path in at
+# least OBSTACLE_FRAMES of the last OBSTACLE_WINDOW frames (the detector runs about 5 times a
+# second here: 3 frames is 0.4 s at best). One or two frames of a railing named chair or desk, or
+# of a far person's box, set off "Obstacle ahead" on the route walk; anything really there stays,
+# and a detector that misses every other frame on a real person still gets there. Frames count
+# with any obstacle in the path, whatever its label, so a box flipping between person and chair
+# does not start over. One within the stop distance, or without a distance, is told at once: a
+# person stepping out in front must not wait.
 OBSTACLE_FRAMES = 3
+OBSTACLE_WINDOW = 5
 
 
 def persistent(live: dict, found: list, stop_m: float) -> list:
     """The obstacles the core is to hear of: those within stop_m (DecisionCore.obstacle_stop_m) or
-    without a distance, at once, and the rest once something has been in the path for
-    OBSTACLE_FRAMES frames in a row. live["streak"] is updated."""
-    live["streak"] = live["streak"] + 1 if found else 0
-    held = live["streak"] >= OBSTACLE_FRAMES
+    without a distance, at once, and the rest once something was in the path in OBSTACLE_FRAMES of
+    the last OBSTACLE_WINDOW frames. live["seen"] is updated."""
+    live["seen"].append(bool(found))
+    held = sum(live["seen"]) >= OBSTACLE_FRAMES
     return [o for o in found if held or not o.distance_m > stop_m]  # NaN: told
 
 
