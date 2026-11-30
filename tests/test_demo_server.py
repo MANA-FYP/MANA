@@ -139,6 +139,25 @@ def test_a_question_with_stop_in_it_asks_and_does_not_stop():
     run(with_clients(go))
 
 
+def test_a_stop_asked_for_in_a_question_stops():
+    """#270 review: "can you stop" and the like began with a question word, so their stop was
+    dropped; only "why did you stop" and the like are kept from stopping."""
+
+    async def go(client, phone, dash):
+        async def say(text):
+            await phone.send_json({"type": "heard", "text": text, "final": True})
+            for w in text.split():
+                await phone.send_json({"type": "word", "word": w, "confidence": 0.9})
+
+        for text in ("can you stop", "what are you doing stop", "how about you stop"):
+            await say(text)
+            await snapshot_where(dash, lambda s: s["decision"]["stop"])
+            await say("go")
+            await snapshot_where(dash, lambda s: not s["decision"]["stop"])
+
+    run(with_clients(go))
+
+
 def test_with_the_laptop_recogniser_go_in_a_sentence_of_unknown_words_does_not_start():
     """Waqas (#196): Vosk gives "don't go" as "[unk] go"; that "go" must not start the device."""
     from demo.speech import CommandRecognizer

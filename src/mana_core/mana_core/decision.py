@@ -779,11 +779,14 @@ class DecisionCore:
         missing or untrusted never let the device drive on towards an edge it stopped at."""
         for name, kinds in _LATCHED.items():
             if seen[name]:
-                self._latch[name] = {
+                # added to, never replaced: a sensor that saw the hazard and then went quiet
+                # while another still sees it stays in, or the other's clear report alone
+                # would release the stop (#317 review)
+                self._latch.setdefault(name, set()).update(
                     SENSOR_OF.get(r.source, r.source)
                     for r in self.ground.values()
                     if self._ok(r) and r.ground in kinds
-                }
+                )
             elif name in self._latch and self._latch[name] <= self._usable_sensors():
                 del self._latch[name]
 
