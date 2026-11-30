@@ -980,7 +980,9 @@ class DecisionCore:
         """A drop at the edge, or stairs going down at the edge that only one sensor sees: a fall
         needs no second opinion. Stairs down that two sensors confirm are left to the "stairs
         down" and "going down" branches, which stop and ask, so a yes can still take the chair
-        down them. A stop needs a measured distance, unless Mount.unknown_drop_stops."""
+        down them. A stop needs a measured distance, unless Mount.unknown_drop_stops. The 3D
+        camera's own stairs down with a step deeper than any riser is a drop whatever confirms
+        it: the classifier's stairs never make a pit a flight (#342)."""
         confirmed = self._stairs_down() or self._descending()
         edge_m = self.limits.edge_m if edge_m is None else edge_m
         return any(
@@ -988,8 +990,25 @@ class DecisionCore:
             and (
                 r.ground == Ground.DROP
                 or (r.ground == Ground.STAIRS_DOWN and not confirmed and not self._the_flight(r))
+                or (r.ground == Ground.STAIRS_DOWN and self._no_riser(r))
             )
             for r in self._grounds()
+        )
+
+    def _no_riser(self, report: GroundReport) -> bool:
+        """The 3D camera's own stairs down with a step deeper than riser_max_m. mana_perception's
+        reader never sends one (a first step down taller than a riser is a drop there, #310), so
+        this holds that limit for any other depth driver. A step of unknown depth is left as it
+        is: the scripted world and the tests send stairs down without one. Not a drop the core
+        takes for the stairs (_grounds: the hidden risers at the top edge, or the floor at the
+        foot, a drop up to down_drop_m), so it is asked of the report as the sensor gave it; nor the
+        classifier's (it has no depth)."""
+        own = self.ground.get(report.source)
+        return (
+            report.source == Source.DEPTH_CAMERA
+            and own is not None
+            and own.ground == Ground.STAIRS_DOWN
+            and own.step_height_m > self.limits.riser_max_m  # NaN never is
         )
 
     def _the_flight(self, report: GroundReport) -> bool:

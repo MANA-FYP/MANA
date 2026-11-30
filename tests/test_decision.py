@@ -2832,3 +2832,41 @@ def test_a_flight_read_up_to_where_the_ground_seen_ends_is_still_stairs_down():
     c.on_ground(_pit(NOW, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62))
     c.on_motion(MotionReport(NOW, 0.9))
     assert c.tick(NOW).reason == ASK_DOWN
+
+
+# ---- #342: deep or unknown stairs down confirmed by the classifier after a yes
+
+
+@pytest.mark.parametrize("gap_s", [0.3, 0.8, 1.2])
+@pytest.mark.parametrize("step", [0.3, 0.6, 0.8])
+def test_after_a_yes_the_classifier_never_makes_a_deep_stairs_down_a_flight(gap_s, step):
+    """After the yes at a flight 1.65 m ahead, the 3D camera reads a 0.5 m drop 2 m ahead for
+    gap_s, then the same place as stairs down with a step deeper than a riser; the classifier says
+    stairs throughout. With it as the second sensor the report was never a drop, and the chair
+    drove over the place (review of #340). It must stop short of it."""
+    c = DecisionCore(mount=SIM)
+    for k in range(30):
+        t = NOW + k / 10
+        c.on_ground(GroundReport(t, 0.63, CLS, Ground.STAIRS_UP))
+        c.on_ground(GroundReport(t, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62))
+        c.on_motion(MotionReport(t, 0.9))
+        d = c.tick(t)
+        if k == 2:
+            assert d.reason == ASK_DOWN
+            c.on_command(Command.YES, 0.9)
+    at0, stopped_at = c.travelled_m, None
+    for k in range(1, 80):
+        t = NOW + 2.9 + k / 10
+        left = 2.0 - (c.travelled_m - at0)
+        assert left > 0.0, f"drove over the place ({gap_s} s, step {step})"
+        c.on_ground(GroundReport(t, 0.63, CLS, Ground.STAIRS_UP))
+        if k / 10 > gap_s:
+            c.on_ground(GroundReport(t, 0.9, DEPTH, Ground.STAIRS_DOWN, left, step))
+        else:
+            c.on_ground(GroundReport(t, 0.9, DEPTH, Ground.DROP, left, 0.5))
+        c.on_motion(MotionReport(t, 0.9))
+        d = c.tick(t)
+        if d.stop and stopped_at is None:
+            stopped_at = left
+    assert stopped_at is not None and stopped_at > 0.3, stopped_at
+    assert d.stop and d.reason != "Going down the stairs on tracks"
