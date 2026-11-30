@@ -42,6 +42,7 @@ UNKNOWN = 255
 
 NAN = math.nan
 MAX_PITCH_RAD = math.radians(45)  # steeper than any stairs a chair climbs (Gazebo's: 39 degrees)
+LEVEL_RAD = 0.05  # a chair tilted less than this is level, as the core counts it (Limits.level_rad)
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,11 @@ class Settings:
     # (the mount's height is known to about 2 cm)
     ramp_rise_m: float = 0.02  # and climb or fall at least this much where it is seen
     stairs_m: float = 1.0  # look this far past the first step for more steps
+    # a flight read from its top edge (see _flight_from_the_top): the camera may be this far past
+    # the top step, as far as the chair's centre is behind it (0.35 m) and a little more, for the
+    # chair to tip nose down; the risers that hide from the camera are whole ones, to within this
+    top_past_m: float = 0.5
+    top_riser_tol_m: float = 0.04
 
 
 DEFAULTS = Settings()
@@ -414,7 +420,39 @@ def read_ground(
     """The ground ahead in one depth image, with the camera as mounted and the chair's own pitch
     (REP 103: nose down is positive; 0 when unknown)."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
-    return classify(profile(depth, seen_by, settings), settings, chair_pitch_rad)
+    r = classify(profile(depth, seen_by, settings), settings, chair_pitch_rad)
+    if r.ground == DROP and r.distance_m == 0.0 and abs(chair_pitch_rad) < LEVEL_RAD:
+        return _flight_from_the_top(r, depth, cam, settings, chair_pitch_rad)
+    return r
+
+
+def _flight_from_the_top(r: Reading, depth, cam, settings, chair_pitch_rad) -> Reading:
+    """The drop at 0 m, read as the flight it is when the camera is over the top of one.
+
+    Past the top step the camera sees only the steps farther down: the nearest ground in view is
+    some risers below the chair, which is a drop, and the first riser it sees may be over a metre
+    ahead (the campus's 12-riser flight, level at the top: 0.68 m for four risers, Gazebo). That
+    is a flight, not a drop, only when the flight itself says so, in the same frame:
+    - stairs_geometry finds a flight going down: two risers or more, regular, with the treads
+      and the slope of stairs. A bare ledge, a platform edge or a deep drop has none.
+    - the drop is whole risers of that flight, so many hidden ones that the flight's top, put
+      where those risers and treads place it, is no farther behind the camera than top_past_m: a
+      level chair has its centre about 0.35 m behind the camera and cannot be farther over the
+      top. A ledge with stairs far below it puts the top far behind, and stays a drop.
+    The drop is then read as stairs down at 0 m, as the step down at the edge always was."""
+    from mana_perception.stairs_geometry import stair_geometry  # it imports this module
+
+    g = stair_geometry(depth, cam, settings, chair_pitch_rad)
+    if g is None or g.up or not math.isfinite(r.step_height_m):
+        return r
+    hidden = round(
+        r.step_height_m / g.riser_height_m
+    )  # risers between the chair and the ground seen
+    if hidden < 1 or abs(r.step_height_m - hidden * g.riser_height_m) > settings.top_riser_tol_m:
+        return r
+    if g.distance_m - hidden * g.tread_depth_m < -settings.top_past_m:
+        return r
+    return Reading(STAIRS_DOWN, r.distance_m, g.riser_height_m)
 
 
 def floor_pitch(
