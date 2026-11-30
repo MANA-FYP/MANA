@@ -103,6 +103,11 @@ SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mod
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
+_LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
+    "drop": (Ground.DROP, Ground.STAIRS_DOWN),
+    "lone step": (Ground.STAIRS_UP, Ground.CURB),
+    "stairs down": tuple(STEPS),
+}
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
@@ -364,6 +369,7 @@ class DecisionCore:
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
         self._seen_at: dict[str, float] = {}  # stop branch: when its hazard was last seen
+        self._latch: dict[str, set] = {}  # held stop: the sensors that saw its hazard
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self.tree = self._build()
@@ -575,10 +581,12 @@ class DecisionCore:
         if any(at > now for at in (*self._seen_at.values(), self.down_seen_at, self.asked_at)):
             # the clock went back (a world reset, a bag played again): what was seen is gone
             self._seen_at.clear()
+            self._latch.clear()
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self.down_really_at, self.down_went = -math.inf, False
             self._slow_last = None
         self._seen_at.update({name: now for name, s in seen.items() if s})
+        self._update_latch(seen)
         if self._really_down():  # a sensor's own stairs down: where, for _grounds' recent memory
             self.down_really_at = now
             self.down_start_m = self.travelled_m + min(
@@ -764,6 +772,8 @@ class DecisionCore:
         kinds = {r.ground for r in self.ground.values() if self._ok(r)}  # as the sensors said
         if Ground.STAIRS_DOWN in kinds and Ground.DROP not in kinds:
             return "Stairs down ahead, stopping"
+        if "drop" in self._latch and not self._latch["drop"] <= self._usable_sensors():
+            return "Drop ahead, stopping: ground sensors not available"
         return "Drop ahead, stopping"
 
     def _lone_step_at_edge(self, edge_m: float | None = None) -> bool:
@@ -809,11 +819,31 @@ class DecisionCore:
             r.ground == Ground.STAIRS_DOWN and not r.relabelled for r in self._grounds()
         )
 
+    def _usable_sensors(self) -> set:
+        return {SENSOR_OF.get(r.source, r.source) for r in self.ground.values() if self._ok(r)}
+
+    def _update_latch(self, seen: dict[str, bool]) -> None:
+        """A drop, lone step or stairs down stop holds past hold_s, until every sensor that saw
+        the hazard gives a fresh, trusted report that no longer shows it. Reports gone stale,
+        missing or untrusted never let the device drive on towards an edge it stopped at."""
+        for name, kinds in _LATCHED.items():
+            if seen[name]:
+                self._latch[name] = {
+                    SENSOR_OF.get(r.source, r.source)
+                    for r in self.ground.values()
+                    if self._ok(r) and r.ground in kinds
+                }
+            elif name in self._latch and self._latch[name] <= self._usable_sensors():
+                del self._latch[name]
+
     def _held(self, name: str) -> bool:
         """The hazard of a stop branch was seen within hold_s: one reading over a limit, or one
         lost report, does not release the stop, and while it holds a hazard up to release_m past
         the limit still counts as seen (#97)."""
-        return self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
+        return (
+            name in self._latch
+            or self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
+        )
 
     def _position_lost(self) -> bool:
         """A position module reports, but neither GPS nor the lidar map has a recent, trusted
