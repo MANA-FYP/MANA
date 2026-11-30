@@ -127,7 +127,7 @@ class DepthNode(Node):
             return
         self.last = now
         pitch = self.pitch_now(now, image)
-        r = dp.read_ground(image, self.cam, self.settings, pitch, not self.hold.unknown)
+        r = dp.read_ground(image, self.cam, self.settings, pitch, self.hold.after_climb)
         msg = GroundReport(
             trust=0.0 if r.ground == dp.UNKNOWN else self.trust,
             source=GroundReport.DEPTH_CAMERA,

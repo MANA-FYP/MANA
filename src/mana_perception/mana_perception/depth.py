@@ -313,7 +313,7 @@ def classify(
     prof: Profile,
     settings: Settings = DEFAULTS,
     chair_pitch_rad: float = 0.0,
-    pitch_known: bool = True,
+    after_climb: bool = False,
 ) -> Reading:
     """One ground reading from a profile: the nearest change in the ground ahead.
 
@@ -324,10 +324,12 @@ def classify(
     ahead, and allows for a slope that starts in the blind zone, at the foot or the crest of a
     ramp, before the chair has tilted (_slope_from_blind_zone).
 
-    pitch_known is False when the IMU is lost and neither the floor plane nor a held climbing pitch
-    gives one (PitchHold.unknown). Read with pitch 0 then, a camera pitched nose up sees level
-    ground ahead fall away in a line, and its steps read as stairs down: that is UNKNOWN, not stairs
-    down. A drop is not touched, nor stairs down seen over level ground.
+    after_climb is True when the IMU is lost, the last pitch found was a climbing (nose-up) one,
+    and its hold has run out with no pitch found since (PitchHold.after_climb). Read with pitch 0
+    then, a camera still pitched nose up sees level ground ahead fall away in a line, and its steps
+    read as stairs down: that is UNKNOWN, not stairs down. Only then: a level chair at the top of a
+    flight down, where the floor plane is not found either, still reads stairs down (#314). A drop
+    is not touched, nor stairs down seen over level ground.
     """
     have = ~np.isnan(prof.height_m)
     d, h = prof.distance_m[have], prof.height_m[have]
@@ -412,7 +414,7 @@ def classify(
             steps = [(edge, lower - float(h[i]))] + later
     if steps:
         r = _read_steps(steps, settings)
-        if r.ground == STAIRS_DOWN and not pitch_known and _steady_fall(*fall, settings):
+        if r.ground == STAIRS_DOWN and after_climb and _steady_fall(*fall, settings):
             return Reading(UNKNOWN)
         return r
     if ramp_from is not None:
@@ -461,12 +463,12 @@ def read_ground(
     cam: Camera,
     settings: Settings = DEFAULTS,
     chair_pitch_rad: float = 0.0,
-    pitch_known: bool = True,
+    after_climb: bool = False,
 ) -> Reading:
     """The ground ahead in one depth image, with the camera as mounted and the chair's own pitch
-    (REP 103: nose down is positive; 0 when unknown, and then pitch_known is False)."""
+    (REP 103: nose down is positive; 0 when unknown). after_climb: see classify."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
-    return classify(profile(depth, seen_by, settings), settings, chair_pitch_rad, pitch_known)
+    return classify(profile(depth, seen_by, settings), settings, chair_pitch_rad, after_climb)
 
 
 def floor_pitch(
@@ -521,20 +523,27 @@ class PitchHold:
     one. A level pitch found clears what was held, so the top of the stairs is read level at
     once. Not a guess: nothing is held that was not measured (IMU or floor plane). The held pitch
     is not removed when the chair levels out and `floor_pitch` finds no plane (the IMU is lost):
-    only a pitch found, or `hold_s`, ends it."""
+    only a pitch found, or `hold_s`, ends it.
+
+    `after_climb` says the hold has run out on a nose-up (climbing) pitch and no pitch has been
+    found since: the chair may still be pitched nose up, so read with pitch 0 its view is not to
+    be trusted (classify). It is not set when nothing was held: a level chair whose floor plane
+    is not found (the top edge of a flight down in the bottom rows) is read as before."""
 
     def __init__(self, hold_s: float = 0.45, min_rad: float = math.radians(6)):
         self.hold_s, self.min_rad = hold_s, min_rad
         self.last: tuple[float, float] | None = None  # (pitch, seconds when found)
-        self.unknown = True  # the last pitch() had nothing to go by and gave 0
+        self.after_climb = False  # the hold ran out on a nose-up pitch, none found since
 
     def pitch(self, now_s: float, found: float | None) -> float:
         """`found` (IMU or floor plane) if any, else the held pitch if recent, else 0."""
-        self.unknown = False
         if found is not None:
             self.last = (found, now_s) if abs(found) > self.min_rad else None
+            self.after_climb = False
             return found
         if self.last is not None and 0 <= now_s - self.last[1] <= self.hold_s:
             return self.last[0]
-        self.last, self.unknown = None, True
+        if self.last is not None and self.last[0] < 0:  # REP 103: nose up is negative
+            self.after_climb = True
+        self.last = None
         return 0.0
