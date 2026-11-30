@@ -35,7 +35,8 @@ class SensorsNode(Node):
     def __init__(self) -> None:
         super().__init__("sensors_node")
         p = self.declare_parameter
-        self.cone_rad = p("obstacle_cone_rad", 0.35).value
+        # wide enough to hold the path band up to the tracks' tip: atan(0.45 / 0.7) = 0.57 rad
+        self.cone_rad = p("obstacle_cone_rad", 0.6).value
         self.obstacle_max_m = p("obstacle_max_m", 4.0).value
         # the corridor the chair sweeps: its width (as depth_node's device_width_m in
         # world.launch) and a clearance each side. An echo beside it is a wall by a doorway, not an

@@ -93,13 +93,17 @@ def test_echoes_that_are_far_close_or_not_finite_are_ignored():
 # ---- a doorway: the wall beside it is inside the lidar's cone, but not in the chair's path
 # (Gazebo route check, classroom_out: the chair stopped 1.55 m from the 1 m door's wall)
 
-HALF, PASSAGE = 0.45, 0.25  # the chair's half width (0.8 m) and a clearance; the slow band beside
+CONE, HALF, PASSAGE = (
+    0.6,
+    0.45,
+    0.25,
+)  # the chair's half width (0.8 m) and a clearance; the slow band beside
 
 
 def doorway(width, centre=0.0, wall_m=1.55):
     """The scan of a wall wall_m ahead with a doorway of this width, its middle centre to the left,
-    from -0.5 to 0.5 rad every 0.005 (a hit is the wall's echo, open space gives none)."""
-    angles = [-0.5 + i * 0.005 for i in range(201)]
+    from -0.7 to 0.7 rad every 0.005 (a hit is the wall's echo, open space gives none)."""
+    angles = [-0.7 + i * 0.005 for i in range(281)]
     return [
         math.inf if abs(wall_m * math.tan(a) - centre) < width / 2 else wall_m / math.cos(a)
         for a in angles
@@ -107,13 +111,13 @@ def doorway(width, centre=0.0, wall_m=1.55):
 
 
 def meets(ranges):
-    return c.nearest_in_path(ranges, -0.5, 0.005, 0.35, 4.0, 0.1, HALF, PASSAGE)
+    return c.nearest_in_path(ranges, -0.7, 0.005, CONE, 4.0, 0.1, HALF, PASSAGE)
 
 
 def test_a_doorway_the_chair_fits_through_is_a_passage_not_an_obstacle():
     distance, bearing, passage = meets(doorway(1.0))
     assert passage and distance == pytest.approx(1.63, abs=0.01) and abs(bearing) > 0.25
-    assert c.nearest_ahead(doorway(1.0), -0.5, 0.005, 0.35, 4.0, 0.1)[0] == pytest.approx(
+    assert c.nearest_ahead(doorway(1.0), -0.7, 0.005, 0.35, 4.0, 0.1)[0] == pytest.approx(
         distance
     )  # as it was: the wall beside the door was the nearest echo, and stopped the chair
 
@@ -130,7 +134,27 @@ def test_a_doorway_too_narrow_or_a_wall_stops_it(width):
 
 def test_a_wide_opening_with_the_walls_well_beside_is_nothing():
     assert meets(doorway(1.7)) is None  # jambs 0.85 m off: beyond the passage band
-    assert meets([math.inf] * 201) is None
+    assert meets([math.inf] * 281) is None
+
+
+def test_a_post_stepping_in_beside_a_door_stops_the_chair_near_the_tip():
+    """A 10 cm post 0.9 m ahead of the lidar, its near side 0.35 m off the middle (inside the
+    chair's width), in front of a 1 m door: with the old 0.35 rad cone it was outside the scan and
+    the jamb alone was reported, as a passage (Waqas's reproduction, #308)."""
+    scan = doorway(1.0, wall_m=1.4)
+    for i in range(len(scan)):
+        a = -0.7 + i * 0.005
+        if 0.85 * math.tan(a) >= 0.35 and 0.85 * math.tan(a) <= 0.45:
+            scan[i] = min(scan[i], 0.85 / math.cos(a))
+    old = c.nearest_in_path(scan, -0.7, 0.005, 0.35, 4.0, 0.1, HALF, PASSAGE)
+    assert old[2] is True  # the cone it was
+    distance, bearing, passage = meets(scan)
+    assert passage is False and distance == pytest.approx(0.92, abs=0.02) and bearing > 0.3
+    from mana_core.decision import DecisionCore, ObstacleReport, Source
+
+    core = DecisionCore()
+    core.on_obstacle(ObstacleReport(1.0, 0.9, Source.LIDAR, distance - 0.7))  # to the tracks' tip
+    assert core.tick(1.0).stop
 
 
 def test_the_frames_in_the_code_are_the_ones_in_the_model():
