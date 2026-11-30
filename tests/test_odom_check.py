@@ -30,7 +30,7 @@ def second_source(pose, gain=1.0, origin=(7.0, -3.0, 1.0)):
 
 
 def run(gain, seconds=20.0, window_s=10.0, limit_m=0.3, hz=10):
-    check = ol.OdomCheck(window_s, limit_m)
+    check = ol.OdomCheck(window_s, limit_m, latch_after_s=0.0)  # latch on the first flag
     verdicts = []
     for i in range(int(seconds * hz) + 1):
         t = i / hz
@@ -77,14 +77,14 @@ def _slip_then_agree(check):
 
 def test_untrusted_stays_untrusted_after_the_motions_agree_again():
     """After a slip the poses differ for good, though the motions over the window agree again."""
-    states = _slip_then_agree(ol.OdomCheck(window_s=5.0, limit_m=0.3))
+    states = _slip_then_agree(ol.OdomCheck(window_s=5.0, limit_m=0.3, latch_after_s=0.0))
     assert any(not v.trusted for t, v in states if 5.0 < t < 10.5)
     assert all(not v.trusted for t, v in states if t > 10.5)  # latched
     assert all(v.agree_recently for t, v in states if t > 16.0)  # the window holds no slip any more
 
 
 def test_reset_trusts_again_and_starts_the_window_over():
-    check = ol.OdomCheck(window_s=5.0, limit_m=0.3)
+    check = ol.OdomCheck(window_s=5.0, limit_m=0.3, latch_after_s=0.0)
     _slip_then_agree(check)
     assert not check.trusted
     check.reset()
