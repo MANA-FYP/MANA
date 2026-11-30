@@ -57,8 +57,12 @@ class Monitor:
         self.links: dict[object, LinkReport] = {}
         self.user_stop = False
         self.manual = False
-        self.said_yes = False  # a yes to stairs down, until a no, a stop or the stairs are gone
-        self.stairs_seen = -math.inf
+        # a yes to stairs down, until a no, a stop or the stairs are gone: kept alive by those
+        # stairs still seen, as the core keeps its own (yes_seen); and, for a shallow drop at their
+        # foot, only while a sensor's own stairs down were seen within down_forget_s (foot_ok,
+        # stairs_seen), as before, so a drop never stops less than it did
+        self.said_yes = self.foot_ok = False
+        self.stairs_seen = self.yes_seen = -math.inf
         self.asking = False  # the core's output is the question at the top of stairs down
         self.asked_at = -math.inf
         self.now = math.nan  # the time of the last check; no clock until the first
@@ -89,15 +93,15 @@ class Monitor:
 
     def on_command(self, command: Command, trust: float) -> None:
         if command == Command.STOP:
-            self.user_stop, self.said_yes = True, False
+            self.user_stop, self.said_yes, self.foot_ok = True, False, False
         elif command == Command.NO:
-            self.said_yes = False
+            self.said_yes = self.foot_ok = False
         elif trust >= self.lim.min_trust:
             if command == Command.GO:
                 self.user_stop = False
             elif command == Command.YES:  # it answers the question, as in the core, or nothing
                 if self.asking or self.now - self.asked_at <= self.lim.answer_s:
-                    self.said_yes = True
+                    self.said_yes = self.foot_ok = True
             elif command == Command.AUTOMATIC:
                 self.manual = False
             elif command in (
@@ -140,12 +144,28 @@ class Monitor:
         reach = self.mount.travel_m(min(speed_limit, TOP))
         grounds = [g for g in self.ground.values() if self._fresh(g, now)]
         stairs = any(g.ground == Ground.STAIRS_DOWN for g in grounds)
+        # the stairs still in sight after the yes, as the core has it (DecisionCore._still_down):
+        # their own stairs down, or the camera classifier's stairs while the 3D camera reads the
+        # hidden risers as a shallow drop. At the top edge in Gazebo (30 Nov, run 10) the 3D
+        # camera gave no stairs down for 3.2 s, the monitor's yes lapsed while the core's held,
+        # and the monitor stopped the chair at the flight it had been told to go down
+        still = stairs or (
+            any(g.source == Source.CLASSIFIER and g.ground == Ground.STAIRS_UP for g in grounds)
+            and any(
+                g.source == Source.DEPTH_CAMERA
+                and g.ground == Ground.DROP
+                and g.step_height_m <= lim.down_drop_m
+                for g in grounds
+            )
+        )
         self.stairs_seen = now if stairs else self.stairs_seen
-        self.said_yes = self.said_yes and now - self.stairs_seen <= lim.down_forget_s
+        self.yes_seen = now if still else self.yes_seen
+        self.said_yes = self.said_yes and now - self.yes_seen <= lim.down_forget_s
+        self.foot_ok = self.foot_ok and now - self.stairs_seen <= lim.down_forget_s
         for g in grounds:
             near = self._from_front(g) <= lim.edge_m + reach  # False for NaN
             # after a yes, a shallow drop is the foot of those stairs, as in the core
-            foot = self.said_yes and g.step_height_m <= lim.down_drop_m
+            foot = self.foot_ok and g.step_height_m <= lim.down_drop_m
             if near and g.ground == Ground.DROP and not foot:
                 return "a drop within the stop distance"
             if near and g.ground == Ground.STAIRS_DOWN and not self.said_yes:
@@ -188,7 +208,8 @@ class Monitor:
         """The core's output, or a more cautious one with the reason it was changed. asking: the
         output is the question at the top of stairs down, which a yes may then answer."""
         if now < self.now:  # the clock went back (a world reset, a bag played again): start over
-            self.said_yes, self.stairs_seen, self.asked_at = False, -math.inf, -math.inf
+            self.said_yes = self.foot_ok = False
+            self.stairs_seen = self.yes_seen = self.asked_at = -math.inf
         self.now, self.asking = now, asking
         if asking:
             self.asked_at = now
