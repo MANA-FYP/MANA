@@ -233,3 +233,49 @@ def test_the_table_has_a_line_for_each_scenario_and_arm_in_order():
     text = st.format_table(lines)
     assert "glass_door" in text and "manual" in text and "autopilot" in text
     assert len(text.splitlines()) > 5
+
+
+def test_focus_report_reads_decisions_and_reports():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import assist_focus_report as fr
+
+    log = (
+        "[INFO] [1.0] [mana_core]: t=5.00 reason='Stairs down ahead' stop=True "
+        "speed=0.00 mode=WHEELS\n"
+        "noise\n"
+        "[INFO] [1.0] [mana_core]: t=9.00 reason='Clear' stop=False speed=0.60 mode=WHEELS\n"
+    )
+    dec = fr.read_decisions(log)
+    assert [d[2] for d in dec] == [True, False] and dec[0][1] == "'Stairs down ahead'"
+    assert fr.releases(dec) == [9.0]
+    rows = [
+        {
+            "time": t,
+            "topic": "obstacle",
+            "source": "LIDAR",
+            "kind": "person",
+            "distance_m": 3.0 - t / 10,
+            "trust": "0.9",
+        }
+        for t in range(0, 11)
+    ] + [
+        {
+            "time": 8.0,
+            "topic": "ground",
+            "source": "CAMERA",
+            "kind": "STAIRS_DOWN",
+            "distance_m": 0.5,
+            "trust": "0.8",
+        },
+        {
+            "time": 20.0,
+            "topic": "ground",
+            "source": "CAMERA",
+            "kind": "FLAT",
+            "distance_m": 9.0,
+            "trust": "0.8",
+        },
+    ]
+    text = "\n".join(fr.summarise(dec, rows))
+    assert "1.0 Hz" in text and "t=6.00" in text  # 3.0 - 0.6 = 2.4 m at t = 6
+    assert "STAIRS_DOWN 0.50 m" in text and "FLAT" not in text
