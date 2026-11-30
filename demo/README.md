@@ -301,6 +301,8 @@ often full (at most two Overpass requests run at once): the main instance is giv
 (from Commons) and links its file page. `tile-cache/photos/` and `tile-cache/places/` have no size
 limit and only grow; delete them to start over.
 
+**Asking MANA.** Besides the command words, MANA answers a few spoken questions offline, from its own state, with no cloud and no language model. The answer is said as a notice, behind any urgent message, and a question never changes the mode, the speed or a stop. Ask: "why did you stop" (or "why are we slowing"), "what is ahead" (or "what do you see"), "is the way clear" (or "which way is open"), "what mode" (or "are we on tracks"), "battery" (it says it does not know until a health report exists) and "help" (or "what can I say"). Filler words and small recogniser slips are tolerated; any other question gets "I did not understand. Say help."
+
 **Marked places and the way back.** Say "mark this place" into the phone (or press *Mark this
 place* on the dashboard), walk on, then say "where is the mark" (or *Way back*). MANA leads back
 along the path walked, since indoors the straight line goes through walls (#157). It gives the
