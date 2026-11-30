@@ -11,18 +11,19 @@ emergency stop, ...) goes out on mobility_state every tick, for the host's own c
 """
 
 import math
-from dataclasses import fields
+from dataclasses import fields, replace
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
-from std_msgs.msg import String
+from std_msgs.msg import Int32, String
 
 from mana_core import decision as d
 from mana_core.baseline import BaselineController
 from mana_core.messages import Message, MessageQueue, WayTeller, direction
 from mana_core.mobility import Supervisor
+from mana_core.monitor import Monitor
 from mana_msgs.msg import (
     DriveRequest,
     GroundReport,
@@ -56,6 +57,9 @@ class CoreNode(Node):
         else:
             raise ValueError(f"controller must be mana or baseline, not {controller!r}")
         self.controller = controller
+        # a last check outside the tree: it can only make the output more cautious (monitor.py);
+        # not on the baseline, whose drives are repeated and compared as they are (#81)
+        self.monitor = Monitor(limits, mount)
         self.last_reason = None
         # what the user hears: one message at a time, the most urgent first (see messages.py)
         self.queue = MessageQueue(
@@ -79,6 +83,8 @@ class CoreNode(Node):
         self.create_subscription(WayReport, "way", self.on_way, 10)
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
+        # how many outputs the monitor has made more cautious so far (0 for a healthy tree)
+        self.overrides = self.create_publisher(Int32, "monitor_overrides", 10)
         # the baseline has no branches or motion to read a state from
         self.supervisor = Supervisor() if controller == "mana" else None
         self.state = self.create_publisher(String, "mobility_state", 10)
@@ -105,6 +111,7 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("ground report", m)
         self.core.on_ground(report)
+        self.monitor.on_ground(report)
 
     def on_obstacle(self, m: ObstacleReport) -> None:
         try:
@@ -114,6 +121,7 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("obstacle report", m)
         self.core.on_obstacle(report)
+        self.monitor.on_obstacle(report)
 
     def on_way(self, m: WayReport) -> None:
         """Told as a notice through the same queue as the decisions; a stale or untrusted report,
@@ -156,9 +164,9 @@ class CoreNode(Node):
             link = d.Link(m.link)
         except ValueError:
             return self.ignore("link report", m)
-        self.core.on_link(
-            d.LinkReport(self.measured(m), m.trust, link, m.connected, m.missed_heartbeats)
-        )
+        report = d.LinkReport(self.measured(m), m.trust, link, m.connected, m.missed_heartbeats)
+        self.core.on_link(report)
+        self.monitor.on_link(report)
 
     def on_command(self, m: UserCommand) -> None:
         try:
@@ -166,10 +174,24 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("user command", m)
         self.core.on_command(command, m.trust)
+        self.monitor.on_command(command, m.trust)
 
     def tick(self) -> None:
         now = self.get_clock().now()
         dec = self.core.tick(now.nanoseconds / 1e9)
+        if self.controller == "mana":
+            asking = dec.reason == d.ASK_DOWN
+            v = self.monitor.check(now.nanoseconds / 1e9, dec.stop, dec.speed_limit, asking)
+            if v.overridden:  # only ever a stop or a lower speed limit
+                self.get_logger().warning(f"monitor override: {v.reason}")
+                dec = replace(
+                    dec,
+                    stop=v.stop,
+                    speed_limit=v.speed_limit,
+                    reason=f"Monitor override, {v.reason}",
+                    priority=d.Priority.URGENT,
+                )
+                self.overrides.publish(Int32(data=self.monitor.overrides))
         out = DriveRequest(
             mode=int(dec.mode), stop=dec.stop, speed_limit=dec.speed_limit, reason=dec.reason
         )
