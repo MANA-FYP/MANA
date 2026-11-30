@@ -233,6 +233,8 @@ class CoreNode(Node):
             v = self.monitor.check(now.nanoseconds / 1e9, dec.stop, dec.speed_limit, asking)
             if v.overridden:  # only ever a stop or a lower speed limit
                 self.get_logger().warning(f"monitor override: {v.reason}")
+                # the travel it counts is from what the host is sent (Gazebo, 30 Nov, run 10)
+                self.core.on_override(v.stop, v.speed_limit)
                 dec = replace(
                     dec,
                     stop=v.stop,

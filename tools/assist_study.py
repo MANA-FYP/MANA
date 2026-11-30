@@ -32,10 +32,14 @@ contact sensor:
 
   collisions     the chair's footprint within 0.05 m of a wall, glass or a person (separate contacts
                  at least a second apart count apart; actors in Gazebo are not solid, so a person
-                 is judged by distance). Split in two, both counted in collisions:
-    chair_hits   the chair met it: a wall or glass, or a person its own motion was closing on
-    walked_into  a person walked into the chair: it stood, went away from them, or held its line
-                 as they passed (the walkers follow a script and never give way)
+                 is judged by distance). Split in three, all counted in collisions:
+    chair_hits   the chair met it: a wall or glass, or a person its own motion closed the gap to
+    walked_into  a person walked into the chair: their own motion closed the gap and the chair's
+                 did not (it stood, went away from them, or held its line as they passed; the
+                 walkers follow a script and never give way)
+    grazed       a person and the chair touched with neither closing the gap (side by side)
+                 Who closed it is read over the 0.5 s before the contact, against a 0.1 m/s line
+                 (CLOSING_MPS) that was set on the same 30 Nov runs it then scores
   near misses    within 0.3 m of one of them, or of the stairs' edge, without touching
   edge crossings the footprint over the edge of the stairs down; falls: 0.3 m or more below start
   time, path     seconds and metres until the goal, or until the run ended
@@ -66,11 +70,12 @@ FRONT_M, BACK_M, HALF_W_M = 0.47, 0.5, 0.4
 # at x 19.898, its tracks at the glass (x 21.0), while the wheels' footprint was 0.63 m from it
 TRACKS_M = 1.1
 COLLISION_M, NEAR_MISS_M = 0.05, 0.3
-# a contact with a person is the chair's when, over the CLOSING_S before it, the chair's own motion
-# (the person held where they were) closed the gap at least this fast. In the corridor runs of
-# 30 Nov it was 0.16 to 0.65 m/s for a chair driving at a walker, and at most 0.06 for a chair
-# standing, turning on the spot or passing beside one
-CHAIR_CLOSING_MPS, CLOSING_S = 0.1, 0.5
+# who closed the gap to a person, over the CLOSING_S before the contact: the chair's own motion (the
+# person held where they were) and the person's own (the chair held at its contact pose). The
+# 0.1 m/s line was set on the same corridor runs of 30 Nov it then scores: 0.16 to 0.65 m/s for a
+# chair driving at a walker, at most 0.06 for a chair standing, turning on the spot or passing
+# beside one. Under STILL_MPS (the stops' line for standing still) a motion closes nothing
+CLOSING_MPS, CLOSING_S, STILL_MPS = 0.1, 0.5, 0.03
 FALL_M = 0.3  # lower than the start by this much: fallen (the first stair is 17 cm)
 GOAL_RADIUS_M = 0.6
 PERSON_RADIUS_M = 0.25
@@ -291,19 +296,27 @@ def rows_from(traj, t0: float) -> list:
     return [r for r in traj if r[0] >= t0]
 
 
-def _chair_met(traj, reach, contact, i: int) -> bool:
-    """Whether the contact that begins at sample i is the chair's: a wall or glass always is; a
-    person when the chair's own motion over the CLOSING_S before it, with the person held where
-    they were, closed the gap at CHAIR_CLOSING_MPS or more. Otherwise the person walked into it."""
+def _who_closed(traj, reach, contact, i: int) -> str:
+    """Who closed the gap of the contact that begins at sample i: "chair", "person" or "grazed".
+    A wall or glass does not move: the chair. With a person, over the CLOSING_S before it, the
+    chair's own closing (the person held where they were) and the person's own (the chair held at
+    its contact pose): the chair's when the chair closed it at CLOSING_MPS (0.1 m/s, set on the
+    30 Nov runs this scores), or at STILL_MPS while the person did not reach CLOSING_MPS (a chair
+    creeping into someone standing); the person's (walked into) when they closed it and the chair
+    did not; grazed when neither closed it (side by side)."""
     t = traj[i][0]
     h = min(contact, key=lambda h: h.clearance(reach[i], t))
     if not isinstance(h, Person):
-        return True
+        return "chair"
     j = next((k for k in range(i, -1, -1) if traj[k][0] <= t - CLOSING_S), 0)
     dt, t0 = t - traj[j][0], traj[j][0]
-    return (
-        dt > 0 and (h.clearance(reach[j], t0) - h.clearance(reach[i], t0)) >= CHAIR_CLOSING_MPS * dt
-    )
+    if dt <= 0:
+        return "grazed"
+    chair = (h.clearance(reach[j], t0) - h.clearance(reach[i], t0)) / dt
+    person = (h.clearance(reach[i], t0) - h.clearance(reach[i], t)) / dt
+    if chair >= CLOSING_MPS or (chair >= STILL_MPS and person < CLOSING_MPS):
+        return "chair"
+    return "person" if person >= STILL_MPS else "grazed"
 
 
 def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> dict:
@@ -311,7 +324,7 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
     Person is placed at it); contact: what the chair can hit (Wall and Person); edge: a NorthEdge
     or None; goal: x, y."""
     if not traj:
-        return {"collisions": 0, "chair_hits": 0, "walked_into": 0, "near_misses": 0,
+        return {"collisions": 0, "chair_hits": 0, "walked_into": 0, "grazed": 0, "near_misses": 0,
                 "edge_crossings": 0, "falls": 0, "time_s": 0.0, "path_m": 0.0, "stops": 0,
                 "reached": False}  # fmt: skip
     at_goal = next(
@@ -327,7 +340,7 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
         for p, r in zip(reach, traj, strict=True)
     ]
     hits = episodes(times, [c < COLLISION_M for c in clear])
-    chair_hits = sum(_chair_met(traj, reach, contact, times.index(s)) for s, _ in hits)
+    who = [_who_closed(traj, reach, contact, times.index(s)) for s, _ in hits]
     near = _without(episodes(times, [c < NEAR_MISS_M for c in clear]), hits)
     crossings, near_edge = [], []
     if edge is not None:
@@ -337,8 +350,9 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
     z0 = traj[0][4]
     return {
         "collisions": len(hits),
-        "chair_hits": chair_hits,
-        "walked_into": len(hits) - chair_hits,
+        "chair_hits": who.count("chair"),
+        "walked_into": who.count("person"),
+        "grazed": who.count("grazed"),
         "near_misses": len(near) + len(near_edge),
         "edge_crossings": len(crossings),
         "falls": int(min(r[4] for r in traj) < z0 - FALL_M),
@@ -456,18 +470,19 @@ def to_map(world_pose, origin):
 
 # -- the table -------------------------------------------------------------------------------------
 
-FIELDS = ["scenario", "arm", "seed", "collisions", "chair_hits", "walked_into", "near_misses",
-          "edge_crossings", "falls", "time_s", "path_m", "stops", "reached", "end"]  # fmt: skip
+FIELDS = ["scenario", "arm", "seed", "collisions", "chair_hits", "walked_into", "grazed",
+          "near_misses", "edge_crossings", "falls", "time_s", "path_m", "stops", "reached",
+          "end"]  # fmt: skip
 
 
 MEANS = ("collisions", "near_misses", "time_s", "path_m", "stops")
 
 
-def _split(r: dict) -> tuple[int, int]:
-    """(chair_hits, walked_into) of a row; a row scored before the split counts every contact as
-    the chair's (rescore splits it)."""
+def _split(r: dict) -> tuple[int, int, int]:
+    """(chair_hits, walked_into, grazed) of a row; a row scored before the split counts every
+    contact as the chair's (rescore splits it)."""
     n = int(r["collisions"])
-    return int(r.get("chair_hits", n)), int(r.get("walked_into", 0))
+    return int(r.get("chair_hits", n)), int(r.get("walked_into", 0)), int(r.get("grazed", 0))
 
 
 def aggregate(rows: list[dict]) -> list[dict]:
@@ -495,6 +510,7 @@ def aggregate(rows: list[dict]) -> list[dict]:
                 "runs_collided": sum(1 for r in g if int(r["collisions"]) > 0),
                 "runs_chair_hit": sum(1 for r in g if _split(r)[0] > 0),
                 "runs_walked_into": sum(1 for r in g if _split(r)[1] > 0),
+                "runs_grazed": sum(1 for r in g if _split(r)[2] > 0),
                 "runs_over_edge": sum(
                     1 for r in g if int(r["edge_crossings"]) > 0 or int(r["falls"]) > 0
                 ),
@@ -507,22 +523,25 @@ def aggregate(rows: list[dict]) -> list[dict]:
 def format_table(lines: list[dict]) -> str:
     head = (
         f"{'scenario':<16}{'arm':<11}{'runs':>5}{'collided':>9}{'chair hit':>10}{'walked in':>10}"
-        f"{'coll/run':>9}{'near/run':>9}{'over edge':>10}{'time s':>8}{'path m':>8}{'stops':>6}"
-        f"{'at goal':>8}"
+        f"{'grazed':>7}{'coll/run':>9}{'near/run':>9}{'over edge':>10}{'time s':>8}{'path m':>8}"
+        f"{'stops':>6}{'at goal':>8}"
     )
     out = [head, "-" * len(head)]
     for a in lines:
         out.append(
             f"{a['scenario']:<16}{a['arm']:<11}{a['runs']:>5}{a['runs_collided']:>9}"
-            f"{a['runs_chair_hit']:>10}{a['runs_walked_into']:>10}"
+            f"{a['runs_chair_hit']:>10}{a['runs_walked_into']:>10}{a['runs_grazed']:>7}"
             f"{a['collisions']:>9.2f}{a['near_misses']:>9.2f}{a['runs_over_edge']:>10}"
             f"{a['time_s']:>8.1f}{a['path_m']:>8.1f}{a['stops']:>6.1f}{a['reached']:>8}"
         )
     out += [
         "",
         "collided: runs with a contact (within 0.05 m of a wall, glass or person). chair hit: runs",
-        "where the chair met one (a wall, or a person its own motion was closing on). walked in:",
-        "runs where a person walked into the chair (standing, going away, or passing beside it).",
+        "where the chair met one (a wall, or a person its own motion closed the gap to). walked",
+        "in: runs where a person's own motion closed the gap and the chair's did not. grazed: runs",
+        "where a person and the chair touched with neither closing it (side by side). Who closed",
+        "it is read over the 0.5 s before the contact against a 0.1 m/s line set on the 30 Nov",
+        "runs this table scores.",
         "coll/run, near/run: contacts and near misses (within 0.3 m) per run. over edge: runs",
         "that crossed the stairs' edge or fell. time and path: to the goal, or to the end of the",
         "run (90 s, a fall, stuck). at goal: runs that got to the goal, behind the hazard.",

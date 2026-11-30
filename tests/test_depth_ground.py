@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "mana_perception"))
 
-from mana_core.decision import DecisionCore, Ground, GroundReport, Source  # noqa: E402
+from mana_core.decision import HOLE_M, DecisionCore, Ground, GroundReport, Source  # noqa: E402
 from mana_perception.synthetic import flat, ramp, render, stairs, step  # noqa: E402
 
 from mana_perception import depth as dp  # noqa: E402
@@ -622,3 +622,10 @@ def test_a_level_chair_driving_in_with_no_imu_stops_half_a_metre_before_a_flight
             assert stopped_at is None, "a stop at the edge was let go"
             edge -= 0.035
     assert stopped_at is not None and stopped_at >= 0.49
+
+
+def test_the_cores_hole_is_the_3d_cameras_hole():
+    """The core takes a change read HOLE_M past where the ground seen ends for a drop: the same gap
+    the 3D camera's reader counts as a hole (review of #336). The core does not import perception,
+    so the two numbers are kept equal here."""
+    assert dp.Settings().hole_m == HOLE_M
