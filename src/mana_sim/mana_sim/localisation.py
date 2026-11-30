@@ -64,6 +64,15 @@ def in_start_frame(x: float, y: float, start: tuple[float, float, float]) -> tup
     return dx * c - dy * s, dx * s + dy * c
 
 
+def turned(q: tuple[float, float, float, float], yaw: float) -> tuple[float, float, float, float]:
+    """The orientation q (x, y, z, w) in a frame turned by -yaw about the vertical: the same roll
+    and pitch, the heading plus yaw. Gazebo's IMU gives its heading from the chair's spawn heading,
+    so a map frame that began elsewhere needs the spawn's heading in that map added."""
+    x, y, z, w = q
+    s, c = math.sin(yaw / 2), math.cos(yaw / 2)  # (0, 0, s, c) * q
+    return c * x - s * y, c * y + s * x, c * z + s * w, c * w - s * z
+
+
 @dataclass
 class Errors:
     poses: int

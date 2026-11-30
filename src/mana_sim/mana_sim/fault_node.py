@@ -23,12 +23,15 @@ from std_msgs.msg import Header, String
 
 from mana_msgs.srv import SetFault
 from mana_sim import faults as f
+from mana_sim.localisation import turned
 
 
 class FaultNode(Node):
     def __init__(self) -> None:
         super().__init__("fault_node")
         seed = self.declare_parameter("seed", 1).value
+        # the spawn's heading in the map frame (rad): Gazebo's IMU heading starts at 0 at the spawn
+        self.imu_yaw = float(self.declare_parameter("imu_yaw", 0.0).value)
         self.rng = random.Random(seed)
         self.np_rng = np.random.default_rng(seed)
         self.faults = f.Faults()
@@ -112,6 +115,9 @@ class FaultNode(Node):
             w, a = m.angular_velocity, m.linear_acceleration
             w.x, w.y, w.z = f.noisy([w.x, w.y, w.z], sigma, self.rng)
             a.x, a.y, a.z = f.noisy([a.x, a.y, a.z], sigma, self.rng)
+        if self.imu_yaw:
+            o = m.orientation
+            o.x, o.y, o.z, o.w = turned((o.x, o.y, o.z, o.w), self.imu_yaw)
         return m
 
     def fix_gps(self, m: NavSatFix) -> NavSatFix:

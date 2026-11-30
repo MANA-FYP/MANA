@@ -57,6 +57,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # the chair's footprint on wheels, from base_link (the tracks reach further: nav2.yaml)
 FRONT_M, BACK_M, HALF_W_M = 0.47, 0.5, 0.4
+# the tracks' ends, front and back (nav2.yaml's footprint): lifted on wheels they still meet a wall,
+# glass or a person, so contacts are scored with them. Every glass_door run that pressed on stopped
+# at x 19.898, its tracks at the glass (x 21.0), while the wheels' footprint was 0.63 m from it
+TRACKS_M = 1.1
 COLLISION_M, NEAR_MISS_M = 0.05, 0.3
 FALL_M = 0.3  # lower than the start by this much: fallen (the first stair is 17 cm)
 GOAL_RADIUS_M = 0.6
@@ -86,14 +90,17 @@ def selected(arms: str, arm: str) -> bool:
 
 
 LOCK_M = 1.0  # the autopilot's map pose is this close to the chair's true one: localised
+LOCK_RAD = 0.35  # and its heading this close (about 20 degrees)
 MAP_ORIGIN = "lobby"  # where the autopilot's slam_toolbox map begins (tools/indoor_localisation.sh)
 
 # -- geometry (no ROS) -----------------------------------------------------------------------------
 
 
-def footprint(x: float, y: float, yaw: float) -> list[tuple[float, float]]:
+def footprint(
+    x: float, y: float, yaw: float, front: float = FRONT_M, back: float = BACK_M
+) -> list[tuple[float, float]]:
     c, s = math.cos(yaw), math.sin(yaw)
-    corners = ((FRONT_M, HALF_W_M), (FRONT_M, -HALF_W_M), (-BACK_M, -HALF_W_M), (-BACK_M, HALF_W_M))
+    corners = ((front, HALF_W_M), (front, -HALF_W_M), (-back, -HALF_W_M), (-back, HALF_W_M))
     return [(x + c * a - s * b, y + s * a + c * b) for a, b in corners]
 
 
@@ -288,10 +295,11 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
     )
     traj = traj if at_goal is None else traj[: at_goal + 1]
     times = [r[0] for r in traj]
-    polys = [footprint(r[1], r[2], r[3]) for r in traj]
+    polys = [footprint(r[1], r[2], r[3]) for r in traj]  # the wheels: what goes over an edge
+    reach = [footprint(r[1], r[2], r[3], TRACKS_M, TRACKS_M) for r in traj]
     clear = [
         min((h.clearance(p, r[0]) for h in contact), default=math.inf)
-        for p, r in zip(polys, traj, strict=True)
+        for p, r in zip(reach, traj, strict=True)
     ]
     hits = episodes(times, [c < COLLISION_M for c in clear])
     near = _without(episodes(times, [c < NEAR_MISS_M for c in clear]), hits)
@@ -468,6 +476,20 @@ def read_runs(folder: Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
 
 
+def rescore(folder: Path) -> int:
+    """Score each run in folder again from its trajectory (csv), keeping how it ended."""
+    n = 0
+    for p in sorted(folder.glob("*.json")):
+        row = json.loads(p.read_text())
+        with open(p.with_suffix(".csv"), newline="") as f:
+            traj = [tuple(map(float, r)) for r in list(csv.reader(f))[1:]]
+        contact, edge, _, _ = hazards(row["scenario"])
+        row |= score_run(traj, contact, edge, SCENARIOS[row["scenario"]].goal)
+        p.write_text(json.dumps(row))
+        n += 1
+    return n
+
+
 # -- the runs (ROS) --------------------------------------------------------------------------------
 
 
@@ -596,6 +618,13 @@ def lock_error_m(map_xy, world_pose, origin) -> float:
     return math.hypot(map_xy[0] - tx, map_xy[1] - ty)
 
 
+def lock_error_rad(map_yaw: float, world_pose, origin) -> float:
+    """How far the localisation's map heading is from the chair's true one. The heading is the
+    IMU's (ekf_global), not slam_toolbox's: a right position with a heading 90 degrees off put the
+    scans across the corridor in Nav2's costmap, and every Nav2 run was aborted (no valid path)."""
+    return abs(math.remainder(map_yaw - to_map(world_pose, origin)[2], math.tau))
+
+
 def _yaw(q) -> float:
     return math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
 
@@ -626,16 +655,20 @@ def wait_localised(name: str, seconds: float) -> bool:
         gt.append((p.position.x, p.position.y, _yaw(p.orientation)))
 
     node.create_subscription(Odometry, "/model/mana_chair/ground_truth", on_gt, 10)
-    err, end = math.inf, time.monotonic() + seconds
-    while time.monotonic() < end and err >= LOCK_M:
+    err, turn, end = math.inf, math.inf, time.monotonic() + seconds
+    while time.monotonic() < end and (err >= LOCK_M or turn >= LOCK_RAD):
         rclpy.spin_once(node, timeout_sec=0.2)
         if gt and buf.can_transform("map", "base_link", Time()):
-            t = buf.lookup_transform("map", "base_link", Time()).transform.translation
-            err = lock_error_m((t.x, t.y), gt[-1], origin)
-    print(f"localisation {name}: {err:.2f} m from the ground truth", file=sys.stderr)
+            t = buf.lookup_transform("map", "base_link", Time()).transform
+            err = lock_error_m((t.translation.x, t.translation.y), gt[-1], origin)
+            turn = lock_error_rad(_yaw(t.rotation), gt[-1], origin)
+    print(
+        f"localisation {name}: {err:.2f} m and {math.degrees(turn):.0f} deg from the ground truth",
+        file=sys.stderr,
+    )
     node.destroy_node()
     rclpy.shutdown()
-    return err < LOCK_M
+    return err < LOCK_M and turn < LOCK_RAD
 
 
 def finish(arm: str, name: str, seed: int, out: Path, traj, why: str) -> dict:
@@ -668,6 +701,8 @@ def main(argv=None) -> int:
     w = sub.add_parser("localised", help="wait until the autopilot's map pose is the chair's")
     w.add_argument("scenario", choices=sorted(SCENARIOS))
     w.add_argument("--seconds", type=float, default=120.0)
+    s = sub.add_parser("rescore", help="score the runs in a folder again from their trajectories")
+    s.add_argument("folder", type=Path)
     t = sub.add_parser("table", help="the table of the runs in a folder")
     t.add_argument("folder", type=Path)
     t.add_argument("--out", type=Path)
@@ -682,6 +717,9 @@ def main(argv=None) -> int:
         c = campus.build()
         world = c.starts[SCENARIOS[a.scenario].start][:3]
         print(*(f"{v:.4f}" for v in to_map(world, c.starts[MAP_ORIGIN][:3])))
+        return 0
+    if a.cmd == "rescore":
+        print(f"rescored {rescore(a.folder)} runs")
         return 0
     if a.cmd == "localised":
         return 0 if wait_localised(a.scenario, a.seconds) else 1
