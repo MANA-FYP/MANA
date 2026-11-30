@@ -469,18 +469,14 @@ def read_ground(
     """The ground ahead in one depth image, with the camera as mounted and the chair's own pitch
     (REP 103: nose down is positive; 0 when unknown). after_climb: see classify."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
-<<<<<<< HEAD
     prof = profile(depth, seen_by, settings)
-    reading = classify(prof, settings, chair_pitch_rad)
+    reading = classify(prof, settings, chair_pitch_rad, after_climb)
     # how far the ground runs on from the nearest bin seen, up to the first hole (as classify)
     have = prof.distance_m[~np.isnan(prof.height_m)]
     holes = np.flatnonzero(np.diff(have) - settings.bin_m >= settings.hole_m)
     return replace(
         reading, seen_to_m=float(have[holes[0] if holes.size else -1]) if have.size else NAN
     )
-=======
-    return classify(profile(depth, seen_by, settings), settings, chair_pitch_rad, after_climb)
->>>>>>> origin/main
 
 
 def floor_pitch(
