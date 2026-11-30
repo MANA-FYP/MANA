@@ -243,3 +243,22 @@ def test_depth_channel_runs_end_to_end_on_the_datasets_own_depth(tmp_path, capsy
     args = ["--root", str(root), "--depth-channel", "--depth-source", "dataset"]
     assert tss.main([*args, "--eval", str(weights)]) == 0
     assert "seg.pt plain: precision" in capsys.readouterr().out
+
+
+def test_the_classes_learnt_are_an_argument_not_a_module_global(tmp_path):
+    root = tmp_path / "t" / "s1" / "camera_chest"
+    (root / "video_frames").mkdir(parents=True)
+    (root / "segmentation_masks").mkdir(parents=True)
+    Image.new("RGB", (64, 48)).save(root / "video_frames" / "000000.png")
+    mask = np.full((48, 64, 3), 0, np.uint8)
+    mask[..., 0] = 2  # all curb
+    Image.fromarray(mask).save(root / "segmentation_masks" / "000000.png")
+    pair = [(root / "video_frames" / "000000.png", root / "segmentation_masks" / "000000.png")]
+    assert tss.TARGET_IDS == (tss.STAIR_ID,)
+    assert float(tss.StairSeg(pair)[0][1].mean()) == 0.0  # the default still learns stairs
+    ds = tss.StairSeg(pair, target_ids=(2,))
+    tss.TARGET_IDS = (99,)  # a worker that re-imported the module would see something else
+    try:
+        assert float(ds[0][1].mean()) == 1.0
+    finally:
+        tss.TARGET_IDS = (tss.STAIR_ID,)

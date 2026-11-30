@@ -1,0 +1,48 @@
+<?xml version="1.0"?>
+<!--
+  A flat world with no chair in it, for launch/chair_control.launch.py, which spawns the chair
+  from the URDF. Ground 40 x 40 m, top at z = 0, the same physics and sensor systems as the route.
+-->
+<sdf version="1.9">
+  <world name="chair_control_empty">
+    <physics name="4ms" type="dart">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <latitude_deg>33.6844</latitude_deg>
+      <longitude_deg>73.0479</longitude_deg>
+      <elevation>540</elevation>
+      <heading_deg>0</heading_deg>
+    </spherical_coordinates>
+    <gravity>0 0 -9.81</gravity>
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.75 0.85 0.95 1</background>
+    </scene>
+    <light type="directional" name="sun">
+      <pose>0 0 20 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+    <model name="ground">
+      <static>true</static>
+      <link name="floor">
+        <collision name="floor"><pose>0 0 -0.05 0 0 0</pose>
+          <geometry><box><size>40 40 0.1</size></box></geometry></collision>
+        <visual name="floor"><pose>0 0 -0.05 0 0 0</pose>
+          <geometry><box><size>40 40 0.1</size></box></geometry>
+          <material><ambient>0.55 0.6 0.55 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+  </world>
+</sdf>
