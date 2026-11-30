@@ -72,8 +72,8 @@ class OdomCheck:
                       1.25x disagreed for 160 s of a slip run, the first window flag coming 14-18 s
                       after the slip began, so it latches about latch_after_s after that.
                       latch_after_s=0 latches on the first disagreeing window. Time gated as
-                      degenerate is not counted. trusted is also False while either source is older than stale_s (not latched: it returns when
-                      both are fresh).
+                      degenerate is not counted. trusted is also False while either source is
+                      older than stale_s (not latched: it returns when both are fresh).
     Under min_span_s of history there is nothing to compare. While degenerate is True nothing is
     compared and the history is dropped, so after it a window of min_span_s builds up afresh and no
     window spans the degenerate stretch; degenerate=None (not known) is the plain comparison."""
