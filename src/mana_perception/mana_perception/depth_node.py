@@ -41,7 +41,7 @@ from sensor_msgs.msg import CameraInfo, Image
 
 from mana_msgs.msg import GroundReport, MotionReport, ObstacleReport, WayReport
 from mana_perception import depth as dp
-from mana_perception import structure
+from mana_perception import stairs_geometry, structure
 
 
 class DepthNode(Node):
@@ -150,6 +150,20 @@ class DepthNode(Node):
             )
             block.header = msg.header
             self.obstacle.publish(block)
+        if r.ground in (dp.STAIRS_UP, dp.STAIRS_DOWN):  # log only, after the reports that matter
+            try:
+                g = stairs_geometry.stair_geometry(image, self.cam, self.settings, pitch)
+                if g is not None:
+                    self.get_logger().info(
+                        f"stairs {'up' if g.up else 'down'}: riser {g.riser_height_m:.3f} m, "
+                        f"tread {g.tread_depth_m:.3f} m, {g.steps} steps, first at "
+                        f"{g.distance_m:.2f} m, confidence {g.confidence:.2f}",
+                        throttle_duration_sec=2.0,
+                    )
+            except Exception as e:  # a log line must never cost a frame's reports
+                self.get_logger().warning(
+                    f"stair geometry failed: {e!r}", throttle_duration_sec=10.0
+                )
 
 
 def main(args=None):
