@@ -1674,6 +1674,19 @@ def test_a_fresh_clear_report_from_the_sensor_that_saw_the_drop_releases_the_sto
     assert not d.stop
 
 
+def test_a_sensor_that_saw_the_drop_and_went_quiet_still_holds_the_stop():
+    """The 3D camera sees the drop and goes quiet while the camera still sees the edge: the
+    camera's clear report alone must not release the stop the 3D camera is part of."""
+    c = core(ground(CAM, Ground.STAIRS_DOWN, 0.3), ground(DEPTH, Ground.DROP, 0.3))
+    assert c.decision.stop
+    for i in range(1, 8):  # the 3D camera is silent, the camera still sees the edge
+        assert fed(c, (ground(CAM, Ground.STAIRS_DOWN, 0.3),), NOW + i / 10).stop
+    out = [fed(c, (ground(CAM, Ground.FLAT),), NOW + 0.8 + i / 10) for i in range(40)]
+    assert all(d.stop for d in out)
+    assert out[-1].reason == "Drop ahead, stopping: ground sensors not available"
+    assert not fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 5.0).stop
+
+
 def test_a_drop_never_seen_with_the_depth_camera_missing_only_slows_down():
     c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
     c.on_ground(ground(CAM, Ground.FLAT))
