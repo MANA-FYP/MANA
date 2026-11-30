@@ -582,9 +582,9 @@ def test_a_far_drop_that_flickers_is_still_sent_from_its_second_image():
 
 
 def test_a_near_drop_or_one_with_no_distance_is_sent_at_once():
-    hold = dz.Persist(2, 3, near_m=2.1)
-    assert hold.ok(DROP, 0.0, 1.5) and hold.ok(DROP, 1.5, math.nan)
-    assert not hold.ok(DROP, 3.0, 2.5)  # beyond the walker's reach: held
+    hold = dz.Persist(2, 3)
+    assert hold.ok(DROP, 0.0, 1.5, near_m=2.6) and hold.ok(DROP, 1.5, math.nan)
+    assert not hold.ok(DROP, 3.0, 2.7, near_m=2.6)  # beyond the core's stop distance: held
 
 
 def test_the_hold_is_80_ms_at_12_and_a_half_frames_per_second():
@@ -596,44 +596,78 @@ def test_the_hold_is_80_ms_at_12_and_a_half_frames_per_second():
 
 class FlickeringDrop:
     """Stands in for the depth model: level floor for three images, then a real 1 m step down
-    1.5 m ahead that the model loses on every other image, as one does when it loses an edge."""
+    `at` m ahead that the model gets on only 1 image in `every` (from image `phase` on), as one
+    does when it loses an edge; `pace` m nearer on each image when walking in."""
 
-    def __init__(self, at=1.5):
+    def __init__(self, at=1.5, every=2, phase=0, pace=0.0):
         self.flat = scene(syn.flat, scale=1.2)
-        self.drop = scene(syn.step(at, -1.0), scale=1.2, noise=0.01)
+        self.at, self.every, self.phase, self.pace = at, every, phase, pace
         self.n = 0
+
+    def ahead_m(self, i):
+        return self.at - self.pace * i
 
     def estimate(self, jpeg):
         self.n += 1
-        return self.drop if self.n > 3 and self.n % 2 == 0 else self.flat
+        i = self.n - 4  # images since the level ones
+        if i < 0 or (i - self.phase) % self.every:
+            return self.flat
+        return scene(syn.step(self.ahead_m(i), -1.0), scale=1.2, noise=0.01)
 
 
-@pytest.mark.parametrize("at", [1.5, 2.5])
-def test_a_real_drop_that_flickers_still_stops_a_walker(at):
-    """A 1 m drop that the depth loses on every other image, through the real depth_step on
-    foot with --depth-ground. Without the hold every image stops the walker; with a hold that
-    restarted on each level image none did and the walker heard "Level ground" (review of #276).
-    Near (1.5 m, inside the walker's reach) every image stops them; beyond the reach (2.5 m, still
-    inside the core's stop distance on foot), every image from the second drop image on."""
-    pytest.importorskip("aiohttp")
+def walker_stops(depth, hold=True, images=12):
+    """The core's stop after each image of `depth`, through the real depth_step on foot with
+    --depth-ground at 12.5 images a second. hold=False: every drop image is sent, as on main."""
     from test_demo_server import jpeg
 
     from demo import server
+    from demo.middleware import Middleware
 
-    app = server.build_app(depth=FlickeringDrop(at), mount=MOUNT, depth_ground=True)
-    mw = app["mw"]
+    t = [0.0]
+    mw = Middleware(clock=lambda: t[0])
+    app = server.build_app(mw=mw, depth=depth, mount=MOUNT, depth_ground=True)
+    if not hold:
+        app["depth_hold"] = dz.Persist(1, 1)
     mw.set_on_foot(True)
     mw.gravity = (0.0, 9.81 * math.cos(PITCH), 9.81 * math.sin(PITCH))
-    for _ in range(3):  # level floor first: the scale is learned
-        server.depth_step(app, jpeg(), mw.clock())
     stops = []
-    for _ in range(12):
-        server.depth_step(app, jpeg(), mw.clock())
-        stops.append(mw.core.tick(mw.clock()).stop)
-    if at < server.WALKER_REACH_M:
-        assert all(stops)
-    else:
-        assert all(stops[2:])
+    for k in range(3 + images):  # level floor first: the scale is learned
+        t[0] += 0.08
+        server.depth_step(app, jpeg(), t[0])
+        if k >= 3:
+            stops.append(mw.core.tick(t[0]).stop)
+    return stops
+
+
+@pytest.mark.parametrize("at, every", [(1.5, 2), (2.5, 2), (2.4, 3), (2.4, 4)])
+def test_a_real_drop_that_flickers_still_stops_a_walker(at, every):
+    """A 1 m drop that the depth gets on only every other image, or 1 in 3 or 4, through the real
+    depth_step on foot with --depth-ground. With a hold that restarted on each level image none
+    stopped the walker (review of #276); with one that sent at once only a drop within the
+    walker's 2.1 m reach, a drop on 1 image in 3 at 2.3 to 2.6 m never stopped them (second
+    review). A drop within the core's own stop distance on foot (DecisionCore.drop_stop_m, 2.6 m)
+    is now sent at once: standing still, the walker is stopped on every image, as on main."""
+    pytest.importorskip("aiohttp")
+    stops = walker_stops(FlickeringDrop(at, every))
+    assert stops == walker_stops(FlickeringDrop(at, every), hold=False)
+    assert all(stops)
+
+
+@pytest.mark.parametrize("every", [1, 2, 3, 4])
+def test_a_flickering_drop_walked_into_stops_the_walker_where_main_does(every):
+    """Walking in at 1.0 m/s from 3.6 m (0.08 m an image), the drop on 1 image in `every`, at
+    every phase: the first stop comes with the drop as far ahead as without the hold, before the
+    walker's 2.1 m reach (second review of #276: 1.84 to 2.08 m against main's 2.32 to 2.56 m)."""
+    pytest.importorskip("aiohttp")
+    from demo.middleware import WALKER_REACH_M
+
+    for phase in range(every):
+        first = []
+        for hold in (True, False):
+            drop = FlickeringDrop(3.6, every, phase, pace=0.08)
+            stops = walker_stops(drop, hold, images=28)
+            first.append(drop.ahead_m(stops.index(True)))
+        assert first[0] == pytest.approx(first[1]) and first[0] > WALKER_REACH_M, (phase, first)
 
 
 # ---- stairs: what from the detector's box, where from the floor, which way from the depth
