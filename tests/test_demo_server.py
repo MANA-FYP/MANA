@@ -763,7 +763,8 @@ def test_an_obstacle_within_the_stop_distance_or_without_a_distance_is_told_at_o
     assert server.persistent(live, [close, far, unknown], stop) == [close, unknown]  # first frame
 
 
-def test_a_covered_lens_is_a_view_that_is_not_there_and_a_busy_picture_is_not():
+def test_a_frame_with_no_texture_is_told_to_the_light_as_dark_and_a_busy_one_is_not():
+    import asyncio
     import io
 
     import numpy as np
@@ -776,7 +777,10 @@ def test_a_covered_lens_is_a_view_that_is_not_there_and_a_busy_picture_is_not():
         Image.fromarray(a.astype("uint8")).save(out, "JPEG")
         return out.getvalue()
 
-    rows = np.linspace(40, 90, 480)[:, None, None] * np.ones((480, 640, 3))  # a soft gradient
-    noise = np.random.default_rng(1).integers(0, 255, (480, 640, 3))  # all detail
-    assert server.view_blocked(jpeg(rows))
-    assert not server.view_blocked(jpeg(noise))
+    soft = np.linspace(100, 140, 480)[:, None, None] * np.ones((480, 640, 3))  # a covered lens
+    busy = np.random.default_rng(1).integers(0, 255, (480, 640, 3))
+    app = server.build_app()
+    asyncio.run(server.on_frame(app, jpeg(soft), 1.0))
+    assert app["mw"].brightness == 0.0
+    asyncio.run(server.on_frame(app, jpeg(busy), 2.0))
+    assert app["mw"].brightness > 0.2

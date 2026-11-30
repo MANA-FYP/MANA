@@ -101,25 +101,6 @@ def brightness_of(jpeg: bytes) -> float:
     return vision.brightness(Image.open(io.BytesIO(jpeg)).convert("RGB"))
 
 
-# A covered lens (a hand, a pocket) gives a smooth blur: the mean step between neighbouring pixels
-# of the 160 x 120 grey picture was 0.005 to 0.006 for the 90 s of a home recording with the camera
-# covered, and 0.025 or more on 38 sampled frames of the route walk and 0.03 or more on 12 of the
-# same home recording uncovered, motion blur included. Such a blur is no view of the way ahead, yet
-# the depth model read it as an obstacle or a step ahead, over and over.
-BLOCKED_DETAIL = 0.012
-
-
-def view_blocked(jpeg: bytes) -> bool:
-    from PIL import Image
-
-    with Image.open(io.BytesIO(jpeg)) as im:
-        g = np.asarray(im.convert("L").resize((160, 120)), dtype=np.float32) / 255.0
-    return (
-        float(np.abs(np.diff(g, axis=1)).mean() + np.abs(np.diff(g, axis=0)).mean())
-        < BLOCKED_DETAIL
-    )
-
-
 @web.middleware
 async def no_cache(request, handler):
     """Pages and scripts are never cached, so an edited page shows up on the next refresh."""
@@ -558,7 +539,9 @@ async def hear_task(app: web.Application, now: float) -> None:
 async def on_frame(app: web.Application, jpeg: bytes, now: float) -> None:
     mw: Middleware = app["mw"]
     try:
-        mw.on_light(0.0 if view_blocked(jpeg) else brightness_of(jpeg), now)  # as the dark
+        # a covered lens or a black frame (dz.texture) is told to the light as the dark: the camera
+        # reports are then below the core's trust limit, not read as an obstacle ahead
+        mw.on_light(0.0 if dz.texture(jpeg) < dz.NO_TEXTURE else brightness_of(jpeg), now)
     except Exception:  # not a decodable frame
         return
     frame = app["frame"]
