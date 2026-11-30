@@ -1028,6 +1028,17 @@ def test_on_foot_a_remembered_edge_keeps_its_trust_and_a_nearer_report_wins(
     assert d.stop and d.reason == "Drop ahead, stopping"
 
 
+def test_on_foot_a_farther_drop_does_not_replace_a_nearer_remembered_edge():
+    """#256 review: an edge 0.5 m left, then a drop 2.8 m off seen in two frames, replaced it, and
+    the next level report cleared the memory while the counted edge was still 0.5 m ahead."""
+    m = _edge_half_a_metre_left()
+    see(m, Source.CAMERA, Ground.DROP, 2.8, now=1.0)
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=1.2)
+    for t in (1.3, 2.0, 3.0):
+        d = m.core.tick(t)
+        assert d.stop and d.reason.startswith("Drop ahead, stopping"), (t, d.reason)
+
+
 def test_on_foot_a_nearer_new_drop_is_reported_as_it_is():
     m = _edge_half_a_metre_left()
     assert m._edge(Source.CAMERA, Ground.DROP, 0.2, 0.9) == (Ground.DROP, 0.2, 0.9)
