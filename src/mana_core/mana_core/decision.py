@@ -21,6 +21,7 @@ from enum import IntEnum
 
 import py_trees
 
+from mana_core.proprio import ProprioDetector
 from mana_core.stability import tip_margin
 
 # Codes match the constants in mana_msgs; tests/test_decision.py checks that they stay in step.
@@ -114,6 +115,7 @@ BATTERY_LOW = "Battery low, charge soon"
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
+BUMP_SLOW = "Bumped something, slowing down"  # the front met a riser that no sensor saw (D17)
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
 TIP_STOP = "Tipping risk, stopping"
 TIP_STAIRS = "Tipping risk on the stairs, holding the slow speed"
@@ -317,6 +319,11 @@ class Mount:
     # to hear and react, plus 0.8 m to stop: 2.1 m (docs/results.md, 26 November). Drops only (a
     # fall): an obstacle the cane meets first. 0: none, as on a chair whose limit slows it.
     walker_reach_m: float = 0.0
+    # the host's own body can tell that its front met a riser (proprio.py): with a fresh bump, one
+    # camera or 3D camera report of a step or curb up counts as two sensors, so the chair can change
+    # to tracks when the other sensor failed. Only a chair drives on tracks, and only a host that
+    # reports its speed (top_mps) can tell a bump from a hand on the frame: False, as on the phone.
+    proprio_vote: bool = False
     # tip-over (stability.py): the device with its rider, from the chair's centre. All placeholders
     # until the mechanical team gives the real masses and centre of mass (docs/decisions.md, D16).
     # com_height_m 0, or no support for the mode: unknown, and the tip-over rule is off.
@@ -438,6 +445,7 @@ class DecisionCore:
         self.ground_own: dict[Source, GroundReport] = {}  # the same, from the sensor itself
         self.obstacles: dict[Source, ObstacleReport] = {}
         self.motion: MotionReport | None = None
+        self.proprio = ProprioDetector() if self.mount.proprio_vote else None
         self.positions: dict[PositionSource, PositionReport] = {}
         self.links: dict[Link, LinkReport] = {}
         self.presence: dict[PresenceSource, PresenceReport] = {}
@@ -609,6 +617,8 @@ class DecisionCore:
     def on_motion(self, report: MotionReport) -> None:
         if self._newer(self.motion, report):
             self.motion = report
+            if self.proprio is not None:
+                self.proprio.add(report, self._own_mps())
 
     def on_position(self, report: PositionReport) -> None:
         self._keep(self.positions, report.source, report)
@@ -920,7 +930,14 @@ class DecisionCore:
             not self.automatic and self.user_mode == Mode.TRACKS
         )
 
-    def _confirmed_step(self, step_m: float | None = None) -> GroundReport | None:
+    def _bump(self) -> bool:
+        """The chair's front met a riser a moment ago (proprio.py)."""
+        vote = self.proprio.vote if self.proprio is not None else None
+        return self._ok(vote, self.proprio.params.hold_s) if vote is not None else False
+
+    def _confirmed_step(
+        self, step_m: float | None = None, bump: bool = False
+    ) -> GroundReport | None:
         """The nearest report of a step that at least two different sensors both see close ahead.
 
         Ground reports come from the camera and the 3D camera. The ground classifier and the
@@ -929,14 +946,27 @@ class DecisionCore:
         an unknown distance can agree, but at least one of the agreeing reports must give a
         distance within step_m. On wheels step_m counts from the tracks' tip, which meets the
         step once they come down (#144).
+
+        bump: a fresh bump of the chair's own front is a second witness, but only for a step or
+        curb going up, and only while no report says a drop or stairs down: it has no direction
+        of its own, so it never confirms those, and it cannot stand alone, since the reports
+        above must be there. Only the branch that changes to tracks asks with bump; the stops
+        and "stairs down" do not, so a bump cannot release or end a stop (D17).
         """
         agreeing = [r for r in self._grounds() if r.ground in STEPS and not r.relabelled]
-        if len({SENSOR_OF.get(r.source, r.source) for r in agreeing}) < 2:
+        sensors = {SENSOR_OF.get(r.source, r.source) for r in agreeing}
+        if bump and self._bump() and not self._down_reported():
+            sensors.add("proprio")
+        if len(sensors) < 2:
             return None
         step_m = self.limits.step_m if step_m is None else step_m
         step_m += self.mount.tip_lead_m(self.mode, self._switching())
         known = [r for r in agreeing if r.distance_m <= step_m]  # NaN is never <=
         return min(known, key=lambda r: r.distance_m, default=None)
+
+    def _down_reported(self) -> bool:
+        """A usable report says a drop or stairs down."""
+        return any(r.ground in (Ground.DROP, Ground.STAIRS_DOWN) for r in self._grounds())
 
     def _stairs_down(self, step_m: float | None = None) -> bool:
         """A step two sensors agree on, where any of them sees stairs going down. One sensor
@@ -1189,6 +1219,8 @@ class DecisionCore:
                 return f"{reason}, slowing down"
         if any(r.ground in STEPS for r in near):
             return "Possible step ahead, slowing down"
+        if self._bump():  # felt, not seen: only slower, and below every stop (D17)
+            return BUMP_SLOW
         return None
 
     def _tip_margin_deg(self) -> float:
@@ -1286,7 +1318,7 @@ class DecisionCore:
     def _tracks(self):
         if self.down_ok and self._held("stairs down"):  # as the "going down" branch decides
             reason = "Going down the stairs on tracks"
-        elif (self._confirmed_step() or self._step_still_ahead()).ground == Ground.CURB:
+        elif (self._confirmed_step(bump=True) or self._step_still_ahead()).ground == Ground.CURB:
             reason = "Curb ahead, changing to tracks"
         else:
             reason = "Stairs ahead, changing to tracks"
@@ -1363,7 +1395,7 @@ class DecisionCore:
                 branch(
                     "step",
                     lambda: (
-                        self._confirmed_step() is not None
+                        self._confirmed_step(bump=True) is not None
                         or (self.mode == Mode.TRACKS and self._step_still_ahead() is not None)
                     ),
                     self._tracks,

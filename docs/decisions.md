@@ -408,3 +408,55 @@ rider at the seat (0.6 m above the chassis origin, 0.1 m behind its centre), mad
 origin; wheels 0.64 x 0.70 m, tracks 1.6 m (on stairs; the flat belt is 0.7 m) by 0.48 m. With
 100 kg the CoM is about 0.68 m up. The thresholds 15 and 8 degrees are conservative guesses. The
 rule does not yet see acceleration, a turn or a step's edge; none is measured in Gazebo.
+
+## D17. The chair's own pitch jump is a second witness for a step up, never for a drop or a stop (roadmap item 14)
+
+**Chosen:** `mana_core/proprio.py` watches the IMU's pitch over the last two seconds and, while the
+chair is driven forward, says "bump" when the nose comes up fast: 0.08 rad (4.6 degrees) within
+0.15 s, or 0.10 rad (5.7 degrees) within 0.15 m of driving at up to 0.6 m/s. The vote carries its
+own stamp and trust and counts for 1.5 s. The core uses it in one place. When a camera or 3D camera
+report of a step or curb going up gives a distance within `step_m`, a fresh bump counts as the second
+sensor, so the chair changes to tracks with the other sensor failed (the camera in the dark, the
+lidar's plane above the step). Switched on per host with `Mount.proprio_vote` (the simulated chair's
+`core.yaml`: on; the phone and the scripted world: off).
+
+The rules, each tested in `tests/test_decision.py`:
+
+- **It confirms a step or curb up and nothing else.** With any usable report of a drop or of stairs
+  down, the bump counts for nothing; stairs down still ask, and a drop still stops.
+- **It cannot stand alone.** The step report must be there, fresh, trusted, with a distance (the
+  camera's picture of stairs has none, as before).
+- **It is asked only by the branch that changes to tracks.** The stop branches (drop, obstacle, lone
+  step, stairs down) and the manual and user-stop branches come before it and do not look at the
+  bump. A bump cannot release a stop or a hold, and it never starts the chair.
+- **A bump with no step report slows down.** "Bumped something, slowing down", at 30 %, in the
+  slow-down branch, after every other reason to slow and below every stop: the front met something
+  that no sensor saw.
+- **No branch moved.** The tree's order is the same as before.
+
+**Why.** Papers on proprioceptive terrain sensing (BorealTC, IMUnet; `docs/navigation-literature.md`,
+roadmap item 14) classify the ground from the IMU, motor current and wheel odometry, and work when
+the camera is blocked. The chair meets a riser with its own body, so that signal is independent of
+the cameras. The numbers come from the simulated chair's geometry: wheels of 0.15 m radius, axles
+0.64 m apart. A front wheel climbing the Gazebo route's 12 cm curb lifts its axle by 12 cm over
+0.147 m of travel, pitching the chassis by 11 degrees, most of it in the first 5 cm. A 15 degree ramp
+pitches it by 3.5 degrees over the same 0.15 m. A 17 cm riser (the stairs) is higher than the wheel,
+so the wheel stalls against it and gives little; there the two cameras have to agree, as before.
+
+| Option | Problem |
+|---|---|
+| Let the bump confirm a stop's step too (`_lone_step_at_edge`) | It would release the "Step ahead, stopping" stop, which is the rule this keeps |
+| Let a bump alone change to tracks | A rough floor or a hand on the frame would put the chair on tracks |
+| A fixed pitch limit | A ramp of 15 degrees or more crosses it; the rise over 0.15 m of travel tells a riser from a ramp |
+| **A rise within a short travel or time, counted only with a step report** | Misses a riser the wheels cannot mount, and a camera report with no distance |
+
+**Limits.** Thresholds are reasoned from the geometry and the simulated chair, not measured: there
+is no hardware run and no Gazebo run of this change yet. The stops take the first word, so on a
+healthy approach the chair stops 0.5 m or more before a curb the 3D camera alone sees ("Step ahead,
+stopping") and never reaches it: the vote helps where the step report is farther than the stop
+distance when the front touches it, such as a distance read too long. Letting a bump confirm the lone
+step as well would make the chair climb a curb it is already against, but it would release a stop,
+so it is left to a decision. The motor current is not in `MotionReport` on main: `add()` takes a
+`motor_current_rise` flag, which nothing sends yet, for a smaller rise to be enough. The detector
+reads nose up as negative pitch (REP 103, as the Gazebo IMU reports it); the scripted world's
+`pitch_rad` is positive on a way up and has no speed, so the vote cannot fire there.

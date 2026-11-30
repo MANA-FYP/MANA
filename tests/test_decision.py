@@ -3,11 +3,13 @@ untrusted sensors). Pure Python; the ROS node has its own test in src/mana_core/
 
 import math
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from mana_core.decision import (
     ASK_DOWN,
+    BUMP_SLOW,
     NARROW_PASSAGE,
     NO_DEPTH,
     STEP_STOP,
@@ -31,6 +33,12 @@ from mana_core.decision import (
     Priority,
     Source,
 )
+from mana_core.evaluate import run
+from mana_core.proprio import BumpVote
+from mana_core.scenarios import SCENARIOS
+from mana_core.world import World
+
+from tests.test_proprio import riser_pitch
 
 NOW = 100.0
 LIM = Limits()
@@ -1758,6 +1766,238 @@ def test_a_way_report_is_measured_from_the_chairs_furthest_point():
     assert c.from_front_m(Source.DEPTH_CAMERA, math.inf) == math.inf
     assert math.isnan(c.from_front_m(Source.DEPTH_CAMERA, math.nan))
     assert c.from_front_m(Source.DEPTH_CAMERA, 0.5) == 0.0
+
+
+# ---- the proprioceptive vote: the chair's own front meeting a riser (proprio.py, D17)
+
+FEELS = Mount(proprio_vote=True)
+DARK_CAM = ground(CAM, Ground.FLAT, trust=0.2)  # the camera cannot be trusted in the dark
+
+
+def felt(*reports, bump=True, age=0.0, trust=0.9, mount=FEELS, at=NOW, motion=None):
+    """A core of a host with the vote, fed the reports and, if bump, a bump `age` seconds old."""
+    c = DecisionCore(mount=mount)
+    for r in reports:
+        (c.on_obstacle if isinstance(r, ObstacleReport) else c.on_ground)(r)
+    c.on_motion(motion or level())
+    if bump:
+        c.proprio.vote = BumpVote(NOW - age, trust, 0.19, "jump")
+    c.tick(at)
+    return c
+
+
+def test_camera_dark_3d_camera_curb_and_a_bump_change_to_tracks():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0)).decision
+    assert (d.mode, d.stop, d.speed_limit, d.reason) == (
+        Mode.TRACKS,
+        False,
+        LIM.slow,
+        "Curb ahead, changing to tracks",
+    )
+
+
+def test_the_same_curb_without_a_bump_is_as_before():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), bump=False).decision
+    assert (d.mode, d.stop, d.reason) == (Mode.WHEELS, False, "Possible step ahead, slowing down")
+    plain = core(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0)).decision  # a host without the vote
+    assert plain == d
+
+
+def test_a_host_without_the_vote_ignores_a_bump():
+    # the vote is the host's to turn on (Mount.proprio_vote); the phone's core has none
+    c = DecisionCore()
+    assert c.proprio is None
+    c.on_ground(DARK_CAM)
+    c.on_ground(ground(DEPTH, Ground.CURB, 1.0))
+    c.on_motion(level())
+    assert c.tick(NOW).mode == Mode.WHEELS
+
+
+def test_the_stairs_up_are_confirmed_by_a_bump_too():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.STAIRS_UP, 1.0)).decision
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Stairs ahead, changing to tracks")
+
+
+def test_a_bump_needs_a_step_report_with_a_distance():
+    # the picture of stairs: the camera alone, no distance. A bump on a rough floor is not enough
+    d = felt(ground(CAM, Ground.STAIRS_UP), ground(DEPTH, Ground.FLAT)).decision
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Possible step ahead, slowing down")
+
+
+def test_a_bump_with_a_step_that_is_too_far_only_slows_down():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, LIM.step_m + 0.5)).decision
+    assert (d.mode, d.speed_limit, d.reason) == (Mode.WHEELS, LIM.slow, BUMP_SLOW)
+
+
+@pytest.mark.parametrize("age", [0.0, 1.4])
+def test_a_bump_counts_while_it_is_fresh(age):
+    assert felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), age=age).decision.mode == Mode.TRACKS
+
+
+@pytest.mark.parametrize(("age", "trust"), [(1.6, 0.9), (0.0, 0.3), (-0.8, 0.9)])
+def test_a_stale_untrusted_or_future_bump_is_no_vote(age, trust):
+    d = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), age=age, trust=trust).decision
+    assert d.mode == Mode.WHEELS
+
+
+# a bump never confirms a drop or stairs down, never releases a stop, never moves the chair alone
+
+
+def test_a_bump_with_a_drop_still_stops_and_never_changes_to_tracks():
+    d = felt(ground(CAM, Ground.CURB), ground(DEPTH, Ground.DROP, 0.3)).decision
+    assert (d.stop, d.mode, d.reason) == (True, Mode.WHEELS, "Drop ahead, stopping")
+
+
+def test_a_bump_with_a_drop_further_on_only_slows_down():
+    d = felt(ground(CAM, Ground.CURB), ground(DEPTH, Ground.DROP, 1.0)).decision
+    assert (d.stop, d.mode, d.reason) == (False, Mode.WHEELS, "Drop ahead, slowing down")
+
+
+def test_a_bump_does_not_confirm_stairs_down_one_sensor_sees():
+    d = felt(DARK_CAM, ground(DEPTH, Ground.STAIRS_DOWN, 1.0)).decision
+    assert (d.stop, d.mode, d.reason) == (False, Mode.WHEELS, "Possible step ahead, slowing down")
+    at_the_edge = felt(DARK_CAM, ground(DEPTH, Ground.STAIRS_DOWN, 0.3)).decision
+    assert (at_the_edge.stop, at_the_edge.reason) == (True, "Stairs down ahead, stopping")
+
+
+def test_a_bump_leaves_stairs_down_that_two_sensors_see_asking():
+    both = (ground(CAM, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, 1.0))
+    assert felt(*both).decision == felt(*both, bump=False).decision
+    assert felt(*both).decision.reason == ASK_DOWN
+
+
+def test_a_bump_does_not_turn_a_curb_up_and_stairs_down_into_a_climb():
+    d = felt(ground(CAM, Ground.CURB), ground(DEPTH, Ground.STAIRS_DOWN, 1.0)).decision
+    assert d.reason == ASK_DOWN  # as in test_mixed_step_labels_with_stairs_down_still_ask
+
+
+def test_a_bump_does_not_release_the_stop_at_a_lone_step():
+    lone = (DARK_CAM, ground(DEPTH, Ground.CURB, 0.4))
+    c = felt(*lone, bump=False)
+    assert c.decision.reason == STEP_STOP
+    c.proprio.vote = BumpVote(NOW, 0.9, 0.19, "jump")
+    for r in lone:  # fresh reports a moment later, and the bump with them
+        c.on_ground(GroundReport(NOW + 0.1, r.trust, r.source, r.ground, r.distance_m))
+    c.on_motion(MotionReport(NOW + 0.1, 0.9))
+    d = c.tick(NOW + 0.1)
+    assert (d.stop, d.mode, d.reason) == (True, Mode.WHEELS, STEP_STOP)
+
+
+def test_a_bump_does_not_release_an_obstacle_stop_or_the_users():
+    reports = (DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), obstacle(0.5))
+    assert felt(*reports).decision.reason == "Obstacle ahead, stopping"
+    c = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0))
+    c.on_command(Command.STOP, 0.9)
+    assert c.tick(NOW).reason == "Stopped by you"
+
+
+def test_a_bump_does_not_change_manual_mode():
+    c = felt(DARK_CAM, ground(DEPTH, Ground.CURB, 1.0), bump=False)
+    c.on_command(Command.MANUAL, 0.9)
+    c.proprio.vote = BumpVote(NOW, 0.9, 0.19, "jump")
+    d = c.tick(NOW)
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Manual mode")
+
+
+def test_a_bump_alone_never_starts_the_chair_or_leaves_the_stop_of_a_hazard():
+    c = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), obstacle(0.5))
+    assert c.decision.stop
+    c.on_motion(MotionReport(NOW + 0.1, 0.9))
+    c.proprio.vote = BumpVote(NOW + 0.1, 0.9, 0.19, "jump")
+    c.on_obstacle(ObstacleReport(NOW + 0.1, 0.9, LIDAR, 0.5))
+    for r in (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)):
+        c.on_ground(GroundReport(NOW + 0.1, 0.9, r.source, r.ground))
+    assert c.tick(NOW + 0.1).stop
+
+
+def test_a_bump_no_sensor_saw_only_slows_down_below_every_stop():
+    d = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)).decision
+    assert (d.stop, d.mode, d.speed_limit, d.reason) == (False, Mode.WHEELS, LIM.slow, BUMP_SLOW)
+    assert d.priority == Priority.WARNING
+    quiet = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), bump=False).decision
+    assert (quiet.speed_limit, quiet.reason) == (1.0, "Level ground")
+
+
+def test_the_slow_down_for_a_bump_comes_after_the_other_reasons_to_slow():
+    d = felt(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.RAMP, 1.0)).decision
+    assert d.reason == "Ramp ahead, slowing down"
+
+
+# the whole way: the chair meets a curb, the IMU pitch jumps, the core changes to tracks
+
+
+def drive_at_a_curb(mount, grounds, hit=True, seconds=3.0):
+    """Tick a core every 0.05 s for as long as the chair is driven: its pitch follows the front
+    wheel meeting a 12 cm curb at 1 s (when hit), after as far as the chair has gone since."""
+    c = DecisionCore(mount=mount)
+    decisions, since = [], None
+    for i in range(int(seconds * 100)):
+        t = NOW + i / 100
+        if hit and since is None and t >= NOW + 1.0:
+            since = 0.0
+        pitch = riser_pitch(since or 0.0)
+        if since is not None:
+            since += c._own_mps() * 0.01
+        c.on_motion(MotionReport(t, 0.9, pitch_rad=pitch))
+        if i % 5 == 0:
+            for source, kind, distance, trust in grounds:
+                c.on_ground(GroundReport(t, trust, source, kind, distance))
+            decisions.append((t - NOW, c.tick(t)))
+    return decisions
+
+
+CHAIR_TOP = Mount(top_mps=1.2, proprio_vote=True)
+DARK_CURB = ((CAM, Ground.FLAT, math.nan, 0.2), (DEPTH, Ground.CURB, 1.0, 0.9))
+
+
+def test_a_curb_with_the_camera_dark_is_climbed_on_tracks_once_the_front_meets_it():
+    got = drive_at_a_curb(CHAIR_TOP, DARK_CURB)
+    before = [d for t, d in got if t < 1.0]
+    assert {d.reason for d in before} == {"Possible step ahead, slowing down"}  # one sensor
+    assert {d.mode for d in before} == {Mode.WHEELS}
+    first = next(t for t, d in got if d.mode == Mode.TRACKS)
+    assert 1.0 <= first <= 1.3  # the bump, and the tracks with it
+    assert not any(d.stop for _, d in got)
+
+
+def test_the_same_run_without_the_vote_never_leaves_the_wheels():
+    novote = Mount(top_mps=1.2)
+    got = drive_at_a_curb(novote, DARK_CURB)
+    assert {d.mode for _, d in got} == {Mode.WHEELS}
+
+
+def test_the_same_run_without_the_front_meeting_the_curb_never_leaves_the_wheels():
+    got = drive_at_a_curb(CHAIR_TOP, DARK_CURB, hit=False)
+    assert {d.mode for _, d in got} == {Mode.WHEELS}
+
+
+# the scripted scenarios play the same with and without the vote
+
+
+class NoseUpIsNegative(World):
+    """The scripted world with the pitch of REP 103 and of the Gazebo IMU (nose up is negative),
+    where the world's own pitch_rad is positive on a way up (and only the tilt counts for the
+    core). The vote reads the sign: left as it is, the end of a ramp is a jump of the nose."""
+
+    def sense(self, t):
+        return [
+            replace(r, pitch_rad=-r.pitch_rad) if isinstance(r, MotionReport) else r
+            for r in super().sense(t)
+        ]
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+@pytest.mark.parametrize(("top_mps", "world"), [(0.0, World), (1.2, NoseUpIsNegative)])
+def test_the_scripted_scenarios_decide_the_same_with_the_proprio_vote(name, top_mps, world):
+    def play(vote):
+        trace = run(
+            SCENARIOS[name],
+            controller=lambda lim: DecisionCore(lim, Mount(top_mps=top_mps, proprio_vote=vote)),
+            world=world(SCENARIOS[name].route),
+        )
+        return [(s.t, s.x_m, s.mode, s.stop, s.speed_limit, s.reason) for s in trace.samples]
+
+    assert play(True) == play(False)
 
 
 # ---- no flap on the street after the curb: the tracks' own slide is not wheel slip
