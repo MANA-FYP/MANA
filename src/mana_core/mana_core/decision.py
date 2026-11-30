@@ -611,15 +611,18 @@ class DecisionCore:
         ]
 
     def _not_self(self, r: GroundReport) -> GroundReport:
-        """While the slides move after a change of mode, the 3D camera's step up (curb, stairs)
-        within SELF_READ_M of the front is the device's own slides: unknown, so it neither
-        confirms a step nor stops as a lone one. A drop, stairs down, or a step further on
-        still count. It stays a report, so the 3D camera does not count as missing."""
+        """While the tracks go up after a change back to wheels, the 3D camera's step (curb,
+        stairs up) within SELF_READ_M of the front is the device's own slides: unknown, so it
+        neither confirms a step nor stops as a lone one (Gazebo, 30 Nov: a curb at 0 m about
+        0.3 s after every change to wheels, and the mode flapped). Only on wheels, so a curb
+        read while the tracks come down still counts; a drop, stairs down, or a step further on
+        always count. It stays a report, so the 3D camera does not count as missing."""
         near = r.distance_m <= SELF_READ_M  # NaN is never <=
         if (
             r.source == Source.DEPTH_CAMERA
             and r.ground in (Ground.STAIRS_UP, Ground.CURB)
             and near
+            and self.mode == Mode.WHEELS
             and self._switching()
         ):
             return replace(r, ground=Ground.UNKNOWN)
