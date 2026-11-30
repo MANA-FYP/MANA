@@ -17,7 +17,7 @@ import random
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image, Imu, JointState, LaserScan, NavSatFix
 from std_msgs.msg import Header, String
 
@@ -63,7 +63,10 @@ class FaultNode(Node):
                 return
             pub.publish(fix(m) if fix else m)
 
-        self.create_subscription(kind, raw, forward, 10)
+        # pointcloud_to_laserscan (lidar:=3d) publishes its slice best effort: a reliable
+        # subscription gets nothing from it (incompatible QoS), and best effort takes either
+        qos = qos_profile_sensor_data if raw == "scan_raw" else 10
+        self.create_subscription(kind, raw, forward, qos)
 
     def now_s(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
