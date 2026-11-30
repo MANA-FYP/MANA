@@ -437,6 +437,17 @@ SIGN_TEXT = {
     ("pull", False): "A sign ahead says pull: a door there would open towards you.",
 }
 
+# what is said after "Stop. Glass ahead" when it looks like a door (demo/glassdoor.py)
+GLASS_DOOR_TEXT = {
+    ("push", True): "It looks like a glass door. Push to open.",
+    ("pull", True): "It looks like a glass door. Pull to open.",
+    ("push", False): "It looks like a glass door. It opens away from you: push.",
+    ("pull", False): "It looks like a glass door. It opens towards you: pull. You may need help.",
+    (None, True): "It looks like a glass door.",
+    (None, False): "It looks like a glass door.",
+}
+GLASS_WALL_TEXT = "Glass wall: no way through."
+
 
 COMMAND_TEXT = {
     Command.STOP: "Stop",
@@ -1232,6 +1243,15 @@ class Middleware:
         now = self.clock() if now is None else now
         self._sign_at = now
         self._decide(now, "door", (DOOR_TEXT if door else SIGN_TEXT)[(side, self.on_foot)])
+
+    def on_glass_kind(self, kind: str, side: str | None = None, now: float | None = None) -> None:
+        """What the glass in the path is, after it has stopped the user: "door" (with the sign's
+        side if read) or "wall" (demo/glassdoor.py). Unknown says nothing."""
+        now = self.clock() if now is None else now
+        if kind == "door":
+            self._decide(now, "door", GLASS_DOOR_TEXT[(side, self.on_foot)])
+        elif kind == "wall":
+            self._decide(now, "door", GLASS_WALL_TEXT)
 
     def on_door_hardware(self, side: str, now: float | None = None) -> None:
         """A door's hardware says push or pull (demo/door_hardware.py), a guess: never said within
