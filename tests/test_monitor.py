@@ -287,6 +287,60 @@ def test_a_yes_is_taken_while_asking_and_for_answer_s_after():
     assert not m.said_yes
 
 
+def _at_the_top_edge(classifier=Ground.STAIRS_UP):
+    """Gazebo, 30 Nov (out_descend_main, run 10, on the simulated chair): asked with the flight
+    1.65 m from the 3D camera, the yes, then 3.2 s with no stairs down from it, only the hidden
+    risers as a 0.25 m drop at 1.65 m, the classifier seeing stairs. Returns the monitor and the
+    time after; a check every 0.1 s with the core going on slowly, which is never changed."""
+    m, t = Monitor(mount=CHAIR), NOW
+    m.on_ground(GroundReport(t, 0.63, Source.CLASSIFIER, Ground.STAIRS_UP))
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 1.65, 0.17))
+    m.check(t, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    for k in range(1, 33):
+        t = NOW + k / 10
+        m.on_ground(GroundReport(t, 0.63, Source.CLASSIFIER, classifier))
+        m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.DROP, 1.65, 0.25))
+        assert not m.check(t, False, SLOW).overridden
+    return m, t + 0.1
+
+
+def test_at_the_top_edge_the_yes_holds_while_the_classifier_and_the_hidden_risers_keep_it():
+    """The monitor's yes is kept as the core keeps its own: then the flight 0.80 m from the 3D
+    camera, within the stop distance, is not stopped for (main: "Monitor override, stairs down
+    within the stop distance" at 59.0 s, while the core went on down the stairs it was told to)."""
+    m, t = _at_the_top_edge()
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, 0.17))
+    assert m.said_yes and not m.check(t, False, SLOW).overridden
+
+
+def test_at_the_top_edge_with_nothing_keeping_the_yes_stairs_down_still_stop():
+    m, t = _at_the_top_edge(classifier=Ground.FLAT)
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, 0.17))
+    v = m.check(t, False, SLOW)
+    assert v.stop and v.reason == "stairs down within the stop distance"
+
+
+@pytest.mark.parametrize("step", [0.6, 0.8, 1.5, math.nan])
+def test_a_yes_kept_by_the_hidden_risers_never_lets_deep_or_unknown_stairs_down_by(step):
+    """Review of #340: with the yes kept only by the classifier's stairs and the hidden risers,
+    stairs down deeper than a riser, or of unknown step, still stop as on main (a pit beside
+    the flight read as stairs down by the 3D camera)."""
+    m, t = _at_the_top_edge()
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, step))
+    v = m.check(t, False, SLOW)
+    assert v.stop and v.reason == "stairs down within the stop distance"
+
+
+def test_a_yes_kept_by_the_hidden_risers_never_lets_a_drop_by_that_stopped_before():
+    """The shallow drop at the foot of the stairs is let by only while a sensor's own stairs down
+    were seen within down_forget_s, as before: the classifier and a drop never vouch for a drop."""
+    m, t = _at_the_top_edge()
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.DROP, 0.6, 0.25))
+    v = m.check(t, False, SLOW)
+    assert m.said_yes and v.stop and v.reason == "a drop within the stop distance"
+
+
 def test_a_clock_that_goes_back_forgets_the_yes():
     m = watch(OK, ground(Ground.STAIRS_DOWN, 1.5), ASKING, (Command.YES, 0.9))
     m.check(NOW, False, 1.0)
@@ -334,7 +388,10 @@ class Watched(DecisionCore):
         if self.tamper:
             dec = replace(dec, **self.tamper(dec))
         v = self.monitor.check(now, dec.stop, dec.speed_limit, dec.reason == ASK_DOWN)
-        return replace(dec, stop=v.stop, speed_limit=v.speed_limit) if v.overridden else dec
+        if not v.overridden:
+            return dec
+        self.on_override(v.stop, v.speed_limit)  # as the node tells the core
+        return replace(dec, stop=v.stop, speed_limit=v.speed_limit)
 
 
 def play(name, tamper=None, mount=None):

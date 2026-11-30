@@ -2832,3 +2832,62 @@ def test_a_flight_read_up_to_where_the_ground_seen_ends_is_still_stairs_down():
     c.on_ground(_pit(NOW, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62))
     c.on_motion(MotionReport(NOW, 0.9))
     assert c.tick(NOW).reason == ASK_DOWN
+
+
+# ---- a stop the node's monitor put in place of the decision (core_node), told to the core
+
+
+def test_while_the_monitor_holds_the_chair_the_travel_is_only_its_braking():
+    """The decision goes on, the host is sent a stop (on_override): the travel counted is the
+    braking from the speed it went at, not 0.36 m/s for as long as the hold lasts. The decision
+    itself is left as the tree chose it; a lower speed limit counts at that speed."""
+    c, out = DecisionCore(mount=BRAKES), []
+    for k in range(50):
+        out.append(fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + k / 10))
+        if k >= 10:
+            c.on_override(True, 0.0)
+    assert all(not d.stop and d.speed_limit == 1.0 for d in out)
+    braking = BRAKES.travel_m(1.0)  # 0.72 m from 1.2 m/s, a little more in steps of 0.1 s
+    assert c.travelled_m == pytest.approx(1.2 * 1.0 + braking, abs=0.07)
+    at = c.travelled_m
+    for k in range(50, 60):  # the hold ends: on at the decision's speed
+        fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + k / 10)
+    assert c.travelled_m - at == pytest.approx(1.2 * 0.9, abs=0.02)
+    at = c.travelled_m
+    for k in range(60, 70):  # slowed to 0.3 instead: 0.36 m/s
+        fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + k / 10)
+        c.on_override(False, 0.3)
+    assert c.travelled_m - at == pytest.approx(0.1 * 1.2 + 0.9 * 0.36, abs=0.02)
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_at_the_top_edge_a_monitor_hold_does_not_end_the_yes_once_the_core_is_told(told):
+    """Gazebo, 30 Nov (out_descend_main, run 10): after the yes the monitor stopped the chair at
+    the top edge, with the flight 0.80 m from the 3D camera ("Monitor override, stairs down within
+    the stop distance", 59.0 s). The core, not told, counted 1.6 m in the 4.4 s the chair was held
+    (it moved about 0.2 m): the flight, still 0.8 m ahead, looked another place, the yes ended and
+    the question came again. Told, the travel is the braking, and the yes holds."""
+    c = DecisionCore(mount=SIM)
+    start = _yes_at_the_flight(c)
+    for k in range(24):  # on towards the edge until the flight is 0.80 m from the 3D camera
+        at = start + k / 10
+        ahead = max(0.8, 1.65 - c.travelled_m + c.down_yes_m)
+        c.on_ground(GroundReport(at, 0.63, CLS, Ground.STAIRS_UP))
+        c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, ahead, 0.17, 2.8))
+        c.on_motion(MotionReport(at, 0.9))
+        assert not c.tick(at).stop
+    held_at = c.travelled_m
+    for k in range(24, 68):  # held 4.4 s, the flight 0.80 m ahead all the while
+        at = start + k / 10
+        c.on_ground(GroundReport(at, 0.63, CLS, Ground.STAIRS_UP))
+        c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.8, 0.17, 2.8))
+        c.on_motion(MotionReport(at, 0.9))
+        c.tick(at)
+        if told:
+            c.on_override(True, 0.0)
+    if told:
+        assert c.travelled_m - held_at < 0.3  # 0.20 m of braking, in steps of 0.1 s
+        assert c.down_ok and c.decision.reason == "Going down the stairs on tracks"
+    else:  # as on main before: the travel the chair never made ends the yes
+        assert c.travelled_m - held_at > 0.5
+        assert not c.down_ok
