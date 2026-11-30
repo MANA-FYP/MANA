@@ -33,6 +33,7 @@ Rows that an open pull request covers say so: they become **covered** when it me
 | Siren or horn | microphone (#47) | none yet | none | none | none | not covered: #47 is open |
 | Wet or slippery floor | wheel encoders against ground speed (slip) | slip: tracks | none | `test_wheel_slip_changes_to_tracks` | #15 | partly: no scenario. The simulation reads slip from the wheels against the ground speed, and in a turn against the gyro (#112) |
 | Gravel, uneven ground | IMU (tilt) | hold tracks, only on a steady tilt | none | none | none | not covered: nothing reads roughness |
+| Tip-over (a slope, a tilt, a rider's weight) | IMU (pitch and roll), the device's centre of mass and support (`Mount`, placeholders) | tipping: slow below `margin_slow_deg`, stop below `margin_stop_deg`; on tracks mid-flight (level across, tilted along) it holds the slow speed instead of stopping; a confirmed step or wheel slip changes to tracks before the slow-down (D16) | none: the scripted world has no centre of mass | `tests/test_stability.py` | none yet: the chair with `payload_kg` is for the lab (`mana_sim/payload.py`) | partly: placeholder numbers, no Gazebo run |
 | Picture of stairs (a false step) | camera alone | two-sensor rule: only slow | `picture` | `test_one_camera_is_not_enough_to_change_mode` | none | covered |
 
 ## Sensors, position and the alert link
@@ -47,6 +48,7 @@ Rows that an open pull request covers say so: they become **covered** when it me
 | Wi-Fi lost | Wi-Fi and Bluetooth heartbeats | no alert link: slow when neither can carry an alert | `wifi_drop` | `test_no_alert_link_slows_down`, `test_bluetooth_carries_the_alerts_when_wifi_is_gone`; `mana_connectivity` 25 tests; in Gazebo, `tools/sim_faults.py` | #44 | covered |
 | The user says stop | voice, touch, button | user stop, at any trust, until a trusted GO | `stop` | `test_spoken_stop_wins_over_everything_until_go`, `test_stop_is_obeyed_even_at_low_trust` | none | covered |
 | Manual mode at a hazard | user commands | manual sits below drop, obstacle and stairs down | `manual_drop` | `test_manual_mode_follows_the_user_but_safety_still_stops` | none | covered |
+| Battery and actuator faults | battery, motor drivers (`HealthReport`) | a drive fault or overcurrent stops (held 2 s, and for good while the reports are stale), below a drop, an obstacle and a step; on a flight only an actuator fault stops, overcurrent slows and says so; a hot motor or a battery under 10 % slows; a battery under 20 % only says so; the battery never stops, so never mid-flight | none | `tests/test_health.py` | none (`health_sim` publishes it; not yet run in Gazebo) | covered in the core; the ROS wiring is to be built and run on the lab PC |
 | A part of MANA dies | node, topic, bridge, clock | the host stops 0.5 s after the last drive request; lost reports age out and MANA slows down; the bridge is started again | none | `mana_sim` `test_failsafe.py` (real nodes killed or frozen), host tests | #85 | yes; the bridge's respawn also in Gazebo (`tools/sim_faults.py`, sim-smoke); see results.md |
 
 ## Requirements

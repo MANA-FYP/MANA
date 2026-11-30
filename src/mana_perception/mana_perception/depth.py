@@ -42,6 +42,7 @@ UNKNOWN = 255
 
 NAN = math.nan
 MAX_PITCH_RAD = math.radians(45)  # steeper than any stairs a chair climbs (Gazebo's: 39 degrees)
+LEVEL_RAD = 0.05  # a chair tilted less than this is level, as the core counts it (Limits.level_rad)
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,15 @@ class Settings:
     ramp_reach_m: float = 0.25  # a slope's change may lie this far behind the camera's foot
     ramp_rise_m: float = 0.02  # and climb or fall at least this much where it is seen
     stairs_m: float = 1.0  # look this far past the first step for more steps
+    # a flight read from its top edge (see _flight_from_the_top): the camera may be this far past
+    # the top step, as far as the chair's centre is behind it (0.35 m) and a little more, for the
+    # chair to tip nose down; the risers that hide from the camera are whole ones, to within this
+    top_past_m: float = 0.5
+    top_riser_tol_m: float = 0.04
+    tilt_slope: float = 0.2  # with no pitch known, ground falling away this steadily (about 11
+    # degrees), over tilt_span_m, from the nearest ground in view, is the camera pitched nose up
+    tilt_span_m: float = 1.0
+    tilt_fit_m: float = 0.03  # how closely that ground follows its line: stairs are off it by 5 cm
 
 
 DEFAULTS = Settings()
@@ -98,6 +108,8 @@ class Reading:
     ground: int
     distance_m: float = NAN  # to where the ground changes; NaN when it does not change
     step_height_m: float = NAN  # of the step or drop; NaN when not measured
+    next_down_m: float = NAN  # of a drop: the next step down seen past it, NaN when none
+    seen_to_m: float = NAN  # how far ground runs on unbroken, from the camera; NaN when none
 
 
 @dataclass(frozen=True)
@@ -294,7 +306,23 @@ def _slope_from_blind_zone(d, h, changes, settings, tan_pitch=0.0):
     return float(np.clip(-at_zero / slope, 0.0, d[0]))  # where the line meets the chair's level
 
 
-def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: float = 0.0) -> Reading:
+def _steady_fall(d, h, settings) -> bool:
+    """The ground in view is one straight line falling away from the nearest bin: what level ground
+    ahead looks like when the camera is pitched nose up more than the pitch it is read with. A
+    flight of stairs down is no straight line: its treads are flat, off it by about 5 cm."""
+    if d.size < 2 or d[-1] - d[0] < settings.tilt_span_m:
+        return False
+    slope, at_zero = np.polyfit(d, h, 1)
+    rms = np.sqrt(np.mean((slope * d + at_zero - h) ** 2))
+    return slope <= -settings.tilt_slope and rms <= settings.tilt_fit_m
+
+
+def classify(
+    prof: Profile,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    after_climb: bool = False,
+) -> Reading:
     """One ground reading from a profile: the nearest change in the ground ahead.
 
     chair_pitch_rad is the chair's own pitch, already in the profile's camera (tilted()). Heights
@@ -303,6 +331,13 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
     blind-zone check compares the nearest ground with the plane the chair stands on, carried on
     ahead, and allows for a slope that starts in the blind zone, at the foot or the crest of a
     ramp, before the chair has tilted (_slope_from_blind_zone).
+
+    after_climb is True when the IMU is lost, the last pitch found was a climbing (nose-up) one,
+    and its hold has run out with no pitch found since (PitchHold.after_climb). Read with pitch 0
+    then, a camera still pitched nose up sees level ground ahead fall away in a line, and its steps
+    read as stairs down: that is UNKNOWN, not stairs down. Only then: a level chair at the top of a
+    flight down, where the floor plane is not found either, still reads stairs down (#314). A drop
+    is not touched, nor stairs down seen over level ground.
     """
     have = ~np.isnan(prof.height_m)
     d, h = prof.distance_m[have], prof.height_m[have]
@@ -316,6 +351,7 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
     changes = np.flatnonzero(np.abs(np.diff(h)) >= settings.step_m / 2)
     if changes.size:
         near[changes[0] + 1 :] = False
+    fall = (d, h)  # the profile as seen, for _steady_fall
     level = float(np.median(h[near]))  # height of the nearest ground seen, against the chair's
     # the plane the chair stands on, carried on ahead: higher ahead going up (nose up). Only on a
     # ramp does that plane go on. Nose up steeper than a steep ramp, the chair can only be climbing
@@ -385,7 +421,10 @@ def classify(prof: Profile, settings: Settings = DEFAULTS, chair_pitch_rad: floa
             later = [s for s in steps if s[0] > edge + 1e-9]  # the jump across the hole is this one
             steps = [(edge, lower - float(h[i]))] + later
     if steps:
-        return _read_steps(steps, settings)
+        r = _read_steps(steps, settings)
+        if r.ground == STAIRS_DOWN and after_climb and _steady_fall(*fall, settings):
+            return Reading(UNKNOWN)
+        return r
     if ramp_from is not None:
         return Reading(RAMP, ramp_from)
     ramp = _ramp(d, h, settings)
@@ -403,11 +442,15 @@ def _read_steps(steps, settings) -> Reading:
         if len(same_way) == 1 and height <= settings.curb_max_m:
             return Reading(CURB, first_edge, height)
         return Reading(STAIRS_UP, first_edge, height)
-    if len(same_way) >= 2:
+    # a flight starts with a riser: a first step down taller than that is a drop (a ledge), whatever
+    # regular steps come after it
+    if len(same_way) >= 2 and height <= settings.riser_max_m:
         return Reading(STAIRS_DOWN, first_edge, height)
     if height <= settings.curb_max_m:
         return Reading(CURB, first_edge, height)
-    return Reading(DROP, first_edge, height)
+    # the next step down seen past the drop: _flight_from_the_top must not vouch for a ledge
+    later = [-dh for _, dh in steps[1:] if dh < 0]
+    return Reading(DROP, first_edge, height, later[0] if later else NAN)
 
 
 def to_metres(encoding: str, rows: int, cols: int, step: int, data, big_endian=False):
@@ -428,12 +471,101 @@ def to_metres(encoding: str, rows: int, cols: int, step: int, data, big_endian=F
 
 
 def read_ground(
-    depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS, chair_pitch_rad: float = 0.0
+    depth: np.ndarray,
+    cam: Camera,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    after_climb: bool = False,
+    flight_ahead: bool = False,
 ) -> Reading:
     """The ground ahead in one depth image, with the camera as mounted and the chair's own pitch
-    (REP 103: nose down is positive; 0 when unknown)."""
+    (REP 103: nose down is positive; 0 when unknown). after_climb: see classify. flight_ahead:
+    stairs down were read ahead just before (FlightMemory); only then may a drop at 0 m be the
+    top of a flight."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
-    return classify(profile(depth, seen_by, settings), settings, chair_pitch_rad)
+    prof = profile(depth, seen_by, settings)
+    r = classify(prof, settings, chair_pitch_rad, after_climb)
+    # how far the ground runs on from the nearest bin seen, up to the first hole (as classify)
+    have = prof.distance_m[~np.isnan(prof.height_m)]
+    holes = np.flatnonzero(np.diff(have) - settings.bin_m >= settings.hole_m)
+    r = replace(r, seen_to_m=float(have[holes[0] if holes.size else -1]) if have.size else NAN)
+    if (
+        flight_ahead
+        and r.ground == DROP
+        and r.distance_m == 0.0
+        and abs(chair_pitch_rad) < LEVEL_RAD
+    ):
+        return _flight_from_the_top(r, depth, cam, settings, chair_pitch_rad)
+    return r
+
+
+@dataclass
+class FlightMemory:
+    """read_ground with the memory the top of a flight needs; depth_node owns one.
+
+    On the way to a real flight the camera reads stairs down 1.5 to 0.6 m ahead, and then the
+    edge goes into its blind zone and the hidden risers read as one drop at 0 m. A sheer ledge
+    with a landing at its foot and a flight past that reads a drop all the way in, and once the
+    ledge is in the blind zone it can pass for the top of that flight (review of #309). So a drop
+    at 0 m is read as the top of a flight only within max_age_s and max_frames of stairs down,
+    with a riser for a first step: read ahead, or a drop at 0 m read so in turn, as the chair
+    goes on over the top. A ledge approached from a drop stays a drop."""
+
+    max_age_s: float = 1.0
+    max_frames: int = 10
+    down_at_s: float = -math.inf  # when stairs down were last read
+    frames: int = 0  # frames read since
+
+    def read(
+        self,
+        depth,
+        cam: Camera,
+        settings: Settings = DEFAULTS,
+        chair_pitch_rad=0.0,
+        now_s=0.0,
+        after_climb: bool = False,
+    ) -> Reading:
+        recent = 0.0 <= now_s - self.down_at_s <= self.max_age_s and self.frames < self.max_frames
+        r = read_ground(depth, cam, settings, chair_pitch_rad, after_climb, recent)
+        self.frames += 1
+        if r.ground == STAIRS_DOWN and r.step_height_m <= settings.riser_max_m:
+            self.down_at_s, self.frames = now_s, 0
+        return r
+
+
+def _flight_from_the_top(r: Reading, depth, cam, settings, chair_pitch_rad) -> Reading:
+    """The drop at 0 m, read as the flight it is when the camera is over the top of one.
+
+    Past the top step the camera sees only the steps farther down: the nearest ground in view is
+    some risers below the chair, which is a drop, and the first riser it sees may be over a metre
+    ahead (the campus's 12-riser flight, level at the top: 0.68 m for four risers, Gazebo). That
+    is a flight, not a drop, only when the flight itself says so, in the same frame:
+    - stairs_geometry finds a flight going down: two risers or more, regular, with the treads
+      and the slope of stairs. A bare ledge, a platform edge or a deep drop has none.
+    - the drop is whole risers of that flight, so many hidden ones that the flight's top, put
+      where those risers and treads place it, is no farther behind the camera than top_past_m: a
+      level chair has its centre about 0.35 m behind the camera and cannot be farther over the
+      top. A ledge with stairs far below it puts the top far behind, and stays a drop. Nor
+      farther ahead than the camera's blind zone (nearest_ground): a top in view is seen, and
+      is no drop at 0 m. A long landing at the foot of a ledge puts it there (review of #309).
+    The drop is then read as stairs down at 0 m, as the step down at the edge always was."""
+    from mana_perception.stairs_geometry import stair_geometry  # it imports this module
+
+    g = stair_geometry(depth, cam, settings, chair_pitch_rad)
+    if g is None or g.up or not math.isfinite(r.step_height_m):
+        return r
+    if r.next_down_m > settings.riser_max_m:  # a ledge below the chair, then more: not a flight
+        return r
+    hidden = round(
+        r.step_height_m / g.riser_height_m
+    )  # risers between the chair and the ground seen
+    if hidden < 1 or abs(r.step_height_m - hidden * g.riser_height_m) > settings.top_riser_tol_m:
+        return r
+    top = g.distance_m - hidden * g.tread_depth_m  # ahead of the camera
+    blind = nearest_ground(tilted(cam, chair_pitch_rad), depth.shape[0])
+    if not -settings.top_past_m <= top <= blind:
+        return r
+    return Reading(STAIRS_DOWN, r.distance_m, g.riser_height_m)
 
 
 def floor_pitch(
@@ -471,3 +603,44 @@ def floor_pitch(
         return None
     pitch = math.atan2(b, a) - cam.pitch_rad
     return pitch if abs(pitch) <= MAX_PITCH_RAD else None
+
+
+class PitchHold:
+    """The last pitch found while climbing, kept for a short time (#171). At 39 degrees nose up
+    the bottom rows of a Gazebo stairs frame are not one plane, `floor_pitch` gives none, and
+    reading with pitch 0 made a drop at 0 m that stopped the chair mid-flight. The pitch from a
+    frame or two before is within a few degrees, so it is used for up to `hold_s` (0.45 s: two
+    frames 0.2 s apart), then dropped. It is short because the held pitch is wrong once the chair
+    levels out: a real drop on level floor, read with a held nose-up pitch, reads as stairs up at
+    0 m. A 1 s hold did that for 1 s; at 0.45 s a drop is read right from half a second after the
+    last climbing pitch, but within the hold it can still be misread.
+
+    Only a climbing pitch (more than `min_rad` either way) is kept. On level ground nothing is
+    held, so a drop is still read with pitch 0 and still reads DROP: holding there could hide
+    one. A level pitch found clears what was held, so the top of the stairs is read level at
+    once. Not a guess: nothing is held that was not measured (IMU or floor plane). The held pitch
+    is not removed when the chair levels out and `floor_pitch` finds no plane (the IMU is lost):
+    only a pitch found, or `hold_s`, ends it.
+
+    `after_climb` says the hold has run out on a nose-up (climbing) pitch and no pitch has been
+    found since: the chair may still be pitched nose up, so read with pitch 0 its view is not to
+    be trusted (classify). It is not set when nothing was held: a level chair whose floor plane
+    is not found (the top edge of a flight down in the bottom rows) is read as before."""
+
+    def __init__(self, hold_s: float = 0.45, min_rad: float = math.radians(6)):
+        self.hold_s, self.min_rad = hold_s, min_rad
+        self.last: tuple[float, float] | None = None  # (pitch, seconds when found)
+        self.after_climb = False  # the hold ran out on a nose-up pitch, none found since
+
+    def pitch(self, now_s: float, found: float | None) -> float:
+        """`found` (IMU or floor plane) if any, else the held pitch if recent, else 0."""
+        if found is not None:
+            self.last = (found, now_s) if abs(found) > self.min_rad else None
+            self.after_climb = False
+            return found
+        if self.last is not None and 0 <= now_s - self.last[1] <= self.hold_s:
+            return self.last[0]
+        if self.last is not None and self.last[0] < 0:  # REP 103: nose up is negative
+            self.after_climb = True
+        self.last = None
+        return 0.0

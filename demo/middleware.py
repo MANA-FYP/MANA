@@ -1104,7 +1104,7 @@ class Middleware:
         words = re.findall(r"[a-z']+", text)
         # in a sentence only "stop" acts (the server drops the rest), so only it is written down
         sentence = in_sentence(text)
-        asks = assistant.starts_question(text)  # "why did you stop" asks, it does not stop
+        asks = assistant.asks_why_stopped(text)  # "why did you stop" asks; "can you stop" stops
         found = [
             COMMAND_TEXT[WORD_COMMANDS[w]]
             for w in words

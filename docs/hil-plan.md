@@ -91,8 +91,8 @@ core_node -> drive_request -> host_node --/hil/wheels_cmd, /hil/tracks_cmd--> [h
 
 1. 30 min at 20 Hz, closed loop with Gazebo, a route from the scenarios: median round trip at most 20 ms, 99th percentile at most 50 ms, jitter at most 30 ms, loss under 1 %, no false trip.
 2. Chair in Gazebo follows the same route as with the direct host topic. Compare the end position and the time to the goal with a run of the same scenario with no board in the loop. The difference should be within the run-to-run spread of the baseline: take 5 runs of each first and use their range.
-3. Heartbeat cut (bridge killed): `MOTORS_ON` low within 0.25 s in all of 20 runs, and `/hil/status` says 0.
-4. Command stream cut but heartbeat kept: low within 0.25 s, status 1.
+3. Heartbeat cut (bridge killed): `MOTORS_ON` low within 0.30 s in all of 20 runs, and `/hil/status` says 0 or 1 (the command timeout, 0.2 s, is stricter than the heartbeat timeout, so it usually trips first).
+4. Command stream cut but heartbeat kept: low within 0.30 s, status 1.
 5. Re-arm: after the cut, no motion until 5 heartbeats and zero commands; the chair stays still when the link comes back with a non-zero command.
 6. Wi-Fi against serial: run the same test once over UART. If the Wi-Fi 99th percentile is more than twice the serial one, say so, and decide whether the link is good enough or the final robot should use a wire.
 
@@ -153,16 +153,16 @@ The simulation's faults live in `tools/sim_faults.py` (a `set_fault` service on 
 
 | Fault | How | Expected | Stage |
 |---|---|---|---|
-| Link cut | Agent container stopped, or Wi-Fi switched off at the router | `MOTORS_ON` low within 0.25 s; the status says no heartbeat; no motion when it returns until re-armed | 1, 2, 3 |
-| Link degraded | `tc netem` on the agent's interface: 100 ms delay, 20 % loss | Either the watchdog trips (loss of 4 beats in a row) or the loop stays stable; never a wrong speed. Record which | 1, 2 |
+| Link cut | Agent container stopped, or Wi-Fi switched off at the router | `MOTORS_ON` low within 0.30 s; the status says no heartbeat; no motion when it returns until re-armed | 1, 2, 3 |
+| Link degraded | `tc netem` on the agent's interface: 100 ms delay, 20 % loss | Either the watchdog trips (silence of more than 0.25 s) or the loop stays stable; never a wrong speed. Record which | 1, 2 |
 | Board reset | Reset pin pulled, or a firmware crash (null write on a test build) | Pin low during the reset (pull-down), and no motion at reboot until re-armed | 1, 2, 3 |
 | Board hang | The micro-ROS task stuck in a loop on a test build | The watchdog timer still drops the pin; or the chip watchdog resets within 2 s (`CONFIG_ESP_TASK_WDT_PANIC`) | 1, 2 |
-| Frozen host node | `SIGSTOP` on `host_node`, as in `test_failsafe.py` | Heartbeat stops, pin low within 0.25 s | 1, 2 |
+| Frozen host node | `SIGSTOP` on `host_node`, as in `test_failsafe.py` | Heartbeat stops, pin low within 0.30 s | 1, 2 |
 | Frozen bridge | `SIGSTOP` on the bridge | Same | 1, 2 |
 | Core dead or hung | `SIGKILL` or `SIGSTOP` on `core_node`, as in `test_failsafe.py` | Host stops the chair after 0.5 s: zero command to the board, the pin stays high at zero speed | 1, 2 |
 | Bridge to Gazebo dead | As in `sim_faults.py` | Respawn, then the clock returns. Chair in Gazebo has been stopped by the zero echo | 1 |
 | Clock step | `date -s` on the PC, as the WSL clock steps in results.md | Board uses its own monotonic clock, so no effect on the board; MANA slows early, the safe side | 1 |
-| Duplicate or stale commands | Replay an old command from the bridge | Echo and speed follow only new sequence numbers; the board ignores a sequence number that goes back | 1 |
+| Duplicate or stale commands | Replay an old command from the bridge | Echo and speed follow only new sequence numbers; the board ignores a sequence number that goes back. Limit: the board forgets the numbers when it trips, so an old command still in flight after a trip is accepted once (it cannot re-arm the motors: that needs zero commands) | 1 |
 | E-stop pressed | Button | Motor power off in at most 50 ms with the PC and board unpowered | 2, 3 |
 | Encoder lost | Disconnect the encoder in motion | Stop within 0.5 s, status says so | 2, 3 |
 | Driver or motor over-current | Stall the bench motor | The driver's current limit holds; the board stops the motor after 0.5 s at the limit | 2 |
@@ -172,9 +172,9 @@ Each row is run 20 times and passes only if all 20 pass. A fault whose result va
 
 ## PC side
 
-A bridge node and a test script, to be written in this order. Neither is part of this change.
+A bridge node and two test scripts, written in this order (untested against a board: see *How to run stage 1* at the end). The bridge subscribes to the host on /hil/host/wheels_cmd and /hil/host/tracks_cmd (the host's outputs, remapped), because the host cannot share /hil/*_cmd with the bridge that forwards to it; it writes JSON lines, not CSV.
 
-1. `hil_bridge` (a ROS 2 node, in a new package so the core packages stay as they are): subscribes to the host's commands, adds a sequence number in `linear.z`, forwards them to `/hil/*_cmd`, publishes `/hil/heartbeat` at 20 Hz while commands are less than 0.2 s old, forwards `/hil/*_fb` to Gazebo's command topics, and writes a CSV: sequence number, send time, receive time (monotonic).
+1. `hil_bridge` (a ROS 2 node, in a new package so the core packages stay as they are): subscribes to the host's commands, adds a sequence number in `linear.z`, forwards them to `/hil/*_cmd`, publishes `/hil/heartbeat` at 20 Hz while commands are less than 0.2 s old, forwards `/hil/*_fb` to Gazebo's command topics, and writes a JSON-lines log: sequence number, send time, receive time (monotonic).
 2. `tools/hil_link.py`: a probe that sends a command stream of its own (a fixed pattern, 20 Hz, 30 min), reads the echo, and prints the median, 99th percentile, maximum, jitter and loss; exit 1 above the limits in the table above. The same shape as `tools/measure_latency.py`.
 3. `tools/hil_faults.py`: runs the fault table on stage 1, in the style of `sim_faults.py`. Process faults as `test_failsafe.py` does (`SIGSTOP`, `SIGKILL` on process groups). Link faults with `tc netem` and by stopping the agent container. Reads the stop time from the logic analyser's capture file or the bridge's timestamps.
 4. Everything runs on the lab PC in the `mana-sim` podman container with `--net=host`, for the agent too. The ESP32 and the lab PC must be on the same network; check the lab's Wi-Fi allows UDP between them before ordering anything.
@@ -203,3 +203,39 @@ The firmware to flash is in `firmware/esp32_hil/` and is flashed from the lab PC
 - ISO/TR 23482-2:2019, application guidelines for ISO 13482 (not read): https://standards.iteh.ai/catalog/standards/iso/00ff81ad-e508-48ad-8eff-b7d76b5abe6e/iso-tr-23482-2-2019
 - WetExplorer, a containerised ROS 2 field robot (Docker images, Gazebo model with simulated sensors; the paper names hardware-in-the-loop testing as the purpose of the simulation, and reports field trials only): https://arxiv.org/pdf/2511.10864
 - ROSflight 2.0, the same firmware and autonomy stack in simulation and on the vehicle: https://arxiv.org/pdf/2510.00995
+
+## How to run stage 1
+
+Nothing here has been run against a board. Use the lab PC, in the `mana-sim` container with `--net=host`. Code: `src/mana_sim/mana_sim/hil_bridge.py` (the node), `hil_logic.py` (its logic, tested without ROS), `tools/hil_link.py`, `tools/hil_faults.py`.
+
+1. Flash the board (firmware README: `firmware/esp32_hil/`):
+   ```
+   . $IDF_PATH/export.sh && cd firmware/esp32_hil && idf.py build flash monitor
+   ```
+2. Start the micro-ROS agent (named, so the link-cut fault can stop it):
+   ```
+   podman run -d --name mana-agent --net=host microros/micro-ros-agent:jazzy udp4 --port 8888
+   ```
+3. Start the host with its outputs remapped to the bridge, then the bridge (the same two remaps go in the launch file that starts the host):
+   ```
+   ros2 run mana_sim host_node --ros-args \
+     -r /model/mana_chair/wheels_cmd_vel:=/hil/host/wheels_cmd \
+     -r /model/mana_chair/tracks_cmd_vel:=/hil/host/tracks_cmd
+   ros2 run mana_sim hil_bridge --ros-args -p log_path:=hil_bridge.jsonl
+   ```
+   For the 30 minute closed loop add the world and the core as in the scenarios of `mana_sim`. The bridge sends the heartbeat only while host commands come, and gives Gazebo the board's echo, or zero when the echoes stop.
+4. Link figures (criterion 1), after at least 30 minutes:
+   ```
+   python3 tools/hil_link.py hil_bridge.jsonl
+   ```
+   One PASS or FAIL line per limit; exit 1 on any FAIL. `--min-duration` shortens the duration check for a trial.
+5. Faults (criteria 3 to 5 and the table above), 20 runs each. With the host idle (no core), because re-arming needs zero commands between runs:
+   ```
+   python3 tools/hil_faults.py --bridge-log hil_bridge.jsonl --faults frozen_bridge,frozen_host,command_cut,replay
+   python3 tools/hil_faults.py --bridge-log hil_bridge.jsonl --hardware --manual --pin-file pin.jsonl --faults link_cut,board_reset
+   ```
+   With the core driving, for the dead core:
+   ```
+   python3 tools/hil_faults.py --bridge-log hil_bridge.jsonl --faults dead_core --core-cmd "ros2 run mana_core core_node"
+   ```
+   `link_cut` stops the agent, so no status reaches the PC: it needs a pin capture (`--pin-file`, JSON lines `{"t": seconds, "level": 0|1}` on the PC's `time.monotonic()` clock). `board_reset` asks you to press the reset button and then Enter. The time is counted from the fault, up to 0.05 s after the last heartbeat, so it reads a little long. Exit 0 only if every selected fault passes in all runs; faults whose flag is missing are listed as SKIPPED.

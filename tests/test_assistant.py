@@ -192,3 +192,28 @@ def test_a_stale_way_answer_is_not_given():
     assert m.decisions[-1]["text"] == way
     m.on_heard("is the way clear", now=20.0)
     assert m.decisions[-1]["text"] == "I do not know which way is open."
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["why did you stop", "Why are we stopping?", "hey, why did it stop", "mana why stopped"],
+)
+def test_only_asking_why_it_stopped_is_kept_from_stopping(text):
+    assert assistant.asks_why_stopped(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "can you stop",
+        "what are you doing stop",
+        "how about you stop",
+        "why don't you stop",
+        "why did you stop, stop",
+        "is it safe, stop",
+        "stop",
+    ],
+)
+def test_any_other_phrase_with_stop_in_it_still_stops(text):
+    """#270 review: a phrase starting with a question word dropped its stop."""
+    assert not assistant.asks_why_stopped(text)

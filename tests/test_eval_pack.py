@@ -112,6 +112,40 @@ def test_route_summary_maps_a_leg_to_a_scenario(tmp_path):
     assert row(safety, "missed stop", "gazebo-route").k == 1
 
 
+def test_route_falls_and_hits_count_and_an_unplayed_leg_is_no_run(tmp_path):
+    """#305 review: the route stage always gave 0 falls and 0 collisions, and a leg that was not
+    played still counted in n."""
+
+    def leg(name, mishap=None, outcome="reached"):
+        detail = mishap or "none"
+        return {
+            "leg": name,
+            "outcome": outcome,
+            "marks": [
+                {"text": "no mishap (a fall, a hit)", "ok": mishap is None, "detail": detail}
+            ],
+            "stops": [],
+            "decisions": [],
+        }
+
+    legs = [
+        leg("stairs_down", "fell 0.60 m at (29.5, 13.7)"),
+        leg("glass_door", "hit the glass_door at (12.0, 4.1); on the stairs on wheels at (1, 2)"),
+        leg("corridor_people"),
+        {"leg": "classroom_out", "outcome": "not played", "why": "no trace",
+         "marks": [{"text": "played", "ok": False, "detail": "not played: no trace"}]},
+    ]  # fmt: skip
+    put(tmp_path, "summary.json", {"legs": legs})
+    found = ep.read_folders([tmp_path])
+    assert len(found.runs) == 3
+    runs = ep.scripted_runs(0, 1) + found.runs
+    safety, _ = ep.safety_and_comfort(runs, [], [])
+    falls = row(safety, "fall, edge crossing or step on wheels", "gazebo-route")
+    assert (falls.k, falls.n) == (2, 3)  # the fall, and the wheels on the stairs
+    hits = row(safety, "collision", "gazebo-route")
+    assert (hits.k, hits.n) == (1, 3)
+
+
 def test_main_prints_both_tables_and_writes_json(tmp_path, capsys):
     out = tmp_path / "pack.json"
     assert ep.main(["--runs", "1", "--json", str(out)]) == 0
