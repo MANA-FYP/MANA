@@ -1585,23 +1585,31 @@ def test_wheels_to_tracks_is_immediate():
 
 def test_the_slides_own_curb_at_0_m_while_they_move_does_not_start_a_loop():
     """Recorded: wheels at t, the 3D camera reads a curb at 0 m at t+0.33, the classifier stairs
-    up at t+0.35, then both flat, over and over. It stays on wheels, with no step stop."""
+    up at t+0.35, then both flat, over and over. It stays on wheels, never back to tracks: it
+    may stop (the safe side), and goes on once the slides have stopped and the read cleared."""
     c = DecisionCore()
     t = _after_the_curb(c)
     reports = [(0.33, DEPTH, Ground.CURB, 0.0), (0.35, CAM, Ground.STAIRS_UP, math.nan)]
     reports += [(0.55, DEPTH, Ground.CURB, 0.0), (0.57, CAM, Ground.STAIRS_UP, math.nan)]
     reports += [(0.85, DEPTH, Ground.FLAT, math.nan), (0.87, CAM, Ground.FLAT, math.nan)]
     reports += [(1.15, DEPTH, Ground.CURB, 0.0), (1.2, CAM, Ground.STAIRS_UP, math.nan)]
+    reports += [
+        (1.25 + i * 0.1, src, Ground.FLAT, math.nan) for i in range(30) for src in (CAM, DEPTH)
+    ]
     for dt, src, kind, dist in reports:
         d = fed(c, (ground(src, kind, dist),), t + dt)
-        assert (d.mode, d.stop) == (Mode.WHEELS, False) and d.reason != STEP_STOP
+        assert d.mode == Mode.WHEELS
+    assert c.mode_changed_at == t and not d.stop
 
 
-def test_the_slides_own_curb_alone_is_no_lone_step_stop():
+def test_the_slides_own_curb_alone_stops_only_until_it_clears():
     c = DecisionCore()
     t = _after_the_curb(c)
     d = fed(c, (ground(DEPTH, Ground.CURB, 0.0),), t + 0.3)
-    assert not d.stop and d.reason != STEP_STOP and d.mode == Mode.WHEELS
+    assert (d.mode, d.stop, d.reason) == (Mode.WHEELS, True, STEP_STOP)
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    d = fed(c, flat, t + c.mount.switch_s + 0.1)
+    assert (d.mode, d.stop) == (Mode.WHEELS, False)
 
 
 def test_a_real_curb_seen_further_on_while_the_slides_move_still_counts():
@@ -1725,10 +1733,8 @@ def test_manual_wheels_do_not_roll_onto_a_curb_near_the_tip_after_a_change(first
     assert short_m >= -1e-9
 
 
-def test_the_slides_own_curb_at_0_m_only_slows_down():
-    """The read recorded in Gazebo, at the front itself out of flat ground: no stop and no
-    change to tracks (the loop), but slower until it has gone."""
-    c = DecisionCore()
-    t = _after_the_curb(c)
-    d = fed(c, (ground(DEPTH, Ground.CURB, 0.0),), t + 0.3)
-    assert (d.mode, d.stop, d.speed_limit) == (Mode.WHEELS, False, LIM.slow)
+@pytest.mark.parametrize("manual", [False, True], ids=["automatic", "manual wheels"])
+def test_a_real_curb_first_seen_at_0_m_after_going_back_to_wheels_stops(manual):
+    """Where the recorded self-read was: it cannot be told from the slides, so it stops."""
+    out, _ = _second_curb(0.0, manual=manual)
+    assert all(d.stop and d.reason == STEP_STOP and d.mode == Mode.WHEELS for d in out)

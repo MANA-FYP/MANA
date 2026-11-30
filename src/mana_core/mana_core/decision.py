@@ -684,15 +684,12 @@ class DecisionCore:
         distance (the camera alone, a picture of stairs) only slows down.
 
         A read that may be the slides (_maybe_slides) does not confirm a step, but it still
-        stops here: a short stop is the safe side of the flap. Not one at 0 m, at the front
-        itself where the slides are, as recorded (that one only slows down); but a lone-step
-        stop already held is never ended by it (#328 review)."""
+        stops here, at 0 m too: a short stop, until the slides have stopped and the read clears,
+        is the safe side of the flap (#328 review)."""
         edge_m = self.limits.edge_m if edge_m is None else edge_m
-        held = self._held("lone step")
-        maybe = [r for r in self._slides_reads() if r.distance_m > 0.0 or held]
         return self._confirmed_step() is None and any(
             r.ground in (Ground.STAIRS_UP, Ground.CURB) and r.distance_m <= edge_m
-            for r in self._grounds() + maybe
+            for r in self._grounds() + self._slides_reads()
         )
 
     def _may_cross_a_step(self) -> bool:
@@ -844,9 +841,9 @@ class DecisionCore:
         # at full speed's stop time: slowing down must not shrink the reach that asked for it
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
-        near = [  # unknown distance counts; a read that may be the slides slows down too
-            r for r in self._grounds() + self._slides_reads() if not r.distance_m > lim.step_m
-        ]
+        near = [
+            r for r in self._grounds() if not r.distance_m > lim.step_m
+        ]  # unknown distance counts
         for kind, reason in ((Ground.DROP, "Drop ahead"), (Ground.RAMP, "Ramp ahead")):
             if any(r.ground == kind for r in near):
                 return f"{reason}, slowing down"
