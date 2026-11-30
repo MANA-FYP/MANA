@@ -42,6 +42,34 @@ def test_the_checker_sees_a_tree_with_a_branch_broken(monkeypatch):
     assert any("drop" in inv for inv, *_ in found)
 
 
+def test_the_oracle_lets_the_lidar_off_only_at_the_step(monkeypatch):
+    """A lidar obstacle 0.3 m ahead still stops with a step up seen 3 m off: the core's rule skips
+    the lidar only at or past the step, so a core that skips it for any step is reported."""
+    spec = vt.Spec(
+        grounds=(
+            (Source.CAMERA, Ground.FLAT, math.inf, math.nan, vt.GOOD),
+            (Source.DEPTH_CAMERA, Ground.STAIRS_UP, 3.0, 0.15, vt.GOOD),
+        ),
+        obstacles=((Source.LIDAR, 0.3, vt.GOOD),),
+    )
+
+    def violations():
+        m = vt.make_mount("default")
+        return [i for i, *_ in vt.check(spec, m, vt.run(spec, m)) if "obstacle" in i]
+
+    assert not violations()
+    monkeypatch.setattr(
+        DecisionCore,
+        "_lidar_on_steps",
+        lambda self, report: any(
+            g.ground in (Ground.STAIRS_UP, Ground.CURB)
+            for g in self._grounds()
+            if g.source == Source.DEPTH_CAMERA
+        ),
+    )
+    assert violations()
+
+
 def test_manual_chair_with_no_3d_camera_yet_is_slowed():
     chair = vt.make_mount("chair")
     c = DecisionCore(mount=chair)

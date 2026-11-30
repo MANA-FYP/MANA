@@ -400,7 +400,13 @@ def check(spec, mount, run_result):
         and any(k == d.Ground.STAIRS_DOWN for _, k, _, _ in grounds)
     )
     up = (d.Ground.STAIRS_UP, d.Ground.CURB)
-    step_on_depth = any(k in up and math.isfinite(dist) for _, k, dist, _ in depth_grounds)
+    raw_obstacles = [dist for _, dist, v in spec.obstacles if _usable(v)]
+    raw_steps = [
+        dist
+        for s, k, dist, _, v in spec.grounds
+        if _usable(v) and d.SENSOR_OF.get(S(s), S(s)) == S.DEPTH_CAMERA and k in up
+        if math.isfinite(dist)
+    ]
 
     for tick, (dec, fired) in enumerate(ticks):
         yes_said = spec.yes and tick == 1
@@ -437,9 +443,18 @@ def check(spec, mount, run_result):
                 if not ok:
                     bad("fresh trusted drop within edge_m => stop", f"expected {why}")
                 break
-        # I5 an obstacle in the stop distance (not the lidar's at a step the 3D camera sees)
-        for source, dist in obstacles:
-            if dist <= lim.obstacle_stop_m and not (source == S.LIDAR and step_on_depth):
+        # I5 an obstacle in the stop distance (not the lidar's at or past a step the 3D camera
+        # sees, by the core's own comparison: _lidar_on_steps)
+        for (source, dist), raw_obstacle in zip(obstacles, raw_obstacles, strict=True):
+            on_step = source == S.LIDAR and any(
+                _front(mount, dec.mode, source, raw_obstacle, True)
+                + mount.front_m(dec.mode, False, True)
+                >= _front(mount, dec.mode, S.DEPTH_CAMERA, step, False)
+                + mount.front_m(dec.mode, False)
+                - d.LIDAR_ON_STEPS_M
+                for step in raw_steps
+            )
+            if dist <= lim.obstacle_stop_m and not on_step:
                 if not dec.stop:
                     bad("fresh trusted obstacle within obstacle_stop_m => stop", f"{source.name}")
                 break
