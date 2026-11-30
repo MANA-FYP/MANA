@@ -348,6 +348,33 @@ it in ROS 2, and stops the chair when no request has arrived for `watchdog_s` (0
 Speed is `speed_limit` times 1.2 m/s, the same top speed as the scripted world. With a driver it
 is the driver's speed, capped there.
 
+## Chair from a URDF, with ros2_control
+
+`urdf/mana_chair.urdf.xacro` describes the same chair as `models/mana_chair/model.sdf` (links, masses,
+inertias, slides, sensor frames) for `robot_state_publisher`, TF and `ros2_control`.
+`launch/chair_control.launch.py` is separate from `world.launch.py`, which still spawns the SDF.
+
+```
+ros2 launch mana_sim chair_control.launch.py headless:=true
+ros2 topic pub --once /lift_pid/reference control_msgs/msg/MultiDOFCommand \
+  "{dof_names: [wheel_lift, track_lift_left, track_lift_right], values: [0.0, 0.0, 0.0]}"
+ros2 topic pub -r 20 /diff_drive_controller/cmd_vel_unstamped geometry_msgs/msg/Twist "{linear: {x: 0.5}}"
+```
+
+It needs `xacro`, `robot_state_publisher`, `ros_gz_sim`, `gz_ros2_control` and `ros2_controllers`
+(`pid_controller`, `diff_drive_controller`, `joint_state_broadcaster`). `config/chair_controllers.yaml`
+sets up `diff_drive_controller` on the four wheels (separation 0.7 m, radius 0.15 m) and `lift_pid`
+for the three slides (P 20000, D 800, effort limit 3000 N, the SDF's values). The `gz_ros2_control`
+position interface teleports a joint, so the slides take an effort command from a PID. On Jazzy the
+drive command topic is `cmd_vel` (stamped) or `cmd_vel_unstamped`, whichever the controller offers.
+The tracks are driven by the Gazebo tracked-vehicle plugin on `/model/mana_chair/tracks_cmd_vel`.
+
+Placeholder until the CAD arrives: every dimension, mass and inertia is a xacro property copied from
+the SDF, and the shapes are boxes and cylinders. For the export, replace the `<geometry>` of each
+link with its mesh and the property values with the CAD masses and inertias; joint names, the
+sensor frame names and the controller file stay. The wheel velocity and effort limits are guesses
+(the SDF has none). The sensors and frame ids are the same as the SDF's; MANA's other nodes are not
+started by this launch. `test/test_urdf.py` compares the Xacro numbers with `frames.py` and the SDF.
 ## Known limits
 
 - The tracks climb the 17 cm steps (the step height of the scripted world), the ramps and the curb at
