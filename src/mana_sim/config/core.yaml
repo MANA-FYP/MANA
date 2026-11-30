@@ -21,3 +21,6 @@ mana_core:
     ground_sensors: 2
     # the 3D camera sees the drops: with it gone or blind, slow down (readiness review)
     depth_required: true
+    # tip-over (mana_core/stability.py): the centre of mass and the support are left unknown (0),
+    # so the rule is off. With a rider (world.launch.py payload_kg:=N) a second --params-file,
+    # /tmp/mana_sim_<uid>/core_payload.yaml, sets them (mana_sim/payload.py).
