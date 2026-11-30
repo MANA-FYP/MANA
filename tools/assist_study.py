@@ -86,6 +86,7 @@ def selected(arms: str, arm: str) -> bool:
 
 
 LOCK_M = 1.0  # the autopilot's map pose is this close to the chair's true one: localised
+LOCK_RAD = 0.35  # and its heading this close (about 20 degrees)
 MAP_ORIGIN = "lobby"  # where the autopilot's slam_toolbox map begins (tools/indoor_localisation.sh)
 
 # -- geometry (no ROS) -----------------------------------------------------------------------------
@@ -596,6 +597,13 @@ def lock_error_m(map_xy, world_pose, origin) -> float:
     return math.hypot(map_xy[0] - tx, map_xy[1] - ty)
 
 
+def lock_error_rad(map_yaw: float, world_pose, origin) -> float:
+    """How far the localisation's map heading is from the chair's true one. The heading is the
+    IMU's (ekf_global), not slam_toolbox's: a right position with a heading 90 degrees off put the
+    scans across the corridor in Nav2's costmap, and every Nav2 run was aborted (no valid path)."""
+    return abs(math.remainder(map_yaw - to_map(world_pose, origin)[2], math.tau))
+
+
 def _yaw(q) -> float:
     return math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
 
@@ -626,16 +634,20 @@ def wait_localised(name: str, seconds: float) -> bool:
         gt.append((p.position.x, p.position.y, _yaw(p.orientation)))
 
     node.create_subscription(Odometry, "/model/mana_chair/ground_truth", on_gt, 10)
-    err, end = math.inf, time.monotonic() + seconds
-    while time.monotonic() < end and err >= LOCK_M:
+    err, turn, end = math.inf, math.inf, time.monotonic() + seconds
+    while time.monotonic() < end and (err >= LOCK_M or turn >= LOCK_RAD):
         rclpy.spin_once(node, timeout_sec=0.2)
         if gt and buf.can_transform("map", "base_link", Time()):
-            t = buf.lookup_transform("map", "base_link", Time()).transform.translation
-            err = lock_error_m((t.x, t.y), gt[-1], origin)
-    print(f"localisation {name}: {err:.2f} m from the ground truth", file=sys.stderr)
+            t = buf.lookup_transform("map", "base_link", Time()).transform
+            err = lock_error_m((t.translation.x, t.translation.y), gt[-1], origin)
+            turn = lock_error_rad(_yaw(t.rotation), gt[-1], origin)
+    print(
+        f"localisation {name}: {err:.2f} m and {math.degrees(turn):.0f} deg from the ground truth",
+        file=sys.stderr,
+    )
     node.destroy_node()
     rclpy.shutdown()
-    return err < LOCK_M
+    return err < LOCK_M and turn < LOCK_RAD
 
 
 def finish(arm: str, name: str, seed: int, out: Path, traj, why: str) -> dict:

@@ -228,6 +228,26 @@ def test_a_chair_at_the_maps_origin_is_not_localised_away_from_it():
     assert st.lock_error_m((6.4, -5.1), world, origin) < st.LOCK_M
 
 
+def test_a_heading_from_the_spawn_is_not_localised_in_the_lobbys_map():
+    # RERUN13: before the glass door, map -> base_link at the right place but heading 0 (the IMU
+    # from its spawn), where the map frame needs -90 deg: the lidar, 0.4 m ahead of base_link,
+    # was at (6.91, 9.97) for a chair at (6.5, 10.0) in the corridor, and every plan failed
+    origin = (12.0, 9.0, math.pi / 2)
+    for scn, heading in (("glass_door", -math.pi / 2), ("corridor_walker", -math.pi / 2)):
+        world = campus_start(scn)
+        assert st.to_map(world, origin)[2] == pytest.approx(heading)
+        assert st.lock_error_rad(0.0, world, origin) >= st.LOCK_RAD
+        assert st.lock_error_rad(heading + 0.1, world, origin) < st.LOCK_RAD
+    # the hall faces north as the lobby does: heading 0 there was right (its goal is off the map)
+    assert st.lock_error_rad(0.0, campus_start("stairs_edge"), origin) < st.LOCK_RAD
+
+
+def campus_start(scn: str) -> tuple[float, float, float]:
+    from mana_sim import campus
+
+    return campus.build().starts[st.SCENARIOS[scn].start][:3]
+
+
 def test_only_the_arms_without_a_core_send_the_full_speed_request():
     assert [a for a in st.ARMS if not st.uses_core(a)] == ["manual", "nav2"]
     assert st.uses_core("assisted") and st.uses_core("nav2_mana")

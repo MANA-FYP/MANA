@@ -9,6 +9,7 @@
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
     ros2 launch mana_sim world.launch.py odom:=wheels     # odom from the wheels and gyro (drifts)
+    ros2 launch mana_sim world.launch.py imu_yaw:=-1.5708 # the spawn faces -90 deg in the map frame
     ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
     ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
 
@@ -165,6 +166,11 @@ def generate_launch_description():
                 description="ground_truth, or wheels: from the wheels and the gyro (#43)",
             ),
             DeclareLaunchArgument(
+                "imu_yaw",
+                default_value="0.0",
+                description="the spawn's heading in the map frame (rad), added to the IMU's",
+            ),
+            DeclareLaunchArgument(
                 "wheel_gain",
                 default_value="1.0",
                 description="odom:=wheels: the wheels read this times the real speed (slip)",
@@ -272,7 +278,12 @@ def generate_launch_description():
                 package="mana_sim",
                 executable="fault_node",
                 output="screen",
-                parameters=[{"use_sim_time": True}],
+                parameters=[
+                    {
+                        "use_sim_time": True,
+                        "imu_yaw": ParameterValue(LaunchConfiguration("imu_yaw"), value_type=float),
+                    }
+                ],
             ),
             Node(
                 package="mana_sim",
