@@ -1,27 +1,33 @@
 """ROS 2 node for the decision core.
 
-Listens to the module reports (ground, obstacle, motion, position, link and presence) and the user's
-commands, decides at 10 Hz, and publishes a drive request for the host every tick. Messages for
-the user go through a queue (messages.py): one at a time, the most urgent first. With the parameter
-directions set, the node also says what is ahead, for a host with no chair such as a smart cane.
-The thresholds in Limits are ROS parameters with the same names. With the parameter controller set
-to baseline, the if-else baseline (baseline.py) decides instead, so a drive can be repeated and
-compared (#81).
+Listens to the module reports (ground, obstacle, motion, position, link, presence and health) and
+the user's commands, decides at 10 Hz, and publishes a drive request for the host every tick.
+Messages for the user go through a queue (messages.py): one at a time, the most urgent first.
+With the parameter directions set, the node also says what is ahead, for a host with no chair such
+as a smart cane. The thresholds in Limits are ROS parameters with the same names. With the
+parameter controller set to baseline, the if-else baseline (baseline.py) decides instead, so a
+drive can be repeated and compared (#81). The device's mobility state (mobility.py: floor
+navigation, stair ascent, emergency stop, ...) goes out on mobility_state every tick, for the
+host's own control.
 """
 
-from dataclasses import fields
+from dataclasses import fields, replace
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
+from std_msgs.msg import Int32, String
 
 from mana_core import decision as d
 from mana_core.baseline import BaselineController
 from mana_core.messages import Message, MessageQueue, WayTeller, direction
+from mana_core.mobility import Supervisor
+from mana_core.monitor import Monitor
 from mana_msgs.msg import (
     DriveRequest,
     GroundReport,
+    HealthReport,
     LinkReport,
     MotionReport,
     ObstacleReport,
@@ -52,6 +58,9 @@ class CoreNode(Node):
         else:
             raise ValueError(f"controller must be mana or baseline, not {controller!r}")
         self.controller = controller
+        # a last check outside the tree: it can only make the output more cautious (monitor.py);
+        # not on the baseline, whose drives are repeated and compared as they are (#81)
+        self.monitor = Monitor(limits, mount)
         self.last_reason = None
         # what the user hears: one message at a time, the most urgent first (see messages.py)
         self.queue = MessageQueue(
@@ -69,12 +78,18 @@ class CoreNode(Node):
         self.create_subscription(PositionReport, "position", self.on_position, 10)
         self.create_subscription(LinkReport, "link", self.on_link, 10)
         self.create_subscription(PresenceReport, "presence", self.on_presence, 10)
+        self.create_subscription(HealthReport, "health", self.on_health, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         # which way is open when the way ahead is blocked, from the 3D camera's three corridors
         self.way = WayTeller()
         self.create_subscription(WayReport, "way", self.on_way, 10)
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
+        # how many outputs the monitor has made more cautious so far (0 for a healthy tree)
+        self.overrides = self.create_publisher(Int32, "monitor_overrides", 10)
+        # the baseline has no branches or motion to read a state from
+        self.supervisor = Supervisor() if controller == "mana" else None
+        self.state = self.create_publisher(String, "mobility_state", 10)
         self.create_timer(0.1, self.tick)
 
     @staticmethod
@@ -97,6 +112,7 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("ground report", m)
         self.core.on_ground(report)
+        self.monitor.on_ground(report)
 
     def on_obstacle(self, m: ObstacleReport) -> None:
         try:
@@ -106,6 +122,7 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("obstacle report", m)
         self.core.on_obstacle(report)
+        self.monitor.on_obstacle(report)
 
     def on_way(self, m: WayReport) -> None:
         """Told as a notice through the same queue as the decisions; a stale or untrusted report,
@@ -143,14 +160,17 @@ class CoreNode(Node):
             d.PresenceReport(self.measured(m), m.trust, source, m.present, m.zone)
         )
 
+    def on_health(self, m: HealthReport) -> None:
+        self.core.on_health(d.HealthReport.from_msg(self.measured(m), m))
+
     def on_link(self, m: LinkReport) -> None:
         try:
             link = d.Link(m.link)
         except ValueError:
             return self.ignore("link report", m)
-        self.core.on_link(
-            d.LinkReport(self.measured(m), m.trust, link, m.connected, m.missed_heartbeats)
-        )
+        report = d.LinkReport(self.measured(m), m.trust, link, m.connected, m.missed_heartbeats)
+        self.core.on_link(report)
+        self.monitor.on_link(report)
 
     def on_command(self, m: UserCommand) -> None:
         try:
@@ -158,15 +178,34 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("user command", m)
         self.core.on_command(command, m.trust)
+        self.monitor.on_command(command, m.trust)
 
     def tick(self) -> None:
         now = self.get_clock().now()
         dec = self.core.tick(now.nanoseconds / 1e9)
+        if self.controller == "mana":
+            asking = dec.reason == d.ASK_DOWN
+            v = self.monitor.check(now.nanoseconds / 1e9, dec.stop, dec.speed_limit, asking)
+            if v.overridden:  # only ever a stop or a lower speed limit
+                self.get_logger().warning(f"monitor override: {v.reason}")
+                dec = replace(
+                    dec,
+                    stop=v.stop,
+                    speed_limit=v.speed_limit,
+                    reason=f"Monitor override, {v.reason}",
+                    priority=d.Priority.URGENT,
+                )
+                self.overrides.publish(Int32(data=self.monitor.overrides))
         out = DriveRequest(
             mode=int(dec.mode), stop=dec.stop, speed_limit=dec.speed_limit, reason=dec.reason
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)
+        if self.supervisor is not None:
+            state = self.supervisor.update(self.core)
+            self.state.publish(String(data=state.value))
+            if (bad := self.supervisor.illegal) and bad[-1].at_s == self.core.now:
+                self.get_logger().error(f"mobility state change not allowed: {bad[-1]}")
         seconds = now.nanoseconds / 1e9
         if dec.reason != self.last_reason:
             speak = dec.priority >= d.Priority.WARNING

@@ -40,6 +40,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mana_perce
 from mana_perception.stair_seg import Pretrained, UNet, conv  # noqa: E402, F401 (re-exported)
 
 STAIR_ID = 15  # SANPO 'stairs' class, stored in the mask's red channel (see sanpo_to_yolo.py)
+CURB_ID = 2  # SANPO 'curb': where a pavement ends at a road, up or down (--class-id 2)
+TARGET_IDS = (STAIR_ID,)  # the classes learnt, as one: --class-id sets them
 IMG = 256  # frames are resized to this square for training
 
 
@@ -67,7 +69,7 @@ def list_pairs(root: Path, split: str) -> list[tuple[Path, Path]]:
 
 def has_stairs(mask_path: Path) -> bool:
     red = np.array(Image.open(mask_path).convert("RGB"))[..., 0]
-    return bool((red == STAIR_ID).any())
+    return bool(np.isin(red, TARGET_IDS).any())
 
 
 def dim(rgb: np.ndarray, rng: np.random.Generator, light=None, gamma=None, noise=None):
@@ -86,11 +88,34 @@ CLIP_M = 20.0  # depth is clipped to this and scaled to 0..1 as a fourth channel
 
 
 def depth_of(frame: Path, folder: str) -> Path:
-    """Where a frame's depth is kept: <camera>/<folder>/<frame>.npy, in metres."""
-    return frame.parent.parent / folder / (frame.stem + ".npy")
+    """Where a frame's depth is kept: <camera>/<folder>/<frame>.npy, in metres. Folder "auto":
+    the dataset's own depth_npy when the frame has it, else the cached depth_dav2."""
+    cam = frame.parent.parent
+    if folder == "auto":
+        own = cam / "depth_npy" / (frame.stem + ".npy")
+        return own if own.exists() else cam / "depth_dav2" / (frame.stem + ".npy")
+    return cam / folder / (frame.stem + ".npy")
+
+
+DEPTH_SOURCES = {"dav2": "depth_dav2", "dataset": "depth_npy", "auto": "auto"}
+
+
+def fill_depth(frames: list[Path], folder: str) -> int:
+    """Estimate (Depth Anything V2, once; frames already cached are skipped) the depth of every
+    frame that has none in `folder`. Returns how many were estimated."""
+    jobs = [(f, depth_of(f, folder)) for f in frames if not depth_of(f, folder).exists()]
+    if jobs:
+        try:
+            from tools import estimate_sanpo_depth as est
+        except ImportError:  # run as a script: tools/ is on the path, not the repo
+            import estimate_sanpo_depth as est
+        est.estimate(jobs)
+    return len(jobs)
 
 
 def depth_channel(path: Path) -> np.ndarray:
+    # a hole (NaN, as prep_mendeley_stairs writes them) becomes 0 m here: there is no validity
+    # mask, so with --depth-source dataset or auto the Mendeley holes train as very near
     d = np.nan_to_num(np.load(path).astype(np.float32), nan=0.0, posinf=CLIP_M, neginf=0.0)
     d = np.clip(d, 0.0, CLIP_M) / CLIP_M
     img = Image.fromarray((d * 255).astype(np.uint8)).resize((IMG, IMG))
@@ -123,12 +148,21 @@ class StairSeg(Dataset):
     """Frames and stair masks. low_light: a random dim version of each training frame half the
     time. dark: every frame darkened the same way (DARK, seeded by its index), to score with.
     depth: the folder beside video_frames that holds each frame's depth, as a fourth channel
-    (the darkening touches only the colour: a depth camera does not need light)."""
+    (the darkening touches only the colour: a depth camera does not need light).
+    target_ids: the mask's red-channel classes learnt as one (default TARGET_IDS, read when the
+    dataset is made, so a DataLoader worker started with spawn does not re-read the module)."""
 
     def __init__(
-        self, pairs: list[tuple[Path, Path]], low_light=False, dark=False, depth=None, aug=False
+        self,
+        pairs: list[tuple[Path, Path]],
+        low_light=False,
+        dark=False,
+        depth=None,
+        aug=False,
+        target_ids=None,
     ):
         self.pairs, self.low_light, self.dark, self.depth = pairs, low_light, dark, depth
+        self.target_ids = tuple(TARGET_IDS if target_ids is None else target_ids)
         self.aug = aug  # augment() each frame (training)
 
     def __len__(self) -> int:
@@ -138,7 +172,7 @@ class StairSeg(Dataset):
         fp, mp = self.pairs[i]
         rgb = np.array(Image.open(fp).convert("RGB").resize((IMG, IMG))) / 255.0
         m = np.array(Image.open(mp).convert("RGB").resize((IMG, IMG), Image.NEAREST))
-        seg = (m[..., 0] == STAIR_ID).astype(np.float32)
+        seg = np.isin(m[..., 0], self.target_ids).astype(np.float32)
         if self.dark:
             rgb = dim(rgb, np.random.default_rng(i), **DARK)
         elif self.low_light and np.random.random() < 0.5:
@@ -200,6 +234,31 @@ def main(argv: list[str] | None = None) -> int:
         "(SANPO's stereo depth as tools/fetch_sanpo_depth.py saves it: depth_npy)",
     )
     ap.add_argument(
+        "--depth-channel",
+        action="store_true",
+        help="RGB-D: a fourth input channel, for either --arch (the pretrained first conv is "
+        "widened, its depth weights start as the mean of the RGB ones). Depth comes from "
+        "--depth-source",
+    )
+    ap.add_argument(
+        "--depth-source",
+        choices=tuple(DEPTH_SOURCES),
+        default="dav2",
+        help="with --depth-channel. dav2 (default): Depth Anything V2 on every frame, run once "
+        "and cached as depth_dav2 (what a phone has; the same for every dataset); dataset: "
+        "depth_npy, frames without it are left out; auto: depth_npy where there, else dav2 "
+        "(mixes two depth sources: the phone only ever has dav2)",
+    )
+    ap.add_argument(
+        "--extra-root",
+        type=Path,
+        action="append",
+        default=[],
+        help="more training frames in the same layout (tools/prep_mendeley_stairs.py); they are "
+        "only ever trained on, never scored",
+    )
+    ap.add_argument("--workers", type=int, default=8, help="data loader processes for training")
+    ap.add_argument(
         "--only-with",
         metavar="FOLDER",
         help="use only frames that have depth in FOLDER (so an RGB run and a depth run are on "
@@ -234,14 +293,34 @@ def main(argv: list[str] | None = None) -> int:
         help="unet: the small U-Net from scratch; pretrained: LR-ASPP on an ImageNet MobileNetV3 "
         "(colour only)",
     )
+    ap.add_argument(
+        "--class-id",
+        type=int,
+        nargs="+",
+        default=[STAIR_ID],
+        help="the SANPO classes to learn as one, from the mask's red channel: 15 stairs (the "
+        "default), 2 curb (where the pavement ends: a road end for someone walking), 1 2 road "
+        "or curb (the walkway has ended)",
+    )
     a = ap.parse_args(argv)
-    only = a.only_with or a.depth
-    if a.arch == "pretrained" and a.depth:
-        ap.error("--arch pretrained takes colour only, not --depth")
+    global TARGET_IDS
+    TARGET_IDS = ids = tuple(a.class_id)
+    if a.depth_channel:
+        if a.depth:
+            ap.error("--depth-channel and --depth are two ways to ask for the same thing")
+        a.depth = DEPTH_SOURCES[a.depth_source]
+    # --depth-channel estimates what is missing, except with --depth-source dataset (leave out)
+    keep_all = a.depth_channel and a.depth_source != "dataset"
+    only = a.only_with or (None if keep_all else a.depth)
+    if a.arch == "pretrained" and a.depth and not a.depth_channel:
+        ap.error("--arch pretrained takes depth through --depth-channel")
     torch.manual_seed(a.seed)
     np.random.seed(a.seed)
     torch.set_num_threads(4)  # the model runs on the GPU: a shared PC's other cores stay free
     dev = "cuda" if torch.cuda.is_available() else "cpu"
+    if dev == "cuda":  # a shared GPU: stay under 10 GB
+        total = torch.cuda.get_device_properties(0).total_memory / 2**30
+        torch.cuda.set_per_process_memory_fraction(min(1.0, 10 / total))
 
     split = a.split if a.eval else "train"
     allp = list_pairs(a.root, split)
@@ -268,12 +347,20 @@ def main(argv: list[str] | None = None) -> int:
         held = set(walks[: max(1, len(walks) // 6)])
         va = [p for p in data if walk_of(p[0]) in held]
         tr = [p for p in data if walk_of(p[0]) not in held]
+    if not a.eval:
+        for root in a.extra_root:
+            tr += list_pairs(root, "train")
     print(f"stair {len(stair)}  balanced {len(data)}  train {len(tr)} val {len(va)}", flush=True)
+    if a.depth_channel and a.depth_source != "dataset":
+        n = fill_depth([p[0] for p in tr + va], a.depth)
+        print(f"depth estimated for {n} frames (cached under depth_dav2)", flush=True)
 
-    vl = DataLoader(StairSeg(va, depth=a.depth), batch_size=16, num_workers=4)
-    dark = DataLoader(StairSeg(va, dark=True, depth=a.depth), batch_size=16, num_workers=4)
+    vl = DataLoader(StairSeg(va, depth=a.depth, target_ids=ids), batch_size=16, num_workers=4)
+    dark = DataLoader(
+        StairSeg(va, dark=True, depth=a.depth, target_ids=ids), batch_size=16, num_workers=4
+    )
     if a.arch == "pretrained":
-        model = Pretrained(pretrained=not a.eval).to(dev)
+        model = Pretrained(pretrained=not a.eval, in_ch=4 if a.depth else 3).to(dev)
     else:
         model = UNet(4 if a.depth else 3).to(dev)
     if a.eval:
@@ -282,8 +369,8 @@ def main(argv: list[str] | None = None) -> int:
             p, r, i = score(model, dl, dev)
             print(f"{a.eval.name} {name}: precision {p:.3f} recall {r:.3f} IoU {i:.3f}")
         return 0
-    train = StairSeg(tr, low_light=a.low_light, depth=a.depth, aug=a.augment)
-    tl = DataLoader(train, batch_size=16, shuffle=True, num_workers=8, drop_last=True)
+    train = StairSeg(tr, low_light=a.low_light, depth=a.depth, aug=a.augment, target_ids=ids)
+    tl = DataLoader(train, batch_size=16, shuffle=True, num_workers=a.workers, drop_last=True)
     opt = torch.optim.Adam(model.parameters(), 1e-3)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     best = (-1.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))

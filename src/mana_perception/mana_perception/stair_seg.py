@@ -59,18 +59,30 @@ class Pretrained(nn.Module):
     one stair logit per pixel: a backbone that has seen a million photos, against the U-Net's
     from-scratch features, for frames from walks it never saw. RGB only."""
 
-    def __init__(self, pretrained: bool = True):
+    def __init__(self, pretrained: bool = True, in_ch: int = 3):
         super().__init__()
         from torchvision.models import MobileNet_V3_Large_Weights
         from torchvision.models.segmentation import lraspp_mobilenet_v3_large
 
         weights = MobileNet_V3_Large_Weights.IMAGENET1K_V1 if pretrained else None
         self.net = lraspp_mobilenet_v3_large(weights_backbone=weights, num_classes=1)
+        if in_ch == 4:  # RGB + depth: a fourth input plane whose weights start as the RGB mean
+            old = self.net.backbone["0"][0]
+            new = nn.Conv2d(
+                4, old.out_channels, old.kernel_size, old.stride, old.padding, bias=False
+            )
+            with torch.no_grad():
+                new.weight[:, :3] = old.weight
+                new.weight[:, 3:] = old.weight.mean(1, keepdim=True)
+            self.net.backbone["0"][0] = new
         self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net((x - self.mean) / self.std)["out"]
+        z = (x[:, :3] - self.mean) / self.std
+        if x.shape[1] > 3:  # depth is 0..1 (metres / CLIP_M); bring it to about the colour scale
+            z = torch.cat([z, (x[:, 3:] - 0.45) / 0.225], 1)
+        return self.net(z)["out"]
 
 
 class StairSegModel:
