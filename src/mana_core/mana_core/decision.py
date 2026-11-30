@@ -21,6 +21,7 @@ from enum import IntEnum
 
 import py_trees
 
+from mana_core.proprio import ProprioDetector
 from mana_core.stability import tip_margin
 
 # Codes match the constants in mana_msgs; tests/test_decision.py checks that they stay in step.
@@ -96,6 +97,8 @@ HOLD_TRACKS_FOR = {Ground.STAIRS_UP, Ground.CURB}  # not stairs down: the core a
 # curb at the front (Gazebo, 30 November: at 0 m, out of flat ground, a mode change every 0.8 s):
 # a step up this near that the 3D camera did not see come in from further out may be the slides
 SELF_READ_M = 0.3
+FLIGHT_RUN_M = 1.0  # level this far on from the yes, stairs down elsewhere are not its flight
+FLIGHT_SLACK_M = 0.2  # the travelled distance is an estimate, from the speeds allowed
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
@@ -116,6 +119,7 @@ BATTERY_LOW = "Battery low, charge soon"
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
+BUMP_SLOW = "Bumped something, slowing down"  # the front met a riser that no sensor saw (D17)
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
 TIP_STOP = "Tipping risk, stopping"
 TIP_STAIRS = "Tipping risk on the stairs, holding the slow speed"
@@ -239,6 +243,9 @@ class Limits:
     # within down_near_m of where it saw them begin, both from the sensor's own distance (second
     # and third reviews of #262): at the chair's slow speed down_forget_s alone is half a metre
     down_near_m: float = 0.3
+    # a step down no taller than this is a flight's riser (as the 3D camera's reader has it): only
+    # stairs down with such a step are the flight a yes was for (review of #318)
+    riser_max_m: float = 0.25
     hold_s: float = 0.5  # a stop holds this long after its hazard was last seen (#97)
     # and a slow-down this long: one camera report coming late now and then made "Possible step
     # ahead, slowing down" and "Level ground" take turns several times a second (Gazebo)
@@ -316,6 +323,11 @@ class Mount:
     # to hear and react, plus 0.8 m to stop: 2.1 m (docs/results.md, 26 November). Drops only (a
     # fall): an obstacle the cane meets first. 0: none, as on a chair whose limit slows it.
     walker_reach_m: float = 0.0
+    # the host's own body can tell that its front met a riser (proprio.py): with a fresh bump, one
+    # camera or 3D camera report of a step or curb up counts as two sensors, so the chair can change
+    # to tracks when the other sensor failed. Only a chair drives on tracks, and only a host that
+    # reports its speed (top_mps) can tell a bump from a hand on the frame: False, as on the phone.
+    proprio_vote: bool = False
     # tip-over (stability.py): the device with its rider, from the chair's centre. All placeholders
     # until the mechanical team gives the real masses and centre of mass (docs/decisions.md, D16).
     # com_height_m 0, or no support for the mode: unknown, and the tip-over rule is off.
@@ -437,6 +449,7 @@ class DecisionCore:
         self.ground_own: dict[Source, GroundReport] = {}  # the same, from the sensor itself
         self.obstacles: dict[Source, ObstacleReport] = {}
         self.motion: MotionReport | None = None
+        self.proprio = ProprioDetector() if self.mount.proprio_vote else None
         self.positions: dict[PositionSource, PositionReport] = {}
         self.links: dict[Link, LinkReport] = {}
         self.presence: dict[PresenceSource, PresenceReport] = {}
@@ -452,6 +465,8 @@ class DecisionCore:
         self.down_went = False  # and the device went down pitched since that yes
         self.down_really_at = -math.inf  # a sensor's own stairs down last seen: when, and
         self.down_start_m = 0.0  # where they begin, along the way the device has travelled
+        self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
+        self.down_yes_m = 0.0  # and how far the device had travelled then
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -620,6 +635,8 @@ class DecisionCore:
     def on_motion(self, report: MotionReport) -> None:
         if self._newer(self.motion, report):
             self.motion = report
+            if self.proprio is not None:
+                self.proprio.add(report, self._own_mps())
 
     def on_position(self, report: PositionReport) -> None:
         self._keep(self.positions, report.source, report)
@@ -661,6 +678,8 @@ class DecisionCore:
             self.asking_down or self.now - self.asked_at <= self.limits.answer_s
         ):
             self.down_ok = True  # also just after the question, which one reading can end
+            self.down_flight_m = self.down_start_m
+            self.down_yes_m = self.travelled_m
         elif command in (Command.SPEED_UP, Command.SLOW_DOWN):
             self.automatic = False
             step = SPEED_STEP if command == Command.SPEED_UP else -SPEED_STEP
@@ -722,6 +741,23 @@ class DecisionCore:
                 ),
                 default=self.travelled_m + self.mount.front_m(self.mode, self._switching()),
             )
+        if (
+            self.down_ok
+            and not self.down_went
+            and not self._descending()
+            and self.travelled_m - self.down_yes_m > FLIGHT_RUN_M
+            and any(
+                r.ground == Ground.STAIRS_DOWN
+                and math.isfinite(r.distance_m)
+                and not self._where_yes_was_given(r)
+                for r in self.ground.values()
+                if self._ok(r)
+            )
+        ):
+            # level, never gone down, a good way on from the yes, and a sensor's stairs down are
+            # somewhere else: a pit beside the flight read as stairs down (Gazebo). The yes was
+            # for the flight; ask again
+            self.down_ok = False
         if self.down_ok and self._descending():
             self.down_went = True
         elif self.down_went and self._level_held():
@@ -875,8 +911,38 @@ class DecisionCore:
         edge_m = self.limits.edge_m if edge_m is None else edge_m
         return any(
             (r.distance_m <= edge_m or (self.mount.unknown_drop_stops and math.isnan(r.distance_m)))
-            and (r.ground == Ground.DROP or (r.ground == Ground.STAIRS_DOWN and not confirmed))
+            and (
+                r.ground == Ground.DROP
+                or (r.ground == Ground.STAIRS_DOWN and not confirmed and not self._the_flight(r))
+            )
             for r in self._grounds()
+        )
+
+    def _the_flight(self, report: GroundReport) -> bool:
+        """After the yes, a sensor's own stairs down are the flight the yes was for, level at the
+        top edge as well as pitched on it: in Gazebo the 3D camera alone saw them there, the
+        classifier looking over the edge, and "Stairs down ahead, stopping" held the chair for
+        0.4 to 1 s, for good once a stop latches. Not a drop taken for them (relabelled), and only
+        with a step a flight's riser can be (riser_max_m; an unknown one is not known to be): a
+        0.5 to 0.75 m pit near the flight, read as stairs down, still stops (review of #318). And
+        only while the chair can still stand still short of them: at the edge itself one level
+        sensor never lets it on; a second sensor's stairs down or the chair pitched on the flight
+        do. And only where the yes was given: stairs down 2 to 3 m on, a pit beside the flight
+        read as stairs down, are another place, however long the yes is kept alive."""
+        return (
+            self.down_ok
+            and not report.relabelled
+            and report.step_height_m <= self.limits.riser_max_m
+            and report.distance_m > self.mount.travel_m(self.moving_speed)
+            and self._where_yes_was_given(report)
+        )
+
+    def _where_yes_was_given(self, report: GroundReport) -> bool:
+        """The stairs down are where they began when the yes was given, along the way the device
+        has travelled, from the sensor's own distance (an unknown distance is not known to be)."""
+        return (
+            abs(self._place_m(report.source) - self.down_flight_m)
+            <= 2 * self.limits.down_near_m + FLIGHT_SLACK_M
         )
 
     def _drop_reason(self) -> str:
@@ -912,7 +978,14 @@ class DecisionCore:
             not self.automatic and self.user_mode == Mode.TRACKS
         )
 
-    def _confirmed_step(self, step_m: float | None = None) -> GroundReport | None:
+    def _bump(self) -> bool:
+        """The chair's front met a riser a moment ago (proprio.py)."""
+        vote = self.proprio.vote if self.proprio is not None else None
+        return self._ok(vote, self.proprio.params.hold_s) if vote is not None else False
+
+    def _confirmed_step(
+        self, step_m: float | None = None, bump: bool = False
+    ) -> GroundReport | None:
         """The nearest report of a step that at least two different sensors both see close ahead.
 
         Ground reports come from the camera and the 3D camera. The ground classifier and the
@@ -921,14 +994,27 @@ class DecisionCore:
         an unknown distance can agree, but at least one of the agreeing reports must give a
         distance within step_m. On wheels step_m counts from the tracks' tip, which meets the
         step once they come down (#144).
+
+        bump: a fresh bump of the chair's own front is a second witness, but only for a step or
+        curb going up, and only while no report says a drop or stairs down: it has no direction
+        of its own, so it never confirms those, and it cannot stand alone, since the reports
+        above must be there. Only the branch that changes to tracks asks with bump; the stops
+        and "stairs down" do not, so a bump cannot release or end a stop (D17).
         """
         agreeing = [r for r in self._grounds() if r.ground in STEPS and not r.relabelled]
-        if len({SENSOR_OF.get(r.source, r.source) for r in agreeing}) < 2:
+        sensors = {SENSOR_OF.get(r.source, r.source) for r in agreeing}
+        if bump and self._bump() and not self._down_reported():
+            sensors.add("proprio")
+        if len(sensors) < 2:
             return None
         step_m = self.limits.step_m if step_m is None else step_m
         step_m += self.mount.tip_lead_m(self.mode, self._switching())
         known = [r for r in agreeing if r.distance_m <= step_m]  # NaN is never <=
         return min(known, key=lambda r: r.distance_m, default=None)
+
+    def _down_reported(self) -> bool:
+        """A usable report says a drop or stairs down."""
+        return any(r.ground in (Ground.DROP, Ground.STAIRS_DOWN) for r in self._grounds())
 
     def _stairs_down(self, step_m: float | None = None) -> bool:
         """A step two sensors agree on, where any of them sees stairs going down. One sensor
@@ -1181,6 +1267,8 @@ class DecisionCore:
                 return f"{reason}, slowing down"
         if any(r.ground in STEPS for r in near):
             return "Possible step ahead, slowing down"
+        if self._bump():  # felt, not seen: only slower, and below every stop (D17)
+            return BUMP_SLOW
         return None
 
     def _tip_margin_deg(self) -> float:
@@ -1278,7 +1366,7 @@ class DecisionCore:
     def _tracks(self):
         if self.down_ok and self._held("stairs down"):  # as the "going down" branch decides
             reason = "Going down the stairs on tracks"
-        elif (self._confirmed_step() or self._step_still_ahead()).ground == Ground.CURB:
+        elif (self._confirmed_step(bump=True) or self._step_still_ahead()).ground == Ground.CURB:
             reason = "Curb ahead, changing to tracks"
         else:
             reason = "Stairs ahead, changing to tracks"
@@ -1355,7 +1443,7 @@ class DecisionCore:
                 branch(
                     "step",
                     lambda: (
-                        self._confirmed_step() is not None
+                        self._confirmed_step(bump=True) is not None
                         or (self.mode == Mode.TRACKS and self._step_still_ahead() is not None)
                     ),
                     self._tracks,
