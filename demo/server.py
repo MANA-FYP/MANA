@@ -159,6 +159,8 @@ def build_app(
         "door_read_at": None,  # when a door's sign was last read: at most once a second
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
+        "glass_coming": None,  # when glass was last seen coming (GLASS_COMING_M), or kept up
+        "streak": {},  # label -> frames in a row it was in the path (OBSTACLE_FRAMES)
         "glass_kind": (None, 0),  # what the glass looked like, and for how many frames in a row
         "sign": (None, None),  # the last PUSH or PULL read, and when
         "people": [],  # the last frame's people boxes, for who moves across the glass
@@ -566,7 +568,7 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         mw.latency["detector_ms"] = round((mw.clock() - started) * 1000, 1)
         frame.update(w=w, h=h)
         per_box: dict[int, float] = {}
-        found = obstacles(app, detections, w, h, now, per_box)
+        found = persistent(app["live"]["streak"], obstacles(app, detections, w, h, now, per_box))
         glass = glass_ahead(app, jpeg, w, h)
         if glass is not None:  # among the detector's obstacles: the nearest is sent last
             found = sorted([*found, glass], key=lambda o: o.distance_m)
@@ -683,6 +685,13 @@ GLASS = "glass (pixels)"  # the glass segmenter's glass on the dashboard
 # frames in a row with glass in the path before it is told: on a real walk at home, 7 of the 13
 # times it called a glossy wardrobe or a screen glass lasted 1 or 2 frames (docs/results.md)
 GLASS_FRAMES = 3
+# Glass is only believed at the user's feet when it was seen coming: a glossy floor under ceiling
+# lights is segmented as glass from the bottom of the picture up, and at that range it says "Glass
+# wall: no way through" all down a corridor (the route walk, 90 to 102 s). A real door or wall
+# comes into view with its bottom edge on the floor ahead first, and then closes in.
+GLASS_FEET = 0.95  # its bottom edge this share of the way down the picture or lower: at the feet
+GLASS_COMING_M = 1.5  # seen with its bottom edge on the floor at least this far counts as coming
+GLASS_COMING_S = 4.0  # and holds for this long, renewed while the glass stays in the path
 
 
 def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
@@ -705,6 +714,14 @@ def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
     distance = dz.floor_at(app["mount"].camera(w, h, pitch), box.y2)
     if distance is None:  # its bottom edge above the horizon: not on the floor ahead
         return None
+    now = mw.clock()
+    coming = live["glass_coming"]
+    if box.y2 >= GLASS_FEET * h:  # at the feet: believed only if it came from farther away
+        if coming is None or now - coming > GLASS_COMING_S:
+            return None
+    elif distance >= GLASS_COMING_M:
+        coming = now
+    live["glass_coming"] = now if coming is not None and now - coming <= GLASS_COMING_S else coming
     bearing = vision.bearing_rad((box.x1 + box.x2) / 2.0, w)
     return vision.Obstacle("glass", box.confidence, distance, bearing)
 
@@ -933,6 +950,25 @@ def obstacles(
         if vision.side_gap_m(det, ob.distance_m, w, hfov) <= PATH_HALF_M:  # beside: shown only
             found.append(ob)
     return sorted(found, key=lambda o: o.distance_m)
+
+
+# Frames in a row a class must be in the path before the core hears of it. One or two frames of a
+# railing named a chair or a desk, or a far person's box, set off "Obstacle ahead" on the route
+# walk; anything really there stays in the path for far longer (the detector runs about 5 times a
+# second here, so 3 frames is about 0.6 s).
+OBSTACLE_FRAMES = 3
+
+
+def persistent(streak: dict, found: list) -> list:
+    """The obstacles whose label has been in the path for OBSTACLE_FRAMES frames in a row. streak
+    (label -> frames in a row) is updated in place."""
+    here = {o.label for o in found}
+    for label in list(streak):
+        if label not in here:
+            del streak[label]
+    for label in here:
+        streak[label] = streak.get(label, 0) + 1
+    return [o for o in found if streak[o.label] >= OBSTACLE_FRAMES]
 
 
 async def depth_task(app: web.Application, jpeg: bytes, taken: float | None = None) -> None:

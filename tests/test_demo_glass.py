@@ -86,3 +86,33 @@ def test_glass_seen_in_one_frame_and_gone_in_the_next_is_not_told():
         assert server.glass_ahead(app, jpeg(), 640, 480) is None
     seg.fixed = glass
     assert server.glass_ahead(app, jpeg(), 640, 480) is not None
+
+
+def test_glass_that_starts_at_the_feet_is_the_floor_not_a_door():
+    # a glossy floor is segmented from the bottom of the picture up: never seen coming
+    seg = Fixed(mask(slice(10, 320), slice(110, 210)))
+    app = server.build_app(glass=seg)
+    app["mw"].gravity = tilted(20)
+    for _ in range(server.GLASS_FRAMES + 5):
+        assert server.glass_ahead(app, jpeg(), 640, 480) is None
+
+
+def test_glass_seen_coming_stays_when_it_reaches_the_feet_and_the_user_waits():
+    seg = Fixed(mask(slice(40, 240), slice(110, 210)))
+    app = server.build_app(glass=seg)
+    app["mw"].gravity = tilted(20)
+    now = [100.0]
+    app["mw"].clock = lambda: now[0]
+    for _ in range(server.GLASS_FRAMES):
+        far = server.glass_ahead(app, jpeg(), 640, 480)
+    assert far is not None
+    seg.fixed = mask(slice(10, 320), slice(110, 210))  # the door fills the picture
+    for _ in range(40):  # and the user stands at it for 20 s
+        now[0] += 0.5
+        assert server.glass_ahead(app, jpeg(), 640, 480) is not None
+    seg.fixed = np.zeros((S, S), np.float32)  # it goes out of the path, then is at the feet
+    server.glass_ahead(app, jpeg(), 640, 480)
+    now[0] += 10
+    seg.fixed = mask(slice(10, 320), slice(110, 210))
+    for _ in range(server.GLASS_FRAMES + 2):
+        assert server.glass_ahead(app, jpeg(), 640, 480) is None

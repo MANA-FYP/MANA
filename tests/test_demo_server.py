@@ -735,3 +735,18 @@ def test_a_stuck_dashboard_does_not_delay_the_phone(monkeypatch):
     monkeypatch.setattr(server, "DASHBOARD_SEND_TIMEOUT_S", 0.6)
     delay = run(go())
     assert delay < 0.2, delay
+
+
+def test_an_obstacle_is_told_to_the_core_only_after_frames_in_a_row():
+    from demo import server, vision
+
+    streak = {}
+    chair, person = (
+        vision.Obstacle("chair", 0.9, 2.0, 0.0),
+        vision.Obstacle("person", 0.9, 2.0, 0.0),
+    )
+    told = [server.persistent(streak, [chair]) for _ in range(server.OBSTACLE_FRAMES)]
+    assert [bool(t) for t in told] == [False] * (server.OBSTACLE_FRAMES - 1) + [True]
+    assert server.persistent(streak, [chair, person]) == [chair]  # the person is new
+    assert server.persistent(streak, []) == [] and streak == {}  # one empty frame ends it
+    assert server.persistent(streak, [chair]) == []
