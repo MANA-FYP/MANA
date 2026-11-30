@@ -55,6 +55,7 @@ setup(
             "zone_node = mana_sim.zone_node:main",
             "odom_check = mana_sim.odom_check:main",
             "scan_cloud = mana_sim.scan_cloud:main",
+            "level_frame_node = mana_sim.level_frame_node:main",
         ]
     },
 )
