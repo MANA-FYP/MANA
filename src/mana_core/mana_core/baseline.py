@@ -63,6 +63,9 @@ class BaselineController:
     def on_presence(self, report) -> None:
         """Nor is Wi-Fi presence (#194)."""
 
+    def on_health(self, report) -> None:
+        """Nor is health."""
+
     def on_command(self, command: Command, trust: float) -> None:
         if command == Command.STOP:
             self.stopped_by_user = True

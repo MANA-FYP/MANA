@@ -16,6 +16,7 @@ from mana_core.decision import (
     DecisionCore,
     Ground,
     GroundReport,
+    HealthReport,
     Limits,
     Link,
     LinkReport,
@@ -1607,6 +1608,27 @@ def test_a_stop_still_stops_while_the_tracks_are_kept():
     _obstacle_at(c, LIM.obstacle_stop_m / 2, NOW + 0.5)
     d = fed(c, flat, NOW + 0.5)
     assert d.stop and d.mode == Mode.TRACKS and d.reason == "Obstacle ahead, stopping"
+
+
+@pytest.mark.parametrize(
+    "battery, reason",
+    [(0.05, "Battery very low, slowing down"), (0.15, "Battery low, charge soon")],
+)
+def test_the_tracks_are_kept_after_a_curb_with_the_battery_low(battery, reason):
+    """The health branches came in from main below "hold tracks": they keep the tracks for
+    tracks_min_s too, slowly, or a low battery would bring back the flap."""
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW)
+    out = []
+    for i in range(1, 60):
+        t = NOW + i * 0.1
+        c.on_health(HealthReport(t, 0.9, battery))
+        out.append((t, fed(c, flat, t)))
+    kept = [d for t, d in out if t - NOW < LIM.tracks_min_s - 0.05]
+    assert any(d.reason == reason for d in kept)
+    assert all(d.mode == Mode.TRACKS and d.speed_limit <= LIM.slow for d in kept)
+    assert out[-1][1].mode == Mode.WHEELS and out[-1][1].reason == reason
 
 
 def test_wheels_to_tracks_is_immediate():
