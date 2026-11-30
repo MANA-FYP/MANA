@@ -130,7 +130,7 @@ def read_folders(folders: list[Path]) -> Found:
                             from_trace("gazebo", p.stem, sc, gs.trace_from_json(p.read_text()))
                         )
                     elif isinstance(d, dict) and "legs" in d:
-                        f.runs += [leg_run(x) for x in d["legs"]]
+                        f.runs += [r for x in d["legs"] if (r := leg_run(x)) is not None]
                     elif isinstance(d, dict) and "edge_crossings" in d and "arm" in d:
                         f.assist.append(d)
                     elif isinstance(d, dict) and p.name == "walks_false.json":
@@ -152,14 +152,30 @@ def read_folders(folders: list[Path]) -> Found:
     return f
 
 
-def leg_run(leg: dict) -> Run:
+def leg_mishaps(leg: dict) -> list[str]:
+    """The falls, hits and wheels on the stairs of a route leg: route_check writes them, joined by
+    "; ", as the detail of its failed "no mishap" mark (they were dropped, so the route stage
+    always gave 0 falls and 0 collisions: #305 review)."""
+    return [
+        part.strip()
+        for m in leg["marks"]
+        if m["text"].startswith("no mishap") and not m["ok"]
+        for part in str(m.get("detail", "")).split(";")
+        if part.strip() and part.strip() != "none"
+    ]
+
+
+def leg_run(leg: dict) -> Run | None:
+    """One route leg as a run; None for a leg that was not played, which is no run of the route."""
+    if leg.get("outcome") == "not played":
+        return None
     marks = [(m["text"], bool(m["ok"])) for m in leg["marks"]]
     stopped = bool(leg.get("stops"))
     return Run(
         "gazebo-route",
         LEG_TO_SCENARIO.get(leg["leg"], ""),
         marks,
-        [],
+        leg_mishaps(leg),
         stopped,
         stopped
         or any(

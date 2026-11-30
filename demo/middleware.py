@@ -1115,7 +1115,7 @@ class Middleware:
         words = re.findall(r"[a-z']+", text)
         # in a sentence only "stop" acts (the server drops the rest), so only it is written down
         sentence = in_sentence(text)
-        asks = assistant.starts_question(text)  # "why did you stop" asks, it does not stop
+        asks = assistant.asks_why_stopped(text)  # "why did you stop" asks; "can you stop" stops
         found = [
             COMMAND_TEXT[WORD_COMMANDS[w]]
             for w in words
@@ -1332,7 +1332,9 @@ class Middleware:
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
             if near and trust >= self.core.limits.min_trust:
-                if source in self._edge_once:
+                # a farther drop never takes the place of a nearer edge still remembered, or the
+                # next level report would clear the near one with it (#256 review)
+                if source in self._edge_once and (kept is None or distance_m <= kept[1]):
                     self._edges[source] = Edge(walked + distance_m, walked, heading, ground, trust)
                 self._edge_once.add(source)
             else:

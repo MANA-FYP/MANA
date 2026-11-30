@@ -9,6 +9,7 @@
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
     ros2 launch mana_sim world.launch.py odom:=wheels     # odom from the wheels and gyro (drifts)
+    ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
     ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
 
 The launch file sets the model path, starts Gazebo, bridges the chair's topics to ROS 2
@@ -38,6 +39,7 @@ from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from mana_sim.frames import depth_mount
+from mana_sim.payload import MODEL, params_yaml, with_rider
 from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
 
 
@@ -53,6 +55,21 @@ def bare_world(world: str) -> str:
         out.write(text)
     path = os.path.join(folder, "mana_route_no_rendering.sdf")
     os.replace(part, path)
+    return path
+
+
+def with_payload(world: str, payload_kg: float) -> str:
+    """A copy of the world with a rider on the chair, and next to it the core's parameters for
+    that rider (core_payload.yaml: a second --params-file for core_node). Paths as in bare_world."""
+    with open(world) as f:
+        text = with_rider(f.read(), MODEL.read_text(), payload_kg)
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    with open(os.path.join(folder, "core_payload.yaml"), "w") as out:
+        out.write(params_yaml(payload_kg))
+    path = os.path.join(folder, "mana_route_payload.sdf")
+    with open(path, "w") as out:
+        out.write(text)
     return path
 
 
@@ -78,6 +95,9 @@ def gazebo(context):
     world = LaunchConfiguration("world").perform(context) or os.path.join(
         get_package_share_directory("mana_sim"), "worlds", "mana_route.sdf"
     )
+    payload_kg = float(LaunchConfiguration("payload_kg").perform(context))
+    if payload_kg > 0:
+        world = with_payload(world, payload_kg)
     if LaunchConfiguration("sensors").perform(context) == "false":
         world = bare_world(world)
     headless = LaunchConfiguration("headless").perform(context) == "true"
@@ -111,6 +131,11 @@ def generate_launch_description():
                 description="false: no cameras and no lidar (a machine with no GPU)",
             ),
             DeclareLaunchArgument(
+                "payload_kg",
+                default_value="0",
+                description="a rider's mass at the seat, in kg (0: none)",
+            ),
+            DeclareLaunchArgument(
                 "lidar",
                 default_value="2d",
                 description="2d, or 3d: a 16-beam lidar, cut into the same level scan (needs "
@@ -129,9 +154,30 @@ def generate_launch_description():
                 "weights", default_value="yolo26n.pt", description="the object detector's weights"
             ),
             DeclareLaunchArgument(
+                "stairs_weights",
+                default_value="",
+                description="stairs segmentation weights for the camera's ground classifier "
+                "(tools/train_stair_seg.py): the chair's second ground sensor; empty: none",
+            ),
+            DeclareLaunchArgument(
                 "odom",
                 default_value="ground_truth",
                 description="ground_truth, or wheels: from the wheels and the gyro (#43)",
+            ),
+            DeclareLaunchArgument(
+                "wheel_gain",
+                default_value="1.0",
+                description="odom:=wheels: the wheels read this times the real speed (slip)",
+            ),
+            DeclareLaunchArgument(
+                "wheel_gain_from_s",
+                default_value="0.0",
+                description="simulation time from which wheel_gain applies",
+            ),
+            DeclareLaunchArgument(
+                "tracker",
+                default_value="none",
+                description="none, pid or mpc: a speed tracker between the request and the drives",
             ),
             DeclareLaunchArgument(
                 "driver",
@@ -214,6 +260,7 @@ def generate_launch_description():
                 parameters=[
                     {
                         "use_sim_time": True,
+                        "tracker": LaunchConfiguration("tracker"),
                         "follow_driver": ParameterValue(
                             LaunchConfiguration("driver"), value_type=bool
                         ),
@@ -231,7 +278,18 @@ def generate_launch_description():
                 package="mana_sim",
                 executable="sensors_node",
                 output="screen",
-                parameters=[{"use_sim_time": True, "odom_from": LaunchConfiguration("odom")}],
+                parameters=[
+                    {
+                        "use_sim_time": True,
+                        "odom_from": LaunchConfiguration("odom"),
+                        "wheel_gain": ParameterValue(
+                            LaunchConfiguration("wheel_gain"), value_type=float
+                        ),
+                        "wheel_gain_from_s": ParameterValue(
+                            LaunchConfiguration("wheel_gain_from_s"), value_type=float
+                        ),
+                    }
+                ],
             ),
             # MANA's own position source (GPS, then the lidar map) and alert link. The simulated GPS
             # gives no covariance, so its error is the 1.5 m of a good fix
@@ -274,6 +332,19 @@ def generate_launch_description():
                 output="screen",
                 parameters=[{"use_sim_time": True}],
                 condition=IfCondition(LaunchConfiguration("panel")),
+            ),
+            # stairs from the simulated RGB camera: the camera's half of the two-sensor rule for
+            # stairs, with the same segmentation models as the phone demo
+            Node(
+                package="mana_perception",
+                executable="classifier_node",
+                output="screen",
+                parameters=[
+                    {"use_sim_time": True, "segmenter": LaunchConfiguration("stairs_weights")}
+                ],
+                condition=IfCondition(
+                    PythonExpression(["'", LaunchConfiguration("stairs_weights"), "' != ''"])
+                ),
             ),
             # obstacles from the simulated RGB camera (camera/image, camera/camera_info)
             Node(

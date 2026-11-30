@@ -54,6 +54,11 @@ setup(
             "panel_node = mana_sim.panel_node:main",
             "loop_driver = mana_sim.loop_driver_node:main",
             "zone_node = mana_sim.zone_node:main",
+            "odom_check = mana_sim.odom_check:main",
+            "scan_cloud = mana_sim.scan_cloud:main",
+            "health_sim = mana_sim.health_sim:main",
+            "truth_probe = mana_sim.truth_probe:main",
+            "hil_bridge = mana_sim.hil_bridge:main",
             "level_frame_node = mana_sim.level_frame_node:main",
         ]
     },

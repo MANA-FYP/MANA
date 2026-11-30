@@ -32,15 +32,12 @@ def todo(root: Path, split: str = "train") -> list[tuple[Path, Path]]:
     return found
 
 
-def main(argv: list[str] | None = None) -> int:
+def estimate(jobs: list[tuple[Path, Path]]) -> None:
+    """Depth Anything V2 on each (frame, output) pair, saved as .npy in metres (float16)."""
     import torch
     from PIL import Image
     from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
-    args = sys.argv[1:] if argv is None else argv
-    root = Path(args[0]) if args else Path("datasets/sanpo")
-    jobs = todo(root, args[1] if len(args) > 1 else "train")
-    print(f"frames: {len(jobs)}", flush=True)
     on = "cuda" if torch.cuda.is_available() else "cpu"
     processor = AutoImageProcessor.from_pretrained(MODEL)
     model = AutoModelForDepthEstimation.from_pretrained(MODEL).eval().to(on)
@@ -49,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         frame, out = job
         return Image.open(frame).convert("RGB").resize((640, 360)), out
 
-    with ThreadPoolExecutor(8) as ex:
+    with ThreadPoolExecutor(4) as ex:
         for i in range(0, len(jobs), 16):
             batch = list(ex.map(load, jobs[i : i + 16]))
             size = {"height": 266, "width": 476}
@@ -59,6 +56,16 @@ def main(argv: list[str] | None = None) -> int:
             for d, (_, out) in zip(depth, batch, strict=True):
                 out.parent.mkdir(exist_ok=True)
                 np.save(out, d.astype(np.float16))
+            if i % 800 == 0:
+                print(f"depth {i}/{len(jobs)}", flush=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    root = Path(args[0]) if args else Path("datasets/sanpo")
+    jobs = todo(root, args[1] if len(args) > 1 else "train")
+    print(f"frames: {len(jobs)}", flush=True)
+    estimate(jobs)
     print("done", flush=True)
     return 0
 
