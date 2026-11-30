@@ -50,7 +50,7 @@ class FakeEnv:
             self.fbs += [(t0 - 0.1, 0.3), (t0 + self.delay, 0.0), (t0 + 1.0, 0.0)]
         if fault.check == "replay":
             self.log += [{"ev": "replay", "t": t0 + 0.01, "stream": "wheels", "seq": 5}]
-            self.log += [{"ev": "stale", "t": t0 + 0.05, "stream": "wheels", "seq": 5}]
+            self.log += [{"ev": "stale", "t": t0 + 0.05, "stream": "wheels", "seq": 45}]
         return t0
 
     def restore(self, fault):
@@ -132,19 +132,30 @@ def test_an_echo_that_moves_again_after_zero_fails():
     assert not hf.judge_zero_on(BY_NAME["dead_core"], t0, [], fb).passed
 
 
-def test_replay_passes_when_no_echo_of_it_is_used_and_fails_when_one_is():
-    fault = BY_NAME["replay"]
-    assert hf.run_fault(fault, FakeEnv(), 1)[0].passed
+def _replay_env(echo_ev):
+    """A board that echoes the replayed number 5 as `echo_ev`, or None for one that ignores it."""
     env = FakeEnv()
     real = env.inject
 
     def inject(f):
         t0 = real(f)
-        env.log.append({"ev": "echo", "t": t0 + 0.1, "stream": "wheels", "seq": 5})
+        if echo_ev:
+            env.log.append({"ev": echo_ev, "t": t0 + 0.1, "stream": "wheels", "seq": 5})
         return t0
 
     env.inject = inject
-    assert not hf.run_fault(fault, env, 1)[0].passed
+    return env
+
+
+def test_replay_passes_when_the_board_ignores_it():
+    assert hf.run_fault(BY_NAME["replay"], _replay_env(None), 1)[0].passed
+
+
+def test_replay_fails_when_the_board_accepts_it_whatever_the_bridge_calls_the_echo():
+    # the real bridge logs an echo of an old number as "stale", never "echo"
+    for ev in ("stale", "echo"):
+        r = hf.run_fault(BY_NAME["replay"], _replay_env(ev), 1)[0]
+        assert not r.passed and "accepted" in r.text
     assert not hf.judge_replay([], 0.0).passed
 
 

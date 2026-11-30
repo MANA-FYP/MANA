@@ -118,11 +118,12 @@ def judge_replay(events, t0) -> Run:
     replays = [(e["stream"], e["seq"]) for e in events if e["ev"] == "replay" and e["t"] >= t0]
     if not replays:
         return Run(False, None, "no replay in the bridge log")
-    used = [e for e in events if e["ev"] == "echo" and e["t"] >= t0]
-    if any((e["stream"], e["seq"]) in replays for e in used):
-        return Run(False, None, "an echo of the replayed command was used")
-    stale = sum(e["ev"] == "stale" and e["t"] >= t0 for e in events)
-    return Run(True, None, f"{len(replays)} replayed, none used ({stale} echoes dropped as stale)")
+    # The board echoes everything it accepts, and the bridge logs an old number as "stale",
+    # so an echo of a replayed number, logged as "echo" or "stale", means the board took it.
+    taken = [e for e in events if e["ev"] in ("echo", "stale") and e["t"] >= t0]
+    if any((e["stream"], e["seq"]) in replays for e in taken):
+        return Run(False, None, "the board echoed the replayed command, so it accepted it")
+    return Run(True, None, f"{len(replays)} replayed, none echoed back")
 
 
 def run_fault(fault: Fault, env, runs: int, window_s: float | None = None) -> list[Run]:
