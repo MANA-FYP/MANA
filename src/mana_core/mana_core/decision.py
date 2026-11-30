@@ -100,6 +100,9 @@ SELF_READ_M = 0.3
 FLIGHT_RUN_M = 1.0  # level this far on from the yes, stairs down elsewhere are not its flight
 FLIGHT_SLACK_M = 0.2  # the travelled distance is an estimate, from the speeds allowed
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
+# a change reported this far past where its sensor saw the ground end is behind a hole: the 3D
+# camera's reader counts this much missing ground as a drop (depth.Settings.hole_m)
+HOLE_M = 0.3
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
 # from an edge (the camera's classifier has no drops, the lidar's plane is above the ground)
@@ -551,6 +554,15 @@ class DecisionCore:
         return max(0.0, distance_m - ahead)
 
     def on_ground(self, report: GroundReport) -> None:
+        if report.distance_m >= report.seen_to_m + HOLE_M:  # NaN never is
+            # a change past where the ground seen ends: the edge is where it ends, a drop of
+            # unknown depth. In Gazebo the 3D camera saw the floor end at 1.6 m, at a 0.65 m pit,
+            # and read the pit's far side 1 m further on as stairs down (0.16 to 0.21 m), a curb
+            # or a drop: with the camera's stairs, the chair asked to go down into the pit. Of
+            # 1,285 stairs down it read in twelve runs at the flight, none were past that point
+            report = replace(
+                report, ground=Ground.DROP, distance_m=report.seen_to_m, step_height_m=math.nan
+            )
         self._keep(self.ground_own, report.source, report)
         r = self._from_front(report)
         if (
@@ -995,9 +1007,28 @@ class DecisionCore:
             self.down_ok
             and not report.relabelled
             and report.step_height_m <= self.limits.riser_max_m
-            and report.distance_m > self.mount.travel_m(self.moving_speed)
+            and (
+                report.distance_m > self.mount.travel_m(self.moving_speed)
+                or self._other_sensor_late(report)
+            )
             and self._where_yes_was_given(report)
         )
+
+    def _other_sensor_late(self, report: GroundReport) -> bool:
+        """No other sensor has a usable report, and the last one each gave, no more than hold_s
+        too old, saw stairs or a step: it came late, which is no disagreement. In Gazebo the
+        classifier's stairs, every 0.27 s and stamped about 0.3 s before they arrive, were too old
+        now and then at the top edge, and the 3D camera's stairs down at 0 m alone stopped the chair
+        there five or six times; each restart counted travel the chair never made, and the yes
+        ended. Another sensor that says level ground, or that is quiet for longer, still stops."""
+        lim = self.limits
+        own = SENSOR_OF.get(report.source, report.source)
+        others = [
+            r
+            for r in self.ground.values()
+            if SENSOR_OF.get(r.source, r.source) != own and self._ok(r, lim.max_age_s + lim.hold_s)
+        ]
+        return bool(others) and all(r.ground in STEPS and not self._ok(r) for r in others)
 
     def _where_yes_was_given(self, report: GroundReport) -> bool:
         """The stairs down are where they began when the yes was given, along the way the device
