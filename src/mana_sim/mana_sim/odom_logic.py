@@ -6,6 +6,11 @@ disagree about how far the chair moved in the last few seconds, the position is 
 trusted, and stays so until it is reset (a relocalisation): the windowed signal alone forgets a
 slip after one window, while the poses stay apart.
 
+While the lidar is degenerate (a corridor, below) the lidar odometry slides and its motion says
+nothing: no disagreement is counted, and the comparison window starts afresh when the scan fixes
+the chair again, so that one drift episode neither flags the position nor leaks into the windows
+after it. A slip, by contrast, shows in every window as the wheels moving more than the lidar.
+
 The frames of the two sources differ, so each one's motion over the window is taken in
 the body frame at the window's start; only that motion is compared, never the poses.
 
@@ -47,6 +52,7 @@ class Verdict:
     trusted: bool  # latched: False from the first disagreement until reset(), and while stale
     agree_recently: bool = True  # the windowed signal: the motions over the window agree now
     stale: bool = False  # a source has not been heard from for stale_s
+    gated: bool = False  # the lidar is degenerate: nothing compared, the window restarts
 
 
 class OdomCheck:
@@ -61,7 +67,9 @@ class OdomCheck:
                       differ for good though the motions over the window agree again. It is also
                       False while either source is older than stale_s (not latched: it returns when
                       both are fresh).
-    Under min_span_s of history there is nothing to compare."""
+    Under min_span_s of history there is nothing to compare. While degenerate is True nothing is
+    compared and the history is dropped, so after it a window of min_span_s builds up afresh and no
+    window spans the degenerate stretch; degenerate=None (not known) is the plain comparison."""
 
     def __init__(
         self,
@@ -84,11 +92,21 @@ class OdomCheck:
         self.last_gap = (0.0, 0.0)
 
     def update(
-        self, t: float, a: Pose, b: Pose, age_a_s: float = 0.0, age_b_s: float = 0.0
+        self,
+        t: float,
+        a: Pose,
+        b: Pose,
+        age_a_s: float = 0.0,
+        age_b_s: float = 0.0,
+        degenerate: bool | None = None,
     ) -> Verdict:
-        """a, b: the latest poses at time t; age_*_s: how long ago each source was heard."""
+        """a, b: the latest poses at time t; age_*_s: how long ago each source was heard;
+        degenerate: the lidar does not fix the chair along some direction (None: not known)."""
         if max(age_a_s, age_b_s) > self.stale_s:  # a frozen pose against a moving one is no gap
             return Verdict(*self.last_gap, False, self.agree, True)
+        if degenerate:
+            self.history.clear()
+            return Verdict(0.0, 0.0, self.trusted, self.agree, gated=True)
         if self.history and t < self.history[-1][0]:
             self.history.clear()  # the clock went back
         self.history.append((t, a, b))
