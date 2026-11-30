@@ -431,7 +431,7 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         # the phone sends the whole phrase first ("heard"), so a word is not written down twice;
         # and in a sentence only "stop" acts: "where do I go" is not "go"
         word = str(d.get("word", ""))
-        # and a question ("why did you stop") only asks: its "stop" does not stop
+        # and "why did you stop" only asks: its "stop" does not stop (any other phrase's does)
         letters = re.sub(r"[^a-z]", "", word.lower())
         asking = app["live"].get("in_question")
         if not app["live"].get("in_sentence") or (letters == "stop" and not asking):
@@ -440,7 +440,7 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         text, final = str(d.get("text", "")), bool(d.get("final", True))
         if final:
             app["live"]["in_sentence"] = in_sentence(text)
-            app["live"]["in_question"] = assistant.starts_question(text)
+            app["live"]["in_question"] = assistant.asks_why_stopped(text)
         mw.on_heard(text, now, final=final)
     elif kind == "button":
         command = BUTTONS.get(str(d.get("name", "")).lower())
