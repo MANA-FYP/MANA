@@ -794,14 +794,6 @@ def test_texture_tells_a_covered_or_black_lens_from_a_picture_of_something():
     assert dz.texture(_jpeg(room)) > 2.6
 
 
-@pytest.fixture(autouse=True)
-def _frames_are_flat_colour(request, monkeypatch):
-    """The server tests send a plain colour as the camera frame, with a stand-in depth model: that
-    would be a covered lens to the texture check, which has its own tests."""
-    if "texture" not in request.node.name:
-        monkeypatch.setattr(dz, "NO_TEXTURE", -1.0)
-
-
 def test_a_covered_lens_with_no_texture_gets_no_ground_reading_and_teaches_the_reader_nothing():
     pytest.importorskip("PIL")
     from demo import server
