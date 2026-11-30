@@ -392,6 +392,12 @@ KIND_PRIORITY = {
 }
 # which way a door ahead opens, from its sign (demo/doorsign.py): on foot, and in a chair, where
 # a door that opens towards the user is hard to open alone
+# and from its hardware, with no sign read: a guess, so a pull is only "probably"
+HARDWARE_TEXT = {
+    "push": "Door ahead. Push plate: push to open.",
+    "pull": "Door ahead. Handle: probably pull.",
+}
+SIGN_HOLD_S = 30.0  # a read sign is not contradicted by hardware for this long
 DOOR_TEXT = {
     ("push", True): "Door ahead. Push to open.",
     ("pull", True): "Door ahead. Pull to open.",
@@ -545,6 +551,7 @@ class Middleware:
         self._ever_active: set[str] = set()
         self._available_since: dict[str, float] = {}
         self._said_at: dict[str, float] = {}
+        self._sign_at: float | None = None  # when a PUSH or PULL sign was last read
         # when the way to the destination was last said: the time, the distance walked by then and
         # its clock hour
         self._guided: tuple[float, float, float] | None = None
@@ -1183,7 +1190,16 @@ class Middleware:
         """A sign says PUSH or PULL (demo/doorsign.py): told once, not again within 10 s. door:
         a door was in view; without one, only what the sign says is told."""
         now = self.clock() if now is None else now
+        self._sign_at = now
         self._decide(now, "door", (DOOR_TEXT if door else SIGN_TEXT)[(side, self.on_foot)])
+
+    def on_door_hardware(self, side: str, now: float | None = None) -> None:
+        """A door's hardware says push or pull (demo/door_hardware.py), a guess: never said within
+        SIGN_HOLD_S of a read sign, which always wins."""
+        now = self.clock() if now is None else now
+        if self._sign_at is not None and now - self._sign_at < SIGN_HOLD_S:
+            return
+        self._decide(now, "door", HARDWARE_TEXT[side])
 
     def on_detections(
         self, found: list[tuple[str, float | None]], now: float | None = None
