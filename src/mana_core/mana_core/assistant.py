@@ -96,6 +96,21 @@ def starts_question(text: str) -> bool:
     return bool(lead) and lead[0] in QUESTION_STARTS
 
 
+# "why did you stop" and the like, and nothing more: only these ask about a stop without asking
+# for one. Any other phrase with "stop" in it still stops, question or not ("can you stop",
+# "what are you doing, stop", "why don't you stop"): a spoken stop is never lost (#270 review)
+_WHY_STOPPED = re.compile(
+    r"^(mana )?why( (did|do|does|are|were|was|is|have|has|had))?( (you|we|it|mana|the chair))?"
+    r" (stop|stops|stopped|stopping)( (here|there|now|again|just now))?$"
+)
+
+
+def asks_why_stopped(text: str) -> bool:
+    """Whether a phrase only asks why the device stopped ("why did you stop"), so its "stop" must
+    not stop it, or the answer would be "stopped by you"."""
+    return bool(_WHY_STOPPED.match(" ".join(_lead(text))))
+
+
 def is_question(text: str) -> bool:
     """Whether a phrase asks MANA something: it starts with a question word or with "mana", or it
     holds a whole intent phrase (two or more words, spelt exactly: "way clear"). One word such as
