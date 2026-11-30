@@ -1069,7 +1069,13 @@ class DecisionCore:
         return BATTERY_CRITICAL if self._battery_below(self.limits.battery_critical) else None
 
     def _slipping(self) -> bool:
-        return self._ok(self.motion) and self.motion.wheel_slip
+        """Wheel slip, but not while the slides move after a change to wheels: the tracks going
+        up pull the wheels against the odometry, and that is no slip. In Gazebo, on the street
+        past the curb, the chair went to wheels, "slipped" 0.1 s later, went back to tracks, and
+        each change started the slides' time again. After a change to tracks it still counts, so
+        real slip keeps the chair on tracks at slow speed (on level ground nothing else would)."""
+        settling = self.mode == Mode.WHEELS and self._switching()
+        return self._ok(self.motion) and self.motion.wheel_slip and not settling
 
     def _step_still_ahead(self) -> GroundReport | None:
         """On tracks for a step, the nearest step up or curb a sensor still measures ahead within

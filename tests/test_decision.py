@@ -1629,6 +1629,75 @@ def test_a_way_report_is_measured_from_the_chairs_furthest_point():
     assert c.from_front_m(Source.DEPTH_CAMERA, 0.5) == 0.0
 
 
+# ---- no flap on the street after the curb: the tracks' own slide is not wheel slip
+
+
+def _after_the_curb(c):
+    """On tracks past a curb, level for seconds; returns the time the chair goes back to wheels."""
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    fed(c, both, NOW)
+    assert c.mode == Mode.TRACKS
+    for i in range(1, 60):
+        d = fed(c, flat, NOW + i * 0.1)
+        if d.mode == Mode.WHEELS:
+            return NOW + i * 0.1
+    raise AssertionError("never went back to wheels")
+
+
+def _slip(c, at):
+    c.on_ground(GroundReport(at, 0.9, CAM, Ground.FLAT))
+    c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.FLAT))
+    c.on_motion(MotionReport(at, 0.9, wheel_slip=True))
+    return c.tick(at)
+
+
+def test_the_slides_moving_after_a_change_to_wheels_are_not_wheel_slip():
+    """The Gazebo street flap: the tracks retract, the wheels and the odometry disagree for a
+    moment, "Wheel slip, changing to tracks" sent them down again, and each change started the
+    slides' time over."""
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    for dt in (0.1, 0.5, 2.0):
+        d = _slip(c, t + dt)
+        assert (d.mode, d.reason) == (Mode.WHEELS, "Level ground")
+
+
+def test_real_wheel_slip_after_the_slides_have_stopped_still_changes_to_tracks():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = _slip(c, t + c.mount.switch_s + 0.1)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Wheel slip, changing to tracks")
+
+
+def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_stops():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 0.8)), t + 0.2)
+    assert (d.mode, d.reason) == (Mode.TRACKS, "Curb ahead, changing to tracks")
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = fed(c, (ground(DEPTH, Ground.CURB, 0.2),), t + 0.2)  # one sensor only: a stop
+    assert d.stop and d.reason == STEP_STOP
+
+
+def test_real_wheel_slip_held_for_seconds_stays_on_tracks_at_slow_speed():
+    """Review of #312: slip was ignored while the slides moved after the change to tracks that
+    the slip itself caused, so level ground sent the chair back to wheels at full speed and the
+    flap went on (67 of 70 ticks at full speed)."""
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(30):
+        fed(c, flat, 100.0 + i * 0.1)
+    assert c.mode == Mode.WHEELS
+    full = 0
+    for i in range(70):
+        d = _slip(c, 103.0 + i * 0.1)
+        assert d.mode == Mode.TRACKS and d.speed_limit <= c.limits.slow
+        full += d.speed_limit == 1.0
+    assert full == 0
+
+
 # ---- the second review of #262: nothing the camera classifier sees vouches for a drop, and a yes
 # that was never used ends
 
