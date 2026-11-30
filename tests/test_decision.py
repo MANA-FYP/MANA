@@ -1008,7 +1008,8 @@ def test_after_the_yes_a_drop_past_where_the_stairs_began_does_not_vouch():
     flat = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
     for k in range(1, 12):  # 1.1 s at 0.36 m/s
         fed(c, flat, NOW + 0.1 + k / 10, motion=0.3)
-    assert c.travelled_m - c.down_start_m > LIM.down_near_m
+    # a drop at the 3D camera's own 0 m is this far past where they began
+    assert c.travelled_m + SIM.depth_camera_m - c.down_start_m > LIM.down_near_m
     reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 1.3, 0.0, 0.6))
     assert fed(c, reports, NOW + 1.3, motion=0.3).stop
 
@@ -1742,6 +1743,21 @@ def test_on_the_chair_a_drop_seen_just_after_the_stairs_stops_at_once(pitch):
     reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.1, 0.75))
     d = fed(c, reports, NOW + 0.2, motion=pitch)
     assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
+
+
+@pytest.mark.parametrize("classifier", [False, True], ids=["camera", "classifier"])
+def test_on_the_chair_pitched_a_drop_nearer_than_where_the_stairs_begin_stops_at_once(classifier):
+    """Third review of #262, with the simulated chair's mount: pitched 0.3 rad, the 3D camera's
+    stairs down 0.5 m ahead, then a 0.75 m drop 0.1 m ahead. From the tracks' front, 0.75 m past
+    the 3D camera, both are at 0 m, so they looked like one place and the chair went on 0.29 m.
+    From the sensor's own distance the drop is 0.4 m nearer: it stops on the first tick."""
+    c = yes_at(0.5, SIM)
+    fed(c, stairs_down(0.5), NOW + 0.15, motion=0.3)
+    cls = (ground(CLS, Ground.STAIRS_UP),) if classifier else ()
+    for k in range(10):
+        at = NOW + 0.25 + k / 10
+        d = fed(c, (*cls, ground(CAM, Ground.FLAT), drop(at, 0.1, 0.75)), at, motion=0.3)
+        assert (d.stop, d.reason) == (True, "Drop ahead, stopping"), k
 
 
 def test_a_yes_never_used_ends_when_the_classifier_alone_still_sees_stairs():

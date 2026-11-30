@@ -1520,7 +1520,7 @@ python3 tools/eval_door_signs.py --ann TextOCR_0.1_train.json TextOCR_0.1_val.js
 python3 tools/door_sign_sizes.py --root datasets/gsds --hard
 ```
 
-## Down the campus flight with the chair's own two ground sensors (26 November 2026)
+## Down the campus flight with the chair's own two ground sensors: the rules, the flight needs #309 (26 November 2026)
 
 The chair's camera now runs the phone demo's stairs segmentation model (`stairs_plain.pt`, trained
 on SANPO's real walks) as its ground classifier (`classifier_node`, `segmenter` parameter;
@@ -1535,7 +1535,7 @@ comes, it took these changes to reach the plaza:
 |---|---|
 | The classifier says "stairs" with no way up or down, so after the yes its stairs did not count as stairs down, and the chair stopped on the flight | after a yes, the classifier's stairs keep the yes while the 3D camera reads the top edge as a drop. They are never a second sensor's stairs down and never vouch for a drop: that was the first version, and the review showed it carried the chair over a real 0.5 to 0.75 m drop |
 | Past the top edge the 3D camera read four hidden risers as one 0.69 m drop | `down_drop_m` 0.6 to 0.8 |
-| At the top edge the camera looks over it at the floor below and says level, so the drop stopped the chair, by turns | after a yes, a drop up to `down_drop_m` is those stairs when the camera's own stairs down are in the same frame, or, pitched nose down, when a sensor's own stairs down were seen within `down_forget_s` and the chair is within `down_near_m` (0.3 m) of where they began; never with a curb in sight (a ledge). A drop taken for the stairs this way is no sensor's agreement. Level, with only the classifier's stairs, it stops, so the top edge may stop the chair there again until the runs are repeated |
+| At the top edge the camera looks over it at the floor below and says level, so the drop stopped the chair, by turns | after a yes, a drop up to `down_drop_m` is those stairs when the camera's own stairs down are in the same frame, or, pitched nose down, when a sensor's own stairs down were seen within `down_forget_s` and the drop is within `down_near_m` (0.3 m) of where they began, both from the sensor's own distance (from the tracks' front, 0.75 m past the 3D camera, everything nearer is clamped to one place), and no drop's stop holds; never with a curb in sight (a ledge). A drop taken for the stairs this way is no sensor's agreement. Level, with only the classifier's stairs, it stops, so the top edge may stop the chair there again until the runs are repeated |
 | Two-thirds of the way down the camera sees the level floor at the foot; the 3D camera's stairs down alone stopped the chair on the stairs | after a yes, pitched nose down on the flight, one sensor's stairs down do not stop it; a drop still does |
 | The lidar, pitched down, meets the steps below | going down after a yes, the lidar's obstacle is the steps only from where its plane meets the ground (`lidar_height_m / tan(pitch) - 0.3 m`) and never nearer than the stop distance: with the simulated chair's mount the ground line alone ignored a person 0.2 to 0.5 m ahead at 0.4 to 0.55 rad (the lidar sends no scan above 0.17 rad in Gazebo, so it never showed there) |
 | A yes that was never used ended never: the classifier's stairs alone kept it, and a flight 3.6 m on was gone down unasked | the classifier's stairs keep the yes only while the 3D camera reads a drop no deeper than `down_drop_m`; after going down pitched, level for `level_hold_s` ends it, so the next flight is asked |
@@ -1555,6 +1555,12 @@ added here with their commands. Known limits of the current rules: a landing of 
 shorter than `level_hold_s` (2 s, about 0.7 m at the slow speed) does not end the yes; and pitched
 nose down, a drop within `down_near_m` of where the stairs began, within `down_forget_s`, is still
 taken for them.
+
+These rules alone do not take the chair down the flight. On the lab PC on 30 November, this branch
+alone went down in 0 of 3 runs with a yes (it stayed at the top edge); with #309 on top, 10 of 12;
+with the full stack (`lab/descend-all`), 12 of 12. The descent needs #309. Those runs predate the
+third review's change above (where the stairs began, from the sensor's own distance), so they will
+be repeated, and their commands and logs added here.
 
 
 ## Glass walls and doors, found pixel by pixel
