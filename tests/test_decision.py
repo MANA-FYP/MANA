@@ -1303,21 +1303,48 @@ def test_a_drop_at_the_edge_stops_even_after_a_yes_to_stairs_down():
 
 
 @pytest.mark.parametrize("pitch", [0.0, 0.04, 0.3])
-@pytest.mark.parametrize("distance", [0.0, 0.4, 0.6])
-def test_after_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_go_on_down(distance, pitch):
+@pytest.mark.parametrize("left", [0.0, 0.4, 0.6])
+def test_after_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_go_on_down(left, pitch):
     """At the top edge after the yes the camera looks over it, and the 3D camera's stairs down
     stand alone, level or just tipping over. They are the flight the yes was for: in Gazebo
     "Stairs down ahead, stopping" held the chair for 0.4 to 1 s there, and a latched stop would
-    hold it for good."""
-    c = yes_at(0.0, SIM)
+    hold it for good. `left`: how far from the chair they are where it was asked, less the
+    distance gone since, so they stay where they began."""
+    c = yes_at(1.0, SIM)
     for k in range(1, 6):  # 0.5 s of it, past hold_s
-        d = fed(
-            c,
-            (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, distance)),
-            NOW + 0.1 + k / 10,
-            motion=pitch,
-        )
+        d = max(0.0, c.down_flight_m - c.travelled_m) + left
+        reports = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, d))
+        d = fed(c, reports, NOW + 0.1 + k / 10, motion=pitch)
         assert (d.stop, d.mode) == (False, Mode.TRACKS)
+
+
+def test_a_pit_beside_the_flight_read_as_stairs_down_stops_even_while_the_yes_is_kept():
+    """Gazebo drop run: yes at the flight top, then 2.5 m sideways to a 0.65 m pit that the
+    sensors read as stairs down. The flight in sight kept the yes alive, but the pit is not
+    where the yes was given: it stops, whether one sensor or two read it (a drop, relabelled
+    or not, would too)."""
+    for both in (False, True):
+        c = yes_at(1.0, SIM)
+        flight = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 1.0))
+        k, t0 = 0, c.travelled_m
+        while c.travelled_m - t0 < 2.5 and k < 100:  # on, level, 2.5 m from the yes
+            k += 1
+            fed(c, flight, NOW + 0.2 + k / 10)
+        assert c.travelled_m > 2.0
+        at = NOW + 0.3 + k / 10
+        pit = GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.3, step_height_m=0.65)
+        cam = ground(CAM, Ground.STAIRS_DOWN if both else Ground.FLAT)
+        d = fed(c, (cam, pit), at)
+        assert d.stop, both
+
+
+def test_after_a_yes_a_lidar_return_while_level_still_stops():
+    """The lidar is only taken for the steps pitched nose down on the flight."""
+    c = yes_at(1.0, SIM)
+    c.on_obstacle(ObstacleReport(NOW + 0.2, 0.9, LIDAR, 1.2))  # 0.5 m from the front
+    reports = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.8))
+    d = fed(c, reports, NOW + 0.2)
+    assert (d.stop, d.reason) == (True, "Obstacle ahead, stopping")
 
 
 def test_without_a_yes_stairs_down_seen_by_one_sensor_at_the_edge_still_stop():

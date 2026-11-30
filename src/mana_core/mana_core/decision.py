@@ -86,6 +86,8 @@ class Priority(IntEnum):
 
 
 STEPS = {Ground.STAIRS_UP, Ground.STAIRS_DOWN, Ground.CURB}
+FLIGHT_RUN_M = 1.0  # level this far on from the yes, stairs down elsewhere are not its flight
+FLIGHT_SLACK_M = 0.2  # the travelled distance is an estimate, from the speeds allowed
 LIDAR_ON_STEPS_M = 0.3  # a lidar obstacle this little nearer than the step's start is the step
 NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
@@ -356,6 +358,8 @@ class DecisionCore:
         self.down_went = False  # and the device went down pitched since that yes
         self.down_really_at = -math.inf  # a sensor's own stairs down last seen: when, and
         self.down_start_m = 0.0  # where they begin, as far as the device had travelled
+        self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
+        self.down_yes_m = 0.0  # and how far the device had travelled then
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -531,6 +535,8 @@ class DecisionCore:
             self.asking_down or self.now - self.asked_at <= self.limits.answer_s
         ):
             self.down_ok = True  # also just after the question, which one reading can end
+            self.down_flight_m = self.down_start_m
+            self.down_yes_m = self.travelled_m
         elif command in (Command.SPEED_UP, Command.SLOW_DOWN):
             self.automatic = False
             step = SPEED_STEP if command == Command.SPEED_UP else -SPEED_STEP
@@ -585,6 +591,23 @@ class DecisionCore:
                 ),
                 default=0.0,
             )
+        if (
+            self.down_ok
+            and not self.down_went
+            and not self._descending()
+            and self.travelled_m - self.down_yes_m > FLIGHT_RUN_M
+            and any(
+                r.ground == Ground.STAIRS_DOWN
+                and math.isfinite(r.distance_m)
+                and not self._where_yes_was_given(r)
+                for r in self.ground.values()
+                if self._ok(r)
+            )
+        ):
+            # level, never gone down, a good way on from the yes, and a sensor's stairs down are
+            # somewhere else: a pit beside the flight read as stairs down (Gazebo). The yes was
+            # for the flight; ask again
+            self.down_ok = False
         if self.down_ok and self._descending():
             self.down_went = True
         elif self.down_went and self._level_held():
@@ -718,12 +741,21 @@ class DecisionCore:
         top edge as well as pitched on it: in Gazebo the 3D camera alone saw them there, the
         classifier looking over the edge, and "Stairs down ahead, stopping" held the chair for
         0.4 to 1 s, for good once a stop latches. Not a drop taken for them (relabelled), and not
-        stairs reported deeper than a flight's risers: those still stop."""
+        stairs reported deeper than a flight's risers: those still stop. And only where the yes
+        was given: stairs down 2 to 3 m on, a pit beside the flight read as stairs down, are
+        another place, however long the yes is kept alive by the flight in sight."""
         return (
             self.down_ok
             and not report.relabelled
             and not report.step_height_m > self.limits.down_drop_m
+            and self._where_yes_was_given(report)
         )
+
+    def _where_yes_was_given(self, report: GroundReport) -> bool:
+        """The stairs down are where they began when the yes was given, as far as the device has
+        travelled (an unknown distance is not known to be)."""
+        at = self.travelled_m + report.distance_m
+        return abs(at - self.down_flight_m) <= 2 * self.limits.down_near_m + FLIGHT_SLACK_M
 
     def _drop_reason(self) -> str:
         """Stairs down that stop the device are called stairs, not a drop, when no sensor sees a
