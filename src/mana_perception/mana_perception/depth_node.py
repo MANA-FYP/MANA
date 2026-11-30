@@ -128,6 +128,7 @@ class DepthNode(Node):
             ground=r.ground,
             distance_m=r.distance_m,
             step_height_m=r.step_height_m,
+            seen_to_m=r.seen_to_m,
         )
         msg.header.frame_id = m.header.frame_id
         stamped = m.header.stamp.sec or m.header.stamp.nanosec

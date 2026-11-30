@@ -436,3 +436,10 @@ def test_over_a_lower_floor_there_is_no_pitch_so_the_drop_is_still_read():
 
 def test_no_floor_in_the_bottom_rows_gives_no_pitch():
     assert dp.floor_pitch(np.full((ROWS, COLS), np.inf), CAM) is None
+
+
+def test_seen_to_is_how_far_ground_was_measured():
+    r = dp.read_ground(render(flat), CAM)
+    assert r.ground == dp.FLAT and math.isnan(r.distance_m)
+    assert 2.5 <= r.seen_to_m <= dp.DEFAULTS.max_range_m  # the whole visible ground
+    assert math.isnan(dp.read_ground(np.full((ROWS, COLS), np.nan), CAM).seen_to_m)

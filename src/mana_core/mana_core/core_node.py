@@ -9,6 +9,7 @@ to baseline, the if-else baseline (baseline.py) decides instead, so a drive can 
 compared (#81).
 """
 
+import math
 from dataclasses import fields
 
 import rclpy
@@ -93,6 +94,7 @@ class CoreNode(Node):
                 d.Ground(m.ground),
                 m.distance_m,
                 m.step_height_m,
+                m.seen_to_m if m.seen_to_m > 0 else math.nan,  # 0 is a sender that never set it
             )
         except ValueError:
             return self.ignore("ground report", m)

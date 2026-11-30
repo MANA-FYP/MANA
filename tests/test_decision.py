@@ -917,7 +917,13 @@ def fed(c, reports, at, motion=None):
     for r in reports:
         c.on_ground(
             GroundReport(
-                at, r.trust, r.source, r.ground, r.distance_m, step_height_m=r.step_height_m
+                at,
+                r.trust,
+                r.source,
+                r.ground,
+                r.distance_m,
+                step_height_m=r.step_height_m,
+                seen_to_m=r.seen_to_m,
             )
         )
     c.on_motion(MotionReport(at, 0.9, pitch_rad=motion or 0.0))
@@ -1497,11 +1503,15 @@ def test_a_lone_step_stop_and_the_stairs_question_hold_without_reports():
     assert all(d.reason == ASK_DOWN for d in _silence(c, 0.1, 5.0))
 
 
-# ---- an edge stop also holds where the edge is, while the camera cannot see near it
+# ---- an edge stop also holds where its edge is, while the camera cannot see near it
 
 
-def _stopped_at_an_edge(kind=Ground.DROP, distance=0.9):
-    c = DecisionCore(mount=BRAKES)
+def _seen(source, kind, distance=math.nan, seen_to=math.nan, trust=0.9):
+    return GroundReport(NOW, trust, source, kind, distance, seen_to_m=seen_to)
+
+
+def _stopped_at_an_edge(kind=Ground.DROP, distance=0.9, mount=BRAKES):
+    c = DecisionCore(mount=mount)
     c.on_ground(ground(CAM, Ground.FLAT))
     c.on_ground(ground(DEPTH, kind, distance))
     c.on_motion(level())
@@ -1509,30 +1519,36 @@ def _stopped_at_an_edge(kind=Ground.DROP, distance=0.9):
     return c
 
 
-def _blind(c, at, distance=0.5, kind=Ground.FLAT):
-    return fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, kind, distance)), at)
+def _blind(c, at, distance=0.5, kind=Ground.FLAT, seen_to=math.nan, source=DEPTH):
+    return fed(c, (ground(CAM, Ground.FLAT), _seen(source, kind, distance, seen_to)), at)
 
 
 def test_a_drop_stop_holds_while_fresh_reports_show_ground_in_the_blind_zone():
     c = _stopped_at_an_edge()
     assert all(_blind(c, NOW + 0.1 + i / 10).stop for i in range(60))
-    assert _blind(c, NOW + 7.0, kind=Ground.FLAT, distance=math.nan).stop
+    assert all(_blind(c, NOW + 7.0 + i / 10, math.nan, seen_to=1.5).stop for i in range(5))
 
 
 def test_the_edge_stop_lets_go_when_the_3d_camera_measures_ground_past_the_edge():
-    c = _stopped_at_an_edge()
-    assert _blind(c, NOW + 1.0).stop
-    assert _blind(c, NOW + 1.1, distance=1.5).stop  # 0.6 m past the edge: not far enough
-    assert _blind(c, NOW + 1.2, distance=2.0, kind=Ground.UNKNOWN).stop  # not ground
-    c.on_ground(GroundReport(NOW + 1.3, 0.2, DEPTH, Ground.FLAT, 2.0))  # untrusted
+    c = _stopped_at_an_edge()  # the edge is 0.9 m ahead: ground must be measured to 1.9 m
+    assert _blind(c, NOW + 1.0, math.nan, seen_to=1.8).stop  # not far enough
+    assert _blind(c, NOW + 1.1, math.nan, seen_to=2.5, kind=Ground.UNKNOWN).stop  # not ground
+    assert _blind(c, NOW + 1.2, 2.0).stop  # a distance alone does not say how far ground was seen
+    c.on_ground(GroundReport(NOW + 1.3, 0.2, DEPTH, Ground.FLAT, math.nan, seen_to_m=2.5))
     c.on_motion(level(age=-1.3))
-    assert c.tick(NOW + 1.3).stop
-    assert not _blind(c, NOW + 1.4, distance=2.0).stop
+    assert c.tick(NOW + 1.3).stop  # untrusted
+    assert not _blind(c, NOW + 1.4, math.nan, seen_to=2.5).stop
+
+
+def test_a_ramp_measured_past_the_edge_lets_the_stop_go_by_its_distance_too():
+    c = _stopped_at_an_edge()
+    assert not _blind(c, NOW + 1.0, 2.0, kind=Ground.RAMP).stop
 
 
 def test_only_the_3d_camera_lets_an_edge_stop_go():
     c = _stopped_at_an_edge()
-    assert fed(c, (ground(CAM, Ground.FLAT, 2.0), ground(DEPTH, Ground.FLAT, 0.5)), NOW + 1.0).stop
+    d = _blind(c, NOW + 1.0, math.nan, seen_to=2.5, source=CAM)
+    assert d.stop
 
 
 def test_a_drop_never_seen_is_not_held_by_the_edge_latch():
@@ -1548,13 +1564,21 @@ def test_the_edge_latch_does_not_stop_the_start():
 
 def test_a_yes_still_takes_the_chair_down_stairs_held_by_the_edge_latch():
     c = DecisionCore(mount=BRAKES)
-    reports = [
-        GroundReport(NOW, 0.9, r.source, r.ground, r.distance_m, r.step_height_m)
-        for r in stairs_down()
-    ]
-    for r in reports:
-        c.on_ground(r)
+    for r in stairs_down():
+        c.on_ground(GroundReport(NOW, 0.9, r.source, r.ground, r.distance_m, r.step_height_m))
     c.on_motion(level())
     assert c.tick(NOW).reason == ASK_DOWN
     c.on_command(Command.YES, 0.9)
     assert c.tick(NOW + 0.1).reason != ASK_DOWN
+
+
+def test_the_phones_core_has_no_edge_latch_so_its_false_drops_do_not_stick():
+    """The phone runs DecisionCore with the default Mount (top_mps 0): it has no travel to place
+    an edge by, so a drop that goes away is released as before (#317)."""
+    from demo.middleware import Middleware
+
+    c = Middleware().core
+    assert c.mount.top_mps == 0
+    c.on_ground(ground(DEPTH, Ground.DROP, 0.4))
+    assert c.tick(NOW).stop
+    assert not fed(c, (ground(DEPTH, Ground.FLAT),), NOW + 1.0).stop

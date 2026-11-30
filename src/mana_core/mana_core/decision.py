@@ -106,6 +106,14 @@ _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensor
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
     "stairs down": tuple(STEPS),
 }
+
+
+def _reach(r: "GroundReport") -> float:
+    """How far ahead a ground report measured ground: seen_to_m; for a ramp also where it starts."""
+    near = r.distance_m if r.ground == Ground.RAMP else math.nan
+    return max((x for x in (r.seen_to_m, near) if math.isfinite(x)), default=math.nan)
+
+
 EDGE_CLEAR_M = 1.0  # a held edge stop lets go when the ground is measured this far past the edge
 STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
@@ -121,6 +129,7 @@ class GroundReport:
     ground: Ground
     distance_m: float = math.nan  # to where the ground changes; NaN when unknown
     step_height_m: float = math.nan
+    seen_to_m: float = math.nan  # how far ahead ground was measured; NaN when unknown
 
 
 @dataclass(frozen=True)
@@ -382,10 +391,14 @@ class DecisionCore:
         """The report with its distance from the device's front instead of from its sensor. A
         hazard the front has already reached is at 0 m; an unknown distance stays unknown. body:
         from the furthest point of the device, for an obstacle (Mount.ahead_of_sensor)."""
+        ahead = self.mount.ahead_of_sensor(report.source, self.mode, self._switching(), body)
+        if not ahead:
+            return report
+        if isinstance(report, GroundReport):  # NaN stays NaN
+            report = replace(report, seen_to_m=report.seen_to_m - ahead)
         if not math.isfinite(report.distance_m):
             return report
-        ahead = self.mount.ahead_of_sensor(report.source, self.mode, self._switching(), body)
-        return replace(report, distance_m=max(0.0, report.distance_m - ahead)) if ahead else report
+        return replace(report, distance_m=max(0.0, report.distance_m - ahead))
 
     def from_front_m(self, source: Source, distance_m: float) -> float:
         """A distance from a source's sensor as from the device's furthest point, as an obstacle
@@ -722,7 +735,7 @@ class DecisionCore:
                 or any(
                     r.source == Source.DEPTH_CAMERA
                     and r.ground in (Ground.FLAT, Ground.RAMP)
-                    and self.travelled_m + r.distance_m >= past  # NaN never is
+                    and self.travelled_m + _reach(r) >= past  # NaN never is
                     for r in self.ground.values()
                     if self._ok(r)
                 )
