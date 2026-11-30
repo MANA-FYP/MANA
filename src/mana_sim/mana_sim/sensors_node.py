@@ -6,7 +6,9 @@
   a real chair; map > odom is then left to a localiser (slam_toolbox, #43).
 - `motion` from the IMU orientation and the wheel encoders (slip is only judged in wheels mode:
   the speed of the wheels against the chair's speed, and their turn against the gyro).
-- `obstacle` from the nearest echo of the lidar in front of the chair, while the chair is level
+- `obstacle` from the nearest echo of the lidar in the chair's own path (its width and a
+  clearance each side, not the wall beside a doorway); an echo just beside that is sent as a
+  "narrow passage", which only slows the chair. Only while the chair is level
   within `scan_max_tilt_rad` (0.17, about 10 degrees: steeper than the ramps it drives on wheels);
   pitched more, as on stairs, the scan plane runs into the ground and nothing is sent.
   (`position` is made by mana_position's position_node from `gps/fix`, and `link` by
@@ -15,6 +17,7 @@
 
 import rclpy
 from geometry_msgs.msg import TransformStamped
+from mana_core.decision import NARROW_PASSAGE
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Imu, JointState, LaserScan
@@ -32,8 +35,14 @@ class SensorsNode(Node):
     def __init__(self) -> None:
         super().__init__("sensors_node")
         p = self.declare_parameter
-        self.cone_rad = p("obstacle_cone_rad", 0.35).value
+        # wide enough to hold the path band up to the tracks' tip: atan(0.45 / 0.7) = 0.57 rad
+        self.cone_rad = p("obstacle_cone_rad", 0.6).value
         self.obstacle_max_m = p("obstacle_max_m", 4.0).value
+        # the corridor the chair sweeps: its width (as depth_node's device_width_m in
+        # world.launch) and a clearance each side. An echo beside it is a wall by a doorway, not an
+        # obstacle: within passage_m of it the chair slows down, further out it is ignored
+        self.path_half_m = p("device_width_m", 0.8).value / 2.0 + p("path_clearance_m", 0.05).value
+        self.passage_m = p("passage_m", 0.25).value
         self.obstacle_trust = p("obstacle_trust", 0.9).value
         self.scan_max_tilt_rad = p("scan_max_tilt_rad", 0.17).value
         self.tilt: tuple[float, float, float] | None = None  # (pitch, roll, time) from the IMU
@@ -42,6 +51,10 @@ class SensorsNode(Node):
         self.odom_from = p("odom_from", "ground_truth").value
         if self.odom_from not in ("ground_truth", "wheels"):
             raise ValueError(f"odom_from is ground_truth or wheels, not {self.odom_from!r}")
+        # wheel slip injected into the wheel odometry (a check for odom_check): from this
+        # simulation time the wheels read wheel_gain times the speed the chair really has
+        self.wheel_gain = p("wheel_gain", 1.0).value
+        self.wheel_gain_from_s = p("wheel_gain_from_s", 0.0).value
         self.pose = (0.0, 0.0, 0.0)  # x, y, yaw of the dead reckoning
         self.imu_t: float | None = None
 
@@ -122,6 +135,8 @@ class SensorsNode(Node):
         dt, self.imu_t = (0.0 if self.imu_t is None else t - self.imu_t), t
         wheels = self.left_rad_s + self.right_rad_s
         speed = sum(wheels) / len(wheels) * conv.WHEEL_RADIUS_M if wheels else 0.0
+        if t >= self.wheel_gain_from_s:
+            speed *= self.wheel_gain
         if 0 < dt < 0.5:
             self.pose = conv.dead_reckon(*self.pose, speed, m.angular_velocity.z, dt)
         x, y, yaw = self.pose
@@ -139,20 +154,23 @@ class SensorsNode(Node):
         pitch, roll = conv.fresh_tilt(self.tilt, self.get_clock().now().nanoseconds / 1e9)
         if not conv.scan_is_level(pitch, roll, self.scan_max_tilt_rad):
             return
-        found = conv.nearest_ahead(
+        found = conv.nearest_in_path(
             list(m.ranges),
             m.angle_min,
             m.angle_increment,
             self.cone_rad,
             self.obstacle_max_m,
             m.range_min,
+            self.path_half_m,
+            self.passage_m,
         )
         if found is None:
             return
         r = ObstacleReport()
         r.header.stamp, r.header.frame_id = m.header.stamp, m.header.frame_id
         r.trust, r.source = self.obstacle_trust, ObstacleReport.LIDAR
-        r.distance_m, r.bearing_rad = found
+        r.distance_m, r.bearing_rad, passage = found
+        r.label = NARROW_PASSAGE if passage else ""
         self.obstacle.publish(r)
 
 

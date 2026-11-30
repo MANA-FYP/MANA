@@ -20,3 +20,4 @@ uint8 ground
 
 float32 distance_m      # distance to where the ground changes; NaN when it does not change
 float32 step_height_m   # height of the step or drop; NaN when not measured
+float32 seen_to_m       # how far ahead ground was measured, from the sensor; NaN when unknown
