@@ -2,12 +2,11 @@
 
 tools/verify_tree.py walks the space (about 43,000 combinations in a full run); this runs a small
 part of it, so a branch moved or a condition loosened shows up in the test run. Each violation the
-full run found on main is a strict-free xfail below, with a reproducer, for the team to fix.
+full run found on main has a test below, with a reproducer.
 """
 
 import math
 
-import pytest
 from mana_core.decision import (
     Command,
     DecisionCore,
@@ -22,11 +21,9 @@ from mana_core.decision import (
 from mana_core import decision as d
 from tools import verify_tree as vt
 
-# violations known on main, (mount, invariant): each has an xfail test below.
-# TODO: remove KNOWN and make the xfail a plain test once #304 merges
-KNOWN = {
-    ("chair", "no fresh trusted 3D-camera ground report (chair) => not faster than slow"),
-}
+# violations known on main, (mount, invariant): none since #304 (manual mode waits for the ground
+# sensors) merged
+KNOWN: set[tuple[str, str]] = set()
 
 
 def test_the_sampled_space_has_no_new_violation():
@@ -45,14 +42,6 @@ def test_the_checker_sees_a_tree_with_a_branch_broken(monkeypatch):
     assert any("drop" in inv for inv, *_ in found)
 
 
-@pytest.mark.xfail(
-    reason=(
-        "on the chair in manual mode with the 3D camera not yet heard from, the manual branch "
-        "(above 'waiting' and 'no depth') drives at the user's full speed on the camera's level "
-        "ground alone; _depth_missing is false until the 3D camera has reported once"
-    ),
-    strict=False,
-)
 def test_manual_chair_with_no_3d_camera_yet_is_slowed():
     chair = vt.make_mount("chair")
     c = DecisionCore(mount=chair)
