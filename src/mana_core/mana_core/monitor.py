@@ -168,7 +168,11 @@ class Monitor:
             foot = self.foot_ok and g.step_height_m <= lim.down_drop_m
             if near and g.ground == Ground.DROP and not foot:
                 return "a drop within the stop distance"
-            if near and g.ground == Ground.STAIRS_DOWN and not self.said_yes:
+            # a yes kept by the hidden risers lets by only stairs a riser can be: a deeper or
+            # unknown step is stopped for until a sensor's own stairs down vouch for the yes
+            # (review of #340: a pit read as stairs down beside the flight)
+            riser = self.said_yes and g.step_height_m <= lim.riser_max_m  # False for NaN
+            if near and g.ground == Ground.STAIRS_DOWN and not (self.foot_ok or riser):
                 return "stairs down within the stop distance"
         steps = [  # where the 3D camera sees a step begin: the lidar's wall there is that step
             g.distance_m + self._sensor_m(g.source)

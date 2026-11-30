@@ -321,6 +321,17 @@ def test_at_the_top_edge_with_nothing_keeping_the_yes_stairs_down_still_stop():
     assert v.stop and v.reason == "stairs down within the stop distance"
 
 
+@pytest.mark.parametrize("step", [0.6, 0.8, 1.5, math.nan])
+def test_a_yes_kept_by_the_hidden_risers_never_lets_deep_or_unknown_stairs_down_by(step):
+    """Review of #340: with the yes kept only by the classifier's stairs and the hidden risers,
+    stairs down deeper than a riser, or of unknown step, still stop as on main (a pit beside
+    the flight read as stairs down by the 3D camera)."""
+    m, t = _at_the_top_edge()
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, step))
+    v = m.check(t, False, SLOW)
+    assert v.stop and v.reason == "stairs down within the stop distance"
+
+
 def test_a_yes_kept_by_the_hidden_risers_never_lets_a_drop_by_that_stopped_before():
     """The shallow drop at the foot of the stairs is let by only while a sensor's own stairs down
     were seen within down_forget_s, as before: the classifier and a drop never vouch for a drop."""
