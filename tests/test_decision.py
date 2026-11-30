@@ -129,6 +129,14 @@ def test_obstacle_stops_close_and_slows_further_out(distance, stop, speed):
     assert (d.stop, d.speed_limit) == (stop, speed)
 
 
+def test_obstacle_stop_m_is_the_distance_the_tick_stops_at():
+    # the demo tells an obstacle within this at once (no frames in a row); it must be the core's own
+    c = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    assert c.obstacle_stop_m() == c.limits.obstacle_stop_m + c.mount.travel_m(c.moving_speed)
+    at = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), obstacle(c.obstacle_stop_m()))
+    assert at.decision.stop
+
+
 def passage(distance):
     """A return just beside the chair's path, as the lidar sends one by a door jamb."""
     return ObstacleReport(NOW, 0.9, LIDAR, distance, NARROW_PASSAGE)

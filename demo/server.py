@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import contextlib
 import io
 import json
@@ -179,7 +180,10 @@ def build_app(
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
         "glass_coming": None,  # when glass was last seen coming (GLASS_COMING_M), or kept up
-        "streak": {},  # label -> frames in a row it was in the path (OBSTACLE_FRAMES)
+        "streak": 0,  # frames in a row with any obstacle in the path (OBSTACLE_FRAMES)
+        "yaw": collections.deque(
+            maxlen=200
+        ),  # (time, compass heading) of the phone, for turned_lately
         "glass_kind": (None, 0),  # what the glass looked like, and for how many frames in a row
         "sign": (None, None),  # the last PUSH or PULL read, and when
         "people": [],  # the last frame's people boxes, for who moves across the glass
@@ -452,6 +456,10 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         )
     elif kind == "orientation":
         mw.on_orientation(*(number(d.get(k)) for k in ("alpha", "beta", "gamma", "compass")))
+        heading = number(d.get("compass"))
+        heading = number(d.get("alpha")) if heading is None else heading
+        if heading is not None:
+            app["live"]["yaw"].append((now, heading))
     elif kind == "word":
         # the phone sends the whole phrase first ("heard"), so a word is not written down twice;
         # and in a sentence only "stop" acts: "where do I go" is not "go"
@@ -587,7 +595,9 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         mw.latency["detector_ms"] = round((mw.clock() - started) * 1000, 1)
         frame.update(w=w, h=h)
         per_box: dict[int, float] = {}
-        found = persistent(app["live"]["streak"], obstacles(app, detections, w, h, now, per_box))
+        found = persistent(
+            app["live"], obstacles(app, detections, w, h, now, per_box), mw.core.obstacle_stop_m()
+        )
         glass = glass_ahead(app, jpeg, w, h)
         if glass is not None:  # among the detector's obstacles: the nearest is sent last
             found = sorted([*found, glass], key=lambda o: o.distance_m)
@@ -711,6 +721,18 @@ GLASS_FRAMES = 3
 GLASS_FEET = 0.95  # its bottom edge this share of the way down the picture or lower: at the feet
 GLASS_COMING_M = 1.5  # seen with its bottom edge on the floor at least this far counts as coming
 GLASS_COMING_S = 4.0  # and holds for this long, renewed while the glass stays in the path
+# A user who turns toward a door a metre away never sees it coming: glass at the feet is believed
+# too when the phone's heading changed this much in the last TURN_S seconds. A straight walk
+# changes it by 10 degrees or less in 90% of the 2 s windows (2026-11-10_steps_fix, 685 windows).
+TURN_DEG = 30.0
+TURN_S = 2.0
+
+
+def turned_lately(live: dict, now: float) -> bool:
+    """The phone's heading changed by TURN_DEG or more over the last TURN_S seconds (the compass
+    from the phone's orientation readings; none, none known)."""
+    recent = [h for t, h in live["yaw"] if now - t <= TURN_S]
+    return len(recent) > 1 and abs((recent[-1] - recent[0] + 180.0) % 360.0 - 180.0) >= TURN_DEG
 
 
 def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
@@ -736,8 +758,9 @@ def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
     now = mw.clock()
     coming = live["glass_coming"]
     if box.y2 >= GLASS_FEET * h:  # at the feet: believed only if it came from farther away
-        if coming is None or now - coming > GLASS_COMING_S:
+        if (coming is None or now - coming > GLASS_COMING_S) and not turned_lately(live, now):
             return None
+        coming = now
     elif distance >= GLASS_COMING_M:
         coming = now
     live["glass_coming"] = now if coming is not None and now - coming <= GLASS_COMING_S else coming
@@ -971,23 +994,23 @@ def obstacles(
     return sorted(found, key=lambda o: o.distance_m)
 
 
-# Frames in a row a class must be in the path before the core hears of it. One or two frames of a
-# railing named a chair or a desk, or a far person's box, set off "Obstacle ahead" on the route
-# walk; anything really there stays in the path for far longer (the detector runs about 5 times a
-# second here, so 3 frames is about 0.6 s).
+# Frames in a row with something in the path before the core hears of an obstacle still beyond
+# its stop distance. One or two frames of a railing named chair or desk, or of a far person's box,
+# set off "Obstacle ahead" on the route walk; anything really there stays much longer (the
+# detector runs about 5 times a second here: 3 frames is about 0.6 s). Frames count with any
+# obstacle in the path, whatever its label, so a box flipping between person and chair does not
+# start over. One within the stop distance, or without a distance, is told at once: a person
+# stepping out in front must not wait.
 OBSTACLE_FRAMES = 3
 
 
-def persistent(streak: dict, found: list) -> list:
-    """The obstacles whose label has been in the path for OBSTACLE_FRAMES frames in a row. streak
-    (label -> frames in a row) is updated in place."""
-    here = {o.label for o in found}
-    for label in list(streak):
-        if label not in here:
-            del streak[label]
-    for label in here:
-        streak[label] = streak.get(label, 0) + 1
-    return [o for o in found if streak[o.label] >= OBSTACLE_FRAMES]
+def persistent(live: dict, found: list, stop_m: float) -> list:
+    """The obstacles the core is to hear of: those within stop_m (DecisionCore.obstacle_stop_m) or
+    without a distance, at once, and the rest once something has been in the path for
+    OBSTACLE_FRAMES frames in a row. live["streak"] is updated."""
+    live["streak"] = live["streak"] + 1 if found else 0
+    held = live["streak"] >= OBSTACLE_FRAMES
+    return [o for o in found if held or not o.distance_m > stop_m]  # NaN: told
 
 
 async def depth_task(app: web.Application, jpeg: bytes, taken: float | None = None) -> None:

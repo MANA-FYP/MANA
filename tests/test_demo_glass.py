@@ -116,3 +116,23 @@ def test_glass_seen_coming_stays_when_it_reaches_the_feet_and_the_user_waits():
     seg.fixed = mask(slice(10, 320), slice(110, 210))
     for _ in range(server.GLASS_FRAMES + 2):
         assert server.glass_ahead(app, jpeg(), 640, 480) is None
+
+
+def test_glass_at_the_feet_after_a_turn_toward_it_is_told_and_after_a_straight_walk_is_not():
+    floor = mask(slice(10, 320), slice(110, 210))  # fills the picture from the feet up
+
+    def run(headings):
+        app = server.build_app(glass=Fixed(floor))
+        app["mw"].gravity = tilted(20)
+        now = [100.0]
+        app["mw"].clock = lambda: now[0]
+        for h in headings:  # the phone's compass over the last 2 s
+            now[0] += 0.25
+            app["live"]["yaw"].append((now[0], h))
+        out = [server.glass_ahead(app, jpeg(), 640, 480) for _ in range(server.GLASS_FRAMES)]
+        return out[-1]
+
+    assert run([10, 12, 11, 13, 12, 11, 12, 13]) is None  # a straight corridor
+    assert run([10, 20, 35, 50, 70, 85, 100, 110]) is not None  # turned toward a door 1 m away
+    assert run([350, 355, 0, 5, 10, 15, 20, 25]) is not None  # across north (wraps at 360)
+    assert run([]) is None  # no heading known: as a straight walk

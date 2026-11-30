@@ -633,6 +633,11 @@ class DecisionCore:
             return 0.0
         return -slope * self.mount.stop_s(speed_limit)
 
+    def obstacle_stop_m(self) -> float:
+        """How near an obstacle stops the device at the speed limit it is moving at: the stop
+        distance and the way it still travels before it stands (the approach is counted on top)."""
+        return self.limits.obstacle_stop_m + self.mount.travel_m(self.moving_speed)
+
     def _obstacle_within(
         self, distance_m: float, speed_limit: float, passage: bool = False
     ) -> bool:
@@ -664,7 +669,7 @@ class DecisionCore:
             )
             # and never one nearer than the stop distance: what is that close is not the steps
             # but a person on them (second review of #262)
-            stop = self.limits.obstacle_stop_m + self.mount.travel_m(self.moving_speed)
+            stop = self.obstacle_stop_m()
             ahead = self.mount.ahead_of_sensor(Source.LIDAR, self.mode, self._switching(), True)
             return h > 0 and own >= max(h / math.tan(pitch) - LIDAR_ON_STEPS_M, stop + ahead)
         sw = self._switching()
@@ -757,7 +762,7 @@ class DecisionCore:
                 lim.edge_m + reach + self.mount.walker_reach_m + past["drop"]
             ),
             "obstacle": self._obstacle_within(
-                lim.obstacle_stop_m + reach + past["obstacle"], self.moving_speed
+                self.obstacle_stop_m() + past["obstacle"], self.moving_speed
             ),
             "lone step": self._lone_step_at_edge(lim.edge_m + reach + past["lone step"]),
             "stairs down": self._stairs_down(lim.step_m + past["stairs down"]),

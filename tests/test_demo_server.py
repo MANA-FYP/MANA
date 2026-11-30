@@ -737,19 +737,30 @@ def test_a_stuck_dashboard_does_not_delay_the_phone(monkeypatch):
     assert delay < 0.2, delay
 
 
-def test_an_obstacle_is_told_to_the_core_only_after_frames_in_a_row():
+def test_an_obstacle_beyond_the_stop_distance_is_told_only_after_frames_in_a_row():
     from demo import server, vision
 
-    streak = {}
+    live, stop = {"streak": 0}, 0.8
     chair, person = (
         vision.Obstacle("chair", 0.9, 2.0, 0.0),
         vision.Obstacle("person", 0.9, 2.0, 0.0),
     )
-    told = [server.persistent(streak, [chair]) for _ in range(server.OBSTACLE_FRAMES)]
-    assert [bool(t) for t in told] == [False] * (server.OBSTACLE_FRAMES - 1) + [True]
-    assert server.persistent(streak, [chair, person]) == [chair]  # the person is new
-    assert server.persistent(streak, []) == [] and streak == {}  # one empty frame ends it
-    assert server.persistent(streak, [chair]) == []
+    n = server.OBSTACLE_FRAMES
+    # the label flips between frames: it is the path that counts, so it still reaches 3
+    told = [server.persistent(live, [chair if i % 2 else person], stop) for i in range(n)]
+    assert [bool(t) for t in told] == [False] * (n - 1) + [True]
+    assert server.persistent(live, [], stop) == [] and live["streak"] == 0  # an empty frame ends it
+    assert server.persistent(live, [chair], stop) == []
+
+
+def test_an_obstacle_within_the_stop_distance_or_without_a_distance_is_told_at_once():
+    from demo import server, vision
+
+    live, stop = {"streak": 0}, 0.8
+    close = vision.Obstacle("person", 0.9, 0.7, 0.0)
+    far = vision.Obstacle("chair", 0.9, 2.0, 0.0)
+    unknown = vision.Obstacle("something", 0.9, float("nan"), 0.0)
+    assert server.persistent(live, [close, far, unknown], stop) == [close, unknown]  # first frame
 
 
 def test_a_covered_lens_is_a_view_that_is_not_there_and_a_busy_picture_is_not():
