@@ -25,6 +25,7 @@ from collections import deque
 from dataclasses import dataclass
 
 EARTH_R = 6_371_000.0  # m
+STEP_MAX_M = 1.0  # the longest step the counter gives out
 COMPASS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
 
 
@@ -62,7 +63,7 @@ class StepCounter:
         low: float = 0.0,
         min_gap_s: float = 0.3,
         shortest_m: float = 0.3,
-        longest_m: float = 1.0,
+        longest_m: float = STEP_MAX_M,
         max_turn_dps: float = 60.0,
         turn_window_s: float = 0.6,
     ):
