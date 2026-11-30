@@ -14,7 +14,9 @@ from demo.speech import COMMAND_WORDS, CommandRecognizer, grammar, parse_result,
 def test_the_grammar_is_the_ten_command_words_the_phrase_words_and_unknown():
     words = json.loads(grammar())
     assert words[-1] == "[unk]" and len(COMMAND_WORDS) == 10
-    assert set(words[:-1]) == set(COMMAND_WORDS) | set(speech.PHRASE_WORDS)
+    from mana_core.assistant import VOCAB  # and the questions (ask MANA)
+
+    assert set(words[:-1]) == set(COMMAND_WORDS) | set(speech.PHRASE_WORDS) | set(VOCAB)
     # every word the middleware's phrases look for can be heard by the laptop's recogniser
     from demo.middleware import DESTINATION, FLOOR_WORDS, MARK_PHRASES
 

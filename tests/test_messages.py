@@ -535,6 +535,11 @@ def test_an_obstacle_at_stopping_distance_is_urgent():
     assert (m.text, m.priority) == ("Stop. Person ahead, less than a metre.", URGENT)
 
 
+def test_a_narrow_passage_is_a_warning_even_at_stopping_distance():
+    m = direction(core_with(obstacles=[obstacle(0.7, "narrow passage")]), 1.0)
+    assert (m.text, m.priority) == ("Narrow passage ahead, less than a metre.", WARNING)
+
+
 def test_the_most_urgent_hazard_wins_then_the_nearest():
     core = core_with(
         ground=[*step(Ground.STAIRS_UP, 1.0), ground(Ground.DROP, 0.4, Source.CAMERA)],

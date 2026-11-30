@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from mana_core.decision import (
     ASK_DOWN,
+    NARROW_PASSAGE,
     NO_DEPTH,
     STEP_STOP,
     WAITING,
@@ -117,6 +118,28 @@ def test_drop_without_a_distance_slows_but_does_not_stop():
 def test_obstacle_stops_close_and_slows_further_out(distance, stop, speed):
     d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), obstacle(distance)).decision
     assert (d.stop, d.speed_limit) == (stop, speed)
+
+
+def passage(distance):
+    """A return just beside the chair's path, as the lidar sends one by a door jamb."""
+    return ObstacleReport(NOW, 0.9, LIDAR, distance, NARROW_PASSAGE)
+
+
+@pytest.mark.parametrize("distance", [0.1, 0.5, 0.8, 1.5])
+def test_a_narrow_passage_slows_down_at_any_distance_and_never_stops(distance):
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(distance)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, LIM.slow, "Narrow passage, slowing down")
+
+
+def test_a_narrow_passage_further_than_the_slow_distance_does_nothing():
+    d = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT), passage(3.0)).decision
+    assert (d.stop, d.speed_limit, d.reason) == (False, 1.0, "Level ground")
+
+
+def test_an_obstacle_in_the_path_still_stops_with_a_passage_reported_beside_it():
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    both = core(*flat, passage(1.5), ObstacleReport(NOW, 0.9, DEPTH, 0.5)).decision
+    assert (both.stop, both.reason) == (True, "Obstacle ahead, stopping")
 
 
 # ---- a stop holds through one reading (#97)
@@ -1375,6 +1398,20 @@ def test_in_manual_mode_without_the_3d_camera_the_users_speed_is_capped():
     assert (d.speed_limit, d.reason) == (LIM.slow, NO_DEPTH)
 
 
+def test_in_manual_mode_before_the_3d_camera_has_ever_reported_the_users_speed_is_capped():
+    # found by tools/verify_tree.py (#303): the camera's level ground alone, the 3D camera not yet
+    # up, gave the user's full speed in manual mode; automatic mode waits at the slow speed
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
+    c.on_command(Command.MANUAL, 1.0)
+    c.on_ground(ground(CAM, Ground.FLAT))
+    c.on_motion(level())
+    d = c.tick(NOW)
+    assert d.speed_limit == LIM.slow and not d.stop
+    assert d.reason.startswith(WAITING)
+    c.on_ground(ground(DEPTH, Ground.FLAT))  # both up: the user's speed again
+    assert c.tick(NOW).reason == "Manual mode"
+
+
 def test_a_host_without_a_3d_camera_set_is_not_slowed_for_it():
     c = DecisionCore()  # the scripted world and the phone: depth_required False
     c.on_ground(ground(DEPTH, Ground.FLAT, age=3.0))
@@ -1595,3 +1632,69 @@ def test_real_wheel_slip_held_for_seconds_stays_on_tracks_at_slow_speed():
         assert d.mode == Mode.TRACKS and d.speed_limit <= c.limits.slow
         full += d.speed_limit == 1.0
     assert full == 0
+
+
+# ---- a held drop stop releases only on a fresh report that shows clear ground
+
+
+def _stopped_at_a_drop():
+    c = core(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.DROP, 0.4))
+    assert c.decision.stop and c.decision.reason == "Drop ahead, stopping"
+    return c
+
+
+def _silence(c, from_s, seconds, trust=None):
+    """Only the motion report arrives (or, with trust, an untrusted depth report)."""
+    out = []
+    for i in range(round(seconds * 10)):
+        t = NOW + from_s + i / 10
+        if trust is not None:
+            c.on_ground(GroundReport(t, trust, DEPTH, Ground.UNKNOWN, math.nan))
+        c.on_motion(MotionReport(t, 0.9))
+        out.append(c.tick(t))
+    return out
+
+
+def test_a_drop_stop_holds_when_the_reports_stop_arriving():
+    c = _stopped_at_a_drop()
+    out = _silence(c, 0.1, 6.0)
+    assert all(d.stop for d in out)
+    assert out[-1].reason == "Drop ahead, stopping: ground sensors not available"
+
+
+def test_a_drop_stop_holds_when_the_reports_become_untrusted():
+    c = _stopped_at_a_drop()
+    assert all(d.stop for d in _silence(c, 0.1, 6.0, trust=0.1))
+
+
+def test_a_fresh_clear_report_from_the_sensor_that_saw_the_drop_releases_the_stop():
+    c = _stopped_at_a_drop()
+    assert all(d.stop for d in _silence(c, 0.1, 3.0))
+    d = fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 3.2)
+    assert not d.stop
+
+
+def test_a_drop_never_seen_with_the_depth_camera_missing_only_slows_down():
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
+    c.on_ground(ground(CAM, Ground.FLAT))
+    d = c.tick(NOW)
+    assert not d.stop and d.reason.startswith(WAITING)
+    assert not any(d.stop for d in _silence(c, 0.1, 5.0))
+
+
+def test_the_users_stop_and_go_are_unchanged_by_a_held_drop_stop():
+    c = _stopped_at_a_drop()
+    c.on_command(Command.STOP, 0.9)
+    assert c.tick(NOW + 0.1).reason == "Stopped by you"
+    c.on_command(Command.GO, 0.9)
+    assert c.tick(NOW + 0.2).stop  # a go does not drive past a drop still held
+    assert not fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 1.0).stop
+
+
+def test_a_lone_step_stop_and_the_stairs_question_hold_without_reports():
+    c = core(ground(CAM, Ground.FLAT, trust=0.2), ground(DEPTH, Ground.CURB, 0.4))
+    assert c.decision.reason == STEP_STOP
+    assert all(d.stop for d in _silence(c, 0.1, 5.0))
+    c = core(*stairs_down())
+    assert c.decision.reason == ASK_DOWN
+    assert all(d.reason == ASK_DOWN for d in _silence(c, 0.1, 5.0))
