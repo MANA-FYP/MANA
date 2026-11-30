@@ -102,6 +102,7 @@ class Reading:
     ground: int
     distance_m: float = NAN  # to where the ground changes; NaN when it does not change
     step_height_m: float = NAN  # of the step or drop; NaN when not measured
+    next_down_m: float = NAN  # of a drop: the next step down seen past it, NaN when none
 
 
 @dataclass(frozen=True)
@@ -390,11 +391,15 @@ def _read_steps(steps, settings) -> Reading:
         if len(same_way) == 1 and height <= settings.curb_max_m:
             return Reading(CURB, first_edge, height)
         return Reading(STAIRS_UP, first_edge, height)
-    if len(same_way) >= 2:
+    # a flight starts with a riser: a first step down taller than that is a drop (a ledge), whatever
+    # regular steps come after it
+    if len(same_way) >= 2 and height <= settings.riser_max_m:
         return Reading(STAIRS_DOWN, first_edge, height)
     if height <= settings.curb_max_m:
         return Reading(CURB, first_edge, height)
-    return Reading(DROP, first_edge, height)
+    # the next step down seen past the drop: _flight_from_the_top must not vouch for a ledge
+    later = [-dh for _, dh in steps[1:] if dh < 0]
+    return Reading(DROP, first_edge, height, later[0] if later else NAN)
 
 
 def to_metres(encoding: str, rows: int, cols: int, step: int, data, big_endian=False):
@@ -444,6 +449,8 @@ def _flight_from_the_top(r: Reading, depth, cam, settings, chair_pitch_rad) -> R
 
     g = stair_geometry(depth, cam, settings, chair_pitch_rad)
     if g is None or g.up or not math.isfinite(r.step_height_m):
+        return r
+    if r.next_down_m > settings.riser_max_m:  # a ledge below the chair, then more: not a flight
         return r
     hidden = round(
         r.step_height_m / g.riser_height_m
