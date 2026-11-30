@@ -20,6 +20,7 @@ below, unchanged while no fault is on ([faults.md](faults.md)). Read the names b
 | `depth/image` | `sensor_msgs/Image` (32FC1, 320x240, 0.3 to 6 m) | 10 Hz | `depth_link` | 3D camera |
 | `depth/camera_info` | `sensor_msgs/CameraInfo` | 10 Hz | `depth_link` | 3D camera |
 | `scan` | `sensor_msgs/LaserScan` (180 degrees ahead, 180 echoes, 0.3 to 12 m) | 10 Hz | `lidar_link` | 2D lidar |
+| `points` | `sensor_msgs/PointCloud2` (16 beams, -15 to +15 degrees, all round, 0.3 to 30 m) | 10 Hz | `lidar_link` | 3D lidar, with `lidar:=3d` only; cut into `scan` in `base_level` (the chair without roll and pitch, `level_frame_node`) |
 | `imu` | `sensor_msgs/Imu` | 100 Hz | `imu_link` | IMU |
 | `gps/fix` | `sensor_msgs/NavSatFix` | 5 Hz | `gps_link` | GPS |
 | `joint_states` | `sensor_msgs/JointState` (the four wheels: angle and speed) | 250 Hz (every physics step) | none | wheel encoders |
