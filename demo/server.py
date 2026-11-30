@@ -1076,6 +1076,9 @@ def floor_step(app: web.Application, snap: dict) -> dict:
     for the pages."""
     tr, mw = app["floors"], app["mw"]
     now = mw.clock()
+    # Hook for the barometer: the phone sends no pressure (Chrome gives a web page no such
+    # sensor), so nothing feeds mana_core.floor.FloorEstimator yet. Once a reading exists, call
+    # est.update(now, hpa, on_stairs, stepping) here and add its Estimate to the view below.
     tr.on_steps(now, mw.nav.track.steps)
     tr.on_position_source(now, snap["position"]["track"]["source"])
     seen = app["live"]["stairs"]
