@@ -1531,6 +1531,59 @@ warning distance for travel aids. Measuring it on the phones we use (the speech 
 walking up to a marked edge) is part of the route walk.
 
 
+## A glass door or a glass wall
+
+The glass segmenter says where glass is, not what it is. A user who is stopped by "Stop. Glass
+ahead, 1 metre." still does not know whether to reach for a handle or to turn. On the route's
+video the glass doors, open, with people walking through and vertical PULL signs, were not called
+doors: the detector's `door` and `glass door` names find doors poorly (about 0.04 AP50 on
+SANPO).
+
+**What the literature gives.** None of it separates a glass door from a glass wall; the glass
+work treats them as one class, and the door work does not look at transparency.
+
+| Source | What it gives us | Data and licence |
+|---|---|---|
+| Mei et al., "Don't Hit Me! Glass Detection in Real-World Scenes", CVPR 2020 ([paper](https://openaccess.thecvf.com/content_CVPR_2020/html/Mei_Dont_Hit_Me_Glass_Detection_in_Real-World_Scenes_CVPR_2020_paper.html)) | GDD: 3,916 photos with glass masks | Licence not checked; the authors ask for a citation |
+| Lin, Yeung, Lau, "Exploiting Semantic Relations for Glass Surface Detection", NeurIPS 2022 ([page](https://jiaying.link/neurips2022-gsds/)) | GSD-S: 4,519 photos, glass masks and labels of what is around | bsd-3-clause-non-commercial (the one we train on) |
+| Zhang et al., "Trans4Trans: Efficient Transformer for Transparent Object Segmentation to Help Visually Impaired People Navigate", ICCV Workshops 2021 ([arXiv 2107.03172](https://arxiv.org/abs/2107.03172)) | Smart-glasses segmentation of glass walls and doors as one class; says recovering their depth is hard | Not a dataset we use |
+| Ramôa et al., "Real-time 2D-3D door detection and state classification on a low-power device", SN Applied Sciences 2021 ([paper](https://link.springer.com/article/10.1007/s42452-021-04588-3), [DeepDoors2](https://github.com/gasparramoa/DeepDoors2)) | DeepDoors2: door boxes and masks, and closed, open and semi-open states; some glass doors among its harder cases | Licence not checked; the README asks for the paper to be cited |
+| Arduengo et al., door operation with a mobile robot, 2021 ([DoorDetect](https://github.com/MiguelARD/DoorDetect-Dataset)) | 1,213 photos with door, handle, cabinet door and refrigerator door boxes (from Open Images V4 and MCIndoor20000) | Licence not checked |
+| "A Wearable Assistive Technology for the Visually Impaired with Door Knob Detection", Niu et al., ICCV Workshops 2017 ([PDF](https://openaccess.thecvf.com/content_ICCV_2017_workshops/papers/w22/Niu_A_Wearable_Assistive_ICCV_2017_paper.pdf)) | Handles as the cue for a door, with guidance to reach them | Not a dataset we use |
+| "Floor extraction and door detection for visually impaired guidance", 2024 ([arXiv 2401.17056](https://arxiv.org/abs/2401.17056)) | Door detection for blind guidance | Not checked |
+| "DoorDet: Semi-Automated Multi-Class Door Detection Dataset via Object Detection and Large Language Models", 2025 ([arXiv 2508.07714](https://arxiv.org/abs/2508.07714)) | A multi-class door set | Licence not checked |
+
+For every row, the title, year and link were checked, not the full author lists. No dataset here labels a glass door apart from a glass
+wall, so there is nothing to train a classifier on, and none was trained.
+
+**The rule (`demo/glassdoor.py`, said after the stop, which is never changed).** The panel is the
+run of columns that are mostly glass around the glassiest column in the middle third of the
+picture. Its width in metres is its width in pixels times the distance of its bottom edge on the
+floor, over the focal length. Cues, each from something the demo already has per frame:
+
+- a detector `door` or `glass door` box (confidence 0.3 or more) with at least half of its area
+  on the panel: 2 points, a strong cue;
+- a PUSH or PULL sign read in the last 5 s: 2 points, a strong cue;
+- a panel 0.7 to 1.3 m wide (one leaf with its frame): 1 point;
+- two vertical edges, 0.7 to 1.2 m apart, each within 0.15 m of a side of the panel: 1 point;
+- a person on the panel who moved sideways between two frames: 1 point.
+
+A glass door needs a strong cue and 3 points, and a panel under 2.6 m wide. A glass wall is a
+panel at least 2.6 m wide, or one that spans the picture, at least a quarter of its height, with
+no cue at all. Everything else is unknown and nothing is added. It must hold 3 frames in a row
+before it is said: "It looks like a glass door. Push to open." (or pull, from the sign), "It
+looks like a glass door." with no sign read, "Glass wall: no way through." The thresholds are the
+sizes of doors, not tuned on data.
+
+**Not measured.** The tests (`tests/test_glass_door.py`) use made-up masks, boxes and edges and
+show the rule does what is written, not that it is right on real glass. No accuracy is claimed.
+`lab_morning/glass_door_eval.sh` runs it on the private route video, every 0.3 s, and prints per
+5 s window what it said; the walls and doors at 59 to 77 s and 107 to 137 s have to be read
+against it by eye. Known weak points: the distance comes from the glass's bottom edge on the
+floor, so a panel cut off by the picture's bottom is mis-sized; a person seen through a wall also
+moves, which is why a person is never enough; mullions in a wall can sit a door's width apart,
+which is why frame lines are never enough.
+
 ## Which way a door opens: its PUSH or PULL sign
 
 A wheelchair user can push a door open from the chair, but often cannot pull one; a blind user
