@@ -58,6 +58,7 @@ GOAL_RADIUS_M = 0.6
 PERSON_RADIUS_M = 0.25
 T_LIMIT_S = 90.0  # of simulation time, per run
 ARMS = ("manual", "assisted", "autopilot")
+LOCK_M = 1.0  # the autopilot's map pose is this close to the chair's true one: localised
 MAP_ORIGIN = "lobby"  # where the autopilot's slam_toolbox map begins (tools/indoor_localisation.sh)
 
 # -- geometry (no ROS) -----------------------------------------------------------------------------
@@ -554,6 +555,54 @@ def run_autopilot(name: str, seed: int, out: Path) -> dict:
     return finish("autopilot", name, seed, out, traj, why)
 
 
+def lock_error_m(map_xy, world_pose, origin) -> float:
+    """How far the localisation's map position is from the chair's true one (ground truth)."""
+    tx, ty, _ = to_map(world_pose, origin)
+    return math.hypot(map_xy[0] - tx, map_xy[1] - ty)
+
+
+def _yaw(q) -> float:
+    return math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
+
+
+def wait_localised(name: str, seconds: float) -> bool:
+    """Until map -> base_link agrees with the ground truth: slam_toolbox's first pose comes before
+    the gate and the EKF listen, and it gives the next only after the chair has moved, so a chair
+    at rest can stay at the map's origin, where Nav2 would plan from the wrong place."""
+    import time
+
+    import rclpy
+    from nav_msgs.msg import Odometry
+    from rclpy.node import Node
+    from rclpy.time import Time
+    from tf2_ros import Buffer, TransformListener
+
+    from mana_sim import campus
+
+    origin = campus.build().starts[MAP_ORIGIN][:3]
+    rclpy.init()
+    node = Node("wait_localised")
+    buf = Buffer()
+    TransformListener(buf, node)
+    gt: list = []
+
+    def on_gt(m: Odometry) -> None:
+        p = m.pose.pose
+        gt.append((p.position.x, p.position.y, _yaw(p.orientation)))
+
+    node.create_subscription(Odometry, "/model/mana_chair/ground_truth", on_gt, 10)
+    err, end = math.inf, time.monotonic() + seconds
+    while time.monotonic() < end and err >= LOCK_M:
+        rclpy.spin_once(node, timeout_sec=0.2)
+        if gt and buf.can_transform("map", "base_link", Time()):
+            t = buf.lookup_transform("map", "base_link", Time()).transform.translation
+            err = lock_error_m((t.x, t.y), gt[-1], origin)
+    print(f"localisation {name}: {err:.2f} m from the ground truth", file=sys.stderr)
+    node.destroy_node()
+    rclpy.shutdown()
+    return err < LOCK_M
+
+
 def finish(arm: str, name: str, seed: int, out: Path, traj, why: str) -> dict:
     """Score the run, write it (json, and the trajectory as csv) and return the row."""
     contact, edge, _, _ = hazards(name)
@@ -581,6 +630,9 @@ def main(argv=None) -> int:
     r.add_argument("scenario", choices=sorted(SCENARIOS))
     r.add_argument("seed", type=int)
     r.add_argument("--out", type=Path, required=True)
+    w = sub.add_parser("localised", help="wait until the autopilot's map pose is the chair's")
+    w.add_argument("scenario", choices=sorted(SCENARIOS))
+    w.add_argument("--seconds", type=float, default=120.0)
     t = sub.add_parser("table", help="the table of the runs in a folder")
     t.add_argument("folder", type=Path)
     t.add_argument("--out", type=Path)
@@ -596,6 +648,8 @@ def main(argv=None) -> int:
         world = c.starts[SCENARIOS[a.scenario].start][:3]
         print(*(f"{v:.4f}" for v in to_map(world, c.starts[MAP_ORIGIN][:3])))
         return 0
+    if a.cmd == "localised":
+        return 0 if wait_localised(a.scenario, a.seconds) else 1
     if a.cmd == "run":
         row = (
             run_autopilot(a.scenario, a.seed, a.out)

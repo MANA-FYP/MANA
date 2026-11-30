@@ -210,6 +210,13 @@ def test_the_map_frame_begins_at_the_lobby():
     assert (x, y, yaw) == pytest.approx((5.0, 0.0, math.pi / 2))
 
 
+def test_a_chair_at_the_maps_origin_is_not_localised_away_from_it():
+    origin = (12.0, 9.0, math.pi / 2)
+    world = (17.0, 15.5, 0.0)  # before the glass door: (6.5, -5.0) in the map
+    assert st.lock_error_m((0.0, 0.0), world, origin) == pytest.approx(math.hypot(6.5, 5.0))
+    assert st.lock_error_m((6.4, -5.1), world, origin) < st.LOCK_M
+
+
 # -- the table ------------------------------------------------------------------------------------
 
 
