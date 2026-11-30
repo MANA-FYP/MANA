@@ -16,6 +16,7 @@ from mana_core.decision import (
     DecisionCore,
     Ground,
     GroundReport,
+    HealthReport,
     Limits,
     Link,
     LinkReport,
@@ -366,10 +367,12 @@ def test_back_to_wheels_only_after_level_for_two_seconds():
             c.on_ground(GroundReport(NOW + t, 0.9, r.source, r.ground))
         c.on_motion(MotionReport(NOW + t, 0.9))
         assert c.tick(NOW + t).mode == Mode.TRACKS
-    for r in flat:
-        c.on_ground(GroundReport(NOW + 2.0, 0.9, r.source, r.ground))
-    c.on_motion(MotionReport(NOW + 2.0, 0.9))
-    assert c.tick(NOW + 2.0).mode == Mode.WHEELS
+    for t in (2.0, LIM.tracks_min_s):  # level long enough, but a step was read tracks_min_s ago
+        for r in flat:
+            c.on_ground(GroundReport(NOW + t, 0.9, r.source, r.ground))
+        c.on_motion(MotionReport(NOW + t, 0.9))
+        mode = c.tick(NOW + t).mode
+        assert mode == (Mode.TRACKS if t < LIM.tracks_min_s else Mode.WHEELS)
 
 
 def test_tilt_resets_the_level_timer():
@@ -1807,6 +1810,91 @@ def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_
     t = _after_the_curb(c)
     d = fed(c, (ground(DEPTH, Ground.CURB, 0.2),), t + 0.2)  # one sensor only: a stop
     assert d.stop and d.reason == STEP_STOP
+
+
+# ---- on tracks for a step, the chair stays on them for tracks_min_s after the last one seen
+
+
+def _obstacle_at(c, d, at):
+    c.on_obstacle(ObstacleReport(at, 0.9, LIDAR, d))
+
+
+def _at_the_curb_then_flicker(c):
+    """On tracks at a curb, then the curb confirmation lapses every 0.4 s (an oblique view) while
+    an obstacle that only slows persists, on level ground. Returns the decisions after the curb."""
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    slow_m = (LIM.obstacle_slow_m + LIM.obstacle_stop_m) / 2
+    out = []
+    for i in range(30):
+        t = NOW + i * 0.1
+        _obstacle_at(c, slow_m, t)
+        out.append(fed(c, both if i % 4 == 0 else flat, t))
+    return out
+
+
+def test_a_flickering_curb_keeps_the_tracks_and_the_slow_down():
+    out = _at_the_curb_then_flicker(DecisionCore())
+    for d in out:
+        assert d.mode == Mode.TRACKS and not d.stop
+    flicker = out[5:]  # the curb lapsed: tracks, still slow, with the slowing reason
+    assert all(d.speed_limit == LIM.slow for d in out)
+    assert any(d.reason == "Obstacle ahead, slowing down" for d in flicker)
+
+
+def test_the_tracks_go_back_to_wheels_tracks_min_s_after_the_last_step_read():
+    c = DecisionCore()
+    both = (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5))
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, both, NOW)
+    last = NOW
+    for i in range(1, 80):
+        t = NOW + i * 0.1
+        d = fed(c, flat, t)
+        _obstacle_at(c, (LIM.obstacle_slow_m + LIM.obstacle_stop_m) / 2, t)
+        if d.mode == Mode.WHEELS:
+            break
+    assert t - last >= LIM.tracks_min_s - 0.1
+    assert (d.mode, d.reason) == (Mode.WHEELS, "Obstacle ahead, slowing down")
+    assert d.speed_limit == LIM.slow
+
+
+def test_a_stop_still_stops_while_the_tracks_are_kept():
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW)
+    _obstacle_at(c, LIM.obstacle_stop_m / 2, NOW + 0.5)
+    d = fed(c, flat, NOW + 0.5)
+    assert d.stop and d.mode == Mode.TRACKS and d.reason == "Obstacle ahead, stopping"
+
+
+@pytest.mark.parametrize(
+    "battery, reason",
+    [(0.05, "Battery very low, slowing down"), (0.15, "Battery low, charge soon")],
+)
+def test_the_tracks_are_kept_after_a_curb_with_the_battery_low(battery, reason):
+    """The health branches came in from main below "hold tracks": they keep the tracks for
+    tracks_min_s too, slowly, or a low battery would bring back the flap."""
+    c = DecisionCore()
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW)
+    out = []
+    for i in range(1, 60):
+        t = NOW + i * 0.1
+        c.on_health(HealthReport(t, 0.9, battery))
+        out.append((t, fed(c, flat, t)))
+    kept = [d for t, d in out if t - NOW < LIM.tracks_min_s - 0.05]
+    assert any(d.reason == reason for d in kept)
+    assert all(d.mode == Mode.TRACKS and d.speed_limit <= LIM.slow for d in kept)
+    assert out[-1][1].mode == Mode.WHEELS and out[-1][1].reason == reason
+
+
+def test_wheels_to_tracks_is_immediate():
+    c = DecisionCore()
+    fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW)
+    assert c.mode == Mode.WHEELS
+    d = fed(c, (ground(CAM, Ground.CURB), ground(DEPTH, Ground.CURB, 1.5)), NOW + 0.1)
+    assert d.mode == Mode.TRACKS
 
 
 def test_real_wheel_slip_held_for_seconds_stays_on_tracks_at_slow_speed():

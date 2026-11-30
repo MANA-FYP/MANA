@@ -225,6 +225,10 @@ class Limits:
     step_m: float = 2.0  # react to a step, ramp or drop this close
     level_rad: float = 0.05  # about 3 degrees of tilt counts as level
     level_hold_s: float = 2.0  # level this long before going back to wheels
+    # on tracks for a step or a curb, the chair stays on them this long after a sensor last
+    # confirmed or still measured one: a curb seen from an oblique view flickers, and every
+    # change of undercarriage moves the slides for switch_s without the chair moving
+    tracks_min_s: float = 3.0
     down_forget_s: float = 1.5  # a yes to stairs down lapses once they are out of sight this long
     # after that yes, a drop no deeper than this is those stairs (#52): passing the top edge of the
     # campus's 12-riser flight, the 3D camera saw four 0.17 m risers as one 0.69 m drop (Gazebo)
@@ -422,6 +426,7 @@ class DecisionCore:
         self.limits = limits or Limits()
         self.mount = mount or Mount()
         self.mode_changed_at = -math.inf
+        self.step_seen_at = -math.inf  # the last time a step or slip put the chair on tracks
         self.moving_speed = 1.0  # the speed limit of the last decision that was not a stop
         # how far the device has gone, from the speeds it allowed (with Mount.top_mps), so that
         # an obstacle's own approach can be told from the device's: (stamp, odometer + distance)
@@ -691,6 +696,7 @@ class DecisionCore:
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self.down_really_at, self.down_went = -math.inf, False
             self._slow_last = None
+            self.step_seen_at = -math.inf
             self._fault_open.clear()
         self._seen_at.update({name: now for name, s in seen.items() if s})
         self._hold_drive_faults()
@@ -1145,6 +1151,12 @@ class DecisionCore:
         ]
         return min(near, key=lambda r: r.distance_m, default=None)
 
+    def _below(self) -> Mode:
+        """Wheels, unless the chair is on tracks for a step seen less than tracks_min_s ago: the
+        branches below "hold tracks" keep their speed and reason, and only the mode stays."""
+        recent = 0.0 <= self.now - self.step_seen_at < self.limits.tracks_min_s
+        return Mode.TRACKS if self.mode == Mode.TRACKS and recent else Mode.WHEELS
+
     def _level_held(self) -> bool:
         return (
             self.level_since is not None and self.now - self.level_since >= self.limits.level_hold_s
@@ -1278,7 +1290,15 @@ class DecisionCore:
             reason = "Curb ahead, changing to tracks"
         else:
             reason = "Stairs ahead, changing to tracks"
+        if reason != "Going down the stairs on tracks":
+            self.step_seen_at = self.now  # a step up or a curb: see tracks_min_s
         self._set(Mode.TRACKS, False, self.limits.slow, reason, Priority.WARNING)
+
+    def _slip(self):
+        self.step_seen_at = self.now
+        self._set(
+            Mode.TRACKS, False, self.limits.slow, "Wheel slip, changing to tracks", Priority.WARNING
+        )
 
     def _build(self):
         lim = self.limits
@@ -1351,13 +1371,7 @@ class DecisionCore:
                 branch(
                     "slip",
                     self._slipping,
-                    lambda: self._set(
-                        Mode.TRACKS,
-                        False,
-                        lim.slow,
-                        "Wheel slip, changing to tracks",
-                        Priority.WARNING,
-                    ),
+                    self._slip,
                 ),
                 branch(
                     "hold tracks",
@@ -1374,7 +1388,7 @@ class DecisionCore:
                     "no ground",
                     lambda: not self._grounds(),
                     lambda: self._set(
-                        Mode.WHEELS,
+                        self._below(),
                         False,
                         lim.slow,
                         NO_GROUND,
@@ -1385,40 +1399,44 @@ class DecisionCore:
                     "slow",
                     lambda: self._slow_held() is not None,
                     lambda: self._set(
-                        Mode.WHEELS, False, lim.slow, self._slow_held(), Priority.WARNING
+                        self._below(), False, lim.slow, self._slow_held(), Priority.WARNING
                     ),
                 ),
                 branch(  # below the tracks and the other slow-downs: it only ever slows
                     "health slow",
                     lambda: self._health_slow() is not None,
                     lambda: self._set(
-                        Mode.WHEELS, False, lim.slow, self._health_slow(), Priority.WARNING
+                        self._below(), False, lim.slow, self._health_slow(), Priority.WARNING
                     ),
                 ),
                 branch(  # below every hazard: it has no distance, and it never stops
                     "someone near",
                     lambda: self._someone_near() is not None,
                     lambda: self._set(
-                        Mode.WHEELS, False, lim.slow, self._someone_near_reason(), Priority.WARNING
+                        self._below(),
+                        False,
+                        lim.slow,
+                        self._someone_near_reason(),
+                        Priority.WARNING,
                     ),
                 ),
                 branch(
                     "waiting",
                     self._waiting_for_ground,
                     lambda: self._set(
-                        Mode.WHEELS, False, lim.slow, self._waiting_reason(), Priority.WARNING
+                        self._below(), False, lim.slow, self._waiting_reason(), Priority.WARNING
                     ),
                 ),
                 branch(  # up before, gone now: nothing else here can see a drop
                     "no depth",
                     self._depth_missing,
-                    lambda: self._set(Mode.WHEELS, False, lim.slow, NO_DEPTH, Priority.WARNING),
+                    lambda: self._set(self._below(), False, lim.slow, NO_DEPTH, Priority.WARNING),
                 ),
                 branch(
                     "no alert link",
                     self._link_lost,
                     lambda: self._set(
-                        Mode.WHEELS,
+                        self._below(),
                         False,
                         lim.slow,
                         "No alert link, slowing down",
@@ -1429,7 +1447,7 @@ class DecisionCore:
                     "no position",
                     self._position_lost,
                     lambda: self._set(
-                        Mode.WHEELS,
+                        self._below(),
                         False,
                         lim.slow,
                         "Position unknown, slowing down",
@@ -1439,11 +1457,27 @@ class DecisionCore:
                 branch(  # full speed and only a warning: it never masks a hazard or a stop
                     "battery low",
                     lambda: self._battery_below(lim.battery_low),
-                    lambda: self._set(Mode.WHEELS, False, 1.0, BATTERY_LOW, Priority.WARNING),
+                    lambda: self._set(  # on tracks kept after a step: slowly, as "wheels" is
+                        self._below(),
+                        False,
+                        1.0 if self._below() == Mode.WHEELS else lim.slow,
+                        BATTERY_LOW,
+                        Priority.WARNING,
+                    ),
                 ),
                 _Act(
                     "wheels",
-                    lambda: self._set(Mode.WHEELS, False, 1.0, "Level ground", Priority.INFO),
+                    lambda: (
+                        self._set(Mode.WHEELS, False, 1.0, "Level ground", Priority.INFO)
+                        if self._below() == Mode.WHEELS
+                        else self._set(
+                            Mode.TRACKS,
+                            False,
+                            lim.slow,
+                            "On tracks until the ground is level",
+                            Priority.INFO,
+                        )
+                    ),
                 ),
             ],
         )

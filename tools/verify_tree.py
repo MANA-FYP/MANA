@@ -329,13 +329,18 @@ BRANCH_REASONS = {
     "no depth": [re.escape(d.NO_DEPTH)],
     "no alert link": [r"No alert link, slowing down"],
     "no position": [r"Position unknown, slowing down"],
-    "wheels": [r"Level ground"],
+    "wheels": [
+        r"Level ground",
+        r"On tracks until the ground is level",  # tracks kept tracks_min_s after a step (#325)
+    ],
 }
-# two branches that say the same words: the manual branch slows down as the automatic ones do
+# two branches that say the same words: the manual branch slows down as the automatic ones do, and
+# the wheels leaf keeps the tracks as "hold tracks" does for tracks_min_s after a step (#325)
 SHARED_REASONS = {
     re.escape(d.NO_GROUND): {"manual", "no ground"},
     re.escape(d.NO_DEPTH): {"manual", "no depth"},
     r"Waiting for the ground sensors.*, slowing down": {"manual", "waiting"},
+    r"On tracks until the ground is level": {"hold tracks", "wheels"},
 }
 
 
