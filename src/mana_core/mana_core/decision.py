@@ -549,7 +549,11 @@ class DecisionCore:
 
     def _own_mps(self) -> float:
         """How fast the device goes now, as far as the core knows: at the speed limit it allowed,
-        and after a stop, braking as the mount says."""
+        and after a stop, braking as the mount says. Not at all while the slides move: a change of
+        undercarriage stops the chair for switch_s (tracks_min_s). Counted on, 2.5 s at 0.36 m/s put
+        the flight 0.9 m further on than where the yes was given, and the yes ended (Gazebo)."""
+        if self._switching():
+            return 0.0
         if not self.decision.stop:
             return self.mount.speed_mps(self.decision.speed_limit, -1.0)
         return self.mount.speed_mps(self.moving_speed, self.now - self.stopped_at)
