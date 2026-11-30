@@ -51,6 +51,22 @@ def quarters(image, overlap: float = 0.2):
     return [image[y : y + th, x : x + tw] for y in (0, h - th) for x in (0, w - tw)]
 
 
+def _set_det_side(engine, side: int) -> bool:
+    """The text detector's input size, where this RapidOCR keeps it: `text_det.limit_side_len`
+    (1.4, which builds its resize for every image) or `text_detector.preprocess_op[0]` (older).
+    False, and the engine as it was, when neither is there: signs are still read, at its size."""
+    det = getattr(engine, "text_det", None)
+    if det is not None and hasattr(det, "limit_side_len"):
+        det.limit_side_len = side
+        return True
+    try:
+        engine.text_detector.preprocess_op[0].limit_side_len = side
+        return True
+    except (AttributeError, IndexError, TypeError):
+        print("door signs: detector size not set in this RapidOCR", file=sys.stderr)
+        return False
+
+
 class DoorSign:
     """Reads a frame, or the part of it around a door, for PUSH or PULL."""
 
@@ -70,7 +86,7 @@ class DoorSign:
             # 640 x 480 frame, read once a second
             cv2.setNumThreads(1)
             engine = RapidOCR(intra_op_num_threads=THREADS, inter_op_num_threads=1)
-            engine.text_detector.preprocess_op[0].limit_side_len = det_side
+            _set_det_side(engine, det_side)
             return cls(engine)
         except Exception as e:  # not installed
             print(f"door signs not read: {e}", file=sys.stderr)

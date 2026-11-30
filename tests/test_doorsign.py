@@ -318,3 +318,15 @@ def test_small_and_large_signs_are_read_and_another_word_is_not():
     assert reader.read_array(_rendered("PUSH", 60))[0] == "push"
     assert reader.read_array(_rendered("OPEN", 12))[0] is None
     assert reader.read_array(_rendered("BUSH", 60))[0] is None
+
+
+def test_the_detector_size_is_set_where_each_rapidocr_keeps_it():
+    from types import SimpleNamespace as NS
+
+    from demo.doorsign import _set_det_side
+
+    new = NS(text_det=NS(limit_side_len=736))  # rapidocr_onnxruntime 1.4
+    assert _set_det_side(new, 864) and new.text_det.limit_side_len == 864
+    old = NS(text_detector=NS(preprocess_op=[NS(limit_side_len=736)]))
+    assert _set_det_side(old, 864) and old.text_detector.preprocess_op[0].limit_side_len == 864
+    assert not _set_det_side(NS(), 864)  # neither: left as it was, signs still read
