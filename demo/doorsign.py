@@ -19,6 +19,11 @@ WORDS = {"push": "push", "pull": "pull"}  # what a sign says -> which way the do
 MIN_SCORE = 0.5  # the reader's own confidence in a word, below which it is not used
 GROW = 0.25  # the door's box is grown by this share each way: signs sit on the frame too
 THREADS = 2  # CPU threads for each of the reader's three models
+# The detector enlarges the picture until its short side is this many pixels (RapidOCR's default is
+# 736, so a 640 x 480 frame is only 1.5x). A small sign word is 10 to 25 px high at the phone's
+# width and the detector finds it less often than a word of 40 px, so it is enlarged more. The
+# cost is the detector's pixels: 864 is 1.4x the work of 736.
+DET_SIDE = 864
 
 
 def way(found: list[tuple[str, float]]) -> tuple[str | None, float]:
@@ -28,7 +33,9 @@ def way(found: list[tuple[str, float]]) -> tuple[str | None, float]:
     for text, score in found:
         if score < MIN_SCORE:
             continue
-        for token in re.findall(r"[a-z]+", text.lower()):
+        # a PULL read as PU1L or PU|L, a PUSH as PU5H: only these letter-for-look-alike swaps
+        for token in re.findall(r"[a-z0-9|!$]+", text.lower()):
+            token = re.sub(r"^pu[l1i|!]{2}$", "pull", re.sub(r"^pu[s5$]h$", "push", token))
             if token in WORDS:
                 best[WORDS[token]] = max(best.get(WORDS[token], 0.0), score)
     if len(best) != 1:
@@ -37,15 +44,23 @@ def way(found: list[tuple[str, float]]) -> tuple[str | None, float]:
     return side, score
 
 
+def quarters(image, overlap: float = 0.2):
+    """The four corners of an image (H x W x 3), each a little over half of it each way."""
+    h, w = image.shape[:2]
+    th, tw = int(h * (0.5 + overlap / 2)), int(w * (0.5 + overlap / 2))
+    return [image[y : y + th, x : x + tw] for y in (0, h - th) for x in (0, w - tw)]
+
+
 class DoorSign:
     """Reads a frame, or the part of it around a door, for PUSH or PULL."""
 
     def __init__(self, engine):
         self.engine = engine  # a RapidOCR(): image (H x W x 3 array) -> ([box, text, score]...)
         self.turn = True  # also read the picture turned a quarter, when upright says nothing
+        self.tiles = False  # also read its four overlapping quarters, upright (4 more passes)
 
     @classmethod
-    def load(cls) -> DoorSign | None:
+    def load(cls, det_side: int = DET_SIDE) -> DoorSign | None:
         try:
             import cv2
             from rapidocr_onnxruntime import RapidOCR
@@ -54,7 +69,9 @@ class DoorSign:
             # 28 cores, their idle threads spinning; at 2 threads each, 1.6 cores and 207 ms a
             # 640 x 480 frame, read once a second
             cv2.setNumThreads(1)
-            return cls(RapidOCR(intra_op_num_threads=THREADS, inter_op_num_threads=1))
+            engine = RapidOCR(intra_op_num_threads=THREADS, inter_op_num_threads=1)
+            engine.text_detector.preprocess_op[0].limit_side_len = det_side
+            return cls(engine)
         except Exception as e:  # not installed
             print(f"door signs not read: {e}", file=sys.stderr)
             return None
@@ -90,6 +107,8 @@ class DoorSign:
         import numpy as np
 
         side, score = way(self.words(image))
+        if side is None and self.tiles:
+            side, score = way([w for q in quarters(image) for w in self.words(q)])
         if side is None and (self.turn if turn is None else turn):
             # a sign printed along a narrow door frame reads top to bottom: on our route's glass
             # doors the PULL signs are vertical, read upright in 3 of 14 frames and turned in 11

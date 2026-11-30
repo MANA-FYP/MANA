@@ -248,3 +248,73 @@ def test_a_turn_that_shows_both_words_says_nothing():
     engine = Marked(["PUSH", "PULL"], ["PUSH", "PULL"])
     assert DoorSign(engine).read_array(marked_picture()) == (None, 0.0)
     assert len(engine.shapes) == 3
+
+
+def test_look_alike_letters_but_not_other_words_are_read_as_the_sign():
+    assert way([("PU1L", 0.9)]) == ("pull", 0.9)
+    assert way([("PU5H", 0.9)]) == ("push", 0.9)
+    for word in ("BUSH", "FULL", "PULP", "PUSHY", "RUSH", "BULL"):
+        assert way([(word, 0.99)]) == (None, 0.0)
+
+
+def test_the_four_quarters_overlap_and_cover_the_picture():
+    import numpy as np
+
+    from demo.doorsign import quarters
+
+    qs = quarters(np.zeros((100, 200, 3), np.uint8))
+    assert [q.shape[:2] for q in qs] == [(60, 120)] * 4
+
+
+def test_tiles_are_read_only_when_asked_and_only_when_the_whole_says_nothing():
+    class Blank:
+        calls = 0
+
+        def __call__(self, image):
+            Blank.calls += 1
+            return None, None
+
+    sign = DoorSign(Blank())
+    sign.turn = False
+    sign.read(jpeg())
+    assert Blank.calls == 1
+    sign.tiles = True
+    sign.read(jpeg())
+    assert Blank.calls == 1 + 5
+
+
+def _rendered(word, height_px, size=(640, 480)):
+    import numpy as np
+    from PIL import ImageDraw, ImageFont
+
+    im = Image.new("RGB", size, (150, 150, 160))
+    d = ImageDraw.Draw(im)
+    font = ImageFont.load_default(size=round(height_px / 0.72))
+    w = d.textlength(word, font=font)
+    x, y = 200, 300
+    d.rectangle((x - 8, y - 6, x + w + 8, y + height_px * 1.5), fill=(235, 235, 235))
+    d.text((x, y), word, font=font, fill=(20, 20, 20))
+    return np.asarray(im)
+
+
+def _has_ocr():
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+        from PIL import ImageFont
+
+        ImageFont.load_default(size=20)
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _has_ocr(), reason="needs rapidocr_onnxruntime and Pillow 10.1+")
+def test_small_and_large_signs_are_read_and_another_word_is_not():
+    reader = DoorSign.load()
+    reader.turn = False
+    assert reader.read_array(_rendered("PUSH", 12))[0] == "push"  # 2.5% of the photo's height
+    assert reader.read_array(_rendered("PULL", 12))[0] == "pull"
+    assert reader.read_array(_rendered("PULL", 60))[0] == "pull"
+    assert reader.read_array(_rendered("PUSH", 60))[0] == "push"
+    assert reader.read_array(_rendered("OPEN", 12))[0] is None
+    assert reader.read_array(_rendered("BUSH", 60))[0] is None
