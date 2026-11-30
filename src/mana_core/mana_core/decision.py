@@ -182,6 +182,9 @@ class Limits:
     # within down_near_m of where it saw them begin, both from the sensor's own distance (second
     # and third reviews of #262): at the chair's slow speed down_forget_s alone is half a metre
     down_near_m: float = 0.3
+    # a step down no taller than this is a flight's riser (as the 3D camera's reader has it): only
+    # stairs down with such a step are the flight a yes was for (review of #318)
+    riser_max_m: float = 0.25
     hold_s: float = 0.5  # a stop holds this long after its hazard was last seen (#97)
     # and a slow-down this long: one camera report coming late now and then made "Possible step
     # ahead, slowing down" and "Level ground" take turns several times a second (Gazebo)
@@ -490,12 +493,7 @@ class DecisionCore:
             # but a person on them (second review of #262)
             stop = self.limits.obstacle_stop_m + self.mount.travel_m(self.moving_speed)
             ahead = self.mount.ahead_of_sensor(Source.LIDAR, self.mode, self._switching(), True)
-            if h > 0 and own >= max(h / math.tan(pitch) - LIDAR_ON_STEPS_M, stop + ahead):
-                return True
-            # the plane meets the steps below at h / sin(pitch) along the beam: pitching over the
-            # top edge that is nearer than the stop distance, and was taken for an obstacle (the
-            # chair stopped 0.7 s past the edge in Gazebo). A return that close to it is them
-            return h > 0 and abs(own - h / math.sin(pitch)) <= LIDAR_ON_STEPS_M / 3
+            return h > 0 and own >= max(h / math.tan(pitch) - LIDAR_ON_STEPS_M, stop + ahead)
         sw = self._switching()
         steps = [
             g.distance_m + self.mount.front_m(self.mode, sw)
@@ -758,14 +756,18 @@ class DecisionCore:
         """After the yes, a sensor's own stairs down are the flight the yes was for, level at the
         top edge as well as pitched on it: in Gazebo the 3D camera alone saw them there, the
         classifier looking over the edge, and "Stairs down ahead, stopping" held the chair for
-        0.4 to 1 s, for good once a stop latches. Not a drop taken for them (relabelled), and not
-        stairs reported deeper than a flight's risers: those still stop. And only where the yes
-        was given: stairs down 2 to 3 m on, a pit beside the flight read as stairs down, are
-        another place, however long the yes is kept alive by the flight in sight."""
+        0.4 to 1 s, for good once a stop latches. Not a drop taken for them (relabelled), and only
+        with a step a flight's riser can be (riser_max_m; an unknown one is not known to be): a
+        0.5 to 0.75 m pit near the flight, read as stairs down, still stops (review of #318). And
+        only while the chair can still stand still short of them: at the edge itself one level
+        sensor never lets it on; a second sensor's stairs down or the chair pitched on the flight
+        do. And only where the yes was given: stairs down 2 to 3 m on, a pit beside the flight
+        read as stairs down, are another place, however long the yes is kept alive."""
         return (
             self.down_ok
             and not report.relabelled
-            and not report.step_height_m > self.limits.down_drop_m
+            and report.step_height_m <= self.limits.riser_max_m
+            and report.distance_m > self.mount.travel_m(self.moving_speed)
             and self._where_yes_was_given(report)
         )
 
