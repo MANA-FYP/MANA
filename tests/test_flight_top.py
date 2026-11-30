@@ -244,8 +244,8 @@ def test_at_a_ledge_with_a_landing_the_chair_stops_before_the_edge(height, landi
     """Waqas's run on #309, end to end: the classifier sees stairs (the flight below), level, the
     camera 2.0 m from the ledge moving 0.035 m a tick when not stopped, a yes to any question. It
     asked at 0.5 m and drove off the ledge; now it stops for the drop 0.5 m before it and holds,
-    as on main. (With a 1 m landing main and this read the ledge and the flight as stairs down
-    ahead, and ask; the drop at the edge still stops it. #310 reads that ledge as a drop.)"""
+    as on main. It never asks: with a 1 m landing main read the ledge and the flight as stairs
+    down ahead and asked; a flight starts with a riser (#310), so this is a drop."""
     c, memory = DecisionCore(), dp.FlightMemory()
     edge, now, reasons = 2.0, 100.0, []
     for _ in range(120):
@@ -262,3 +262,4 @@ def test_at_a_ledge_with_a_landing_the_chair_stops_before_the_edge(height, landi
         assert edge > 0.45, reasons[-5:]
         now += DT
     assert d.stop and d.reason == "Drop ahead, stopping", reasons[-3:]
+    assert ASK_DOWN not in {why for _, why in reasons}

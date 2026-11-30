@@ -152,7 +152,8 @@ def test_an_edge_down_in_the_blind_zone_is_reported_no_farther_than_it_is(at):
         (step(at, -0.3), (dp.DROP,)),
         (step(at, -3.0), (dp.DROP,)),  # a ledge: the floor below is out of range
     ):
-        r = dp.read_ground(render(shape), CAM)
+        # as reached: stairs down read ahead just before (FlightMemory), the worst case for a drop
+        r = dp.read_ground(render(shape), CAM, flight_ahead=True)
         assert r.ground in kinds, (at, r)
         assert r.distance_m <= at, (at, r)  # never farther than the real edge
 
