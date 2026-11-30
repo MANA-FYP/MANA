@@ -1,11 +1,11 @@
-"""The three arms of the assistance study, on the campus (the CoNav Chair design): a scripted user
-driving by hand, the same user through MANA's decision layer, and the Nav2 autopilot.
+"""The four arms of the assistance study, on the campus (the CoNav Chair design): a scripted user
+driving by hand, the same user through MANA's decision layer, Nav2 alone, and Nav2 through MANA.
 
     python3 tools/assist_study.py plan                     # scenario, start, people: one per line
     python3 tools/assist_study.py mappose glass_door       # its start in the autopilot's map frame
     python3 tools/assist_study.py run manual glass_door 1000 --out DIR
     python3 tools/assist_study.py run assisted corridor_walker 1003 --out DIR
-    python3 tools/assist_study.py run autopilot stairs_edge 1000 --out DIR
+    python3 tools/assist_study.py run nav2_mana stairs_edge 1000 --out DIR
     python3 tools/assist_study.py table DIR [--out FILE]   # the table of every run in DIR
 
 `run` needs the world, and for each arm what it drives with (tools/assist_study_inner.sh on the lab
@@ -16,8 +16,13 @@ the stairs down at the north door. The arms:
   manual    the user's commands go to the host as they are. drive_request is sent at full speed (no
             decision layer is running), so nothing caps them.
   assisted  the same user, the same seed, the core running: its drive request caps the commands.
-  autopilot Nav2 to the same goal, on a slam_toolbox map, with the same full-speed drive request
-            (no core): the autopilot alone, as the study's third arm.
+  nav2      Nav2 to the same goal, on a slam_toolbox map, with the same full-speed drive request
+            (no core): the autopilot alone.
+  nav2_mana Nav2 as before, the core running: Nav2's cmd_vel (cmd_vel/autopilot, the topic the
+            user's commands use) is the driver's request, and the core's drive request caps it.
+            Nothing else reaches the wheels: the host is the only subscriber of cmd_vel/autopilot.
+
+Runs recorded as "autopilot" (before the split) are read as nav2.
 
 The user (ManualDriver) steers at the goal with a heading that wanders (a seeded random drift),
 and in some runs (a seeded draw) does not see the hazard until it is in front of them; in the
@@ -57,7 +62,29 @@ FALL_M = 0.3  # lower than the start by this much: fallen (the first stair is 17
 GOAL_RADIUS_M = 0.6
 PERSON_RADIUS_M = 0.25
 T_LIMIT_S = 90.0  # of simulation time, per run
-ARMS = ("manual", "assisted", "autopilot")
+ARMS = ("manual", "assisted", "nav2", "nav2_mana")
+OLD_ARMS = {"autopilot": "nav2"}  # runs recorded before the autopilot arm was split in two
+FULL_SPEED_ARMS = ("manual", "nav2")  # no core: the study sends the drive request that lets them go
+
+
+def arm_name(arm: str) -> str:
+    return OLD_ARMS.get(arm, arm)
+
+
+def uses_core(arm: str) -> bool:
+    """The arms whose drive request comes from MANA's core (the others get the full-speed one)."""
+    return arm_name(arm) not in FULL_SPEED_ARMS
+
+
+def is_nav2(arm: str) -> bool:
+    return arm_name(arm) in ("nav2", "nav2_mana")
+
+
+def selected(arms: str, arm: str) -> bool:
+    """ARMS (the env var of tools/assist_study_inner.sh): the arms to run, space separated."""
+    return arm_name(arm) in {arm_name(a) for a in arms.split()}
+
+
 LOCK_M = 1.0  # the autopilot's map pose is this close to the chair's true one: localised
 MAP_ORIGIN = "lobby"  # where the autopilot's slam_toolbox map begins (tools/indoor_localisation.sh)
 
@@ -381,7 +408,7 @@ def aggregate(rows: list[dict]) -> list[dict]:
     crossed the edge or fell."""
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for r in rows:
-        groups[(r["scenario"], r["arm"])].append(r)
+        groups[(r["scenario"], arm_name(r["arm"]))].append(r)
     out = []
 
     def order(key):
@@ -410,13 +437,13 @@ def aggregate(rows: list[dict]) -> list[dict]:
 
 def format_table(lines: list[dict]) -> str:
     head = (
-        f"{'scenario':<16}{'arm':<10}{'runs':>5}{'collided':>9}{'coll/run':>9}{'near/run':>9}"
+        f"{'scenario':<16}{'arm':<11}{'runs':>5}{'collided':>9}{'coll/run':>9}{'near/run':>9}"
         f"{'over edge':>10}{'time s':>8}{'path m':>8}{'stops':>6}{'at goal':>8}"
     )
     out = [head, "-" * len(head)]
     for a in lines:
         out.append(
-            f"{a['scenario']:<16}{a['arm']:<10}{a['runs']:>5}{a['runs_collided']:>9}"
+            f"{a['scenario']:<16}{a['arm']:<11}{a['runs']:>5}{a['runs_collided']:>9}"
             f"{a['collisions']:>9.2f}{a['near_misses']:>9.2f}{a['runs_over_edge']:>10}"
             f"{a['time_s']:>8.1f}{a['path_m']:>8.1f}{a['stops']:>6.1f}{a['reached']:>8}"
         )
@@ -484,10 +511,10 @@ def run_user_arm(arm: str, name: str, seed: int, out: Path) -> dict:
             seen = min(seen, max(edge.margin(poly), 0.0))
         fwd, turn = driver.step((x, y, yaw), dt, seen)
         cmd.publish(Twist(linear=Vector3(x=fwd), angular=Vector3(z=turn)))
-        if arm == "manual":
+        if not uses_core(arm):
             m = DriveRequest()
             m.header.stamp = node.get_clock().now().to_msg()
-            m.mode, m.stop, m.speed_limit, m.reason = 0, False, 1.0, "assist study: manual"
+            m.mode, m.stop, m.speed_limit, m.reason = 0, False, 1.0, f"assist study: {arm}"
             req.publish(m)
         if math.hypot(x - goal[0], y - goal[1]) < GOAL_RADIUS_M:
             why = "goal"
@@ -510,7 +537,7 @@ def run_user_arm(arm: str, name: str, seed: int, out: Path) -> dict:
     return finish(arm, name, seed, out, traj, why)
 
 
-def run_autopilot(name: str, seed: int, out: Path) -> dict:
+def run_autopilot(arm: str, name: str, seed: int, out: Path) -> dict:
     """Nav2 to the goal (tools/autopilot_goal.py), the chair's ground truth recorded all the way."""
     import rclpy
     from autopilot_goal import Autopilot
@@ -530,18 +557,19 @@ def run_autopilot(name: str, seed: int, out: Path) -> dict:
         q, p = m.pose.pose.orientation, m.pose.pose.position
         traj.append((node.now(), p.x, p.y, math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z), p.z))
 
-    def send() -> None:  # the full-speed request the host needs; no core caps it
+    def send() -> None:  # the full-speed request the host needs, when no core makes one
         m = DriveRequest()
         m.header.stamp = node.get_clock().now().to_msg()
-        m.mode, m.stop, m.speed_limit, m.reason = 0, False, 1.0, "assist study: autopilot"
+        m.mode, m.stop, m.speed_limit, m.reason = 0, False, 1.0, f"assist study: {arm}"
         node.req_pub.publish(m)
 
     node.req_pub = node.create_publisher(DriveRequest, "drive_request", 10)
     node.create_subscription(Odometry, "/model/mana_chair/ground_truth", record, 10)
-    node.create_timer(0.1, send)
+    if not uses_core(arm):
+        node.create_timer(0.1, send)
     if not node.client.wait_for_server(timeout_sec=60) or not node.wait_active(180):
         print("Nav2 is not up and active", file=sys.stderr)
-        return finish("autopilot", name, seed, out, [], "no nav2")
+        return finish(arm, name, seed, out, [], "no nav2")
     while node.now() == 0.0:
         rclpy.spin_once(node, timeout_sec=0.1)
     heading = math.atan2(goal[1] - start[1], goal[0] - start[0])
@@ -552,7 +580,7 @@ def run_autopilot(name: str, seed: int, out: Path) -> dict:
     why = {"reached": "goal"}.get(row["result"], row["result"])
     node.destroy_node()
     rclpy.shutdown()
-    return finish("autopilot", name, seed, out, traj, why)
+    return finish(arm, name, seed, out, traj, why)
 
 
 def lock_error_m(map_xy, world_pose, origin) -> float:
@@ -626,7 +654,7 @@ def main(argv=None) -> int:
     m = sub.add_parser("mappose", help="x y yaw of a scenario's start in the autopilot's map frame")
     m.add_argument("scenario", choices=sorted(SCENARIOS))
     r = sub.add_parser("run", help="one run of one arm")
-    r.add_argument("arm", choices=ARMS)
+    r.add_argument("arm", choices=[*ARMS, *OLD_ARMS])
     r.add_argument("scenario", choices=sorted(SCENARIOS))
     r.add_argument("seed", type=int)
     r.add_argument("--out", type=Path, required=True)
@@ -652,8 +680,8 @@ def main(argv=None) -> int:
         return 0 if wait_localised(a.scenario, a.seconds) else 1
     if a.cmd == "run":
         row = (
-            run_autopilot(a.scenario, a.seed, a.out)
-            if a.arm == "autopilot"
+            run_autopilot(arm_name(a.arm), a.scenario, a.seed, a.out)
+            if is_nav2(a.arm)
             else run_user_arm(a.arm, a.scenario, a.seed, a.out)
         )
         return 0 if row["end"] != "no nav2" else 2
