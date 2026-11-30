@@ -10,9 +10,12 @@ speed limit, as the scripted scenarios need.
 
 With tracker pid or mpc (default none, which changes nothing), the forward speed the host would
 send is passed through a speed tracker (mana_sim.tracker) that uses the speed from odom and the
-pitch from motion. The tracker is clipped to the request's speed limit and a stop bypasses it.
+pitch from motion (REP 103, as sent). The tracker is clipped to the request's speed limit, never
+reverses, and a stop bypasses it. If odom is older than odom_max_age_s the tracker is bypassed and
+the host's own speed is sent, with a warning.
 """
 
+import math
 from dataclasses import replace
 
 import rclpy
@@ -24,7 +27,7 @@ from std_msgs.msg import Float64
 
 from mana_msgs.msg import DriveRequest, MotionReport
 from mana_sim.host import TOP_SPEED, TRACKS, WATCHDOG_S, WHEELS, Host, HostCommand
-from mana_sim.tracker import MpcTracker, PidTracker
+from mana_sim.tracker import MpcTracker, PidTracker, track_speed
 
 CHAIR = "/model/mana_chair"
 TICK_S = 0.05
@@ -42,7 +45,9 @@ class HostNode(Node):
             self.get_logger().warning(f"unknown tracker {kind!r}: using none")
         if self.tracker:
             self.tracker = self.tracker(dt=TICK_S, top_speed=TOP_SPEED)
+        self.odom_max_age_s = self.declare_parameter("odom_max_age_s", WATCHDOG_S).value
         self.v_meas, self.pitch = 0.0, 0.0
+        self.odom_at = -math.inf  # no odom yet counts as stale
         self.request: tuple[int, bool, float] | None = None
         self.received_at = 0.0
         self.driver: tuple[float, float] | None = None
@@ -78,6 +83,7 @@ class HostNode(Node):
 
     def on_odom(self, m: Odometry) -> None:
         self.v_meas = float(m.twist.twist.linear.x)  # the encoders' forward speed
+        self.odom_at = self.now()
 
     def on_motion(self, m: MotionReport) -> None:
         self.pitch = float(m.pitch_rad)
@@ -105,8 +111,21 @@ class HostNode(Node):
         if wheels < 0.0 or mode not in (WHEELS, TRACKS):
             self.tracker.reset()
             return c
-        u = self.tracker.step(wheels, self.v_meas, limit, stop, self.pitch)
-        u = min(u, wheels)  # a tracker asks for less, never more
+        u, bypassed = track_speed(
+            self.tracker,
+            wheels,
+            self.v_meas,
+            self.now() - self.odom_at,
+            self.odom_max_age_s,
+            limit,
+            stop,
+            self.pitch,
+        )
+        if bypassed:
+            self.get_logger().warning(
+                f"odom older than {self.odom_max_age_s} s: tracker bypassed",
+                throttle_duration_sec=5.0,
+            )
         if mode == WHEELS:
             return replace(c, wheels_mps=u)
         return replace(c, tracks_mps=u)

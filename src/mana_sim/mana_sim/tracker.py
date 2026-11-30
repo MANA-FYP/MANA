@@ -2,11 +2,13 @@
 
 The decision core stays the safety supervisor. A tracker may ask for less speed than the host
 wanted, never more: whatever it computes is clipped to the core's speed limit, and a stop gives the
-braking command at once and clears the tracker's state.
+braking command at once and clears the tracker's state. The command is never below 0 (a tracker
+slows the chair, it does not reverse it) and never above the limit.
 
-Plant model (the chair's speed loop): v[k+1] = a v[k] + b u[k] - gs sin(pitch),
+Plant model (the chair's speed loop): v[k+1] = a v[k] + b u[k] + gs sin(pitch),
 with a = exp(-dt/tau), b = 1 - a, and gs the share of gravity the drive does not hold back (m/s per
-step). Pitch is the IMU's, positive nose up.
+step). Pitch is REP 103 (as MotionReport.pitch_rad): positive nose DOWN, so uphill is negative
+and slows the chair.
 
 Both trackers have the same call: step(v_ref, v_meas, speed_limit, stop, pitch) -> u, in m/s.
 """
@@ -24,14 +26,8 @@ def _clip(x, lo, hi):
 
 
 class _Base:
-    def __init__(self, dt, top_speed, u_max, du_max, brake_cmd):
-        self.dt, self.top_speed, self.u_max, self.du_max, self.brake_cmd = (
-            dt,
-            top_speed,
-            u_max,
-            du_max,
-            brake_cmd,
-        )
+    def __init__(self, dt, top_speed, du_max, brake_cmd):
+        self.dt, self.top_speed, self.du_max, self.brake_cmd = dt, top_speed, du_max, brake_cmd
         self.u_prev = brake_cmd
         self.fallbacks = 0
 
@@ -43,7 +39,7 @@ class _Base:
         """What is sent: inside the limit, the command range and the rate bound."""
         step = self.du_max * self.dt
         u = _clip(u, self.u_prev - step, self.u_prev + step)
-        self.u_prev = _clip(u, -self.u_max, vmax)
+        self.u_prev = _clip(u, 0.0, vmax)
         return self.u_prev
 
     def reset(self):
@@ -60,11 +56,10 @@ class PidTracker(_Base):
         top_speed=1.2,
         kp=1.0,
         ki=1.5,
-        u_max=0.3,
         du_max=2.0,
         brake_cmd=0.0,
     ):
-        super().__init__(dt, top_speed, u_max, du_max, brake_cmd)
+        super().__init__(dt, top_speed, du_max, brake_cmd)
         self.kp, self.ki, self.integral = kp, ki, 0.0
 
     def reset(self):
@@ -89,7 +84,7 @@ class MpcTracker(_Base):
     """Linear MPC over a horizon on the lagged speed model, solved by accelerated projected
     gradient (box on the commands), warm-started from the last solution.
 
-    Hard: the command is inside [-u_max, speed limit] and moves at most du_max per second (applied
+    Hard: the command is inside [0, speed limit] and moves at most du_max per second (applied
     to what is sent). Soft, with a heavy penalty: the predicted speed stays in [0, speed limit].
     If the solver has not converged within iters, the PID's command is sent instead (clipped the
     same way) and fallbacks is counted.
@@ -107,14 +102,13 @@ class MpcTracker(_Base):
         r_du=0.2,
         w_state=20.0,
         d_alpha=0.3,
-        u_max=0.3,
         du_max=2.0,
         iters=120,
         tol=1e-3,
         brake_cmd=0.0,
         pid=None,
     ):
-        super().__init__(dt, top_speed, u_max, du_max, brake_cmd)
+        super().__init__(dt, top_speed, du_max, brake_cmd)
         self.n, self.iters, self.tol = horizon, iters, tol
         self.a, self.d_alpha = math.exp(-dt / tau), d_alpha
         self.d_hat, self.v_pred = 0.0, None  # what the model misses per step (offset-free)
@@ -131,7 +125,7 @@ class MpcTracker(_Base):
         h = q * self.BtB + r_u * np.eye(horizon) + r_du * self.D.T @ self.D
         # the state penalty is piecewise quadratic with curvature at most w_state
         self.lip = float(np.linalg.eigvalsh(h + w_state * self.BtB)[-1])
-        self.pid = pid or PidTracker(dt, top_speed, u_max=u_max, du_max=du_max, brake_cmd=brake_cmd)
+        self.pid = pid or PidTracker(dt, top_speed, du_max=du_max, brake_cmd=brake_cmd)
         self.warm = np.zeros(horizon)
         self.solve_s, self.solves = 0.0, 0  # total solver time and count, for the lab report
 
@@ -146,7 +140,7 @@ class MpcTracker(_Base):
         free = self.A * v0 + self.G * dist  # the speed along the horizon with u = 0
         e0 = np.zeros(self.n)
         e0[0] = self.u_prev
-        lo, hi = -self.u_max, vmax
+        lo, hi = 0.0, vmax
         u = np.clip(np.append(self.warm[1:], self.warm[-1]), lo, hi)
         y, t = u.copy(), 1.0
         for _ in range(self.iters):
@@ -172,7 +166,7 @@ class MpcTracker(_Base):
             return self.brake_cmd
         pid_u = self.pid.step(v_ref, v_meas, speed_limit, False, pitch)
         ref = _clip(v_ref, 0.0, vmax)
-        slope = -self.slope_gs * math.sin(pitch) if math.isfinite(pitch) else 0.0
+        slope = self.slope_gs * math.sin(pitch) if math.isfinite(pitch) else 0.0
         if self.v_pred is not None:  # learn what slope and the model do not explain
             miss = _clip(v_meas - self.v_pred, -0.2, 0.2)
             self.d_hat += self.d_alpha * (miss - self.d_hat)
@@ -193,3 +187,18 @@ class MpcTracker(_Base):
         self.pid.u_prev = sent
         self.v_pred = self.a * v_meas + (1 - self.a) * sent + slope
         return sent
+
+
+def track_speed(tracker, wheels, v_meas, odom_age, max_age, speed_limit, stop, pitch):
+    """The host's forward speed through the tracker. Returns (command, bypassed).
+
+    The tracker only runs on a fresh, finite speed measurement. With stale odom the host's own
+    speed goes through unchanged (and the tracker restarts clean), so a frozen measurement can
+    never drive the chair. The result is never below 0 for a forward request, above the request,
+    or above the limit: a tracker asks for less, never more.
+    """
+    if not (math.isfinite(v_meas) and 0.0 <= odom_age <= max_age):
+        tracker.reset()
+        return wheels, True
+    u = tracker.step(wheels, v_meas, speed_limit, stop, pitch)
+    return _clip(u, 0.0, wheels), False
