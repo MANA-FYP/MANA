@@ -1,13 +1,14 @@
 """ROS 2 node for the decision core.
 
-Listens to the module reports (ground, obstacle, motion, position, link and presence) and the user's
-commands, decides at 10 Hz, and publishes a drive request for the host every tick. Messages for
-the user go through a queue (messages.py): one at a time, the most urgent first. With the parameter
-directions set, the node also says what is ahead, for a host with no chair such as a smart cane.
-The thresholds in Limits are ROS parameters with the same names. With the parameter controller set
-to baseline, the if-else baseline (baseline.py) decides instead, so a drive can be repeated and
-compared (#81). The device's mobility state (mobility.py: floor navigation, stair ascent,
-emergency stop, ...) goes out on mobility_state every tick, for the host's own control.
+Listens to the module reports (ground, obstacle, motion, position, link, presence and health) and
+the user's commands, decides at 10 Hz, and publishes a drive request for the host every tick.
+Messages for the user go through a queue (messages.py): one at a time, the most urgent first.
+With the parameter directions set, the node also says what is ahead, for a host with no chair such
+as a smart cane. The thresholds in Limits are ROS parameters with the same names. With the
+parameter controller set to baseline, the if-else baseline (baseline.py) decides instead, so a
+drive can be repeated and compared (#81). The device's mobility state (mobility.py: floor
+navigation, stair ascent, emergency stop, ...) goes out on mobility_state every tick, for the
+host's own control.
 
 Every change of decision is logged at INFO (time, reason, stop, speed, mode), so a run's core log
 says why the chair stopped. With the parameter report_log set to a file, every obstacle and ground
@@ -30,6 +31,7 @@ from mana_core.monitor import Monitor
 from mana_msgs.msg import (
     DriveRequest,
     GroundReport,
+    HealthReport,
     LinkReport,
     MotionReport,
     ObstacleReport,
@@ -84,6 +86,7 @@ class CoreNode(Node):
         self.create_subscription(PositionReport, "position", self.on_position, 10)
         self.create_subscription(LinkReport, "link", self.on_link, 10)
         self.create_subscription(PresenceReport, "presence", self.on_presence, 10)
+        self.create_subscription(HealthReport, "health", self.on_health, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         # which way is open when the way ahead is blocked, from the 3D camera's three corridors
         self.way = WayTeller()
@@ -173,6 +176,9 @@ class CoreNode(Node):
         self.core.on_presence(
             d.PresenceReport(self.measured(m), m.trust, source, m.present, m.zone)
         )
+
+    def on_health(self, m: HealthReport) -> None:
+        self.core.on_health(d.HealthReport.from_msg(self.measured(m), m))
 
     def on_link(self, m: LinkReport) -> None:
         try:

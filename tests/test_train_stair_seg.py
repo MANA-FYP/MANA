@@ -18,6 +18,7 @@ HAVE = importlib.util.find_spec("torch") is not None
 pytestmark = pytest.mark.skipif(not HAVE, reason="needs torch")
 if HAVE:
     import torch
+    import torch.nn.functional as F
 
     from tools import train_stair_seg as tss
 
@@ -155,6 +156,93 @@ def test_an_augmented_frame_keeps_its_mask_on_its_stairs_and_its_depth_uncoloure
         if sa.any() and (sa == 0).any():
             assert xa[:3, sa == 1].mean() > xa[:3, sa == 0].mean()  # mask still on the bright part
         assert torch.allclose(xa[3], torch.full_like(xa[3], 0.25))  # depth is not recoloured
+
+
+def test_depth_channel_uses_the_datasets_depth_else_the_cached_estimate(tmp_path):
+    root = with_depth(sanpo_tree(tmp_path), every=2)  # frames 0, 2, 4... have stereo depth
+    cam = root / "train" / "s1" / "camera_chest"
+    (cam / "depth_dav2").mkdir()
+    np.save(cam / "depth_dav2" / "000001.npy", np.full((2, 2), 5.0, np.float16))
+    pairs = tss.list_pairs(root, "train")
+    own = tss.StairSeg(pairs, depth="auto")[0][0]
+    est = tss.StairSeg(pairs, depth="auto")[1][0]
+    assert own.shape == est.shape == (4, tss.IMG, tss.IMG)
+    assert abs(float(own[3].mean()) - 2.5 / tss.CLIP_M) < 0.01
+    assert abs(float(est[3].mean()) - 5.0 / tss.CLIP_M) < 0.01
+
+
+def test_missing_depth_is_estimated_once_and_then_cached(tmp_path, monkeypatch):
+    from tools import estimate_sanpo_depth as est
+
+    calls = []
+
+    def fake(jobs):
+        calls.append(len(jobs))
+        for _, out in jobs:
+            out.parent.mkdir(exist_ok=True)
+            np.save(out, np.full((2, 2), 3.0, np.float16))
+
+    monkeypatch.setattr(est, "estimate", fake)
+    frames = [p[0] for p in tss.list_pairs(sanpo_tree(tmp_path), "train")]
+    assert tss.fill_depth(frames, "depth_dav2") == 12
+    assert tss.fill_depth(frames, "depth_dav2") == 0
+    assert calls == [12]
+
+
+def test_four_channel_models_give_one_logit_per_pixel():
+    assert tss.UNet(4)(torch.rand(2, 4, 32, 32)).shape == (2, 1, 32, 32)
+    pytest.importorskip("torchvision")
+    model = tss.Pretrained(pretrained=False, in_ch=4).eval()
+    with torch.no_grad():
+        assert model(torch.rand(2, 4, 64, 64)).shape == (2, 1, 64, 64)
+
+
+def test_the_widened_first_conv_starts_its_depth_weights_as_the_mean_of_the_colour_ones():
+    pytest.importorskip("torchvision")
+    w = tss.Pretrained(pretrained=False, in_ch=4).net.backbone["0"][0].weight
+    assert w.shape[1] == 4
+    assert torch.allclose(w[:, 3], w[:, :3].mean(1))
+
+
+def test_two_steps_on_four_images_lower_the_loss():
+    torch.manual_seed(0)
+    x = torch.rand(4, 4, 32, 32)
+    y = (x[:, 3:] > 0.5).float()
+    model = tss.UNet(4)
+    opt = torch.optim.Adam(model.parameters(), 1e-2)
+    losses = []
+    for _ in range(3):
+        opt.zero_grad()
+        loss = F.binary_cross_entropy_with_logits(model(x), y)
+        loss.backward()
+        opt.step()
+        losses.append(loss.item())
+    assert losses[2] < losses[0]
+
+
+def test_depth_source_defaults_to_dav2_what_a_phone_has(monkeypatch):
+    seen = {}
+
+    real = tss.DEPTH_SOURCES
+
+    class Spy(dict):
+        def __getitem__(self, k):  # main() looks the folder up from the parsed --depth-source
+            seen["src"] = k
+            raise SystemExit(0)
+
+    monkeypatch.setattr(tss, "DEPTH_SOURCES", Spy(real))
+    with pytest.raises(SystemExit):
+        tss.main(["--root", "x", "--depth-channel"])
+    assert seen["src"] == "dav2"
+
+
+def test_depth_channel_runs_end_to_end_on_the_datasets_own_depth(tmp_path, capsys):
+    root = with_depth(sanpo_tree(tmp_path / "sanpo"))
+    weights = tmp_path / "seg.pt"
+    torch.save(tss.UNet(4).state_dict(), weights)
+    args = ["--root", str(root), "--depth-channel", "--depth-source", "dataset"]
+    assert tss.main([*args, "--eval", str(weights)]) == 0
+    assert "seg.pt plain: precision" in capsys.readouterr().out
 
 
 def test_the_classes_learnt_are_an_argument_not_a_module_global(tmp_path):
