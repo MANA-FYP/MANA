@@ -92,3 +92,20 @@ def test_the_floor_pitch_is_right_within_1_degree_or_none(kind, gap, pitch, mm):
 def test_the_floor_pitch_is_found_on_most_of_the_climb():
     found = [dp.floor_pitch(metres(p.values[3]), CAM) for p in frames(climbing=True)]
     assert sum(f is not None for f in found) >= 3  # 3 of the 7 frames, at 11, 29 and 34 degrees
+
+
+def test_with_no_imu_no_climb_frame_reads_a_drop_at_0_m_with_the_pitch_held_from_the_frame_before():
+    # #171: at 39 degrees the bottom rows are not one plane, floor_pitch gives none and pitch 0
+    # read DROP at 0 m. The frames are 0.2 s apart here; PitchHold keeps what floor_pitch found.
+    hold = dp.PitchHold()
+    for i, p in enumerate(frames(climbing=True)):
+        mm = p.values[3]
+        pitch = hold.pitch(0.2 * i, dp.floor_pitch(metres(mm), CAM))
+        r = dp.read_ground(metres(mm), CAM, chair_pitch_rad=pitch)
+        assert not (r.ground == dp.DROP and r.distance_m < 0.3), p.id
+
+
+def test_the_steepest_climb_frame_read_with_pitch_0_is_the_drop_the_hold_prevents():
+    *_, last = frames(climbing=True)
+    r = dp.read_ground(metres(last.values[3]), CAM, chair_pitch_rad=0.0)
+    assert r.ground == dp.DROP and r.distance_m < 0.3
