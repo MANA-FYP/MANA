@@ -952,7 +952,10 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     started = mw.clock()
     image = app["depth_model"].estimate(jpeg)
     pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
-    seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps)
+    if dz.texture(jpeg) < dz.NO_TEXTURE:  # covered lens or black frame: nothing to read, and not
+        seen = dz.Seen(image, None, None, why="the camera sees nothing: covered or dark")  # learned
+    else:
+        seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps)
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
     now = mw.clock() if taken is None else taken
     r = seen.reading
