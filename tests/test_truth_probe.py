@@ -59,12 +59,22 @@ def test_front_is_ahead_of_the_centre():
 def test_report_matches_the_nearest_hazard_of_a_compatible_kind():
     hs = [edge_y(5.0, kind="STAIRS_UP"), edge_y(8.0, kind="STAIRS_UP"), edge_y(6.0, kind="CURB")]
     h, d = tg.match_ground(hs, 2, 0, NORTH, "STAIRS_UP", 7.4)
-    assert (h.name, d) == (
-        "e",
-        pytest.approx(8.0),
-    )  # 8 is nearer 7.4 than 5; the curb is not a flight
+    assert d == pytest.approx(
+        5.0
+    )  # the first edge ahead, not the one nearest 7.4; the curb is not a flight
     h, d = tg.match_ground(hs, 2, 0, NORTH, "CURB", 5.5)
     assert d == pytest.approx(6.0)
+
+
+def test_an_over_read_of_the_first_step_stays_matched_to_it_and_counts_wrong():
+    # twelve risers 0.33 m apart: the first is 1.0 m ahead, and any over-read lands near a later one
+    c = cp.build()
+    hz = tg.campus_hazards(c)
+    x, y = 29.5, cp.UPPER_STAIRS_Y - 1.0
+    for reported in (1.5, 2.0, 3.0):  # over-reads by 0.5, 1.0 and 2.0 m
+        d = tg.match_ground(hz, x, y, NORTH, "STAIRS_UP", reported)[1]
+        assert d == pytest.approx(1.0)
+        assert abs(reported - d) > 0.25  # calibrate.RIGHT_M: wrong, not nearly right
 
 
 def test_a_drop_report_may_name_the_top_of_stairs_down():
@@ -289,11 +299,11 @@ def test_every_step_of_the_upper_flight_is_an_edge():
     hz = tg.campus_hazards(c)
     y0 = cp.UPPER_STAIRS_Y + 4 * cp.TREAD  # the fifth riser, seen from the south
     x, y = 29.5, y0 - 0.4
-    got = tg.match_ground(hz, x, y, NORTH, "STAIRS_UP", 0.4)
-    assert got is not None and got[1] == pytest.approx(0.4)
-    # going down, the next step's edge is 0.4 ahead, not only the top of the flight
-    got = tg.match_ground(hz, x, y0 + 0.4, -NORTH, "STAIRS_DOWN", 0.4)
-    assert got is not None and got[1] == pytest.approx(0.4)
+    got = tg.match_ground(hz, x, y, NORTH, "STAIRS_UP", 0.07)
+    assert got is not None and got[1] == pytest.approx(0.07)  # the fourth riser, 0.07 ahead
+    # going down, the next step's edge is just ahead, not only the top of the flight
+    got = tg.match_ground(hz, x, y0 + 0.4, -NORTH, "STAIRS_DOWN", 0.07)
+    assert got is not None and got[1] == pytest.approx(0.07)
 
 
 def test_the_lidar_meets_the_flight_where_a_step_reaches_its_scan_plane():
@@ -308,3 +318,27 @@ def test_the_lidar_meets_the_flight_where_a_step_reaches_its_scan_plane():
     # the 3D camera reads the steps as ground, not as an obstacle
     rects = tg.obstacle_rects(c, ground, "DEPTH_CAMERA")
     assert not any(r.name.startswith("upper_stairs_") and "wall" not in r.name for r in rects)
+
+
+def test_truth_replay_recomputes_true_m_from_the_logged_pose(tmp_path):
+    import json
+    import sys
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import truth_replay as tr
+
+    c = cp.build()
+    z = c.plaza + tg.SETTLED_M
+    y0 = cp.UPPER_STAIRS_Y - 3.0  # chair heading north up the flight, at y0 + t
+    trace = {"samples": [[t, 29.5, y0 + t, z, math.pi / 2, 0, 0] for t in (0.0, 1.0, 2.0)]}
+    (tmp_path / "leg.json").write_text(json.dumps(trace))
+    head = "run,t,sensor,kind,reported_m,true_m,trust\n"
+    # at t=1 the sensor is `ahead` m before the first riser; reports 0.5 m and 1.0 m too far
+    _, fy = tg.sensor_xy(29.5, y0 + 1.0, math.pi / 2, "DEPTH_CAMERA")
+    ahead = cp.UPPER_STAIRS_Y - fy
+    rows = [f"0,1.0,DEPTH_CAMERA,STAIRS_UP,{ahead + e:.3f},,0.9" for e in (0.5, 1.0)]
+    (tmp_path / "truth_leg.csv").write_text(head + "\n".join(rows) + "\n")
+    out = tmp_path / "out"
+    tr.main([str(tmp_path), str(out)])
+    got = [r.split(",")[5] for r in (out / "truth_leg.csv").read_text().splitlines()[1:]]
+    assert [float(g) for g in got] == [pytest.approx(ahead, abs=1e-3)] * 2

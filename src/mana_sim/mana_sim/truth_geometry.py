@@ -195,8 +195,9 @@ def distance_to_hazard(px, py, yaw, h: Hazard, behind_m: float = 0.0) -> float |
 
 def match_ground(hazards, px, py, yaw, kind: str, reported_m: float, gate_m: float = GATE_M):
     """The (hazard, true distance) a ground report is about: of the hazards of a compatible kind
-    ahead, the one whose true distance is nearest the reported one, if within the gate. None for a
-    false report.
+    ahead, the nearest one (a report is about the first change ahead, so an over-read of the first
+    step is an error against it, not a hit on a later step), if the reported distance is within
+    the gate of it. None for a false report.
 
     A report at 0 (within ON_EDGE_M) means the chair is on the hazard or its edge is in the blind
     zone: it matches a hazard of its kind from BEHIND_M behind the sensor to BLIND_M ahead, and
@@ -215,7 +216,7 @@ def match_ground(hazards, px, py, yaw, kind: str, reported_m: float, gate_m: flo
         if h.kind not in COMPATIBLE.get(kind, ()):
             continue
         d = distance_to_hazard(px, py, yaw, h)
-        if d is not None and (best is None or abs(d - reported_m) < abs(best[1] - reported_m)):
+        if d is not None and (best is None or d < best[1]):
             best = (h, d)
     return best if best is not None and abs(best[1] - reported_m) <= gate_m else None
 
