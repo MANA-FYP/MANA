@@ -340,15 +340,17 @@ def fill_glare(depth: np.ndarray, glare: np.ndarray) -> np.ndarray:
 
 class Persist:
     """A drop or stairs down from the depth is sent when `frames` of the last `window` depth
-    images say it (2 of 3 by default), and at once when it is within `near_m` or its distance is
-    not known (NaN). One stray far image on a glossy floor then changes nothing, but a real drop
-    whose reading flickers (drop, level, drop, ...) is still sent on its drop images, from the
-    second one on when far and on every one when near. The count is of depth images processed,
-    so a far drop seen on every image waits one image: 80 ms at 12.5 images a second, 0.2 s at 5.
+    images say it (2 of 3 by default), and at once when it is within `near_m` (the core's own drop
+    stop distance, DecisionCore.drop_stop_m: the hold only delays a drop the core would slow down
+    for) or its distance is not known (NaN). One stray far image on a glossy floor then changes
+    nothing, but a real drop whose reading flickers (drop, level, drop, ...) is still sent: every
+    drop image within the stop distance, and beyond it from the second of 3 on. The count is of
+    depth images processed, so a far drop seen on every image waits one image: 80 ms at 12.5
+    images a second, 0.2 s at 5.
     Anything else is sent at once. A gap of more than `gap_s` between images starts over."""
 
-    def __init__(self, frames: int = 2, window: int = 3, near_m: float = 0.0, gap_s: float = 1.0):
-        self.frames, self.near_m, self.gap_s = frames, near_m, gap_s
+    def __init__(self, frames: int = 2, window: int = 3, gap_s: float = 1.0):
+        self.frames, self.gap_s = frames, gap_s
         self.recent: deque[bool] = deque(maxlen=window)
         self.last: float | None = None
 
@@ -356,13 +358,15 @@ class Persist:
     def held(self) -> bool:
         return sum(self.recent) >= self.frames
 
-    def ok(self, ground: int | None, now: float, distance_m: float = math.inf) -> bool:
+    def ok(
+        self, ground: int | None, now: float, distance_m: float = math.inf, near_m: float = 0.0
+    ) -> bool:
         if self.last is not None and now - self.last > self.gap_s:
             self.recent.clear()
         self.last = now
         drop = ground in (dp.DROP, dp.STAIRS_DOWN)
         self.recent.append(drop)
-        return not drop or self.held or not distance_m > self.near_m  # NaN: not known, sent
+        return not drop or self.held or not distance_m > near_m  # NaN: not known, sent
 
 
 def floor_plane(depth: np.ndarray, cam: dp.Camera, rows_share=0.15, strip=0.3,

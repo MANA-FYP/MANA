@@ -31,6 +31,7 @@ from mana_core.decision import (
     Priority,
     Source,
 )
+from mana_core.gps_trust import GpsTrust
 from mana_core.messages import (  # noqa: F401  (WAY_* and way_open: the phone's names too)
     DECISION,
     NOTICE,
@@ -44,8 +45,9 @@ from mana_core.messages import (  # noqa: F401  (WAY_* and way_open: the phone's
 )
 
 from demo.floors import label as floor_label
-from demo.navigation import COMPASS, Fix, Navigator, route_text, way_text
+from demo.navigation import COMPASS, STEP_MAX_M, Fix, Navigator, route_text, way_text
 from demo.vision import camera_trust_factor  # shared with the ROS detector node
+from mana_core import assistant
 
 # ---- sensors the phone page lists
 
@@ -107,33 +109,21 @@ class SensorState:
 
 
 class PositionSource:
-    """Leave GPS when the accuracy is worse than out_m for out_s seconds; come back when it is
-    better than back_m for back_s seconds. Between the two levels nothing changes."""
+    """GPS while mana_core.gps_trust says OUTDOOR, the indoor map otherwise (indoors or unsure).
+    With accuracy alone the levels are the old ones: leave after 3 s worse than about 15 m or
+    with no fix, come back after 5 s better than about 8 m, nothing in between."""
 
     GPS, INDOOR = "gps", "indoor"
 
-    def __init__(self, out_m=15.0, out_s=3.0, back_m=8.0, back_s=5.0):
-        self.out_m, self.out_s, self.back_m, self.back_s = out_m, out_s, back_m, back_s
+    def __init__(self):
+        self.trust = GpsTrust()
         self.source = self.GPS
-        self._since: float | None = None
 
     def update(self, accuracy_m: float | None, now: float) -> str:
         """accuracy_m is None when there is no fix at all."""
-        acc = math.inf if accuracy_m is None else accuracy_m
-        if self.source == self.GPS:
-            if acc > self.out_m:
-                self._since = now if self._since is None else self._since
-            else:
-                self._since = None
-            if self._since is not None and now - self._since >= self.out_s:
-                self.source, self._since = self.INDOOR, None
-        else:
-            if acc < self.back_m:
-                self._since = now if self._since is None else self._since
-            else:
-                self._since = None
-            if self._since is not None and now - self._since >= self.back_s:
-                self.source, self._since = self.GPS, None
+        self.source = (
+            self.GPS if self.trust.update(now, accuracy_m).state == "outdoor" else self.INDOOR
+        )
         return self.source
 
 
@@ -324,6 +314,9 @@ FLOOR_WORDS = {
 }  # fmt: skip
 
 
+WAY_FRESH_S = 5.0  # a spoken answer on which way is open must be this fresh
+
+
 def in_sentence(text: str) -> bool:
     """Whether a finished phrase has a word that is not a command: then it is a sentence, and of
     its command words only "stop" acts ("where do I go" must not start the device)."""
@@ -376,6 +369,34 @@ def _direction_deg(way: tuple[float, float | None, str]) -> float:
     return turn % 360.0 if turn is not None else COMPASS.index(compass) * 45.0
 
 
+# A drop or stairs down seen with a distance is remembered on foot (readiness review: a hand-held
+# phone tips up, or the edge goes below the camera's view, and the stop let go 0.5 s later with the
+# person at the edge). It is kept as how far the person had walked plus the distance to it, from the
+# steps counted. Nearer than EDGE_VIEW_M, where the camera may not see the ground at the edge, a
+# report from the same source that does not show it is taken as the edge still there, at the
+# distance left. It is forgotten only on evidence: level ground seen while the edge should still be
+# in view, a turn of more than EDGE_TURN_DEG, or walking EDGE_PAST_M past it. Standing still keeps
+# it: no timeout. Our own design: published aids found keep a drop per frame only (26 Nov search).
+# Review of #256: only a drop seen in two frames in a row at the core's min_trust is remembered,
+# and level ground clears it only with EDGE_LAG_M (about one step not yet counted) plus
+# EDGE_LAG_SHARE of the distance walked since, to spare: the step count can lag or miss steps.
+EDGE_VIEW_M = 1.0
+EDGE_LAG_M = STEP_MAX_M  # one step the count may not have caught yet, at its longest
+EDGE_LAG_SHARE = 0.2
+EDGE_TURN_DEG = 45.0
+EDGE_PAST_M = 1.0
+EDGE_SEEN_M = 3.0  # an edge further than this is not remembered: the phone's depth is rough there
+
+
+@dataclass
+class Edge:
+    at_walked_m: float  # how far the person will have walked at the edge
+    seen_walked_m: float  # how far the person had walked when it was seen
+    heading: float | None  # degrees, the compass heading when it was seen
+    ground: Ground  # DROP or STAIRS_DOWN
+    trust: float = 1.0  # the trust it was seen with (at least the core's min_trust)
+
+
 USER_STOP_TEXT = "MANA deactivated. Press GO or say go to restart."
 # a siren or a horn heard on the microphone (#47): said, not a decision of its own
 SOUND_TEXT = {"siren": "A siren nearby. Take care.", "horn": "A horn nearby. Take care."}
@@ -392,6 +413,12 @@ KIND_PRIORITY = {
 }
 # which way a door ahead opens, from its sign (demo/doorsign.py): on foot, and in a chair, where
 # a door that opens towards the user is hard to open alone
+# and from its hardware, with no sign read: a guess, so a pull is only "probably"
+HARDWARE_TEXT = {
+    "push": "Door ahead. Push plate: push to open.",
+    "pull": "Door ahead. Handle: probably pull.",
+}
+SIGN_HOLD_S = 30.0  # a read sign is not contradicted by hardware for this long
 DOOR_TEXT = {
     ("push", True): "Door ahead. Push to open.",
     ("pull", True): "Door ahead. Pull to open.",
@@ -462,9 +489,10 @@ SOLO_TEXT = {
 }
 NO_SENSOR_TEXT = "No sensor is on. MANA cannot make a decision, so it slows down to stay safe."
 # on foot, a drop's stop comes this much earlier: a walking pace of 1.0 m/s for 1.3 s to hear
-# "Stop" and react, and 0.8 m to stand still (Mount.walker_reach_m, docs/results.md). It does not
-# include the server's drop hold: a drop within it is sent at once, but one beyond it waits for a
-# second drop image (server.DEPTH_DROP_FRAMES), 80 ms at 12.5 depth images a second, 0.2 s at 5
+# "Stop" and react, and 0.8 m to stand still (Mount.walker_reach_m, docs/results.md). The server's
+# drop hold sends at once a drop within the core's whole stop distance (DecisionCore.drop_stop_m,
+# edge_m plus this); one beyond it, which only slows, waits for a second drop image
+# (server.DEPTH_DROP_FRAMES), 80 ms at 12.5 depth images a second, 0.2 s at 5
 WALKER_REACH_M = 2.1
 
 SHOWN_DISTANCE_M = 8.0  # camera distances beyond this are too rough to write down
@@ -517,12 +545,15 @@ class Middleware:
         # how the phone is carried: on the device (wheels, the default) or by a person on foot
         # (a cane, walking). Only on foot are the steps the person's, not jolts of rough ground.
         self.on_foot = on_foot
+        self._edges: dict[Source, Edge] = {}  # a drop seen, per source (EDGE_VIEW_M)
+        self._edge_once: set[Source] = set()  # a drop seen in the last frame, not yet remembered
         # what the user hears: one message at a time, the most urgent first (mana_core.messages)
         self.queue = MessageQueue()
         self.directions = directions  # also say what is ahead, for a cane or glasses host
         self.heard: deque = deque(maxlen=10)  # what the queue let out, newest last
         self._heard_n = 0
         self._way = None  # the last frame's answer on which way is open
+        self._way_t = -1e9  # when it was given
         self.clock = clock
         self.sensors = {s.id: SensorState(s) for s in SENSORS}
         self.position = PositionSource()
@@ -547,6 +578,7 @@ class Middleware:
         self._ever_active: set[str] = set()
         self._available_since: dict[str, float] = {}
         self._said_at: dict[str, float] = {}
+        self._sign_at: float | None = None  # when a PUSH or PULL sign was last read
         # when the way to the destination was last said: the time, the distance walked by then and
         # its clock hour
         self._guided: tuple[float, float, float] | None = None
@@ -916,6 +948,8 @@ class Middleware:
         if heading is not None:  # which way the phone faces is kept: no arrow lost till it turns
             self.nav.track.on_heading(heading)
         self._guided = None
+        self._edges.clear()  # measured on the old walk's steps
+        self._edge_once.clear()
         for kept in (self.decisions, self.heard, self.log, self.inputs):
             kept.clear()
         self._said_at.clear()
@@ -937,6 +971,8 @@ class Middleware:
         if on_foot == self.on_foot:
             return
         self.on_foot = on_foot
+        self._edges.clear()  # steps measure only on foot (review of #256)
+        self._edge_once.clear()
         self.core.mount = replace(
             self.core.mount,
             unknown_drop_stops=on_foot,
@@ -1071,11 +1107,13 @@ class Middleware:
         words = re.findall(r"[a-z']+", text)
         # in a sentence only "stop" acts (the server drops the rest), so only it is written down
         sentence = in_sentence(text)
+        asks = assistant.asks_why_stopped(text)  # "why did you stop" asks; "can you stop" stops
         found = [
             COMMAND_TEXT[WORD_COMMANDS[w]]
             for w in words
             if w in WORD_COMMANDS and (not sentence or WORD_COMMANDS[w] == Command.STOP)
-        ]
+            and not (asks and w == "stop")
+        ]  # fmt: skip
         said = " ".join(words)
         if said == "mark" or any(p in said for p in MARK_PHRASES):
             self.mark_place(now)
@@ -1097,6 +1135,12 @@ class Middleware:
             )
             self._decide(now, "floor", f"On {name}.", Priority.INFO)
             found.append(f"Floor {floor_label(floor)}")
+        elif sentence and assistant.is_question(text):
+            # a question only reads the core; it goes out as a notice, behind any urgent message
+            way = self._way if now - self._way_t <= WAY_FRESH_S else None  # no stale answer
+            reply = assistant.answer(text, self.core, now, way, None, self.on_foot)
+            self._decide(now, "ask", reply, Priority.INFO)
+            found.append("Question")
         self.inputs.append(
             {"t": round(self._since_start(now), 1), "text": text, "command": ", ".join(found)}
         )
@@ -1178,6 +1222,7 @@ class Middleware:
         now = self.clock() if now is None else now
         text = way_open(left_m, middle_m, right_m)
         last, self._way = self._way, text
+        self._way_t = now
         if text is not None and text == last:
             self._decide(now, "way", text)
 
@@ -1185,7 +1230,16 @@ class Middleware:
         """A sign says PUSH or PULL (demo/doorsign.py): told once, not again within 10 s. door:
         a door was in view; without one, only what the sign says is told."""
         now = self.clock() if now is None else now
+        self._sign_at = now
         self._decide(now, "door", (DOOR_TEXT if door else SIGN_TEXT)[(side, self.on_foot)])
+
+    def on_door_hardware(self, side: str, now: float | None = None) -> None:
+        """A door's hardware says push or pull (demo/door_hardware.py), a guess: never said within
+        SIGN_HOLD_S of a read sign, which always wins."""
+        now = self.clock() if now is None else now
+        if self._sign_at is not None and now - self._sign_at < SIGN_HOLD_S:
+            return
+        self._decide(now, "door", HARDWARE_TEXT[side])
 
     def on_detections(
         self, found: list[tuple[str, float | None]], now: float | None = None
@@ -1232,10 +1286,51 @@ class Middleware:
     ) -> None:
         now = self.clock() if now is None else now
         trust = confidence * camera_trust_factor(self.brightness)
+        if self.on_foot:
+            ground, distance_m, trust = self._edge(source, ground, distance_m, trust)
         self.core.on_ground(
-            GroundReport(now, trust, source, ground, distance_m, step_height_m, confirmed)
+            GroundReport(now, trust, source, ground, distance_m, step_height_m, confirmed=confirmed)
         )
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
+
+    def _edge(
+        self, source: Source, ground: Ground, distance_m: float, trust: float = 1.0
+    ) -> tuple[Ground, float, float]:
+        """The ground, distance and trust to report on foot: a drop seen nearer than EDGE_SEEN_M
+        in two frames in a row is remembered, and while it is not cleared, reported at the
+        distance left with the trust it was seen with, unless a new drop report is nearer."""
+        walked, heading = self.nav.track.step_m, self.nav.track.heading
+        edge = self._edges.get(source)
+        kept = None
+        if edge is not None:
+            left = edge.at_walked_m - walked
+            turned = (
+                heading is not None
+                and edge.heading is not None
+                and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
+            )
+            lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
+            level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag
+            if turned or level or left < -EDGE_PAST_M:
+                del self._edges[source]
+            else:
+                kept = (edge.ground, max(0.0, left), edge.trust)
+        if ground in (Ground.DROP, Ground.STAIRS_DOWN):
+            near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
+            if near and trust >= self.core.limits.min_trust:
+                # a farther drop never takes the place of a nearer edge still remembered, or the
+                # next level report would clear the near one with it (#256 review)
+                if source in self._edge_once and (kept is None or distance_m <= kept[1]):
+                    self._edges[source] = Edge(walked + distance_m, walked, heading, ground, trust)
+                self._edge_once.add(source)
+            else:
+                self._edge_once.discard(source)
+            weak = trust < self.core.limits.min_trust
+            if kept and (weak or not distance_m <= kept[1]):  # the remembered edge is nearer
+                return kept
+            return ground, distance_m, trust
+        self._edge_once.discard(source)
+        return kept or (ground, distance_m, trust)
 
     # -- one decision and a snapshot of everything
 

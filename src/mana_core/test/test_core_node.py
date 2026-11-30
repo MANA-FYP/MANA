@@ -240,3 +240,32 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_is_open(ros):
     told = [m for m in messages if m.text.startswith("Way ahead")]
     assert [m.text for m in told] == [text]
     assert told[0].speak and told[0].priority == UserMessage.WARNING
+
+
+def test_reports_are_written_to_the_report_log(ros, tmp_path):
+    from rclpy.parameter import Parameter
+
+    from mana_msgs.msg import ObstacleReport
+
+    path = tmp_path / "reports.csv"
+    core = CoreNode(parameter_overrides=[Parameter("report_log", value=str(path))])
+    probe = rclpy.create_node("probe")
+    obstacle = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end and (not path.exists() or len(path.read_text().splitlines()) < 2):
+        report = ObstacleReport(
+            source=ObstacleReport.DETECTOR, label="person", distance_m=2.4, trust=0.8
+        )
+        report.header.stamp = core.get_clock().now().to_msg()
+        obstacle.publish(report)
+        executor.spin_once(timeout_sec=0.05)
+    core.report_log.flush()
+    for node in (core, probe):
+        node.destroy_node()
+
+    header, first = path.read_text().splitlines()[:2]
+    assert header == "time,topic,source,kind,distance_m,trust"
+    assert first.split(",")[1:] == ["obstacle", "DETECTOR", "person", "2.40", "0.80"]

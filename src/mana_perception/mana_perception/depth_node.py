@@ -30,8 +30,11 @@ Parameters:
                     not used (default 0.5, as max_age_s); an untrusted or NaN report clears the
                     pitch. Without a pitch from motion (the IMU lost), the chair's pitch comes
                     from the floor plane under the camera when the bottom rows are one, at about
-                    the mounting height (#156); else the tilt is the mounting's alone
+                    the mounting height (#156); else the climbing pitch found within pitch_hold_s
+                    (default 0.45 s, #171); else the tilt is the mounting's alone
 """
+
+from dataclasses import replace
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -39,9 +42,9 @@ from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 
-from mana_msgs.msg import GroundReport, MotionReport, ObstacleReport, WayReport
+from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleReport, WayReport
 from mana_perception import depth as dp
-from mana_perception import structure
+from mana_perception import stairs_geometry, structure
 
 
 class DepthNode(Node):
@@ -59,13 +62,24 @@ class DepthNode(Node):
             max_range_m=self.settings.max_range_m,
         )
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
+        self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
         self.chair_roll = 0.0  # with the pitch, from the same report
         self.cam: dp.Camera | None = None
+        self.flight = dp.FlightMemory()  # stairs down read just before: the top of a flight
         self.last: Time | None = None
         self.warned: set[str] = set()
         self.create_subscription(CameraInfo, "depth/camera_info", self.on_info, 10)
-        self.create_subscription(Image, "depth/image", self.on_image, 10)
+        # only the newest frame: with the camera's classifier beside it in Gazebo, frames waited
+        # and its reports grew older than the core's 0.5 s, so the ground sensors went missing
+        self.create_subscription(Image, "depth/image", self.on_image, 1)
         self.create_subscription(MotionReport, "motion", self.on_motion, 10)
+        # on tracks the chair's own tracks lie on the ground ahead, out to body_m: the ground is
+        # read from there, or the tracks coming down read as a step at 0 m and stopped the chair
+        self.on_tracks = False
+        # the slides move this long: keep equal to Mount.switch_s in mana_core.decision
+        self.switch_s = self.declare_parameter("switch_s", 2.5).value
+        self.switched_at: Time | None = None  # the mode last changed: tracks still moving
+        self.create_subscription(DriveRequest, "drive_request", self.on_drive, 10)
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
         self.way = self.create_publisher(WayReport, "way", 10)  # which way is open
@@ -84,17 +98,39 @@ class DepthNode(Node):
         self.chair_pitch = (float(m.pitch_rad), at)
         self.chair_roll = float(m.roll_rad) if m.roll_rad == m.roll_rad else 0.0
 
+    def on_drive(self, m: DriveRequest) -> None:
+        tracks = m.mode == DriveRequest.TRACKS
+        if tracks != self.on_tracks:
+            self.switched_at = self.get_clock().now()
+        self.on_tracks = tracks
+
+    def ground_settings(self, now: Time | None = None) -> dp.Settings:
+        """The ground reader's settings now: on tracks, and while the slides still move after a
+        change of mode (switch_s), it starts past the tracks' front end."""
+        now = self.get_clock().now() if now is None else now
+        moving = (
+            self.switched_at is not None
+            and (now - self.switched_at).nanoseconds / 1e9 < self.switch_s
+        )
+        if not (self.on_tracks or moving) or self.structure.body_m <= self.settings.min_range_m:
+            return self.settings
+        return replace(self.settings, min_range_m=self.structure.body_m)
+
     def pitch_now(self, now: Time, image=None) -> float:
         """The chair's pitch if a recent motion report gave it. Else, with the IMU lost, from the
         floor plane in the depth image itself: on the stairs a pitched chair with the mounting
         tilt alone read the level top as a drop under it, and stopped there for good (#156).
-        Else 0: the mounting tilt alone."""
+        Else, when the floor is not one plane either (the steepest stairs), the climbing pitch
+        found a moment ago (dp.PitchHold, #171): pitch 0 there read a drop at 0 m. Else 0: the
+        mounting tilt alone."""
+        found = None
         if self.chair_pitch is not None:
             pitch, at = self.chair_pitch
             if (now - at).nanoseconds / 1e9 <= self.motion_max_age_s:
-                return pitch
-        floor = None if image is None else dp.floor_pitch(image, self.cam)
-        return 0.0 if floor is None else floor
+                found = pitch
+        if found is None and image is not None:
+            found = dp.floor_pitch(image, self.cam)
+        return self.hold.pitch(now.nanoseconds / 1e9, found)
 
     def roll_now(self, now: Time) -> float:
         """The chair's roll from the same recent motion report as its pitch; else 0."""
@@ -121,13 +157,21 @@ class DepthNode(Node):
             return
         self.last = now
         pitch = self.pitch_now(now, image)
-        r = dp.read_ground(image, self.cam, self.settings, pitch)
+        r = self.flight.read(
+            image,
+            self.cam,
+            self.ground_settings(now),
+            pitch,
+            now.nanoseconds / 1e9,
+            self.hold.after_climb,
+        )
         msg = GroundReport(
             trust=0.0 if r.ground == dp.UNKNOWN else self.trust,
             source=GroundReport.DEPTH_CAMERA,
             ground=r.ground,
             distance_m=r.distance_m,
             step_height_m=r.step_height_m,
+            seen_to_m=r.seen_to_m,
         )
         msg.header.frame_id = m.header.frame_id
         stamped = m.header.stamp.sec or m.header.stamp.nanosec
@@ -150,6 +194,20 @@ class DepthNode(Node):
             )
             block.header = msg.header
             self.obstacle.publish(block)
+        if r.ground in (dp.STAIRS_UP, dp.STAIRS_DOWN):  # log only, after the reports that matter
+            try:
+                g = stairs_geometry.stair_geometry(image, self.cam, self.settings, pitch)
+                if g is not None:
+                    self.get_logger().info(
+                        f"stairs {'up' if g.up else 'down'}: riser {g.riser_height_m:.3f} m, "
+                        f"tread {g.tread_depth_m:.3f} m, {g.steps} steps, first at "
+                        f"{g.distance_m:.2f} m, confidence {g.confidence:.2f}",
+                        throttle_duration_sec=2.0,
+                    )
+            except Exception as e:  # a log line must never cost a frame's reports
+                self.get_logger().warning(
+                    f"stair geometry failed: {e!r}", throttle_duration_sec=10.0
+                )
 
 
 def main(args=None):
