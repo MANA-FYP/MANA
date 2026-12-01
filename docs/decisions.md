@@ -460,3 +460,13 @@ so it is left to a decision. The motor current is not in `MotionReport` on main:
 `motor_current_rise` flag, which nothing sends yet, for a smaller rise to be enough. The detector
 reads nose up as negative pitch (REP 103, as the Gazebo IMU reports it); the scripted world's
 `pitch_rad` is positive on a way up and has no speed, so the vote cannot fire there.
+
+## D18. A siren or a horn heard slows the device and never stops it (#47, plan V.9)
+
+**Chosen:** a new report, `SoundReport` (kind SIREN or HORN, the tagger's confidence, a bearing when known, the stamp and the sensor's trust), on the topic `sound`. While a recent (2.5 s), trusted one is at or above the floor for its kind (siren 0.22, horn 0.08, the F1-best scores on UrbanSound8K folds 1 to 5, `Limits.siren_min_confidence` and `horn_min_confidence`), the core slows to 30 percent and says "A siren nearby, slowing down" ("on your left", "on your right", "ahead" or "behind you" when a bearing is known; a siren before a horn, then the surer). The branch sits just above "someone near", below every stop, every change to tracks and every slow-down for a hazard. In manual mode it slows the user too, as a hot motor does, and never speeds them up. It never stops and never moves the device, and it is not a reason to release anything.
+
+**Why:** Blind pedestrians use traffic sound, but as one cue among others, and it fails when vehicles are quiet or the sound is masked or comes from a turning lane they cannot place (RNIB 2021; the "cross when quiet" strategy in the orientation and mobility literature; hybrid and quiet vehicles and masking reduce the cue). A tagger on a phone microphone has no distance and, from one microphone, no direction. So a sound can only say "take more care", never "it is safe" and never "go that way". Slowing is the one response that cannot move the user towards the source.
+
+**Looked at and not done:** stopping for a siren (a false trigger would stop a chair in the street, and the stops are the ones the sensors can place); steering away from the sound (no bearing from one microphone, and the source may be behind the hazard); letting silence speed the chair up (sound alone never raises a speed). A bearing is in the message for a microphone array later.
+
+**Checked:** `tools/verify_tree.py` has a siren layer and an invariant, "a siren heard changes nothing but to slow down" (same stop, mode and never a higher speed than the same inputs without it). `tools/sound_hazards.py --rule` gives the false-trigger rate of the floors on the saved scores of UrbanSound8K (docs/results.md).
