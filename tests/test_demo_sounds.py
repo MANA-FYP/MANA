@@ -71,6 +71,39 @@ def test_mana_says_a_siren_once_while_it_goes_on_and_shows_it():
     assert said == ["A siren nearby. Take care."] * 2
 
 
+def test_a_siren_heard_slows_the_core_and_it_says_so_once_the_phone_sees_the_ground():
+    from mana_core.decision import Ground, GroundReport, MotionReport, Source
+
+    m = Middleware()
+    for t in (1.0, 2.0):
+        m.core.on_ground(GroundReport(t, 0.9, Source.CAMERA, Ground.FLAT))
+        m.core.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT))
+        m.core.on_motion(MotionReport(t, 0.9))
+    m.on_sounds({"siren": 0.6}, now=2.0)
+    d = m.core.tick(2.0)
+    assert (d.stop, d.speed_limit, d.reason) == (
+        False,
+        m.core.limits.slow,
+        "A siren nearby, slowing down",
+    )
+    later = 2.0 + m.core.limits.sound_max_age_s + 0.1
+    for r in (
+        GroundReport(later, 0.9, Source.CAMERA, Ground.FLAT),
+        GroundReport(later, 0.9, Source.DEPTH_CAMERA, Ground.FLAT),
+    ):
+        m.core.on_ground(r)
+    m.core.on_motion(MotionReport(later, 0.9))
+    assert m.core.tick(later).reason == "Level ground"
+    # the core's own words are what is said, so the log's line is not queued a second time
+    assert not [w for w in m.queue.waiting if "Take care" in w.text]
+
+
+def test_a_horn_below_the_cores_floor_is_logged_but_does_not_slow_it():
+    m = Middleware()
+    m.on_sounds({"horn": 0.05}, now=2.0)
+    assert not m.core._sound_heard()
+
+
 def test_the_server_feeds_the_phones_sound_to_the_listener():
     pytest.importorskip("aiohttp")
     from aiohttp.test_utils import TestClient, TestServer

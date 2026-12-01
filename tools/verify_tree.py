@@ -13,7 +13,7 @@ The space, per combination (see LAYERS for what each layer covers):
   obstacle report per sensor (3D camera, lidar, detector): absent, or band x validity
   mode wheels / tracks, control automatic / manual wheels / manual tracks, user stop, a yes to
   stairs down (said after the first tick), alert link none / up / down, motion none / level /
-  tilted / slipping, Wi-Fi presence, position.
+  tilted / slipping, Wi-Fi presence, a siren heard, position.
 Each combination builds a fresh DecisionCore, feeds the reports, ticks, and ticks again 0.1 s later
 with the same reports (for the holds). The invariants are checked after both ticks.
 
@@ -30,7 +30,7 @@ import re
 import sys
 import time
 from collections import defaultdict
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 
 # VERIFY_TREE_SRC is read before the import: it points the checker at another checkout's decision.py
 if os.environ.get("VERIFY_TREE_SRC"):
@@ -85,6 +85,7 @@ class Spec:
     link: str = "none"  # none, up, down
     motion: str = "level"  # none, level, tilted, slip
     presence: bool = False
+    sound: bool = False  # a siren heard (#47)
     position: str = "none"  # none, gps, stale
 
     def size(self):
@@ -98,6 +99,7 @@ class Spec:
             + (self.link != "none")
             + (self.motion != "level")
             + self.presence
+            + self.sound
             + (self.position != "none")
         )
 
@@ -193,6 +195,15 @@ LAYERS = [
         lambda c: _spec([CAM_FLAT, _g(S.DEPTH_CAMERA, c[0])], [_o(S.LIDAR, c[1])], c[2]),
     ),
     (
+        "a siren heard x ground pairs (13 each) x 6 controls x 3 obstacle states",
+        [GS_SMALL, GS_SMALL, GLOBALS_SMALL, OS_SMALL],
+        lambda c: _spec(
+            [_g(S.CAMERA, c[0]), _g(S.DEPTH_CAMERA, c[1])],
+            [_o(S.LIDAR, c[3])],
+            dict(c[2], sound=True),
+        ),
+    ),
+    (
         "ground triples (camera, 3D camera, classifier; 13 each) x 3 controls",
         [GS_SMALL, GS_SMALL, GS_SMALL, GLOBALS_3],
         lambda c: _spec(
@@ -213,7 +224,12 @@ def _random_spec(rnd):
         for s in (S.DEPTH_CAMERA, S.LIDAR, S.DETECTOR)
     ]
     glob = pick(GLOBALS_FULL)
-    glob = dict(glob, presence=rnd.random() < 0.3, position=pick(("none", "gps", "stale")))
+    glob = dict(
+        glob,
+        presence=rnd.random() < 0.3,
+        sound=rnd.random() < 0.3,
+        position=pick(("none", "gps", "stale")),
+    )
     return _spec(grounds, obstacles, glob)
 
 
@@ -282,6 +298,8 @@ def run(spec, mount):
         c.on_link(d.LinkReport(NOW, 0.9, d.Link.WIFI, spec.link == "up"))
     if spec.presence:
         c.on_presence(d.PresenceReport(NOW, 0.9, d.PresenceSource.WIFI_CSI, True, "ahead"))
+    if spec.sound:
+        c.on_sound(d.SoundReport(NOW, 0.9, d.SoundKind.SIREN, 0.9))
     if spec.position != "none":
         stamp = NOW if spec.position == "gps" else NOW - 5.0
         c.on_position(d.PositionReport(stamp, 0.9, d.PositionSource.GPS, 3.0))
@@ -314,6 +332,7 @@ BRANCH_REASONS = {
         re.escape(d.NO_GROUND),
         re.escape(d.NO_DEPTH),
         r"Waiting for the ground sensors.*, slowing down",  # manual waits for the ground too (#304)
+        r"A (siren|horn) .*, slowing down",  # a siren slows the user too (#47)
     ],
     "step": [r"(Curb|Stairs) ahead, changing to tracks"],
     "slip": [r"Wheel slip, changing to tracks"],
@@ -324,6 +343,7 @@ BRANCH_REASONS = {
         r"Possible step ahead, slowing down",
         r"Bumped something, slowing down",  # the bump slow-down (#307)
     ],
+    "sound": [r"A (siren|horn) .*, slowing down"],
     "someone near": [r"Someone may be near.*, slowing down"],
     "waiting": [r"Waiting for the ground sensors.*, slowing down"],
     "no depth": [re.escape(d.NO_DEPTH)],
@@ -341,6 +361,7 @@ SHARED_REASONS = {
     re.escape(d.NO_DEPTH): {"manual", "no depth"},
     r"Waiting for the ground sensors.*, slowing down": {"manual", "waiting"},
     r"On tracks until the ground is level": {"hold tracks", "wheels"},
+    r"A (siren|horn) .*, slowing down": {"manual", "sound"},
 }
 
 
@@ -379,6 +400,7 @@ def _usable(validity):
 INV_DOWN_SLOW = "stairs down, not stopped => tracks and not faster than slow"
 INV_NO_GROUND = "no fresh trusted ground report => not faster than slow"
 INV_NO_DEPTH = "no fresh trusted 3D-camera ground report (chair) => not faster than slow"
+INV_SOUND = "a siren heard changes nothing but to slow down: same stop, never faster (#47)"
 
 
 def check(spec, mount, run_result):
@@ -386,6 +408,8 @@ def check(spec, mount, run_result):
     core, ticks = run_result
     lim = core.limits
     found = []
+    # the same inputs with no sound, for the siren invariant
+    _quiet = [dec for dec, _ in run(replace(spec, sound=False), mount)[1]] if spec.sound else None
     steps = {d.Ground.STAIRS_UP, d.Ground.STAIRS_DOWN, d.Ground.CURB}
     grounds = [
         (S(s), k, _front(mount, spec.mode, s, dist, False), h)
@@ -478,6 +502,16 @@ def check(spec, mount, run_result):
         # I8 nothing usable to see the ground with
         if not grounds and not slow_speed:
             bad(INV_NO_GROUND, f"speed {dec.speed_limit}")
+        # I10 a siren heard: the decision of the same inputs without it, never a stop released,
+        # never a higher speed, never another mode
+        if spec.sound:
+            quiet = _quiet[tick]
+            if (
+                dec.stop != quiet.stop
+                or dec.speed_limit > quiet.speed_limit
+                or (dec.mode != quiet.mode)
+            ):
+                bad(INV_SOUND, f"with {dec}, without {quiet}")
         # I9 a host that needs its 3D camera
         if getattr(mount, "depth_required", False) and not depth_grounds and not slow_speed:
             bad(INV_NO_DEPTH, f"speed {dec.speed_limit}")

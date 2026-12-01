@@ -45,6 +45,7 @@ setup(
     entry_points={
         "console_scripts": [
             "host_node = mana_sim.host_node:main",
+            "chair_control_adapter = mana_sim.chair_control_adapter:main",
             "sensors_node = mana_sim.sensors_node:main",
             "fault_node = mana_sim.fault_node:main",
             "fault_script = mana_sim.fault_script:main",

@@ -157,5 +157,5 @@ def test_a_yes_while_already_on_tracks_goes_from_the_question_straight_to_descen
 def test_the_scripted_scenarios_give_the_numbers_in_the_description():
     sups = [watched(s) for s in SCENARIOS.values()]
     pairs = {(c.before, c.after) for s in sups for c in s.changes}
-    assert (len(sups), len(pairs), sum(len(s.changes) for s in sups)) == (20, 17, 64)
+    assert (len(sups), len(pairs), sum(len(s.changes) for s in sups)) == (22, 17, 68)
     assert not any(s.illegal for s in sups)

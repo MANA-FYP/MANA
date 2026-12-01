@@ -31,6 +31,8 @@ from mana_core.decision import (
     PresenceReport,
     PresenceSource,
     Priority,
+    SoundKind,
+    SoundReport,
     Source,
 )
 from mana_core.evaluate import run
@@ -45,8 +47,10 @@ LIM = Limits()
 CAM, DEPTH, LIDAR = Source.CAMERA, Source.DEPTH_CAMERA, Source.LIDAR
 
 
-def ground(source, kind, distance=math.nan, trust=0.9, age=0.0):
-    return GroundReport(NOW - age, trust, source, kind, distance)
+def ground(source, kind, distance=math.nan, trust=0.9, age=0.0, step=math.nan):
+    if source == Source.DEPTH_CAMERA and kind == Ground.STAIRS_DOWN and math.isnan(step):
+        step = 0.17  # the 3D camera's own stairs down come with a flight's riser (#342)
+    return GroundReport(NOW - age, trust, source, kind, distance, step_height_m=step)
 
 
 def level(age=0.0, slip=False, pitch=0.0):
@@ -943,6 +947,152 @@ def test_the_newest_wifi_verdict_wins():
     assert c.tick(NOW).reason == "Level ground"
 
 
+# ---- a siren or a horn heard: slow down and say so, never stop or speed up or release (#47)
+
+
+def heard(kind=SoundKind.SIREN, confidence=0.9, trust=0.9, age=0.0, bearing=math.nan):
+    return SoundReport(NOW - age, trust, kind, confidence, bearing)
+
+
+def with_sound(*sounds, reports=(), commands=(), at=NOW):
+    c = DecisionCore()
+    for command in commands:
+        c.on_command(command, 1.0)
+    for r in reports or FLAT:
+        (c.on_obstacle if isinstance(r, ObstacleReport) else c.on_ground)(r)
+    for x in sounds:
+        c.on_sound(x)
+    c.on_motion(level())
+    c.tick(NOW)
+    return c.tick(at)
+
+
+def test_a_siren_slows_down_and_says_so():
+    d = with_sound(heard())
+    assert (d.mode, d.stop, d.speed_limit) == (Mode.WHEELS, False, LIM.slow)
+    assert (d.reason, d.priority) == ("A siren nearby, slowing down", Priority.WARNING)
+    assert with_sound(heard(SoundKind.HORN)).reason == "A horn nearby, slowing down"
+
+
+@pytest.mark.parametrize(
+    ("bearing", "said"),
+    [
+        (0.0, "A siren ahead, slowing down"),
+        (math.pi / 2, "A siren on your left, slowing down"),
+        (-math.pi / 2, "A siren on your right, slowing down"),
+        (math.pi, "A siren behind you, slowing down"),
+    ],
+)
+def test_it_says_which_way_when_the_direction_is_known(bearing, said):
+    assert with_sound(heard(bearing=bearing)).reason == said
+
+
+@pytest.mark.parametrize(
+    "sound",
+    [
+        heard(confidence=LIM.siren_min_confidence - 0.01),
+        heard(SoundKind.HORN, confidence=LIM.horn_min_confidence - 0.01),
+        heard(trust=0.2),
+        heard(age=LIM.sound_max_age_s + 0.5),
+    ],
+    ids=["siren below its floor", "horn below its floor", "untrusted", "stale"],
+)
+def test_a_doubtful_or_old_sound_is_ignored(sound):
+    assert with_sound(sound).reason == "Level ground"
+
+
+def test_a_sound_at_its_floor_counts():
+    assert with_sound(heard(confidence=LIM.siren_min_confidence)).speed_limit == LIM.slow
+    assert with_sound(heard(SoundKind.HORN, LIM.horn_min_confidence)).speed_limit == LIM.slow
+
+
+def test_a_siren_ages_out_and_full_speed_returns():
+    c = DecisionCore()
+    c.on_sound(heard())  # heard at NOW
+
+    def tick(at):  # the ground is measured again each time, as the sensors do
+        for r in (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)):
+            c.on_ground(replace(r, stamp=at))
+        c.on_motion(replace(level(), stamp=at))
+        return c.tick(at)
+
+    assert tick(NOW + LIM.sound_max_age_s - 0.1).speed_limit == LIM.slow
+    d = tick(NOW + LIM.sound_max_age_s + 0.1)
+    assert (d.speed_limit, d.reason) == (1.0, "Level ground")
+
+
+def test_a_siren_before_a_horn_and_the_newest_report_wins():
+    assert with_sound(heard(SoundKind.HORN, 0.9), heard(confidence=0.3)).reason.startswith(
+        "A siren"
+    )
+    c = DecisionCore()
+    for r in FLAT:
+        c.on_ground(r)
+    c.on_motion(level())
+    c.tick(NOW)
+    c.on_sound(heard(age=0.5, bearing=math.pi / 2))
+    c.on_sound(heard(age=0.2, bearing=-math.pi / 2))
+    c.on_sound(heard(age=0.8, bearing=math.pi / 2))  # an older one, arriving late
+    assert c.tick(NOW).reason == "A siren on your right, slowing down"
+
+
+def test_sound_never_stops_on_its_own():
+    d = with_sound(heard(), heard(SoundKind.HORN, 1.0))
+    assert not d.stop and d.speed_limit > 0.0
+
+
+STOPS = {
+    "user stop": dict(commands=[Command.STOP]),
+    "drop": dict(reports=(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.DROP, 0.3))),
+    "obstacle": dict(reports=(*FLAT, obstacle(0.5))),
+    "lone step": dict(reports=(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.CURB, 0.5))),
+    "stairs down": dict(
+        reports=(ground(CAM, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, 1.0))
+    ),
+}
+
+
+@pytest.mark.parametrize("stop", STOPS)
+def test_a_siren_never_releases_a_stop_or_changes_its_words(stop):
+    quiet = with_sound(**STOPS[stop])
+    loud = with_sound(heard(), heard(SoundKind.HORN, 1.0), **STOPS[stop])
+    assert quiet.stop
+    assert (loud.stop, loud.speed_limit, loud.reason) == (True, 0.0, quiet.reason)
+
+
+SITUATIONS = {
+    "level": {},
+    "ramp": dict(reports=(ground(CAM, Ground.RAMP), ground(DEPTH, Ground.RAMP, 1.0))),
+    "obstacle 1.5 m": dict(reports=(*FLAT, obstacle(1.5))),
+    "stairs up": dict(reports=stairs()),
+    "manual": dict(commands=[Command.MANUAL]),
+    "one camera only": dict(reports=(ground(CAM, Ground.FLAT),)),
+}
+
+
+@pytest.mark.parametrize("situation", SITUATIONS)
+def test_a_siren_never_raises_the_speed(situation):
+    quiet = with_sound(**SITUATIONS[situation])
+    loud = with_sound(heard(), **SITUATIONS[situation])
+    assert loud.stop == quiet.stop and loud.speed_limit <= quiet.speed_limit
+    assert loud.mode == quiet.mode
+
+
+def test_a_siren_is_the_last_word_before_full_speed_and_below_every_other_slow_down():
+    ramp = dict(reports=(ground(CAM, Ground.RAMP), ground(DEPTH, Ground.RAMP, 1.0)))
+    assert with_sound(heard(), **ramp).reason == "Ramp ahead, slowing down"
+    assert with_sound(heard(), reports=(*FLAT, obstacle(1.5))).reason == (
+        "Obstacle ahead, slowing down"
+    )
+
+
+def test_the_user_driving_is_slowed_too_by_a_siren_never_sped_up():
+    d = with_sound(heard(), commands=[Command.MANUAL])
+    assert (d.speed_limit, d.reason) == (LIM.slow, "A siren nearby, slowing down")
+    d = with_sound(heard(), commands=[Command.MANUAL, Command.SLOW_DOWN, Command.SLOW_DOWN])
+    assert d.speed_limit <= LIM.slow
+
+
 # ---- the codes match mana_msgs
 
 
@@ -970,6 +1120,7 @@ def constants(msg, field):
         ("PositionReport", "source", PositionSource),
         ("LinkReport", "link", Link),
         ("PresenceReport", "source", PresenceSource),
+        ("SoundReport", "kind", SoundKind),
         ("UserCommand", "command", Command),
         ("DriveRequest", "mode", Mode),
         ("UserMessage", "priority", Priority),
@@ -983,7 +1134,11 @@ def test_codes_match_the_message_types(msg, field, enum):
 
 
 def stairs_down(distance=1.0):
-    return ground(CAM, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, distance)
+    # the 3D camera's own, with a flight's riser: a step it does not give is not known to be one
+    return (
+        ground(CAM, Ground.STAIRS_DOWN),
+        GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, distance, step_height_m=0.17),
+    )
 
 
 def fed(c, reports, at, motion=None):
@@ -1057,15 +1212,24 @@ def test_after_the_yes_the_floor_at_the_foot_of_the_stairs_is_not_a_drop():
     assert (d.stop, d.mode, d.reason) == (False, Mode.TRACKS, "Going down the stairs on tracks")
 
 
-@pytest.mark.parametrize("height", [0.52, 0.69])
+@pytest.mark.parametrize("height", [0.17, 0.25, 0.52, 0.69])
 def test_after_the_yes_a_drop_just_after_the_stairs_were_seen_down_is_them(height):
     """Past the top edge the 3D camera reads the hidden risers as one drop: 0.69 m for four on the
-    campus's 12-riser flight (Gazebo). Pitched nose down on them, where a sensor saw the stairs
-    begin just before, it is them (level, it stops: the classifier cannot vouch for it)."""
+    campus's 12-riser flight (Gazebo). Pitched nose down on them, where a sensor saw riser-high
+    stairs down just before, it is them (level, it stops: the classifier cannot vouch for it)."""
     c = yes_at(0.0)
     reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT))  # the camera's own gone
     d = fed(c, (*reports, drop(NOW + 0.2, 0.0, height)), NOW + 0.2, motion=0.3)
     assert (d.stop, d.mode, d.reason) == (False, Mode.TRACKS, "Going down the stairs on tracks")
+
+
+@pytest.mark.parametrize("height", [0.5, 0.8])
+def test_after_the_yes_a_deep_drop_while_level_stops(height):
+    """The same drop with the chair level, approaching the flight's start: a pit, it stops."""
+    c = yes_at(0.0)
+    reports = (ground(CLS, Ground.STAIRS_UP), ground(CAM, Ground.FLAT))
+    d = fed(c, (*reports, drop(NOW + 0.2, 0.0, height)), NOW + 0.2, motion=0.0)
+    assert (d.stop, d.reason) == (True, "Drop ahead, stopping")
 
 
 @pytest.mark.parametrize("height", [0.5, 0.65, 0.8])
@@ -2785,7 +2949,8 @@ def test_after_a_yes_a_short_camera_lapse_at_the_edge_does_not_end_the_descent()
     assert fed(c, stairs_down(0.4), NOW).reason == ASK_DOWN
     c.on_command(Command.YES, 0.9)
     assert _run(c, stairs_down(0.4), NOW + 0.1, 0.5)[-1].reason == "Going down the stairs on tracks"
-    lapse = _run(c, (ground(DEPTH, Ground.STAIRS_DOWN, 0.4),), NOW + 0.6, 0.6)
+    unknown = GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.4)  # no step: no riser known
+    lapse = _run(c, (unknown,), NOW + 0.6, 0.6)
     assert lapse[-1].stop and lapse[-1].reason == "Stairs down ahead, stopping"
     # within a second: these stairs stay 0.4 m ahead while the chair drives on, and level more
     # than FLIGHT_RUN_M on from the yes they are another place, which is asked again (#318)
