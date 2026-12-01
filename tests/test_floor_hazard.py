@@ -73,7 +73,7 @@ def test_the_height_found_grows_with_distance_as_the_noise_does():
 def test_a_cable_thinner_than_the_noise_is_not_found_but_a_clean_sensor_would_see_it():
     cable = render([(0.9, 0.91, -W, W, 0.0, 0.01)])
     assert fh.find(cable, CAM, S) is None
-    clean = replace(S, noise_per_m2=0.0, min_height_m=0.005)
+    clean = replace(S, noise_per_m2=0.0)
     assert fh.find(cable, CAM, clean) is not None
 
 
@@ -175,13 +175,16 @@ def test_no_gazebo_frame_of_stairs_curbs_drops_or_climbing_is_something_on_the_f
     assert i >= 20
 
 
-def test_with_a_noise_free_camera_a_2_cm_cable_is_found_out_to_2_m_and_1_cm_never():
+def test_with_a_noise_free_camera_cables_are_found_but_a_floor_lip_the_code_allows_is_not():
     """Gazebo's depth camera has no noise: world.launch.py sets floor_noise_per_m2 to 0, so only
-    min_height_m (1 cm) and the noise measured in the frame are left."""
+    min_height_m (7 mm, above the 6.4 mm level change ADA 303.2 allows) and the noise measured in
+    the frame are left."""
     clean = replace(S, noise_per_m2=0.0)
     for at in (0.9, 1.5, 2.0):
         assert fh.find(render([(at, at + 0.02, -W, W, 0.0, 0.02)]), CAM, clean) is not None, at
-        assert fh.find(render([(at, at + 0.01, -W, W, 0.0, 0.01)]), CAM, clean) is None, at
+        assert fh.find(render([(at, at + 0.03, -W, W, 0.0, 0.006)]), CAM, clean) is None, at
+    for at in (0.9, 1.5):
+        assert fh.find(render([(at, at + 0.01, -W, W, 0.0, 0.01)]), CAM, clean) is not None, at
 
 
 def test_the_simulated_chair_tells_the_depth_node_its_camera_has_no_noise():

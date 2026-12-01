@@ -55,7 +55,9 @@ class Settings:
     near_m: float = 0.08  # the floor either side is compared from this far from the point
     far_m: float = 0.25  # to this far
     min_side: int = 3  # cells with points on a side, or that side is not known
-    min_height_m: float = 0.01  # the lowest bump reported, however clean the depth
+    # the lowest bump reported, however clean the depth: just above the 6.4 mm change in level a
+    # floor may have with no ramp or bevel (ADA 303.2), so a floor that meets the code is clear
+    min_height_m: float = 0.007
     noise_per_m2: float = 0.0035  # the sensor's depth noise: sigma = this x range squared
     k_sigma: float = 3.0
     max_height_m: float = 0.15  # taller things are structure.py's: a step, a platform, a wall

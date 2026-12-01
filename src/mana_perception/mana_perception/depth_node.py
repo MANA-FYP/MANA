@@ -39,7 +39,8 @@ Parameters:
   floor_noise_per_m2  the depth sensor's noise, sigma per square metre of range, for the lowest
                     thing on the floor reported (3 sigma; default 0.0035, a D435-class stereo
                     camera); the noise measured in each frame raises it when larger
-  floor_min_height_m  the lowest thing on the floor reported however clean the depth (default 0.01)
+  floor_min_height_m  the lowest thing on the floor reported however clean the depth (default
+                    0.007: above the 6.4 mm change in level a floor may have, ADA 303.2)
 """
 
 from dataclasses import replace
@@ -73,7 +74,7 @@ class DepthNode(Node):
             device_width_m=self.structure.device_width_m,
             body_m=self.structure.body_m,
             noise_per_m2=self.declare_parameter("floor_noise_per_m2", 0.0035).value,
-            min_height_m=self.declare_parameter("floor_min_height_m", 0.01).value,
+            min_height_m=self.declare_parameter("floor_min_height_m", 0.007).value,
         )
         self.floor_seen = floor_hazard.Persist()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
