@@ -32,6 +32,12 @@ This only advises: it never stops, never releases a stop and never raises a spee
 caps the speed at Limits.slow while a side is told (in manual mode too: a person at full speed
 met the obstacle stop before they had moved over, Gazebo), and the obstacle stop, its distances and
 the monitor are unchanged.
+
+Who acts on the side: a person, and a host that steers itself from DriveRequest.steer and steer_m
+(the simulated chair with steer:=true, mana_sim.steer_drive). The Nav2 autopilot
+(mana_sim autopilot.launch.py) does not read them: its planner goes round what its lidar costmap
+holds, on the side it finds cheaper, which need not be the side said, and a low thing on the floor
+is not in that costmap, so it drives at it and the obstacle stop holds it.
 """
 
 import math

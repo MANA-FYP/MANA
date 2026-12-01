@@ -180,8 +180,9 @@ RUNS = {
             "side_blocked",
             (_chair(0.0),),
             (LEFT, RIGHT),
-            "a chair in the middle; once the side is told, a person steps into the right side",
-            walkers=(Walker(_person("walker", 9.0, -2.4), 0.0, 0.6, 1.5),),
+            "a chair in the middle; once the side is told, a group of people 2 m wide steps into"
+            " the right side, beside the chair (1 m/s)",
+            walkers=(Walker(Box("people", 8.6, (0.5, 2.0, 1.7), y=-3.6), 0.0, 1.0, 1.95),),
             changes=1,
             passes_on=LEFT,
         ),

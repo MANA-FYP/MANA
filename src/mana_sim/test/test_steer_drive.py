@@ -120,8 +120,8 @@ def test_the_people_walk_and_the_floor_items_are_in_the_world():
         "<include><pose>1 0 0.38 0 0 0</pose></include>\n  </world>"
     )
     out = ss.world_for(sdf, ss.RUNS["side_blocked"])
-    assert "gz::sim::systems::VelocityControl" in out and "/model/walker/odometry" in out
-    assert ss.walker_topics(ss.RUNS["side_blocked"])[0].startswith("/model/walker/cmd_vel@")
+    assert "gz::sim::systems::VelocityControl" in out and "/model/people/odometry" in out
+    assert ss.walker_topics(ss.RUNS["side_blocked"])[0].startswith("/model/people/cmd_vel@")
     out = ss.world_for(sdf, ss.RUNS["floor_cable_across"])
     assert '<model name="cable">' in out and "<length>8</length>" in out
     w = ss.RUNS["walk_toward"].walkers[0]
