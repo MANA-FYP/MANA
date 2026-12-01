@@ -174,3 +174,21 @@ def test_on_the_real_chair_mount_the_cap_binds_only_for_a_lidar_obstacle_about_3
     print(f"the cap differs for lidar obstacles at {min(binds):.2f} to {max(binds):.2f} m")
     assert binds and 2.5 <= min(binds) and max(binds) <= 3.6
     assert decide(on, 3.0, mount=Mount()) == decide(off, 3.0, mount=Mount())  # no top_mps: off
+
+
+def test_on_a_faster_device_the_cap_binds_over_metres_so_it_stays():
+    """Why the cap is kept although it is nearly inert on the chair: it plans for a fixed gentle
+    brake, so its reach grows with the top speed while the tree's slow zone does not. The same
+    mount at 2 m/s (a faster device) is capped from about 3.2 to 6 m, by up to 0.75 m/s; at the
+    chair's 1.2 m/s only about 0.3 m, by 0.1 m/s (measured on main, 1 Dec)."""
+    fast = replace(core_yaml_mount(), top_mps=2.0)
+    off, on = Limits(brake_mps2=0.0), Limits()
+    binds, cut = [], 0.0
+    for k in range(0, 240):
+        d = round(0.3 + 0.05 * k, 2)
+        a, b = decide(off, d, mount=fast), decide(on, d, mount=fast)
+        if a.speed_limit != b.speed_limit:
+            binds.append(d)
+            assert b.speed_limit < a.speed_limit and not b.stop
+            cut = max(cut, (a.speed_limit - b.speed_limit) * fast.top_mps)
+    assert max(binds) - min(binds) >= 2.0 and cut >= 0.5
