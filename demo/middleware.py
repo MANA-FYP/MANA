@@ -414,6 +414,7 @@ KIND_PRIORITY = {
     "sound": Priority.WARNING,
     "door": Priority.INFO,
     "way": Priority.WARNING,  # which way is open, when the way ahead is blocked
+    "floor": Priority.WARNING,  # a cable or litter on the floor (mana_perception.floor_hazards)
 }
 # which way a door ahead opens, from its sign (demo/doorsign.py): on foot, and in a chair, where
 # a door that opens towards the user is hard to open alone
@@ -646,7 +647,8 @@ class Middleware:
         """Write down one decision MANA took, as a sentence. The same sentence is not written
         again within 10 s, so a radio that flickers does not repeat itself. Everything but a
         detection also goes into the message queue, which says one at a time, urgent first."""
-        if kind in ("switch", "link", "position", "coverage", "sound", "door", "way"):  # no repeat
+        no_repeat = ("switch", "link", "position", "coverage", "sound", "door", "way", "floor")
+        if kind in no_repeat:
             last = self._said_at.get(text)
             if last is not None and now - last < 10.0:
                 return
@@ -1239,6 +1241,13 @@ class Middleware:
         self._way_t = now
         if text is not None and text == last:
             self._decide(now, "way", text)
+
+    def on_floor_hazard(self, text: str, now: float | None = None) -> None:
+        """A cable or litter on the floor in the path, as the floor model's sentence ("Cable
+        ahead, on your left."): a warning, not said again within 10 s. The core hears it as an
+        obstacle too (on_obstacle), and slows or stops by its distance as for any other."""
+        now = self.clock() if now is None else now
+        self._decide(now, "floor", text)
 
     def on_door_sign(self, side: str, now: float | None = None, door: bool = True) -> None:
         """A sign says PUSH or PULL (demo/doorsign.py): told once, not again within 10 s. door:

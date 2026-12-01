@@ -642,6 +642,42 @@ def test_without_the_tilt_a_mop_has_no_distance_and_is_not_guessed():
     run(with_clients(go, detector=FloorThingsDetector()))
 
 
+def test_the_floor_models_cable_is_an_obstacle_and_said_with_its_side():
+    """--floor-weights: the floor model runs beside the detector. Its cable left of the middle,
+    over its class's confidence, is measured where its box meets the floor and said as "Cable
+    ahead, on your left."; its litter under its own confidence is dropped."""
+    from demo.vision import Detection
+    from mana_perception import floor_hazards as fh
+
+    class FloorModel:
+        def detect(self, jpeg, conf=0.3):
+            return [
+                Detection("cable", 0.9, 2.0, 34.0, 33.0, 44.0),  # crosses the middle, left of it
+                Detection("litter", 0.1, 40.0, 40.0, 46.0, 44.0),  # under its confidence
+            ], 64, 48  # fmt: skip
+
+    class Nothing:
+        def detect(self, jpeg):
+            return [], 64, 48
+
+    async def go(client, phone, dash):
+        for _ in range(3):  # the phone tilted 30 degrees down
+            await phone.send_json({"type": "motion", "ax": 0.0, "ay": 8.5, "az": 4.9})
+        for _ in range(4):  # held for 3 of 5 frames, or nearer than the stop distance
+            await phone.send_bytes(b"\x01" + jpeg())
+            await asyncio.sleep(0.1)
+        snap = await snapshot_where(
+            dash, lambda s: any(e["text"].startswith("Cable ahead") for e in s["decisions"])
+        )
+        boxes = snap["frame"]["boxes"]
+        assert [b["label"] for b in boxes] == ["floor cable"]
+        assert boxes[0]["distance_m"] is not None and 0.5 < boxes[0]["distance_m"] < 5.0
+        said = [e["text"] for e in snap["decisions"] if e["text"].startswith("Cable ahead")]
+        assert said == ["Cable ahead, on your left."]
+
+    run(with_clients(go, detector=Nothing(), floor=fh.FloorHazards(FloorModel())))
+
+
 def test_a_stairs_model_that_takes_depth_is_asked_with_the_frames_depth():
     """No depth model has run, so the segmenter is asked with depth=None; a classifier that does
     not take depth is asked as before (the other tests)."""
