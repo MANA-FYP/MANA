@@ -587,7 +587,8 @@ START = dz.floor_at(MOUNT.camera(480, 360, PITCH), 300)  # where stairs_box(300)
 
 @pytest.mark.parametrize("boxes", [[True], [True, False, True], [False, False, False, True]])
 def test_a_wrong_stairs_box_does_not_hide_a_real_obstacle(boxes):
-    # #360: at STAIRS_CONFIDENCE the detector's stairs were 0.92 precise on held-out ADE20K. A wall 0.5 m past where the wrong box meets the floor, read level by the depth: an obstacle
+    # #360: at STAIRS_CONFIDENCE the detector's stairs were 0.92 precise on held-out ADE20K.
+    # A wall 0.5 m past where the wrong box meets the floor, read level by the depth: an obstacle
     pytest.importorskip("aiohttp")
     from mana_core.decision import Source
 
