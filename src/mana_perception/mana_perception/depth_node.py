@@ -43,9 +43,11 @@ Parameters:
                     0.007: above the 6.4 mm change in level a floor may have, ADA 303.2)
 """
 
+import math
 from dataclasses import replace
 
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -78,6 +80,8 @@ class DepthNode(Node):
         )
         self.floor_seen = floor_hazard.Persist()
         self.floor_wide = floor_hazard.Persist()  # out to the side corridors
+        self.steering, self.yaw = False, None
+        self.route = structure.RouteHeading()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
         self.rate = dp.PitchRate()  # from the motion reports
@@ -98,6 +102,9 @@ class DepthNode(Node):
         self.switch_s = self.declare_parameter("switch_s", 2.5).value
         self.switched_at: Time | None = None  # the mode last changed: tracks still moving
         self.create_subscription(DriveRequest, "drive_request", self.on_drive, 10)
+        # the heading, so that while the device goes round something the way is read along the
+        # way it was going (structure.RouteHeading); none: along its own heading, as before
+        self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
         self.way = self.create_publisher(WayReport, "way", 10)  # which way is open
@@ -123,6 +130,11 @@ class DepthNode(Node):
         if tracks != self.on_tracks:
             self.switched_at = self.get_clock().now()
         self.on_tracks = tracks
+        self.steering = bool(m.steer)
+
+    def on_odom(self, m: Odometry) -> None:
+        q = m.pose.pose.orientation
+        self.yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
     def ground_settings(self, now: Time | None = None) -> dp.Settings:
         """The ground reader's settings now: on tracks, and while the slides still move after a
@@ -213,8 +225,10 @@ class DepthNode(Node):
         side_m = 1.5 * (self.structure.device_width_m + 2.0 * self.structure.margin_m)
         a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
+        turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9)
+        low_pts = None if seen is None else (a, y)
         w = structure.lanes(
-            image, self.cam, self.structure, pitch, roll, low=None if seen is None else (a, y)
+            image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned
         )
         way = WayReport(trust=self.trust, left_m=w.left_m, ahead_m=w.ahead_m, right_m=w.right_m)
         way.left_shift_m, way.right_shift_m = w.left_shift_m, w.right_shift_m

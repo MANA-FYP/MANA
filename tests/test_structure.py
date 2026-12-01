@@ -358,3 +358,24 @@ def test_a_gap_too_narrow_has_no_move_and_low_things_block_the_moves_too():
     right = (np.full(60, 1.6), np.linspace(-0.65, 0.05, 60))
     w = st.lanes(clear, syn.CAMERA, CHAIR, low=right)
     assert w.left_shift_m >= 0.5 and w.right_shift_m == 0.0, w
+
+
+def test_going_round_the_way_is_read_along_the_heading_the_device_had():
+    """Turned 0.3 rad towards the gap of less than a corridor, the corridors read along the
+    device's own heading swing onto the gap's far side; read along the way it was going
+    (yaw_rad, RouteHeading) they give the same as before it turned: blocked ahead, a move left."""
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    straight = st.lanes(syn.render_boxes(boxes), syn.CAMERA, CHAIR)
+    turned = syn.render_boxes(boxes, yaw_rad=0.3)
+    along = st.lanes(turned, syn.CAMERA, CHAIR, yaw_rad=0.3)
+    assert along.ahead_m == pytest.approx(straight.ahead_m, abs=0.15), (along, straight)
+    assert along.left_shift_m > 0.0 and along.right_shift_m == 0.0, along
+    # and the heading: latched at the first side told, let go once straight again
+    r = st.RouteHeading(settle_rad=0.1, max_s=15.0)
+    assert r.turned(False, 0.2, 0.0) == 0.0  # no side told: none
+    assert r.turned(True, 0.2, 1.0) == 0.0  # the route is the heading now
+    assert r.turned(True, 0.5, 2.0) == pytest.approx(0.3)
+    assert r.turned(False, 0.4, 3.0) == pytest.approx(0.2)  # the way clear, still turned
+    assert r.turned(False, 0.25, 4.0) == 0.0 and r.route is None  # straight again
+    assert r.turned(True, 0.2, 5.0) == 0.0 and r.turned(True, 0.6, 21.0) == 0.0  # max_s
+    assert st.RouteHeading().turned(True, None, 0.0) == 0.0  # no heading known

@@ -187,6 +187,34 @@ class Way:
 SHIFT_STEP_M = 0.1  # the moves looked at, up to one corridor
 
 
+class RouteHeading:
+    """The heading the device had when it was first told a side to go round something
+    (DriveRequest.steer). While it goes round, the way is read along that heading (lanes yaw_rad):
+    read along the device's own heading, turning towards a gap swung the corridors onto the gap's
+    far side, and the advice changed side or the way read blocked (Gazebo, 2 Dec). Let go once no
+    side is told and the device faces within settle_rad of that heading again, or after max_s."""
+
+    def __init__(self, settle_rad: float = 0.1, max_s: float = 15.0):
+        self.settle_rad, self.max_s = settle_rad, max_s
+        self.route: float | None = None
+        self.since = 0.0
+
+    def turned(self, steering: bool, yaw: float | None, now: float) -> float:
+        """How far the device has turned from the route now (left positive), 0 with none."""
+        if yaw is None:
+            self.route = None
+            return 0.0
+        if self.route is None:
+            if not steering:
+                return 0.0
+            self.route, self.since = yaw, now
+        d = math.atan2(math.sin(yaw - self.route), math.cos(yaw - self.route))
+        if (not steering and abs(d) < self.settle_rad) or now - self.since > self.max_s:
+            self.route = None
+            return 0.0
+        return d
+
+
 def lanes(
     depth: np.ndarray,
     cam: Camera,
@@ -196,6 +224,7 @@ def lanes(
     open_m: float = 2.5,
     low: tuple[np.ndarray, np.ndarray] | None = None,
     shifts: bool = True,
+    yaw_rad: float = 0.0,
 ) -> Way:
     """way(), and, when something stands in the corridor ahead within open_m, the move to each side
     that gets round it (shifts). A move counts when the corridor that far over, as wide as the
@@ -203,11 +232,22 @@ def lanes(
     side corridor is: a gap narrower than a corridor never counts, and the corridors one full
     corridor over are the most it looks at. The move is the middle of the free moves, in steps of
     SHIFT_STEP_M, from the least on (the middle of the gap, not a scrape past one side). low: the
-    ahead and left of low things on the floor (floor_hazard.hits), which block a corridor too."""
+    ahead and left of low things on the floor (floor_hazard.hits), which block a corridor too.
+    yaw_rad: how far the device has turned (left positive) from the way it is going round
+    something (RouteHeading): the corridors are read along that way, from where the device is."""
     reach = settings.body_m + open_m  # from the camera
     st = replace(settings, max_range_m=max(settings.max_range_m, reach))
     width = st.device_width_m + 2.0 * st.margin_m
     pts = way_points(depth, cam, chair_pitch_rad, chair_roll_rad)
+    if yaw_rad:
+        c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+        a, y, h, own = pts
+        body = (own < st.body_m) & (np.abs(y) <= st.device_width_m / 2.0 + st.margin_m)
+        a, y, h, own = a[~body], y[~body], h[~body], own[~body]  # the device itself, before turning
+        pts = (a * c - y * s, a * s + y * c, h, own)
+        if low is not None:
+            la, ly = low
+            low = (la * c - ly * s, la * s + ly * c)
     near_way = np.abs(pts[1]) <= 1.5 * width + st.cell_m  # all a corridor looked at can hold
     pts = tuple(p[near_way] for p in pts)
     ahead, left, height = pts[0], pts[1], pts[2]
