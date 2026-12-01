@@ -380,3 +380,13 @@ def test_going_round_the_way_is_read_along_the_heading_the_device_had():
     assert r.turned(False, 0.25, 4.0) == 0.0 and r.route is None  # straight again
     assert r.turned(True, 0.2, 5.0) == 0.0 and r.turned(True, 0.6, 21.0) == 0.0  # max_s
     assert st.RouteHeading().turned(True, None, 0.0) == 0.0  # no heading known
+
+
+def test_moves_never_go_past_the_furthest_corridor_looked_at():
+    """At most SHIFT_MAX corridors over (1.35 m for the 0.9 m corridor): a step that rounds past it
+    looked at a corridor the low things were not looked for in (Gazebo, 2 Dec, a move of 1.4 m by
+    a cable across the path)."""
+    w = st.lanes(syn.render_boxes([(1.5, 1.8, -0.3, 0.3, 0.0, 0.9)]), syn.CAMERA, CHAIR)
+    width = CHAIR.device_width_m + 2 * CHAIR.margin_m
+    assert 0.0 < w.left_shift_m <= st.SHIFT_MAX * width + 1e-9
+    assert 0.0 < w.right_shift_m <= st.SHIFT_MAX * width + 1e-9

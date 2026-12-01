@@ -286,7 +286,7 @@ def lanes(
     step = width / steps
     moves = []
     for side, full in ((1.0, left_m), (-1.0, right_m)):
-        free = [i * step for i in range(1, round(SHIFT_MAX * steps) + 1)]
+        free = [i * step for i in range(1, math.floor(SHIFT_MAX * steps + 1e-9) + 1)]
         free = [s for s in free if (full if abs(s - width) < 1e-9 else lane(side * s)) == math.inf]
         least = most = free[0] if free else 0.0
         for s in free[1:]:  # the free moves from the least on, while free one after another

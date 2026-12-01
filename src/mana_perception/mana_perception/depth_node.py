@@ -222,7 +222,10 @@ class DepthNode(Node):
         roll = self.roll_now(now)
         # low things on the floor out to the side corridors: they block a corridor as anything
         # standing does, once seen in 3 of the last 5 frames (floor_hazard.Persist)
-        side_m = 1.5 * (self.structure.device_width_m + 2.0 * self.structure.margin_m)
+        # as far out as the furthest corridor lanes() looks at: a cable seen only part of the way
+        # out read a move past its seen end as free (Gazebo, 2 Dec)
+        width = self.structure.device_width_m + 2.0 * self.structure.margin_m
+        side_m = (structure.SHIFT_MAX + 0.5) * width
         a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
         turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9)
