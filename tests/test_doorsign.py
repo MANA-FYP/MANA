@@ -181,7 +181,7 @@ def test_a_door_sign_does_not_drop_a_siren_that_waits_to_be_said():
     from demo.middleware import Middleware
 
     mw = Middleware()
-    mw.on_sounds({"siren": 0.6}, now=1.0)
+    mw._decide(1.0, "sound", "A siren nearby. Take care.")  # a notice, as a sound once was
     mw.on_door_sign("push", 1.1)
     waiting = [m.text for m in mw.queue.waiting]
     assert "A siren nearby. Take care." in waiting

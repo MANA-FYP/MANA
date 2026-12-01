@@ -31,6 +31,8 @@ from mana_core.decision import (
     PresenceReport,
     PresenceSource,
     Priority,
+    SoundKind,
+    SoundReport,
     Source,
 )
 from mana_core.evaluate import run
@@ -943,6 +945,152 @@ def test_the_newest_wifi_verdict_wins():
     assert c.tick(NOW).reason == "Level ground"
 
 
+# ---- a siren or a horn heard: slow down and say so, never stop or speed up or release (#47)
+
+
+def heard(kind=SoundKind.SIREN, confidence=0.9, trust=0.9, age=0.0, bearing=math.nan):
+    return SoundReport(NOW - age, trust, kind, confidence, bearing)
+
+
+def with_sound(*sounds, reports=(), commands=(), at=NOW):
+    c = DecisionCore()
+    for command in commands:
+        c.on_command(command, 1.0)
+    for r in reports or FLAT:
+        (c.on_obstacle if isinstance(r, ObstacleReport) else c.on_ground)(r)
+    for x in sounds:
+        c.on_sound(x)
+    c.on_motion(level())
+    c.tick(NOW)
+    return c.tick(at)
+
+
+def test_a_siren_slows_down_and_says_so():
+    d = with_sound(heard())
+    assert (d.mode, d.stop, d.speed_limit) == (Mode.WHEELS, False, LIM.slow)
+    assert (d.reason, d.priority) == ("A siren nearby, slowing down", Priority.WARNING)
+    assert with_sound(heard(SoundKind.HORN)).reason == "A horn nearby, slowing down"
+
+
+@pytest.mark.parametrize(
+    ("bearing", "said"),
+    [
+        (0.0, "A siren ahead, slowing down"),
+        (math.pi / 2, "A siren on your left, slowing down"),
+        (-math.pi / 2, "A siren on your right, slowing down"),
+        (math.pi, "A siren behind you, slowing down"),
+    ],
+)
+def test_it_says_which_way_when_the_direction_is_known(bearing, said):
+    assert with_sound(heard(bearing=bearing)).reason == said
+
+
+@pytest.mark.parametrize(
+    "sound",
+    [
+        heard(confidence=LIM.siren_min_confidence - 0.01),
+        heard(SoundKind.HORN, confidence=LIM.horn_min_confidence - 0.01),
+        heard(trust=0.2),
+        heard(age=LIM.sound_max_age_s + 0.5),
+    ],
+    ids=["siren below its floor", "horn below its floor", "untrusted", "stale"],
+)
+def test_a_doubtful_or_old_sound_is_ignored(sound):
+    assert with_sound(sound).reason == "Level ground"
+
+
+def test_a_sound_at_its_floor_counts():
+    assert with_sound(heard(confidence=LIM.siren_min_confidence)).speed_limit == LIM.slow
+    assert with_sound(heard(SoundKind.HORN, LIM.horn_min_confidence)).speed_limit == LIM.slow
+
+
+def test_a_siren_ages_out_and_full_speed_returns():
+    c = DecisionCore()
+    c.on_sound(heard())  # heard at NOW
+
+    def tick(at):  # the ground is measured again each time, as the sensors do
+        for r in (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)):
+            c.on_ground(replace(r, stamp=at))
+        c.on_motion(replace(level(), stamp=at))
+        return c.tick(at)
+
+    assert tick(NOW + LIM.sound_max_age_s - 0.1).speed_limit == LIM.slow
+    d = tick(NOW + LIM.sound_max_age_s + 0.1)
+    assert (d.speed_limit, d.reason) == (1.0, "Level ground")
+
+
+def test_a_siren_before_a_horn_and_the_newest_report_wins():
+    assert with_sound(heard(SoundKind.HORN, 0.9), heard(confidence=0.3)).reason.startswith(
+        "A siren"
+    )
+    c = DecisionCore()
+    for r in FLAT:
+        c.on_ground(r)
+    c.on_motion(level())
+    c.tick(NOW)
+    c.on_sound(heard(age=0.5, bearing=math.pi / 2))
+    c.on_sound(heard(age=0.2, bearing=-math.pi / 2))
+    c.on_sound(heard(age=0.8, bearing=math.pi / 2))  # an older one, arriving late
+    assert c.tick(NOW).reason == "A siren on your right, slowing down"
+
+
+def test_sound_never_stops_on_its_own():
+    d = with_sound(heard(), heard(SoundKind.HORN, 1.0))
+    assert not d.stop and d.speed_limit > 0.0
+
+
+STOPS = {
+    "user stop": dict(commands=[Command.STOP]),
+    "drop": dict(reports=(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.DROP, 0.3))),
+    "obstacle": dict(reports=(*FLAT, obstacle(0.5))),
+    "lone step": dict(reports=(ground(CAM, Ground.FLAT), ground(DEPTH, Ground.CURB, 0.5))),
+    "stairs down": dict(
+        reports=(ground(CAM, Ground.STAIRS_DOWN), ground(DEPTH, Ground.STAIRS_DOWN, 1.0))
+    ),
+}
+
+
+@pytest.mark.parametrize("stop", STOPS)
+def test_a_siren_never_releases_a_stop_or_changes_its_words(stop):
+    quiet = with_sound(**STOPS[stop])
+    loud = with_sound(heard(), heard(SoundKind.HORN, 1.0), **STOPS[stop])
+    assert quiet.stop
+    assert (loud.stop, loud.speed_limit, loud.reason) == (True, 0.0, quiet.reason)
+
+
+SITUATIONS = {
+    "level": {},
+    "ramp": dict(reports=(ground(CAM, Ground.RAMP), ground(DEPTH, Ground.RAMP, 1.0))),
+    "obstacle 1.5 m": dict(reports=(*FLAT, obstacle(1.5))),
+    "stairs up": dict(reports=stairs()),
+    "manual": dict(commands=[Command.MANUAL]),
+    "one camera only": dict(reports=(ground(CAM, Ground.FLAT),)),
+}
+
+
+@pytest.mark.parametrize("situation", SITUATIONS)
+def test_a_siren_never_raises_the_speed(situation):
+    quiet = with_sound(**SITUATIONS[situation])
+    loud = with_sound(heard(), **SITUATIONS[situation])
+    assert loud.stop == quiet.stop and loud.speed_limit <= quiet.speed_limit
+    assert loud.mode == quiet.mode
+
+
+def test_a_siren_is_the_last_word_before_full_speed_and_below_every_other_slow_down():
+    ramp = dict(reports=(ground(CAM, Ground.RAMP), ground(DEPTH, Ground.RAMP, 1.0)))
+    assert with_sound(heard(), **ramp).reason == "Ramp ahead, slowing down"
+    assert with_sound(heard(), reports=(*FLAT, obstacle(1.5))).reason == (
+        "Obstacle ahead, slowing down"
+    )
+
+
+def test_the_user_driving_is_slowed_too_by_a_siren_never_sped_up():
+    d = with_sound(heard(), commands=[Command.MANUAL])
+    assert (d.speed_limit, d.reason) == (LIM.slow, "A siren nearby, slowing down")
+    d = with_sound(heard(), commands=[Command.MANUAL, Command.SLOW_DOWN, Command.SLOW_DOWN])
+    assert d.speed_limit <= LIM.slow
+
+
 # ---- the codes match mana_msgs
 
 
@@ -970,6 +1118,7 @@ def constants(msg, field):
         ("PositionReport", "source", PositionSource),
         ("LinkReport", "link", Link),
         ("PresenceReport", "source", PresenceSource),
+        ("SoundReport", "kind", SoundKind),
         ("UserCommand", "command", Command),
         ("DriveRequest", "mode", Mode),
         ("UserMessage", "priority", Priority),
