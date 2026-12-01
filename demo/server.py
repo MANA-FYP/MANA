@@ -839,8 +839,8 @@ DEPTH_FOR_STAIRS_S = (
 # 0.2 to 1.3 m past where they start (#159)
 STAIRS_RISE_M = 1.5
 # A single stairs box does not make the depth's something the stairs: at STAIRS_CONFIDENCE the
-# detector's stairs were right about 0.92 of the time on ADE20K (#360), so one wrong box would hide
-# a real obstacle for up to a second. The box must be in STAIRS_FRAMES of the last STAIRS_WINDOW
+# detector's stairs were 0.92 precise on held-out ADE20K frames at 640 (1 wrong box, #360), and one
+# wrong box would hide a real obstacle for up to a second. The box must be in STAIRS_FRAMES of the last STAIRS_WINDOW
 # detector frames (as OBSTACLE_FRAMES), or the depth must read stairs up itself.
 STAIRS_FRAMES = 3
 STAIRS_WINDOW = 5
