@@ -247,3 +247,21 @@ def test_with_no_imu_a_level_chair_at_the_top_of_a_flight_down_reports_stairs_do
     assert reports, "no ground report was published"
     assert all(r.ground == GroundReport.STAIRS_DOWN for r in reports)
     assert reports[-1].trust == pytest.approx(0.9)
+
+
+def test_the_pitch_rate_comes_from_the_fresh_motion_reports(ros):
+    """How fast the pitch changes, for read_ground: from the motion reports' own stamps; 0 when
+    an untrusted report clears the pitch, or the last report is too old."""
+    from rclpy.duration import Duration
+
+    node = DepthNode()
+    now = node.get_clock().now()
+    for i in range(11):  # 0.1 s of reports, the pitch rising 1 rad/s
+        m = MotionReport(trust=0.9, pitch_rad=-0.3 + 0.01 * i)
+        m.header.stamp = (now - Duration(seconds=0.1 - 0.01 * i)).to_msg()
+        node.on_motion(m)
+    assert node.rate_now(now) == pytest.approx(1.0, rel=0.01)
+    assert node.rate_now(now + Duration(seconds=1.0)) == 0.0  # stale
+    node.on_motion(MotionReport(trust=0.1, pitch_rad=0.0))
+    assert node.rate_now(now) == 0.0
+    node.destroy_node()
