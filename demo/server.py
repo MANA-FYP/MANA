@@ -160,12 +160,7 @@ def build_app(
         "door_read_at": None,  # when a door's sign was last read: at most once a second
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
-        "glass_coming": None,  # when glass was last seen coming (GLASS_COMING_M), or kept up
         "seen": collections.deque(maxlen=OBSTACLE_WINDOW),  # per frame: anything in the path?
-        "rot": collections.deque(maxlen=400),  # (time, turning rate in deg/s) of the phone
-        "yaw": collections.deque(
-            maxlen=200
-        ),  # (time, compass heading) of the phone, for turned_lately
         "glass_kind": (None, 0),  # what the glass looked like, and for how many frames in a row
         "sign": (None, None),  # the last PUSH or PULL read, and when
         "people": [],  # the last frame's people boxes, for who moves across the glass
@@ -417,8 +412,6 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         t = d.get("t")
         phone_t = None if t is None else float(t)
         rot = d.get("rot")
-        if rot is not None and number(rot) is not None:
-            app["live"]["rot"].append((now, float(rot)))
         mw.on_motion(
             float(d["ax"]),
             float(d["ay"]),
@@ -440,10 +433,6 @@ async def on_text(app: web.Application, ws: web.WebSocketResponse, text: str) ->
         )
     elif kind == "orientation":
         mw.on_orientation(*(number(d.get(k)) for k in ("alpha", "beta", "gamma", "compass")))
-        heading = number(d.get("compass"))
-        heading = number(d.get("alpha")) if heading is None else heading
-        if heading is not None:
-            app["live"]["yaw"].append((now, heading))
     elif kind == "word":
         # the phone sends the whole phrase first ("heard"), so a word is not written down twice;
         # and in a sentence only "stop" acts: "where do I go" is not "go"
@@ -702,40 +691,6 @@ GLASS = "glass (pixels)"  # the glass segmenter's glass on the dashboard
 # frames in a row with glass in the path before it is told: on a real walk at home, 7 of the 13
 # times it called a glossy wardrobe or a screen glass lasted 1 or 2 frames (docs/results.md)
 GLASS_FRAMES = 3
-# Glass whose bottom edge is out of the picture (at the feet) is believed only when it was seen
-# coming, or the phone has turned toward it: a glossy floor under ceiling lights is segmented as
-# glass from the bottom of the picture up, and said "Glass wall: no way through" all down a
-# corridor (the route walk, 90 to 102 s). A real door or wall comes into view with its bottom edge
-# on the floor ahead first and then closes in; glass once told keeps itself up while it stays.
-# With no heading and no turning rate from the phone, nothing is known: as before, it is believed.
-GLASS_FEET = 0.95  # its bottom edge this share of the way down the picture or lower: at the feet
-GLASS_COMING_M = 1.0  # seen with its bottom edge on the floor at least this far counts as coming
-GLASS_COMING_S = 4.0  # and holds for this long, renewed whenever the glass is told
-# A user who turns toward a door a metre away never sees it coming: glass at the feet is believed
-# too when the phone's heading changed TURN_DEG in the last TURN_S seconds (the compass, or the
-# orientation's alpha), or, for a phone without a heading, when its turning rate added up to
-# TURN_ROT_DEG. A straight walk changes the heading by 10 degrees or less in 90% of the 2 s windows
-# (2026-11-10_steps_fix, 685 windows; 95%: 38) and its turning rate adds up to 43 or less.
-TURN_DEG = 30.0
-TURN_ROT_DEG = 120.0
-TURN_S = 2.0
-
-
-def turn_known(live: dict) -> bool:
-    return bool(live["yaw"] or live["rot"])
-
-
-def turned_lately(live: dict, now: float) -> bool:
-    """The phone turned in the last TURN_S seconds: its heading changed by TURN_DEG or more, or
-    (with no heading readings in that time) its turning rate added up to TURN_ROT_DEG."""
-    recent = [h for t, h in live["yaw"] if now - t <= TURN_S]
-    if len(recent) > 1:
-        return abs((recent[-1] - recent[0] + 180.0) % 360.0 - 180.0) >= TURN_DEG
-    rates = [(t, r) for t, r in live["rot"] if now - t <= TURN_S]
-    if len(rates) < 2:
-        return False
-    span = rates[-1][0] - rates[0][0]
-    return sum(r for _, r in rates) / len(rates) * span >= TURN_ROT_DEG
 
 
 def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
@@ -753,24 +708,11 @@ def glass_ahead(app: web.Application, jpeg: bytes, w: int, h: int):
         live["glass_frames"] = 0
         return None
     live["glass_frames"] += 1
-    now = mw.clock()
-    distance = dz.floor_at(app["mount"].camera(w, h, pitch), box.y2)
-    feet = box.y2 >= GLASS_FEET * h
-    if distance is not None and not feet and distance >= GLASS_COMING_M:
-        live["glass_coming"] = now  # seen coming: its bottom edge on the floor ahead
     if live["glass_frames"] < GLASS_FRAMES:
         return None
+    distance = dz.floor_at(app["mount"].camera(w, h, pitch), box.y2)
     if distance is None:  # its bottom edge above the horizon: not on the floor ahead
         return None
-    coming = live["glass_coming"]
-    if (
-        feet
-        and (coming is None or now - coming > GLASS_COMING_S)
-        and turn_known(live)
-        and not turned_lately(live, now)
-    ):
-        return None
-    live["glass_coming"] = now  # told: kept up while it stays in the path
     bearing = vision.bearing_rad((box.x1 + box.x2) / 2.0, w)
     return vision.Obstacle("glass", box.confidence, distance, bearing)
 
