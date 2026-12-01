@@ -9,6 +9,7 @@ growing with the square of the depth, a tenth of the pixels with no reading): mo
 """
 
 import math
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -94,6 +95,8 @@ def test_floors_ramps_and_steps_are_never_something_on_the_floor(name):
     rng = np.random.default_rng(5)
     for image in [clean] + [stereo_noise(clean, rng) for _ in range(10)]:
         assert fh.find(image, CAM, S) is None, name
+        # as in Gazebo, no sensor noise floor: the noise measured in the frame holds it
+        assert fh.find(image, CAM, replace(S, noise_per_m2=0.0)) is None, name
 
 
 BESIDE = {
@@ -111,6 +114,7 @@ def test_tall_things_and_things_beside_the_path_are_left_to_structure(name):
     clean = render(BESIDE[name])
     for image in [clean] + [stereo_noise(clean, rng) for _ in range(5)]:
         assert fh.find(image, CAM, S) is None, name
+        assert fh.find(image, CAM, replace(S, noise_per_m2=0.0)) is None, name
 
 
 def test_a_found_cable_survives_stereo_noise_near():
@@ -165,6 +169,21 @@ def test_no_gazebo_frame_of_stairs_curbs_drops_or_climbing_is_something_on_the_f
         mm = GAZEBO[f"f{i}_depth_mm"]
         _gap, pitch = GAZEBO[f"f{i}_meta"]
         image = np.where(mm > 0, mm / 1000.0, np.nan)
-        assert fh.find(image, cam, S, float(pitch)) is None, str(GAZEBO[f"f{i}_name"])
+        for st in (S, replace(S, noise_per_m2=0.0)):
+            assert fh.find(image, cam, st, float(pitch)) is None, str(GAZEBO[f"f{i}_name"])
         i += 1
     assert i >= 20
+
+
+def test_with_a_noise_free_camera_a_2_cm_cable_is_found_out_to_2_m_and_1_cm_never():
+    """Gazebo's depth camera has no noise: world.launch.py sets floor_noise_per_m2 to 0, so only
+    min_height_m (1 cm) and the noise measured in the frame are left."""
+    clean = replace(S, noise_per_m2=0.0)
+    for at in (0.9, 1.5, 2.0):
+        assert fh.find(render([(at, at + 0.02, -W, W, 0.0, 0.02)]), CAM, clean) is not None, at
+        assert fh.find(render([(at, at + 0.01, -W, W, 0.0, 0.01)]), CAM, clean) is None, at
+
+
+def test_the_simulated_chair_tells_the_depth_node_its_camera_has_no_noise():
+    launch = (ROOT / "src" / "mana_sim" / "launch" / "world.launch.py").read_text()
+    assert re.search(r'"floor_noise_per_m2":\s*0\.0\b', launch)

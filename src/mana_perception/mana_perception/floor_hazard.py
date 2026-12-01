@@ -58,7 +58,7 @@ class Settings:
     min_height_m: float = 0.01  # the lowest bump reported, however clean the depth
     noise_per_m2: float = 0.0035  # the sensor's depth noise: sigma = this x range squared
     k_sigma: float = 3.0
-    max_height_m: float = 0.25  # taller things are structure.py's
+    max_height_m: float = 0.15  # taller things are structure.py's: a step, a platform, a wall
     block_m: float = 0.1  # the cells counted for a hit
     min_points: int = 3
 
