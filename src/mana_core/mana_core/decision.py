@@ -847,7 +847,11 @@ class DecisionCore:
             # only a sensor's own stairs down keeps a yes alive; after the yes one is enough: at
             # the top edge the camera looks over it at the floor below (Gazebo)
             self.down_seen_at = now
-        elif self.down_ok and now - self.down_seen_at > lim.down_forget_s:
+        elif (
+            self.down_ok
+            and now - self.down_seen_at > lim.down_forget_s
+            and not self._descending()  # still pitched on the flight: the yes holds (Gazebo)
+        ):
             self.down_ok = False  # those stairs are behind or gone: ask at the next ones
         if not self.down_ok:
             self.down_went = False

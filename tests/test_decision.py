@@ -1190,6 +1190,20 @@ def test_the_next_stairs_down_are_asked_again_once_level_at_the_bottom():
     assert fed(c, stairs_down(), NOW + 4.0).reason == ASK_DOWN
 
 
+def test_the_yes_holds_while_the_device_is_still_pitched_on_the_flight():
+    # Gazebo, stairs_down: pitched 0.34 rad on the steps the sensors lost the flight (the classifier
+    # flat, the 3D camera blind); 1.5 s on the yes lapsed and the chair stopped to ask again there
+    c = core(*stairs_down())
+    c.on_command(Command.YES, 0.9)
+    assert fed(c, stairs_down(), NOW + 0.1, motion=0.35).mode == Mode.TRACKS
+    lost = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
+    for i in range(1, 41):  # 4 s with nothing seen of the flight, still pitched
+        d = fed(c, lost, NOW + 0.1 + i / 10, motion=0.35)
+        assert (d.stop, d.reason) != (True, ASK_DOWN)
+        assert not d.stop
+    assert d.mode == Mode.TRACKS
+
+
 def test_after_the_yes_the_floor_at_the_foot_of_the_stairs_is_not_a_drop():
     # past the top edge the 3D camera sees one step down, to the floor at the stairs' foot, and
     # reads it as a drop: 0.52 m in Gazebo for three steps (#52)
