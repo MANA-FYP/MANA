@@ -64,6 +64,7 @@ CASES = {
     "accel_rubber": ("on_rubber", (LANE_X, PATCH_Y["rubber"] + 7.0), None, 60.0),
     "accel_wet": ("on_wet", (LANE_X, PATCH_Y["wet"] + 7.0), None, 60.0),
 }
+TIP_HOLD_S = 5.0  # a tipping stop is held this long, then the run backs off
 STILL_MPS = 0.03  # at or under this the chair stands
 SLIP_MIN_MPS = 0.2  # as converters.wheel_slip: below this there is too little movement to tell
 TIPPED_ROLL, TIPPED_PITCH = 0.7, 1.0
@@ -156,6 +157,24 @@ def summarise(case: str, payload_kg: float, tr: dict) -> dict:
     out["tip_slow_samples"] = sum(v for k, v in reasons.items() if k.startswith("Tilting"))
     out["tip_stop_samples"] = sum(v for k, v in reasons.items() if k.startswith("Tipping risk"))
     out["messages"] = sorted({text for _, text in tr["messages"]})
+    tip = next((r for r in rows if r["reason"].startswith("Tipping risk")), None)
+    if tip:  # the core stopped for tipping: where, at what tilt, and whether backing off worked
+        later = [r for r in rows if r["t"] >= tip["t"] + TIP_HOLD_S]
+        out["tip_stop"] = {
+            "y": tip["y"],
+            "pitch_deg": math.degrees(tip["pitch"]),
+            "held_s": next(
+                (
+                    r["t"]
+                    for r in rows
+                    if r["t"] > tip["t"] and not r["reason"].startswith("Tipping risk")
+                ),
+                rows[-1]["t"],
+            )
+            - tip["t"],
+            "backed_m": tip["y"] - min((r["y"] for r in later), default=tip["y"]),
+            "released": any(not r["reason"].startswith("Tipping risk") for r in later),
+        }
     out["slip"] = slip_stats(rows)
     if case == "slope":
         on = [r for r in rows if cp.SLOPE_Y <= r["y"] <= SLOPE_FAR and r["z"] - 0.335 > 0.05]
@@ -226,6 +245,7 @@ def run_case(case: str, out: Path, speed: float, ros_args: list[str]) -> int:
             self.settling = []
             self.phase, self.since, self.t0 = "settle", self.now_s(), None
             self.last_rec, self.stopped_at, self.failed = -1.0, None, False
+            self.tip_at = None  # when the core stopped for tipping
             self.wall0 = time.time()
             self.create_subscription(Odometry, "/model/mana_chair/ground_truth", self.on_gt, 10)
             self.create_subscription(DriveRequest, "drive_request", self.on_req, 10)
@@ -297,7 +317,18 @@ def run_case(case: str, out: Path, speed: float, ros_args: list[str]) -> int:
                 self.command.publish(UserCommand(source=UserCommand.BUTTON,
                                                  command=int(Command.STOP), trust=1.0))  # fmt: skip
                 self.stopped_at = now
-            if self.stopped_at is not None:
+            if self.req is not None and self.req.reason.startswith("Tipping risk"):
+                self.tip_at = self.tip_at if self.tip_at is not None else now
+            if self.tip_at is not None:
+                # held for TIP_HOLD_S, then back off: the host lets a stopped chair reverse slowly
+                self.cmd.publish(
+                    Twist(linear=Vector3(x=-0.3 if now - self.tip_at > TIP_HOLD_S else 0.0))
+                )
+                if now - self.tip_at > TIP_HOLD_S + 15.0:
+                    return self.finish(
+                        "tip_stop", f"core stopped for tipping at y {y:.2f}, t {self.tip_at:.0f}"
+                    )
+            elif self.stopped_at is not None:
                 self.cmd.publish(Twist())
                 if now - self.stopped_at > 12.0:
                     return self.finish("stopped", f"STOP said at y {y_stop}")

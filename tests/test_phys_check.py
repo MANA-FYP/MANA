@@ -68,3 +68,19 @@ def test_summary_of_a_traverse_splits_the_lane_by_patch():
     assert pc.patch_of(-1.0) == "plain" and pc.patch_of(4.0) == "polished"
     assert pc.patch_of(10.0) == "rubber" and pc.patch_of(20.0) == "split"
     assert pc.patch_of(27.0) == "wet"
+
+
+def test_a_tipping_stop_is_reported_with_where_it_stopped_and_whether_backing_off_released_it():
+    tip = "Tipping risk, stopping"
+    rows = [row(t * 0.5, 12.0 + min(t, 4) * 0.02, 0.3, pitch=-0.2, reason="Tilting, slowing down")
+            for t in range(6)]  # fmt: skip
+    rows += [row(3 + t * 0.5, 12.1, 0.0, pitch=-0.2, reason=tip) for t in range(10)]
+    rows += [row(8 + t * 0.5, 12.1 - 0.1 * t, -0.2, pitch=-0.1, reason=tip) for t in range(4)]
+    rows += [row(10 + t * 0.5, 11.7, 0.0, pitch=-0.1, reason="Level ground") for t in range(4)]
+    trace = {"outcome": "tip_stop", "why": "", "messages": [],
+             "samples": [[r[k] for k in pc.FIELDS] for r in rows]}  # fmt: skip
+    out = pc.summarise("slope", 150, trace)["tip_stop"]
+    assert out["y"] == pytest.approx(12.1) and out["pitch_deg"] == pytest.approx(-11.46, abs=0.1)
+    assert out["backed_m"] == pytest.approx(0.4, abs=0.01) and out["released"]
+    assert out["held_s"] == pytest.approx(7.0, abs=0.01)
+    assert "tip_stop" not in pc.summarise("slope", 0, {**trace, "samples": []})
