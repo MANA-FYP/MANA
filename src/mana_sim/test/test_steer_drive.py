@@ -4,7 +4,7 @@ world and marks (steer_scenarios.py). Pure Python."""
 import math
 
 import pytest
-from mana_sim.steer_drive import MAX_ANGLE_RAD, SHIFT_M, Sidestep, yaw_of
+from mana_sim.steer_drive import MAX_ANGLE_RAD, SHIFT_M, TURN_MAX, Sidestep, yaw_of
 
 from mana_sim import steer_scenarios as ss
 
@@ -22,36 +22,49 @@ def drive(step: Sidestep, sides, v=0.36, dt=0.05, pose=(0.0, 0.0, 0.0)):
     return out
 
 
-def test_a_side_moves_the_chair_one_corridor_over_and_on_along_the_route():
-    poses = drive(Sidestep(), [LEFT] * 600)  # 30 s
+def test_a_side_turns_until_the_way_is_clear_then_the_chair_goes_onto_the_new_line():
+    """Told left for 1.5 s (the corridor ahead clears as it turns), then nothing: one corridor
+    over, and on along the route, never turned more sharply than when the way cleared."""
+    poses = drive(Sidestep(), [LEFT] * 30 + [0] * 600)
+    turned = poses[29][2]
+    assert 0.3 < turned <= 0.5
+    assert max(p[2] for p in poses) <= turned + 0.02
     x, y, yaw = poses[-1]
     assert y == pytest.approx(SHIFT_M, abs=0.05) and abs(yaw) < 0.05
-    assert max(abs(p[2]) for p in poses) <= MAX_ANGLE_RAD + 1e-6  # never further off the route
-    x, y, _ = drive(Sidestep(), [RIGHT] * 400)[-1]
+    x, y, _ = drive(Sidestep(), [RIGHT] * 30 + [0] * 600)[-1]
     assert y == pytest.approx(-SHIFT_M, abs=0.05)
 
 
-def test_go_ahead_keeps_the_line_and_the_same_side_again_does_not_move_it_further():
-    poses = drive(Sidestep(), [LEFT] * 40 + [0] * 360)
+def test_while_the_side_is_told_it_keeps_turning_up_to_the_most_allowed():
+    poses = drive(Sidestep(), [LEFT] * 200)
+    assert max(p[2] for p in poses) == pytest.approx(MAX_ANGLE_RAD, abs=0.01)
+    assert drive(Sidestep(), [LEFT] * 3)[-1][2] <= 3 * 0.05 * TURN_MAX + 1e-9  # turned gently
+
+
+def test_a_way_clear_at_once_still_gets_onto_the_line():
+    poses = drive(Sidestep(), [LEFT] * 2 + [0] * 1200)
     assert poses[-1][1] == pytest.approx(SHIFT_M, abs=0.05)
-    poses = drive(Sidestep(), [LEFT] * 400 + [0] * 20 + [LEFT] * 400)
-    assert poses[-1][1] == pytest.approx(2 * SHIFT_M, abs=0.05)  # a new told side: once more
-    poses = drive(Sidestep(), [LEFT] * 800)
-    assert poses[-1][1] == pytest.approx(SHIFT_M, abs=0.05)
+
+
+def test_the_same_side_again_after_the_way_was_clear_moves_one_corridor_more():
+    poses = drive(Sidestep(), [LEFT] * 30 + [0] * 600 + [LEFT] * 30 + [0] * 600)
+    assert poses[-1][1] == pytest.approx(2 * SHIFT_M, abs=0.05)
+    held = drive(Sidestep(), [LEFT] * 30 + [0] * 600)  # one telling, kept: one corridor
+    assert held[-1][1] == pytest.approx(SHIFT_M, abs=0.05)
 
 
 def test_a_change_of_side_moves_the_line_from_where_the_chair_is():
     step = Sidestep()
-    poses = drive(step, [LEFT] * 20 + [RIGHT] * 600)
-    assert poses[-1][1] == pytest.approx(poses[19][1] - SHIFT_M, abs=0.05)
+    poses = drive(step, [LEFT] * 10 + [RIGHT] * 30 + [0] * 800)
+    assert step.line == pytest.approx(poses[9][1] - SHIFT_M, abs=0.01)
+    assert poses[-1][1] == pytest.approx(step.line, abs=0.05)
 
 
 def test_the_route_is_the_heading_at_the_start():
-    poses = drive(Sidestep(), [LEFT] * 600, pose=(2.0, 1.0, math.pi / 2))
+    poses = drive(Sidestep(), [LEFT] * 30 + [0] * 600, pose=(2.0, 1.0, math.pi / 2))
     x, y, yaw = poses[-1]
-    assert x == pytest.approx(2.0 - SHIFT_M, abs=0.05) and yaw == pytest.approx(
-        math.pi / 2, abs=0.05
-    )
+    assert x == pytest.approx(2.0 - SHIFT_M, abs=0.05)
+    assert yaw == pytest.approx(math.pi / 2, abs=0.05)
 
 
 def test_yaw_of_a_quaternion():
@@ -69,7 +82,7 @@ def test_the_world_has_flat_wide_ground_the_chair_at_the_start_and_the_boxes():
     out = ss.world_for(sdf, ss.RUNS["steer_gap"])
     assert "ramp" not in out and "20 10 0.1" in out
     assert "<pose>0 0 0.38 0 0 0</pose>" in out
-    assert '<model name="chair2">' in out and "<pose>8 1.75 0.45 0 0 0</pose>" in out
+    assert '<model name="chair2">' in out and "<pose>8 1.9 0.45 0 0 0</pose>" in out
 
 
 def test_the_gaps_against_the_corridors_of_the_3d_camera():

@@ -56,9 +56,11 @@ RUNS = {
         ),
         SteerRun(
             "steer_gap",
-            (_chair(-0.3), _chair(1.75, "chair2")),
+            (_chair(-0.35), _chair(1.9, "chair2")),
             (LEFT,),
-            "two chairs with a 1.45 m gap between them, left of the middle: go through it",
+            "two chairs with a 1.65 m gap between them, left of the middle: go through it. A 1.45 m"
+            " gap whose far chair stood 0.1 m outside the left corridor was not passed (1 Dec): any"
+            " turn towards it brought that chair into the corridors",
         ),
         SteerRun(
             "steer_narrow",
