@@ -911,7 +911,7 @@ def on_the_floor(app: web.Application, det, w: int, h: int, seen):
     if distance is None:
         return None
     bearing = vision.bearing_rad((det.x1 + det.x2) / 2.0, w)
-    return vision.Obstacle(det.label, det.confidence, distance, bearing)
+    return vision.Obstacle(vision.said_as(det), det.confidence, distance, bearing)
 
 
 # an obstacle is in the walker's path when its nearer side is within this of the line straight

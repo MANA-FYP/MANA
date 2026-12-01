@@ -866,3 +866,18 @@ def test_a_blind_frame_sends_no_stairs_from_the_segmenter_a_textured_one_does():
         task.cancel()
 
     run(with_clients(go, classifier=StairsEverywhere()))
+
+
+def test_a_floor_thing_is_still_an_obstacle_but_not_named():
+    """A mop, a cable or a bucket the detector names cannot be checked against any labelled data
+    we have (tools/eval_announce.py), so it is told as an obstacle, at the same distance."""
+    from types import SimpleNamespace
+
+    from demo import server
+    from demo.vision import GENERIC, Detection
+
+    mount = dz.Mount(1.2, 66.0)
+    app = {"mw": SimpleNamespace(gravity=(0.0, 8.5, 4.9)), "mount": mount}
+    mop = Detection("mop", 0.95, 200.0, 300.0, 280.0, 600.0)
+    ob = server.on_the_floor(app, mop, 480, 640, None)
+    assert ob.label == GENERIC and 0.5 < ob.distance_m < 5.0
