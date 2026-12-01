@@ -373,12 +373,12 @@ def test_the_core_hears_the_nearest_obstacle_of_a_frame_last():
     from test_demo_server import jpeg, run, with_clients
 
     async def go(client, phone, dash):
-        await phone.send_bytes(b"\x01" + jpeg())
         mw = client.app["mw"]
-        for _ in range(100):
+        for _ in range(200):  # frame after frame: beyond the stop distance, 3 in a row are told
+            await phone.send_bytes(b"\x01" + jpeg())
             if Source.DETECTOR in mw.core.obstacles:
                 break
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.1)
         found = [d["distance_m"] for d in mw.detections]
         assert mw.core.obstacles[Source.DETECTOR].distance_m == pytest.approx(min(found), abs=0.01)
 

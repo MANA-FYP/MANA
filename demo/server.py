@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import contextlib
 import io
 import json
@@ -159,6 +160,7 @@ def build_app(
         "door_read_at": None,  # when a door's sign was last read: at most once a second
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
+        "seen": collections.deque(maxlen=OBSTACLE_WINDOW),  # per frame: anything in the path?
         "glass_kind": (None, 0),  # what the glass looked like, and for how many frames in a row
         "sign": (None, None),  # the last PUSH or PULL read, and when
         "people": [],  # the last frame's people boxes, for who moves across the glass
@@ -569,7 +571,9 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         mw.latency["detector_ms"] = round((mw.clock() - started) * 1000, 1)
         frame.update(w=w, h=h)
         per_box: dict[int, float] = {}
-        found = obstacles(app, detections, w, h, now, per_box)
+        found = persistent(
+            app["live"], obstacles(app, detections, w, h, now, per_box), mw.core.obstacle_stop_m()
+        )
         glass = glass_ahead(app, jpeg, w, h)
         if glass is not None:  # among the detector's obstacles: the nearest is sent last
             found = sorted([*found, glass], key=lambda o: o.distance_m)
@@ -937,6 +941,27 @@ def obstacles(
         if vision.side_gap_m(det, ob.distance_m, w, hfov) <= PATH_HALF_M:  # beside: shown only
             found.append(ob)
     return sorted(found, key=lambda o: o.distance_m)
+
+
+# An obstacle still beyond the core's stop distance is told once something was in the path in at
+# least OBSTACLE_FRAMES of the last OBSTACLE_WINDOW frames (the detector runs about 5 times a
+# second here: 3 frames is 0.4 s at best). One or two frames of a railing named chair or desk, or
+# of a far person's box, set off "Obstacle ahead" on the route walk; anything really there stays,
+# and a detector that misses every other frame on a real person still gets there. Frames count
+# with any obstacle in the path, whatever its label, so a box flipping between person and chair
+# does not start over. One within the stop distance, or without a distance, is told at once: a
+# person stepping out in front must not wait.
+OBSTACLE_FRAMES = 3
+OBSTACLE_WINDOW = 5
+
+
+def persistent(live: dict, found: list, stop_m: float) -> list:
+    """The obstacles the core is to hear of: those within stop_m (DecisionCore.obstacle_stop_m) or
+    without a distance, at once, and the rest once something was in the path in OBSTACLE_FRAMES of
+    the last OBSTACLE_WINDOW frames. live["seen"] is updated."""
+    live["seen"].append(bool(found))
+    held = sum(live["seen"]) >= OBSTACLE_FRAMES
+    return [o for o in found if held or not o.distance_m > stop_m]  # NaN: told
 
 
 async def depth_task(app: web.Application, jpeg: bytes, taken: float | None = None) -> None:
