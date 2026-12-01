@@ -254,6 +254,22 @@ class Reader:
                 )
         return Seen(scaled, self.held, reading, ahead, cam=cam)
 
+    def look(self, depth: np.ndarray, pitch_rad: float | None) -> Seen:
+        """What is ahead of the camera in a frame that must not teach or be read for ground (one
+        that shows nearly nothing, see texture): the nearest thing in the path, with the held scale
+        when there is one, else the model's own metres at the camera height the floor gives. No
+        ground reading, and the held scale and the learning are left as they are."""
+        why = "the camera sees little: no ground read, nothing learned"
+        if pitch_rad is None:
+            return Seen(depth, None, None, why="no tilt from the motion sensor")
+        cam = self.mount.camera(depth.shape[1], depth.shape[0], pitch_rad)
+        if self.held is not None:
+            scaled = depth * self.held
+            return Seen(scaled, self.held, None, nearest_ahead(scaled, cam), why=why, cam=cam)
+        own = floor_scale(depth, cam)
+        low = cam if own is None else replace(cam, height_m=cam.height_m / own)
+        return Seen(depth, None, None, nearest_ahead(depth, low), why=why, cam=cam)
+
     def _learn(self, depth, cam, own) -> Seen:
         # while there is no held scale, the model's own metres still measure what is ahead
         ahead = nearest_ahead(
@@ -367,6 +383,28 @@ def box_distance(seen: Seen, box, frame_w: int, frame_h: int) -> float | None:
     ahead = z * (math.cos(cam.pitch_rad) - yn * math.sin(cam.pitch_rad))
     ahead = ahead[np.isfinite(ahead) & (z > 0)]
     return float(np.median(ahead)) if ahead.size else None
+
+
+def texture(jpeg: bytes) -> float:
+    """How much the picture shows: the mean brightness change between neighbouring pixels of a
+    picture shrunk to about 240 by 320 (0 to 255). Real frames of walks, rooms and stairs, blurred
+    ones included, are 2.6 and up; a lens against a pocket, a hand or a sleeve, and a black frame,
+    are 0.0 to 0.4. The depth model still returns a smooth surface for those, and the ground
+    reader reads steps and drops in it. A picture that cannot be read counts as one that shows
+    something (infinity): only seeing nothing stops the ground being read."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(jpeg)) as im:
+            im.draft("L", (240, 320))  # the JPEG decoder shrinks it, much faster
+            gray = np.asarray(im.convert("L").resize((240, 320)), dtype=np.float32)
+    except Exception:
+        return math.inf
+    gy, gx = np.gradient(gray)
+    return float(np.abs(gx).mean() + np.abs(gy).mean())
+
+
+NO_TEXTURE = 1.0  # below this the camera sees nothing to read the ground from
 
 
 def colour(depth: np.ndarray, far_m: float | None = None) -> bytes:

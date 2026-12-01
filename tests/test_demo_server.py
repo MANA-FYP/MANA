@@ -41,11 +41,19 @@ async def with_clients(test, **app_kwargs):
         await client.close()
 
 
-def jpeg(color=(200, 200, 200)):
+def jpeg(color=(200, 200, 200), flat=False):
+    """A camera frame in this colour. It has noise, as a real picture has, so the texture check
+    (demo.depth.texture) sees a frame with something in it; flat=True is a plain colour, which
+    that check takes for a covered lens."""
+    import numpy as np
     from PIL import Image
 
+    pixels = np.empty((48, 64, 3))
+    pixels[:] = color
+    if not flat:
+        pixels += np.random.default_rng(0).normal(0, 30, pixels.shape)
     buf = io.BytesIO()
-    Image.new("RGB", (64, 48), color).save(buf, "JPEG")
+    Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)).save(buf, "JPEG")
     return buf.getvalue()
 
 

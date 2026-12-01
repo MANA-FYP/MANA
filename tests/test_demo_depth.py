@@ -767,3 +767,102 @@ def test_a_person_held_upright_in_view_is_as_far_as_the_phone_camera_says():
     (ob,) = server.obstacles(app, [det], w, h, now=0.0)
     assert ob.distance_m == pytest.approx(2.0, rel=0.02)
     assert m.isfinite(ob.distance_m)
+
+
+def _jpeg(pixels):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.fromarray(pixels.astype(np.uint8)).save(buf, "JPEG", quality=80)
+    return buf.getvalue()
+
+
+def test_texture_tells_a_covered_or_black_lens_from_a_picture_of_something():
+    pytest.importorskip("PIL")
+    rng = np.random.default_rng(0)
+    rows, cols = 640, 480
+    black = np.zeros((rows, cols, 3))
+    # a lens against a sleeve: a soft brightness ramp, no detail
+    sleeve = np.tile(np.linspace(40, 90, rows)[:, None, None], (1, cols, 3))
+    # a room: tiles, edges and noise
+    tiles = np.tile((np.indices((rows, cols)).sum(axis=0) // 40 % 2 * 120)[:, :, None], (1, 1, 3))
+    room = tiles + rng.normal(0, 8, (rows, cols, 3)) + 60
+    assert dz.texture(_jpeg(black)) < dz.NO_TEXTURE
+    assert dz.texture(_jpeg(sleeve)) < dz.NO_TEXTURE
+    assert dz.texture(_jpeg(room)) > 2.6
+
+
+class StairsEverywhere:
+    """A stairs segmenter that sees stairs in any frame."""
+
+    def classify(self, jpeg):
+        return "stairs", 0.9
+
+
+async def _send_frames(phone, frames, every=0.05):
+    async def drain(ws):
+        async for _ in ws:
+            pass
+
+    task = asyncio.create_task(drain(phone))
+    await tilted_30(phone)
+    for frame in frames:
+        await phone.send_bytes(b"\x01" + frame)
+        await asyncio.sleep(every)
+    return task
+
+
+def test_a_plain_wall_close_up_still_gives_the_core_an_obstacle():
+    """A plain painted wall, or a closed door, 0.5 to 1 m from the lens has almost no texture
+    (under NO_TEXTURE) in good light. The ground is not read from it, but it must still stop."""
+    pytest.importorskip("aiohttp")
+    from mana_core.decision import Source
+    from test_demo_server import jpeg, run, with_clients
+
+    async def go(client, phone, dash):
+        assert dz.texture(jpeg(flat=True)) < dz.NO_TEXTURE
+        mw = client.app["mw"]
+        task = await _send_frames(phone, [jpeg(flat=True)] * 60)
+        view = client.app["depth"]["view"]
+        assert Source.CAMERA in mw.core.obstacles
+        assert mw.core.obstacles[Source.CAMERA].distance_m == pytest.approx(1.2, abs=0.25)
+        assert view["ahead_m"] is not None and view["ground"] is None
+        assert client.app["depth_reader"].held is None  # nothing learned from these frames
+        task.cancel()
+
+    # the stand-in reads 20 percent too far, as the other server tests do
+    run(with_clients(go, depth=RenderedDepth(wall(1.0)), mount=MOUNT, depth_ground=True))
+
+
+def test_a_covered_lens_with_no_texture_gets_no_ground_and_teaches_the_reader_nothing():
+    pytest.importorskip("aiohttp")
+    from mana_core.decision import Source
+    from test_demo_server import jpeg, run, with_clients
+
+    async def go(client, phone, dash):
+        task = await _send_frames(phone, [jpeg(flat=True)] * 60)
+        assert client.app["depth"]["view"]["ground"] is None
+        assert Source.CAMERA not in client.app["mw"].core.ground
+        assert client.app["depth_reader"].held is None
+        task.cancel()
+
+    run(with_clients(go, depth=RenderedDepth(syn.step(2.0, -1.0)), mount=MOUNT, depth_ground=True))
+
+
+def test_a_blind_frame_sends_no_stairs_from_the_segmenter_a_textured_one_does():
+    pytest.importorskip("aiohttp")
+    from mana_core.decision import Source
+    from test_demo_server import jpeg, run, with_clients
+
+    async def go(client, phone, dash):
+        mw = client.app["mw"]
+        task = await _send_frames(phone, [jpeg(flat=True)] * 15)
+        assert Source.CLASSIFIER not in mw.core.ground
+        task.cancel()
+        task = await _send_frames(phone, [jpeg()] * 15)
+        assert Source.CLASSIFIER in mw.core.ground
+        task.cancel()
+
+    run(with_clients(go, classifier=StairsEverywhere()))
