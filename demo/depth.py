@@ -254,6 +254,22 @@ class Reader:
                 )
         return Seen(scaled, self.held, reading, ahead, cam=cam)
 
+    def look(self, depth: np.ndarray, pitch_rad: float | None) -> Seen:
+        """What is ahead of the camera in a frame that must not teach or be read for ground (one
+        that shows nearly nothing, see texture): the nearest thing in the path, with the held scale
+        when there is one, else the model's own metres at the camera height the floor gives. No
+        ground reading, and the held scale and the learning are left as they are."""
+        why = "the camera sees little: no ground read, nothing learned"
+        if pitch_rad is None:
+            return Seen(depth, None, None, why="no tilt from the motion sensor")
+        cam = self.mount.camera(depth.shape[1], depth.shape[0], pitch_rad)
+        if self.held is not None:
+            scaled = depth * self.held
+            return Seen(scaled, self.held, None, nearest_ahead(scaled, cam), why=why, cam=cam)
+        own = floor_scale(depth, cam)
+        low = cam if own is None else replace(cam, height_m=cam.height_m / own)
+        return Seen(depth, None, None, nearest_ahead(depth, low), why=why, cam=cam)
+
     def _learn(self, depth, cam, own) -> Seen:
         # while there is no held scale, the model's own metres still measure what is ahead
         ahead = nearest_ahead(

@@ -981,8 +981,11 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     started = mw.clock()
     image = app["depth_model"].estimate(jpeg)
     pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
-    if dz.texture(jpeg) < dz.NO_TEXTURE:  # covered lens or black frame: nothing to read, and not
-        seen = dz.Seen(image, None, None, why="the camera sees nothing: covered or dark")  # learned
+    if dz.texture(jpeg) < dz.NO_TEXTURE:
+        # a covered lens, a black frame or a plain wall close up: the ground is not read and no
+        # scale is learned from it, but what stands ahead is still measured and reported (a plain
+        # wall or a closed door 0.5 m away must still stop the walker)
+        seen = app["depth_reader"].look(image, pitch)
     else:
         seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps)
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
