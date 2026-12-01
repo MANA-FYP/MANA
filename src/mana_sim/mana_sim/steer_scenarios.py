@@ -83,6 +83,9 @@ class SteerRun:
     changes: int = 0  # changes of side allowed (something stepping into the side told: one)
     must_tell: bool = True  # a side must be told (not when a person may cross before it is)
     passes_on: int = 0  # the side the chair must pass on, 0: either
+    # a stop before them, told the way is blocked, meets the marks too (the other side may be out
+    # of the 3D camera's view once the chair has turned towards the first)
+    stop_ok: bool = False
 
     @property
     def obstacles(self) -> tuple[Box, ...]:
@@ -154,10 +157,17 @@ RUNS = {
         ),
         SteerRun(
             "steer_gap_part",
+            (_chair(-0.35), _chair(1.6, "chair2")),
+            (LEFT,),
+            "two chairs with a 1.35 m gap, its far side 0.05 m inside the left corridor: the left"
+            " corridor is blocked, but a move of less than a corridor gets through",
+        ),
+        SteerRun(
+            "steer_gap_tight",
             (_chair(-0.35), _chair(1.45, "chair2")),
             (LEFT,),
-            "two chairs with a 1.2 m gap, its far side 0.25 m inside the left corridor: the left"
-            " corridor is blocked, but a move of less than a corridor gets through",
+            "two chairs with a 1.2 m gap, 0.3 m wider than the corridor, its far side 0.2 m inside"
+            " the left corridor",
         ),
         SteerRun(
             "walk_toward",
@@ -185,6 +195,7 @@ RUNS = {
             walkers=(Walker(Box("people", 8.6, (0.5, 2.0, 1.7), y=-3.6), 0.0, 1.0, 1.95),),
             changes=1,
             passes_on=LEFT,
+            stop_ok=True,
         ),
         SteerRun(
             "floor_bottle", (), (LEFT, RIGHT), "a bottle lying across the middle", floor=(BOTTLE,)
@@ -375,8 +386,15 @@ def score(run: SteerRun, trace: dict) -> list[tuple[str, bool, str]]:
     go = sum(text == GO_AHEAD for _, text in heard)
     flips = side_changes(heard)
     contact = (f"no contact: {clear:.2f} m at the nearest", clear > 0.0, f"{clear:.2f} m")
+    face = min(b.face_x for b in run.obstacles) if run.obstacles else math.inf
+    blocked_said = any(text.startswith(BLOCKED) for _, text in heard)
+    if run.stop_ok and blocked_said and max_x + HALF_LENGTH_M < face:
+        return [  # stopped before them, told the way is blocked
+            ("stops before them, told the way is blocked", True, f"told {went}"),
+            contact,
+            (f"changes side at most {run.changes} time(s)", flips <= run.changes, f"{flips}"),
+        ]
     if not run.sides:
-        face = min(b.face_x for b in run.obstacles)
         blocked = [t for t, text in heard if text.startswith(BLOCKED) or "across the path" in text]
         return [
             ("tells no side to move to", not told, f"told {went}"),

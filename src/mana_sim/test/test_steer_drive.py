@@ -192,3 +192,15 @@ def test_a_move_of_less_than_a_corridor_sets_the_line_that_far_over():
     s = Sidestep()  # a gap of less than a corridor: no sharper than its line over LOOK_M
     s.turn(LEFT, 0.0, 0.0, 0.0, 0.6)
     assert s.limit == pytest.approx(math.atan2(0.6, 2.0))
+
+
+def test_a_safe_stop_meets_the_marks_of_a_run_that_allows_it():
+    run = ss.RUNS["side_blocked"]
+    heard = [
+        (3.0, "Chair ahead, move right a little."),
+        (5.0, "Way ahead blocked, and to both sides."),
+    ]
+    stop = {"heard": heard, "samples": [sample(0, 0), sample(30, 6.0, -0.3)], "min_clear_m": 0.3}
+    assert all(ok for _, ok, _ in ss.score(run, stop))
+    silent = {**stop, "heard": heard[:1]}  # stopped but never told the way is blocked
+    assert not all(ok for _, ok, _ in ss.score(run, silent))
