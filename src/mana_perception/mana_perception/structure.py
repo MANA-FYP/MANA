@@ -168,33 +168,135 @@ def way(
     seen is not called open, #254 review). A corridor whose floor drops drop_m or more below the
     device's (a platform edge, a stairwell beside the path) is blocked where the lower floor is
     seen: never called open."""
+    w = lanes(depth, cam, settings, chair_pitch_rad, chair_roll_rad, open_m, shifts=False)
+    return w.left_m, w.ahead_m, w.right_m
+
+
+@dataclass(frozen=True)
+class Way:
+    """way(), and how far to move to each side to pass what is in the way ahead (0: no move up to
+    one corridor over frees it; also 0 when the way ahead is clear)."""
+
+    left_m: float
+    ahead_m: float
+    right_m: float
+    left_shift_m: float = 0.0
+    right_shift_m: float = 0.0
+
+
+SHIFT_STEP_M = 0.1  # the moves looked at
+# up to one and a half corridors over: from a side told and moved towards, the other side can then
+# still be found when something steps into the first (Gazebo, 2 Dec)
+SHIFT_MAX = 1.5
+
+
+class RouteHeading:
+    """The heading the device had when it was first told a side to go round something
+    (DriveRequest.steer). While it goes round, the way is read along that heading (lanes yaw_rad):
+    read along the device's own heading, turning towards a gap swung the corridors onto the gap's
+    far side, and the advice changed side or the way read blocked (Gazebo, 2 Dec). Let go once no
+    side is told and the device faces within settle_rad of that heading again, or after max_s."""
+
+    def __init__(self, settle_rad: float = 0.1, max_s: float = 15.0):
+        self.settle_rad, self.max_s = settle_rad, max_s
+        self.route: float | None = None
+        self.since = 0.0
+
+    def turned(self, steering: bool, yaw: float | None, now: float) -> float:
+        """How far the device has turned from the route now (left positive), 0 with none."""
+        if yaw is None:
+            self.route = None
+            return 0.0
+        if self.route is None:
+            if not steering:
+                return 0.0
+            self.route, self.since = yaw, now
+        d = math.atan2(math.sin(yaw - self.route), math.cos(yaw - self.route))
+        if (not steering and abs(d) < self.settle_rad) or now - self.since > self.max_s:
+            self.route = None
+            return 0.0
+        return d
+
+
+def lanes(
+    depth: np.ndarray,
+    cam: Camera,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    chair_roll_rad: float = 0.0,
+    open_m: float = 2.5,
+    low: tuple[np.ndarray, np.ndarray] | None = None,
+    shifts: bool = True,
+    yaw_rad: float = 0.0,
+) -> Way:
+    """way(), and, when something stands in the corridor ahead within open_m, the move to each side
+    that gets round it (shifts). A move counts when the corridor that far over, as wide as the
+    device and its margins, is free and its floor seen out to open_m from the front, as an open
+    side corridor is: a gap narrower than a corridor never counts, and SHIFT_MAX corridors over is
+    the most it looks at. The move is the middle of the free moves, in steps of
+    SHIFT_STEP_M, from the least on (the middle of the gap, not a scrape past one side). low: the
+    ahead and left of low things on the floor (floor_hazard.hits), which block a corridor too.
+    yaw_rad: how far the device has turned (left positive) from the way it is going round
+    something (RouteHeading): the corridors are read along that way, from where the device is."""
     reach = settings.body_m + open_m  # from the camera
     st = replace(settings, max_range_m=max(settings.max_range_m, reach))
-    pts = way_points(depth, cam, chair_pitch_rad, chair_roll_rad)
-    ahead, left, height = pts[0], pts[1], pts[2]
     width = st.device_width_m + 2.0 * st.margin_m
+    pts = way_points(depth, cam, chair_pitch_rad, chair_roll_rad)
+    if yaw_rad:
+        c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+        a, y, h, own = pts
+        body = (own < st.body_m) & (np.abs(y) <= st.device_width_m / 2.0 + st.margin_m)
+        a, y, h, own = a[~body], y[~body], h[~body], own[~body]  # the device itself, before turning
+        pts = (a * c - y * s, a * s + y * c, h, own)
+        if low is not None:
+            la, ly = low
+            low = (la * c - ly * s, la * s + ly * c)
+    near_way = np.abs(pts[1]) <= (SHIFT_MAX + 0.5) * width + st.cell_m  # all the corridors hold
+    pts = tuple(p[near_way] for p in pts)
+    ahead, left, height = pts[0], pts[1], pts[2]
     cells = max(1, math.ceil(width / st.cell_m - 1e-9))
-    out = []
-    for offset in (width, 0.0, -width):
+
+    def lane(offset: float) -> float:
         near = max(st.min_range_m, st.body_m) if offset == 0.0 else st.min_range_m
         bins = max(1, math.ceil((reach - near) / st.bin_m))
         found = find(depth, cam, st, chair_pitch_rad, chair_roll_rad, offset, pts)
-        if found is not None:  # blocked: what stands there hides the floor behind it
-            out.append(found.distance_m)
-            continue
+        d = math.inf if found is None else found.distance_m
+        if low is not None:
+            a, y = low
+            on = (np.abs(y - offset) <= width / 2.0) & (a >= near) & (a < reach)
+            d = min(d, float(a[on].min())) if on.any() else d
+        if d < math.inf:  # blocked: what stands there hides the floor behind it
+            return d
         lane = (np.abs(left - offset) <= width / 2.0) & (ahead >= near) & (ahead < reach)
         below = lane & (height < -st.drop_m)
         if below.sum() >= st.min_points * cells:  # the floor drops away in this corridor
-            out.append(float(np.percentile(ahead[below], 5)))
-            continue
+            return float(np.percentile(ahead[below], 5))
         lane &= np.abs(height) <= st.riser_max_m  # floor at about the device's own level
         row = np.minimum(np.floor((ahead[lane] - near) / st.bin_m).astype(int), bins - 1)
         col = np.clip(np.floor((left[lane] - offset + width / 2.0) / st.cell_m), 0, cells - 1)
         patches = np.unique(row * cells + col.astype(int))  # floor patches with a reading
         far = (patches // cells >= bins // 2).sum()  # in the far half of the corridor
         seen = patches.size >= bins * cells / 2.0 and far >= (bins - bins // 2) * cells / 2.0
-        out.append(math.inf if seen else NAN)
-    return out[0], out[1], out[2]
+        return math.inf if seen else NAN
+
+    left_m, ahead_m, right_m = lane(width), lane(0.0), lane(-width)
+    if not (shifts and ahead_m < reach):  # NaN too: the way ahead not seen, no move worked out
+        return Way(left_m, ahead_m, right_m)
+    steps = max(1, round(width / SHIFT_STEP_M))
+    step = width / steps
+    moves = []
+    for side, full in ((1.0, left_m), (-1.0, right_m)):
+        free = [i * step for i in range(1, math.floor(SHIFT_MAX * steps + 1e-9) + 1)]
+        free = [s for s in free if (full if abs(s - width) < 1e-9 else lane(side * s)) == math.inf]
+        least = most = free[0] if free else 0.0
+        for s in free[1:]:  # the free moves from the least on, while free one after another
+            if s - most > width / steps + 1e-9:
+                break
+            most = s
+        # the middle of the gap, but no further than one corridor over (or a step past the least
+        # move, when that is further): a chair in the middle needs no more
+        moves.append(min((least + most) / 2.0, max(width, least + step)) if free else 0.0)
+    return Way(left_m, ahead_m, right_m, moves[0], moves[1])
 
 
 def min_height(distance_m: float, settings: Settings = DEFAULTS) -> float:
@@ -223,8 +325,9 @@ def find(
     ahead, left, height, own = pts
     left = left - offset_m
     keep = (np.abs(left) <= half) & (ahead >= st.min_range_m) & (ahead < st.max_range_m)
-    if not offset_m:  # the device's own front (its tracks) is only in its own corridor: beside
-        keep &= own >= st.body_m  # it, someone near is still seen (review of #254)
+    # the device's own front (its tracks) is only in its own corridor: beside it, someone near is
+    # still seen (review of #254), and a corridor moved part of the way over still holds it
+    keep &= (own >= st.body_m) | (np.abs(left + offset_m) > half)
     ahead, left, height = ahead[keep], left[keep], height[keep]
     cells = max(1, math.ceil(2 * half / st.cell_m - 1e-9))
     bins = np.floor((ahead - st.min_range_m) / st.bin_m).astype(int)

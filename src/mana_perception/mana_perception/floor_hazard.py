@@ -42,6 +42,7 @@ from mana_perception.depth import Camera
 from mana_perception.structure import way_points
 
 LABEL = "something on the floor"
+ACROSS = "something low across the path"  # spans the corridor, with no way round (depth_node)
 
 
 @dataclass(frozen=True)
@@ -116,15 +117,60 @@ def find(
 ) -> Hazard | None:
     """The nearest low thing on the floor in the device's corridor in one depth image, or None.
     cam, chair_pitch_rad and chair_roll_rad as for structure.find."""
+    return nearest(*hits(depth, cam, settings, chair_pitch_rad, chair_roll_rad), settings)
+
+
+def nearest(a, y, b, settings: Settings = DEFAULTS, across_m: float | None = None):
+    """The nearest of the hits (hits()) within across_m either side of straight ahead (default:
+    the device's corridor), or None."""
+    half = settings.device_width_m / 2.0 + settings.margin_m if across_m is None else across_m
+    on = np.abs(y) <= half
+    if not on.any():
+        return None
+    a, y, b = a[on], y[on], b[on]
+    row = np.floor((a - settings.min_range_m) / settings.block_m)
+    sel = row == row.min()  # the nearest row of blocks with a hit
+    distance = float(np.percentile(a[sel], 5))
+    return Hazard(distance, math.atan2(float(np.median(y[sel])), distance), float(b[sel].max()))
+
+
+def spans(y, settings: Settings = DEFAULTS) -> bool:
+    """The hits reach across the device's whole corridor, from one edge to the other (within a
+    block) with no gap of two blocks: a cable or a hose across the path, not things to go round."""
+    half = settings.device_width_m / 2.0 + settings.margin_m
+    y = np.sort(y[np.abs(y) <= half])
+    edge = half - settings.block_m
+    return bool(
+        y.size
+        and y[0] <= -edge
+        and y[-1] >= edge
+        and np.diff(y, prepend=y[0]).max() < 2 * settings.block_m
+    )
+
+
+def hits(
+    depth: np.ndarray,
+    cam: Camera,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    chair_roll_rad: float = 0.0,
+    across_m: float | None = None,
+):
+    """The ahead, left and height of every point of a low thing on the floor in one depth image
+    (steps 1 to 5 above), out to across_m either side of straight ahead (default: the device's
+    corridor), as numpy arrays."""
     st = settings
     half = st.device_width_m / 2.0 + st.margin_m
+    across = half if across_m is None else across_m
+    none = (np.empty(0), np.empty(0), np.empty(0))
     ahead, left, height, own = way_points(depth, cam, chair_pitch_rad, chair_roll_rad, False)
-    wide = half + st.far_m
+    wide = across + st.far_m
     keep = (np.abs(left) < wide) & (ahead >= st.min_range_m) & (ahead < st.max_range_m)
-    keep &= own >= st.body_m
+    # the device's own front is only in its own corridor (structure.find)
+    keep &= (own >= st.body_m) | (np.abs(left) > half)
     ahead, left, height = ahead[keep], left[keep], height[keep]
     if ahead.size == 0:
-        return None
+        return none
     rows = math.ceil((st.max_range_m - st.min_range_m) / st.cell_m)
     cols = math.ceil(2 * wide / st.cell_m)
     i = np.clip(((ahead - st.min_range_m) / st.cell_m).astype(int), 0, rows - 1)
@@ -134,7 +180,7 @@ def find(
     low = height <= st.max_height_m
     i, j, ahead, left, height = i[low], j[low], ahead[low], left[low], height[low]
     if height.size == 0:
-        return None
+        return none
     top = np.full((rows, cols), -np.inf)
     np.maximum.at(top, (i, j), height)
     top[np.isinf(top)] = np.nan
@@ -153,21 +199,16 @@ def find(
     pad = round(st.near_m / st.cell_m)
     table = np.pad(tall.astype(float).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
     near_tall = _box_sum(table, -pad, pad, -pad, pad) > 0
-    up &= ~near_tall[i, j] & (np.abs(left) <= half)
+    up &= ~near_tall[i, j] & (np.abs(left) <= across)
     if not up.any():
-        return None
+        return none
     a, y, b = ahead[up], left[up], bump[up]
-    bi = ((a - st.min_range_m) / st.block_m).astype(int)
-    bj = ((y + half) / st.block_m).astype(int)
+    bi = np.floor((a - st.min_range_m) / st.block_m).astype(int)
+    bj = np.floor((y + half) / st.block_m).astype(int) + 500  # blocks lined up on the corridor's
     key = bi * 1000 + bj
     keys, counts = np.unique(key, return_counts=True)
-    hit = keys[counts >= st.min_points]
-    if hit.size == 0:
-        return None
-    row = hit.min() // 1000  # the nearest row of blocks with a hit
-    sel = np.isin(key, hit[hit // 1000 == row])
-    distance = float(np.percentile(a[sel], 5))
-    return Hazard(distance, math.atan2(float(np.median(y[sel])), distance), float(b[sel].max()))
+    sel = np.isin(key, keys[counts >= st.min_points])
+    return a[sel], y[sel], b[sel]
 
 
 class Persist:

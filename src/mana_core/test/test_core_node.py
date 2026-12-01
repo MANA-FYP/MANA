@@ -279,6 +279,67 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     assert steer_seen == {DriveRequest.STEER_RIGHT}
 
 
+def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
+    """Both side corridors blocked, but the 3D camera found that 0.5 m to the right frees the
+    way (WayReport.right_shift_m): the side is told, the host gets it and how far over."""
+    from mana_msgs.msg import DriveRequest, WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages, drives = [], []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    text = "Obstacle ahead, move right a little."
+    end = time.monotonic() + 10.0  # the start-up line is said first
+    while time.monotonic() < end and not any(m.text == text for m in messages):
+        r = WayReport(trust=0.9, left_m=1.0, ahead_m=1.2, right_m=1.1, right_shift_m=0.5)
+        r.header.stamp = core.get_clock().now().to_msg()
+        way.publish(r)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+    assert drives[-1].steer == DriveRequest.STEER_RIGHT
+    assert drives[-1].steer_m == pytest.approx(0.5)
+    assert text in [m.text for m in messages]
+    assert not any(m.text.startswith("Way ahead blocked") for m in messages)
+
+
+def test_a_cable_across_the_whole_path_is_said_as_such_and_no_side_is_told(ros):
+    """The 3D camera's low thing across the path with no move round it: the core stops (its
+    obstacle stop, unchanged) and says what it is in place of "Way ahead blocked, ..."."""
+    from mana_core import steer
+    from mana_msgs.msg import DriveRequest, ObstacleReport, WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages, drives = [], []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    obstacle = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    end = time.monotonic() + 6.0
+    while time.monotonic() < end and not any(m.text == steer.ACROSS_TEXT for m in messages):
+        stamp = core.get_clock().now().to_msg()
+        o = ObstacleReport(
+            source=ObstacleReport.DEPTH_CAMERA, label=steer.ACROSS, distance_m=0.7, trust=0.9
+        )
+        r = WayReport(trust=0.9, left_m=0.75, ahead_m=0.7, right_m=0.75)
+        o.header.stamp = r.header.stamp = stamp
+        obstacle.publish(o)
+        way.publish(r)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+    said = [m.text for m in messages]
+    assert steer.ACROSS_TEXT in said and not any("a little" in t for t in said)
+    assert drives[-1].stop and drives[-1].steer == 0
+
+
 def test_reports_are_written_to_the_report_log(ros, tmp_path):
     from rclpy.parameter import Parameter
 

@@ -2,14 +2,16 @@
 
 The core tells a side (DriveRequest.steer, or "Chair ahead, move left a little."): the
 3D camera saw the corridor one device width over to that side open (mana_core.steer). Moving over
-means moving onto that corridor: the line held moves one corridor (SHIFT_M) to that side. While the
-side is told the chair turns towards it, a little more each moment (up to MAX_ANGLE_RAD), and when
-the core says the way ahead is clear ("Way clear, go ahead.", the side back to none) it goes on
-along the new line, never turned more sharply than it was then. The 3D camera's corridors turn with
-the chair: turned further, a second chair beyond a gap stood in the corridor ahead and the advice
-changed side (Gazebo, 1 Dec, at a fixed 0.5 rad); turned less, the chair met the obstacle stop
-before the first one was out of the way (at a fixed 0.25 rad). A new side moves the line again from
-where the chair is. Only the turn is set here: the host still caps the speed and holds every stop.
+means moving onto that corridor: the line held moves one corridor (SHIFT_M) to that side, or as
+far as the core asks (DriveRequest.steer_m) when the 3D camera found a smaller move that gets
+round. While the side is told the chair turns towards it, a little more each moment (up to
+MAX_ANGLE_RAD), and when the core says the way ahead is clear ("Way clear, go ahead.", the side
+back to none) it goes on along the new line, never turned more sharply than it was then. The 3D
+camera's corridors turn with the chair: turned further, a second chair beyond a gap stood in the
+corridor ahead and the advice changed side (Gazebo, 1 Dec, at a fixed 0.5 rad); turned less, the
+chair met the obstacle stop before the first one was out of the way (at a fixed 0.25 rad). A new
+side moves the line again from where the chair is. Only the turn is set here: the host still
+caps the speed and holds every stop.
 """
 
 import math
@@ -17,6 +19,7 @@ import math
 SHIFT_M = 0.9  # one corridor: the chair's 0.8 m and 0.05 m each side (depth_node device_width_m)
 MAX_ANGLE_RAD = 0.5  # off the route's heading, at most
 MIN_ANGLE_RAD = 0.1  # onto the new line after the way is clear, at least this sharp
+LOOK_M = 2.0  # about how far ahead a side is first told, from the front
 K_LINE = 1.0  # rad of heading per metre off the line
 K_YAW = 2.0  # rad/s of turn per rad of heading error
 TURN_MAX = 0.3  # rad/s: the corridor ahead is read about 10 times a second, so this turns about
@@ -52,13 +55,20 @@ class Sidestep:
         x0, y0, yaw0 = self.origin
         return -math.sin(yaw0) * (x - x0) + math.cos(yaw0) * (y - y0)
 
-    def turn(self, side: int, x: float, y: float, yaw: float) -> float:
-        """rad/s, positive to the left, for the side told now (1 left, -1 right, 0 none)."""
+    def turn(self, side: int, x: float, y: float, yaw: float, shift_m: float = 0.0) -> float:
+        """rad/s, positive to the left, for the side told now (1 left, -1 right, 0 none). shift_m:
+        how far over the core asks (DriveRequest.steer_m, a gap that needs less than a corridor);
+        0: one corridor (shift_m of the constructor)."""
         if self.origin is None:
             self.origin = (x, y, yaw)
         off, heading = self.lateral(x, y), _wrap(yaw - self.origin[2])
         if side and side != self.side:
-            self.line, self.limit = off + side * self.shift_m, self.max_angle
+            self.line, self.limit = off + side * (shift_m or self.shift_m), self.max_angle
+            if 0.0 < shift_m < self.shift_m - 1e-6:
+                # a gap of less than a corridor: its far side is near the corridors, so no sharper
+                # than the line it asks for over LOOK_M (turned further, the far side stood in the
+                # corridor ahead and the chair stopped, Gazebo, 2 Dec)
+                self.limit = min(self.max_angle, math.atan2(shift_m, LOOK_M))
         elif self.side and not side:  # the way ahead is clear: no sharper than now
             self.limit = min(self.max_angle, max(MIN_ANGLE_RAD, abs(heading)))
         self.side = side

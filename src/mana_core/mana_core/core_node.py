@@ -189,18 +189,31 @@ class CoreNode(Node):
         lanes = (m.left_m, m.ahead_m, m.right_m)
         left, ahead, right = (self.core.from_front_m(d.Source.DEPTH_CAMERA, x) for x in lanes)
         before = self.steer.side
-        if said := self.steer.on_frame(left, ahead, right, now, self.queue, self.ahead_name(now)):
+        shifts = (m.left_shift_m, m.right_shift_m)  # sideways: the same from the front
+        what = self.ahead_name(now)
+        if said := self.steer.on_frame(left, ahead, right, now, self.queue, what, shifts):
             self.queue.push(said, now)
             if self.steer.side:  # "Obstacle ahead, move left a little." says the slow-down too
-                self.queue.waiting = [m for m in self.queue.waiting if m.text not in STEER_SAYS]
+                self.queue.waiting = [w for w in self.queue.waiting if w.text not in STEER_SAYS]
+                # and the slow-down already being said does not hold it back to be dropped
+                self.queue.cut_short(STEER_SAYS, now)
         if self.steer.side != before:
-            self.get_logger().info(f"t={now:.2f} steer={self.steer.side} lanes={lanes}")
+            self.get_logger().info(
+                f"t={now:.2f} steer={self.steer.side} shift={self.steer.shift:.2f} "
+                f"lanes={lanes} shifts={shifts}"
+            )
         # "Way ahead blocked, ..." only when no side is open to steer to: with one open, the
         # steer guide's "move left a little" says it (an ahead of inf clears its line)
-        sides_open = bool(self.steer.side) or any(steer.free(x) for x in (left, right))
+        sides_open = (
+            bool(self.steer.side)
+            or any(steer.free(x) for x in (left, right))
+            or any(x > 0.0 for x in shifts)
+        )
         if said := self.way.on_frame(
             left, math.inf if sides_open else ahead, right, now, self.queue
         ):
+            if what == steer.ACROSS:  # a cable across the whole path: say what it is
+                said = replace(said, text=steer.ACROSS_TEXT)
             self.queue.push(said, now)
 
     def ahead_name(self, now: float) -> str:
@@ -303,6 +316,7 @@ class CoreNode(Node):
             speed_limit=dec.speed_limit,
             reason=dec.reason,
             steer=side,
+            steer_m=self.steer.shift if side else 0.0,
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)
@@ -312,7 +326,10 @@ class CoreNode(Node):
             if (bad := self.supervisor.illegal) and bad[-1].at_s == self.core.now:
                 self.get_logger().error(f"mobility state change not allowed: {bad[-1]}")
         seconds = now.nanoseconds / 1e9
-        if dec.reason != self.last_reason:
+        # a side about to be told (seen, not yet confirmed): the slow-down line waits a tick or
+        # two, so the side is said first and not queued behind it (2 of 15 automatic runs, #359)
+        hold = dec.reason in STEER_SAYS and not side and self.steer.pending(seconds)
+        if dec.reason != self.last_reason and not hold:
             speak = dec.priority >= d.Priority.WARNING
             if not (side and dec.reason in STEER_SAYS):  # the steer line says it (on_way)
                 self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)

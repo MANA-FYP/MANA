@@ -43,9 +43,11 @@ Parameters:
                     0.007: above the 6.4 mm change in level a floor may have, ADA 303.2)
 """
 
+import math
 from dataclasses import replace
 
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -77,6 +79,9 @@ class DepthNode(Node):
             min_height_m=self.declare_parameter("floor_min_height_m", 0.007).value,
         )
         self.floor_seen = floor_hazard.Persist()
+        self.floor_wide = floor_hazard.Persist()  # out to the side corridors
+        self.steering, self.yaw = False, None
+        self.route = structure.RouteHeading()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
         self.rate = dp.PitchRate()  # from the motion reports
@@ -97,6 +102,9 @@ class DepthNode(Node):
         self.switch_s = self.declare_parameter("switch_s", 2.5).value
         self.switched_at: Time | None = None  # the mode last changed: tracks still moving
         self.create_subscription(DriveRequest, "drive_request", self.on_drive, 10)
+        # the heading, so that while the device goes round something the way is read along the
+        # way it was going (structure.RouteHeading); none: along its own heading, as before
+        self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
         self.way = self.create_publisher(WayReport, "way", 10)  # which way is open
@@ -122,6 +130,11 @@ class DepthNode(Node):
         if tracks != self.on_tracks:
             self.switched_at = self.get_clock().now()
         self.on_tracks = tracks
+        self.steering = bool(m.steer)
+
+    def on_odom(self, m: Odometry) -> None:
+        q = m.pose.pose.orientation
+        self.yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
     def ground_settings(self, now: Time | None = None) -> dp.Settings:
         """The ground reader's settings now: on tracks, and while the slides still move after a
@@ -207,16 +220,35 @@ class DepthNode(Node):
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
         roll = self.roll_now(now)
-        left, ahead, right = structure.way(image, self.cam, self.structure, pitch, roll)
-        way = WayReport(trust=self.trust, left_m=left, ahead_m=ahead, right_m=right)
+        # low things on the floor out to the side corridors: they block a corridor as anything
+        # standing does, once seen in 3 of the last 5 frames (floor_hazard.Persist)
+        # as far out as the furthest corridor lanes() looks at: a cable seen only part of the way
+        # out read a move past its seen end as free (Gazebo, 2 Dec)
+        width = self.structure.device_width_m + 2.0 * self.structure.margin_m
+        side_m = (structure.SHIFT_MAX + 0.5) * width
+        a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
+        seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
+        turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9)
+        low_pts = None if seen is None else (a, y)
+        w = structure.lanes(
+            image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned
+        )
+        way = WayReport(trust=self.trust, left_m=w.left_m, ahead_m=w.ahead_m, right_m=w.right_m)
+        way.left_shift_m, way.right_shift_m = w.left_shift_m, w.right_shift_m
         way.header = msg.header
         self.way.publish(way)
         found = structure.find(image, self.cam, self.structure, pitch, roll)
-        low = self.floor_seen.see(floor_hazard.find(image, self.cam, self.floor, pitch, roll))
+        low = self.floor_seen.see(floor_hazard.nearest(a, y, b, self.floor))
         if low is not None and (found is None or low.distance_m < found.distance_m):
-            found = structure.Obstacle(
-                low.distance_m, floor_hazard.LABEL, low.height_m, low.bearing_rad
+            # across the whole corridor and no move to either side gets round it: a cable or a
+            # hose across the path, said as such (the stop is the core's, as for anything else)
+            across = floor_hazard.spans(y[a <= low.distance_m + 0.3], self.floor)
+            label = (
+                floor_hazard.ACROSS
+                if across and not (w.left_shift_m or w.right_shift_m)
+                else floor_hazard.LABEL
             )
+            found = structure.Obstacle(low.distance_m, label, low.height_m, low.bearing_rad)
         if found is not None:  # the core keeps one report per source: the nearer of the two
             block = ObstacleReport(
                 trust=self.trust,

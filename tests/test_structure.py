@@ -325,3 +325,68 @@ def test_a_side_whose_far_floor_gives_no_reading_is_not_called_open(from_m):
     assert ahead_m == pytest.approx(1.2, abs=0.1)
     assert math.isnan(right_m), right_m
     assert left_m == math.inf
+
+
+def test_a_gap_that_needs_less_than_a_corridor_of_move_is_found_with_its_move():
+    """Two chairs 1.5 to 1.8 m ahead, one from 0.65 m right to 0.05 m right of the middle, the
+    other from 1.15 m left: the left corridor (0.45 to 1.35 m) is blocked, but a move of 0.4 m to
+    the left frees a corridor as wide as the chair (0.9 m), with up to 0.2 m more where there is
+    room. To the right only a move of more than a corridor, past the near chair, gets round."""
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    for image in frames(boxes, seeds=2):
+        w = st.lanes(image, syn.CAMERA, CHAIR)
+        assert w.left_m < 2.5 and w.ahead_m == pytest.approx(1.5, abs=0.1), w
+        assert 0.4 <= w.left_shift_m <= 0.7, w
+        assert w.right_shift_m == 0.0 or w.right_shift_m > 1.1, w  # right: past the near chair
+    # the old three corridors are unchanged, and a clear way has no move
+    w = st.lanes(syn.render_boxes(boxes), syn.CAMERA, CHAIR)
+    assert st.way(syn.render_boxes(boxes), syn.CAMERA, CHAIR) == (w.left_m, w.ahead_m, w.right_m)
+    assert st.lanes(syn.render_boxes([]), syn.CAMERA, CHAIR).left_shift_m == 0.0
+
+
+def test_a_gap_too_narrow_has_no_move_and_low_things_block_the_moves_too():
+    """Chairs with 0.55 m gaps: no move frees a corridor 0.9 m wide. A cable lying across the
+    whole path (low, given as floor_hazard.hits points) blocks every move; one lying only to the
+    right leaves a move to the left."""
+    narrow = [(1.5, 1.8, x - 0.3, x + 0.3, 0.0, 0.9) for x in (-1.15, 0.0, 1.15)]
+    w = st.lanes(syn.render_boxes(narrow), syn.CAMERA, CHAIR)
+    assert (w.left_shift_m, w.right_shift_m) == (0.0, 0.0)
+    clear = syn.render_boxes([])
+    ys = np.linspace(-1.4, 1.4, 141)
+    across = (np.full_like(ys, 1.6), ys)  # from the camera: 0.85 m from the chair's front
+    w = st.lanes(clear, syn.CAMERA, CHAIR, low=across)
+    assert w.ahead_m == pytest.approx(1.6) and (w.left_shift_m, w.right_shift_m) == (0.0, 0.0)
+    right = (np.full(60, 1.6), np.linspace(-0.65, 0.05, 60))
+    w = st.lanes(clear, syn.CAMERA, CHAIR, low=right)
+    assert w.left_shift_m >= 0.5 and (w.right_shift_m == 0.0 or w.right_shift_m > 1.05), w
+
+
+def test_going_round_the_way_is_read_along_the_heading_the_device_had():
+    """Turned 0.3 rad towards the gap of less than a corridor, the corridors read along the
+    device's own heading swing onto the gap's far side; read along the way it was going
+    (yaw_rad, RouteHeading) they give the same as before it turned: blocked ahead, a move left."""
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    straight = st.lanes(syn.render_boxes(boxes), syn.CAMERA, CHAIR)
+    turned = syn.render_boxes(boxes, yaw_rad=0.3)
+    along = st.lanes(turned, syn.CAMERA, CHAIR, yaw_rad=0.3)
+    assert along.ahead_m == pytest.approx(straight.ahead_m, abs=0.15), (along, straight)
+    assert along.left_shift_m > 0.0 and along.right_shift_m == 0.0, along
+    # and the heading: latched at the first side told, let go once straight again
+    r = st.RouteHeading(settle_rad=0.1, max_s=15.0)
+    assert r.turned(False, 0.2, 0.0) == 0.0  # no side told: none
+    assert r.turned(True, 0.2, 1.0) == 0.0  # the route is the heading now
+    assert r.turned(True, 0.5, 2.0) == pytest.approx(0.3)
+    assert r.turned(False, 0.4, 3.0) == pytest.approx(0.2)  # the way clear, still turned
+    assert r.turned(False, 0.25, 4.0) == 0.0 and r.route is None  # straight again
+    assert r.turned(True, 0.2, 5.0) == 0.0 and r.turned(True, 0.6, 21.0) == 0.0  # max_s
+    assert st.RouteHeading().turned(True, None, 0.0) == 0.0  # no heading known
+
+
+def test_moves_never_go_past_the_furthest_corridor_looked_at():
+    """At most SHIFT_MAX corridors over (1.35 m for the 0.9 m corridor): a step that rounds past it
+    looked at a corridor the low things were not looked for in (Gazebo, 2 Dec, a move of 1.4 m by
+    a cable across the path)."""
+    w = st.lanes(syn.render_boxes([(1.5, 1.8, -0.3, 0.3, 0.0, 0.9)]), syn.CAMERA, CHAIR)
+    width = CHAIR.device_width_m + 2 * CHAIR.margin_m
+    assert 0.0 < w.left_shift_m <= st.SHIFT_MAX * width + 1e-9
+    assert 0.0 < w.right_shift_m <= st.SHIFT_MAX * width + 1e-9
