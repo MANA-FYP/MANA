@@ -187,5 +187,5 @@ def test_a_yes_still_level_at_the_top_edge_may_ask_again_but_not_on_the_flight(
 def test_the_scripted_scenarios_give_the_numbers_in_the_description():
     sups = [watched(s) for s in SCENARIOS.values()]
     pairs = {(c.before, c.after) for s in sups for c in s.changes}
-    assert (len(sups), len(pairs), sum(len(s.changes) for s in sups)) == (20, 18, 65)
+    assert (len(sups), len(pairs), sum(len(s.changes) for s in sups)) == (22, 18, 69)
     assert not any(s.illegal for s in sups)

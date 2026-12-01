@@ -656,7 +656,20 @@ What the runs show:
 - **EfficientAT needs 10 s of sound.** It was trained on AudioSet's 10 s clips. A shorter clip given as it is gets nonsense: every clip under 2 s (982 of them) scored over 0.9 for both siren and horn. In that first run, siren average precision was 0.22. Clips are now padded with silence to 10 s, as AudioSet's shorter clips were (`ten_seconds`). On a microphone stream, the model has to be given a 10 s window.
 - **Time:** a median 79 ms per clip for EfficientAT and 132 ms for YAMNet, on this laptop's CPU. Other heavy jobs ran at the same time, so these are upper bounds. Either keeps up with a microphone heard once a second.
 
-Not done here: the model on the phone's microphone stream, and the hazard report to the core.
+**The decision core's rule on these scores (D18, `tools/sound_hazards.py --rule`, lab CPU, 1 December 2026).** A clip that is neither a siren nor a car horn and still scores at or above a floor is a false trigger: the chair would slow to 30 percent for at least 2.5 s for nothing. Clip level, the scores above, no model run.
+
+| Floors (siren / horn) | Clips | False triggers on other sounds | Worst classes | Siren or horn clips caught |
+|---|---|---|---|---|
+| 0.22 / 0.08 (the rule's) | folds 6-10 | 49 of 3573 (1.4%, 95% 1.0% to 1.8%) | street_music 16/500, drilling 15/500, dog_bark 5/500 | 426 of 547 (78%) |
+| 0.22 / 0.08 (the rule's) | all 10 folds | 69 of 7374 (0.9%, 95% 0.7% to 1.2%) | street_music 27/1000, drilling 15/1000, dog_bark 8/1000 | 1129 of 1358 (83%) |
+| 0.50 / 0.50 | folds 6-10 | 7 of 3573 (0.2%, 95% 0.1% to 0.4%) | dog_bark 3/500, children_playing 2/500, engine_idling 1/483 | 256 of 547 (47%) |
+| 0.22 / 0.22 | folds 6-10 | 23 of 3573 (0.6%, 95% 0.4% to 1.0%) | drilling 6/500, dog_bark 5/500, street_music 4/500 | 413 of 547 (76%) |
+
+- The floors were chosen on folds 1 to 5, so folds 6 to 10 are the fair rows; the all-fold rows include the tuning folds.
+- The rule is only a slow-down, so the cost of a false trigger is a slower chair for a few seconds, and the cost of a miss is a warning not given. The horn floor of 0.08 adds 26 false triggers on folds 6 to 10 over a floor of 0.22 for 13 more clips caught, so it is a choice and not a finding; it is kept at the value the tagger was tuned to.
+- Not measured: a rate per hour of walking (the clips are 4 s or shorter, padded to 10 s, from city recordings, not a walk with the phone in a hand), the phone's own microphone, wind, or the model running once a second over a stream.
+
+Not done here: the model on the phone's microphone stream (the phone path now feeds the core; not tried on the live phone).
 
 ## Does the detector's confidence mean what the core's trust assumes? (#87)
 

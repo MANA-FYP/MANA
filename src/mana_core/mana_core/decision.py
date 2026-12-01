@@ -55,6 +55,11 @@ class PresenceSource(IntEnum):
     WIFI_CSI = 0  # a person sensed from a Wi-Fi link's channel state (#194)
 
 
+class SoundKind(IntEnum):
+    SIREN = 0  # an emergency vehicle's siren
+    HORN = 1  # a vehicle horn
+
+
 class Ground(IntEnum):
     FLAT = 0
     RAMP = 1
@@ -124,6 +129,8 @@ ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
 BUMP_SLOW = "Bumped something, slowing down"  # the front met a riser that no sensor saw (D17)
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
+# a siren or a horn heard (#47): it has no distance, so it only slows; which way, when it is known
+SOUND_NAMES = {SoundKind.SIREN: "siren", SoundKind.HORN: "horn"}
 TIP_STOP = "Tipping risk, stopping"
 TIP_STAIRS = "Tipping risk on the stairs, holding the slow speed"
 TIP_SLOW = "Tilting, slowing down"
@@ -207,6 +214,18 @@ class PresenceReport:
 
 
 @dataclass(frozen=True)
+class SoundReport:
+    """A siren or a horn heard by the audio sensors. confidence is the tagger's score for the kind
+    (`trust` is the sensor's, as for every report): the rule ignores a score below its floor."""
+
+    stamp: float
+    trust: float
+    kind: SoundKind
+    confidence: float
+    bearing_rad: float = math.nan  # 0 ahead, positive to the left; NaN when the source is unknown
+
+
+@dataclass(frozen=True)
 class HealthReport:
     stamp: float
     trust: float
@@ -265,6 +284,11 @@ class Limits:
     # nearer, by how far it comes while the device stops; slower is taken for depth noise
     approach_mps: float = 0.3
     health_max_age_s: float = 2.5  # health reports come about once a second
+    # sounds are scored once a second, so one verdict is current for a little over that; the
+    # floors are the scores the tagger was tuned to on UrbanSound8K (docs/results.md, #47)
+    sound_max_age_s: float = 2.5
+    siren_min_confidence: float = 0.22
+    horn_min_confidence: float = 0.08
     # a drive fault or overcurrent holds this long after it was last reported, and for good while
     # the reports are stale or missing: a pulse of overcurrent must not stop and release by turns
     fault_hold_s: float = 2.0
@@ -486,6 +510,7 @@ class DecisionCore:
         self.positions: dict[PositionSource, PositionReport] = {}
         self.links: dict[Link, LinkReport] = {}
         self.presence: dict[PresenceSource, PresenceReport] = {}
+        self.sounds: dict[SoundKind, SoundReport] = {}
         self.health: HealthReport | None = None
         self.automatic = True
         self.stopped_by_user = False
@@ -697,6 +722,9 @@ class DecisionCore:
 
     def on_presence(self, report: PresenceReport) -> None:
         self._keep(self.presence, report.source, report)
+
+    def on_sound(self, report: SoundReport) -> None:
+        self._keep(self.sounds, report.kind, report)
 
     def on_health(self, report: HealthReport) -> None:
         if self._newer(self.health, report):
@@ -1291,6 +1319,34 @@ class DecisionCore:
         where = f" ({r.zone})" if r is not None and r.zone else ""
         return f"{SOMEONE_NEAR}{where}, slowing down"
 
+    def _sound_heard(self) -> SoundReport | None:
+        """A siren or a horn heard recently, trusted and above its confidence floor: a siren before
+        a horn, then the surer one. It has no distance and a sound alone is no proof of danger, so
+        it only slows the device, below every stop and every other slow-down (#47)."""
+        lim = self.limits
+        floor = {SoundKind.SIREN: lim.siren_min_confidence, SoundKind.HORN: lim.horn_min_confidence}
+        heard = [
+            r
+            for r in self.sounds.values()
+            if self._ok(r, lim.sound_max_age_s) and r.confidence >= floor[r.kind]
+        ]
+        return max(heard, key=lambda r: (r.kind == SoundKind.SIREN, r.confidence), default=None)
+
+    def _sound_reason(self) -> str | None:
+        r = self._sound_heard()
+        if r is None:
+            return None
+        b = r.bearing_rad
+        if not math.isfinite(b):
+            where = "nearby"
+        elif abs(b) <= math.pi / 4:
+            where = "ahead"
+        elif abs(b) >= 3 * math.pi / 4:
+            where = "behind you"
+        else:
+            where = "on your left" if b > 0 else "on your right"
+        return f"A {SOUND_NAMES[r.kind]} {where}, slowing down"
+
     def _health(self) -> HealthReport | None:
         """The health report, if recent and trusted; otherwise it is ignored, as the others are."""
         return self.health if self._ok(self.health, self.limits.health_max_age_s) else None
@@ -1480,7 +1536,7 @@ class DecisionCore:
         cannot see a drop, so it slows down as in automatic mode (#85; the start-up case found by
         tools/verify_tree.py, #303)."""
         if self._grounds() and not self._waiting_for_ground() and not self._depth_missing():
-            if (why := self._health_slow()) is None:
+            if (why := self._health_slow() or self._sound_reason()) is None:
                 self._set(self.user_mode, False, self.user_speed, "Manual mode", Priority.INFO)
             else:  # a hot motor or a flat battery limits the user too
                 speed = min(self.user_speed, self.limits.slow)
@@ -1619,6 +1675,13 @@ class DecisionCore:
                     lambda: self._health_slow() is not None,
                     lambda: self._set(
                         self._below(), False, lim.slow, self._health_slow(), Priority.WARNING
+                    ),
+                ),
+                branch(  # below every stop and slow-down above: it only ever lowers the speed (#47)
+                    "sound",
+                    lambda: self._sound_heard() is not None,
+                    lambda: self._set(
+                        self._below(), False, lim.slow, self._sound_reason(), Priority.WARNING
                     ),
                 ),
                 branch(  # below every hazard: it has no distance, and it never stops

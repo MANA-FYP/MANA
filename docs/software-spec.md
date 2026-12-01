@@ -121,7 +121,7 @@ Numbers FR-10 to FR-14 and FR-19 to FR-26 are the ones in `docs/coverage.md` and
 | NFR-3 | **Fail-safe times.** Host stop after the last request 0.5 s; ground, obstacle and motion reports 0.5 s; position and link 2.5 s; a clock that goes back drops what was seen. | `mana_sim` `test_failsafe.py` with real nodes killed or frozen | Merged, simulation. Measured times: results.md, issue #85 |
 | NFR-4 | **The hardware stop does not depend on this software.** The software stop is in addition to the physical one, never instead. | Not ours to claim | Mechanical team (plan, VI) |
 | NFR-5 | **Timing.** The core ticks at 10 Hz; the host at 20 Hz. A depth frame reaches wheels at 0 in 184 ms at most on the laptop (median 116 ms). The demo's frame to decision on the dashboard took 0.03 to 0.10 s on the lab server (5 trials). | `tools/measure_latency.py`. Not measured: the camera's own exposure, the detector path end to end, any other computer | Merged. 5 trials is few |
-| NFR-6 | **Report ages.** A report older than its limit is ignored: 0.5 s for the ground, obstacle and motion reports; 2.5 s for position, link, presence and health. | `test_stale_reports_are_ignored_and_the_core_slows_down` | Merged |
+| NFR-6 | **Report ages.** A report older than its limit is ignored: 0.5 s for the ground, obstacle and motion reports; 2.5 s for position, link, presence, sound and health. | `test_stale_reports_are_ignored_and_the_core_slows_down` | Merged |
 | NFR-7 | **Reliability under noisy inputs.** No mishap (over a drop, onto steps on wheels, into an obstacle) in noisy runs of the scripted scenarios. | 200 runs each, 6,800 in all, 0 mishaps. The noise levels are assumptions, not measurements of our sensors | Merged |
 | NFR-8 | **Privacy.** Recordings show faces and hold GPS positions; they stay in `recordings/`, out of git. The demo server answers only a request with its key (`certs/access-key.txt`, not in git); a page from another site is refused. The caregiver view accepts no command. | `demo/access.py`; `tests/test_caregiver.py` | Merged. No consent form or ethics decision exists for a study with people |
 | NFR-9 | **Offline operation.** Voice commands and questions need no network and no language model. | Vosk and BC-ResNet run locally; `assistant.py` reads the core only | Merged (commands); in review (#270, questions) |
@@ -144,6 +144,7 @@ Every report starts with a header (the time it was measured) and a `trust` from 
 | `position` | `PositionReport` | GPS, lidar map, odometry | position, error in metres |
 | `link` | `LinkReport` | Wi-Fi, Bluetooth | connected, signal strength, heartbeats missed |
 | `presence` | `PresenceReport` | Wi-Fi sensing | a person is near, zone |
+| `sound` | `SoundReport` | microphone (siren and horn tagger) | siren or horn, confidence, bearing |
 | `health` | `HealthReport` | battery and drives | charge, fault, hot, overcurrent (in review, #271) |
 | `user_command` | `UserCommand` | voice, touch, button | stop, go, left, right, speed up, slow down, yes, no, automatic, manual, wheels, tracks |
 

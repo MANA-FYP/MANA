@@ -154,10 +154,20 @@ def test_the_baseline_waits_for_ever_on_a_doubtful_or_an_old_report(name, why):
     assert all(ok for _, ok, _ in check(SCENARIOS[name], run(SCENARIOS[name])))  # and MANA
 
 
+def test_the_baseline_does_not_hear_a_siren_but_the_drop_still_stops_it():
+    """The baseline has no audio rule: it goes on at full speed while a siren is heard, and says
+    nothing. It is a correct controller of the ground, so the drop still stops it (#47)."""
+    for name, fails in (("siren", 2), ("siren_at_drop", 1)):
+        trace = run(SCENARIOS[name], controller=BaselineController)
+        failed = [m.text for m, ok, _ in check(SCENARIOS[name], trace) if not ok]
+        assert len(failed) == fails and not trace.mishaps, (name, failed)
+        assert all(ok for _, ok, _ in check(SCENARIOS[name], run(SCENARIOS[name])))  # and MANA
+
+
 def test_the_baseline_meets_every_other_scenario():
     others = ("picture", "wifi_drop", "stairs_down", "dark_stairs", "dark_curb", "glare")
     for name, scenario in SCENARIOS.items():
-        if name not in (*others, "person_leaves"):
+        if name not in (*others, "person_leaves", "siren", "siren_at_drop"):
             base, marks, _ = met(scenario, BaselineController)
             assert base == marks, name
 

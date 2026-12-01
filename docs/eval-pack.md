@@ -14,7 +14,7 @@ No stage here has run on hardware. The scripted world and Gazebo are simulations
 
 | Stage | What plays | Read by the pack from | What it measures |
 |---|---|---|---|
-| scripted | the 20 scenarios in `scenarios.py`, exact; and `--runs` noisy runs of each (`repeat.py`: lost reports, noisy distances and trust, false one-sensor reports, faults and spoken commands moved) | played by the tool (`mana_core.evaluate.run`, `mana_core.repeat`) | whether the core meets its pass marks, and how often when its inputs are not perfect |
+| scripted | the 22 scenarios in `scenarios.py`, exact; and `--runs` noisy runs of each (`repeat.py`: lost reports, noisy distances and trust, false one-sensor reports, faults and spoken commands moved) | played by the tool (`mana_core.evaluate.run`, `mana_core.repeat`) | whether the core meets its pass marks, and how often when its inputs are not perfect |
 | Gazebo | 11 of the scenarios on the chair, and the campus route legs (`route_check`), and the assistance study (`assist_study`) | trace JSON from `mana_core.evaluate --world gazebo` (one file per scenario), route-check `summary.json`, assist-study row JSON | the same pass marks with physics and the chair's own sensors; falls, edge crossings and stops on routes |
 | device (phone walks) | recorded walks replayed through the demo | the CSV that `tools/score_walks.py --out` writes (one row per hand mark), optional `walks_false.json` | whether MANA reacted to each hazard marked by hand, between the earliest fair moment and the moment the walker reached it |
 
