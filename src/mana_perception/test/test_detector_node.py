@@ -86,7 +86,8 @@ def test_the_nearest_obstacle_in_a_frame_reaches_the_core_from_the_detector(ros)
     assert reports, "no obstacle report was published"
     r = reports[0]
     assert r.source == ObstacleReport.DETECTOR
-    assert r.label == "person"
+    # a person at 0.8 is under NAME_CONFIDENCE (0.85): it reaches the core, but not by its name
+    assert r.label == detection.GENERIC
     assert r.distance_m == pytest.approx(3.4, abs=0.01)
     assert r.bearing_rad > 0  # left of centre is positive (REP 103)
     assert r.trust == pytest.approx(0.8)  # good light: the detector's confidence as it is
