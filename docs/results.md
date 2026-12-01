@@ -1932,3 +1932,76 @@ the older StairNet classifier, so it would need the segmenter (and torch in the 
 
 Still open: that real second ground sensor on the chair, to replace the oracle, and the stop at
 the top edge of a long flight.
+
+## Cables and litter on the floor, from the camera (1 December 2026)
+
+The depth cannot see a thin cable: the stereo, or the depth model, merges it into the floor. So
+this is the colour camera's part. The demo's YOLOE (`yoloe-26s-mana52.pt`, 52 names, imgsz 640 as
+on the lab server) names "cable", "plastic bag" and "box", and the server acts on them from
+confidence 0.4 (`ON_THE_FLOOR`). A small detector of its own was trained for two classes, cable
+and litter, on open data, and scored next to it. Everything below ran on the lab PC with
+`tools/floor_hazards.py` (one seed, seed 0). Data, folders and licences: docs/datasets.md, "Cables
+and litter on the floor".
+
+**Data and parts.** Litter: the Indoor Waste set, split by video (280 / 60 / 60 videos; test 599
+frames, 988 objects). Cables: 47 REMODEL composites (40 train, 7 val; the archive is read at about
+0.2 MB/s, so 47 of the 400 asked for were read before training, and they are listed 8 times in
+train) and the 62 real REMODEL photos as the test (103 wire boxes, one box per connected wire in
+the mask). Negatives, for false alarms: crops of the litter frames that touch no box (val 241,
+test 273, from their own split's videos) and SANPO frames with nothing standing in the lower
+middle (val 102 from 6 held-out training walks, test 157 from SANPO's test walks). Each class's
+detections on the other class's photos count as false alarms too. A found object is one
+overlapped at IoU 0.3 or more. Thresholds were picked on val: the lowest confidence with no false
+alarm on any val negative. Test numbers only below.
+
+| Model, test split | Cable recall | Cable precision | Litter recall | Litter precision | False alarms on 273 floor crops / 157 SANPO frames |
+|---|---|---|---|---|---|
+| YOLOE mana52 as the server runs it (0.4) | 0.00 | none found | 0.004 | 1.00 | 0 / 0 |
+| YOLOE mana52 at 0.05 (its best recall) | 0.039 | 1.00 | 0.019 | 0.76 | 0 / 0 |
+| YOLOE with 12 floor prompts ("cable", "power cord", "litter", "crumpled paper" ...), 0.4 | 0.00 | none found | 0.072 | 0.99 | 0 / 2 frames |
+| **Floor model (YOLO26s, cable 0.7, litter 0.55, picked on val)** | **0.34** | **0.90** | **0.83** | **0.96** | **2 / 0** |
+| Floor model, cable 0.85, litter 0.9 (no false positive at all on the test) | 0.17 | 1.00 | 0.12 | 1.00 | 0 / 0 |
+
+- The cost of the val thresholds: at 0.1 the floor model finds 0.57 of the wires and 0.90 of the
+  litter; the picked thresholds keep 0.34 and 0.83. Its false positives on the positive photos
+  (a second box on the same wire, a box on the floor's own pattern): 0.065 a photo for cables,
+  0.052 for litter.
+- Both test floor-crop alarms are one shoe, in two frames of the same video: something on the
+  floor, but not litter. No cable alarm on any negative or on the 599 litter photos; one litter
+  alarm on the 62 wire photos.
+- A litter-only model (same recipe, no wires) at its own val pick (0.75): litter recall 0.74,
+  precision 0.98, no alarm on the test negatives. Run at imgsz 960 instead of 640 it did worse
+  (recall 0.70 at 0.75, and 2 to 7 floor-crop alarms at 0.6 to 0.75), so 640 stays.
+
+**On our own phone frames it is not ready.** 1,803 frames (every fifth) of five of our recorded
+sessions (indoors, mostly rooms at home), unlabelled, scored for alarms only, then looked at by
+eye:
+the floor model raised a cable alarm on 15 frames and a litter alarm on 8 (at the val
+thresholds). Of the cable frames, 3 show a real cable on the floor (with a box much larger than
+it); the others are laptop keyboards, bedding with people on it, and patterned carpets. Of the
+litter frames, 6 are a laptop's touchpad, 1 the foot of a wardrobe and 1 two small white things
+at a wall's foot that may be real. The phone frames were deleted from the lab PC after the
+scoring.
+
+**Why.** The open data is far from our camera: the litter frames come from a sweeping robot's
+camera a few centimetres above shiny floors (the litter is small, far ahead), and the wire photos
+are close-ups from above, with only 47 composites to learn from. No frame from a camera held at
+about 1 m, as on the chair or in a hand, was in training.
+
+**How it runs (off by default).** `python -m demo.server ... --floor-weights yolo26s-floor.pt`
+(the weights are on the lab PC, `~/sim/b3d_runs/joint/weights/best.pt`, and in
+F:\FYP_Data\MANA, 20 MB, not in git); in ROS, the detector node's `floor_weights`. The model runs
+beside YOLOE under labels of its own ("floor cable", "litter"), its thresholds in
+`mana_perception.floor_hazards.FLOOR_CLASSES`, so YOLOE's names and thresholds are untouched. A
+detection over its class's threshold becomes an obstacle where its box meets the floor (depth or
+the camera's tilt) and goes through the same in-path and 3-of-5-frames rules as every other
+obstacle. The core then slows or stops by its distance, and the user hears "Cable ahead, on your left." or
+"Something on the floor." (a warning, not again within 10 s).
+
+Still open: frames from our own camera height with cables and litter, labelled, to train and to
+score on; the rest of the wire composites; more than one seed.
+
+Runs on the lab PC: data and LICENCES.md in `~/b3d_data`, models in
+`~/sim/b3d_runs/{joint,litter_only}`,
+scores (JSON, with each model's predictions) in `~/sim/b3d_eval`; steps in
+`~/sim/scripts/b3d_floor.sh`.

@@ -75,6 +75,7 @@ from demo import depth as dz  # noqa: E402
 from demo import door_hardware as hw  # noqa: E402
 from demo.middleware import Middleware, in_sentence  # noqa: E402
 from mana_core import assistant  # noqa: E402
+from mana_perception import floor_hazards as fh  # noqa: E402  (on the path through demo.vision)
 
 warnings.filterwarnings("ignore", category=web.NotAppKeyWarning)  # plain string keys are fine here
 
@@ -128,6 +129,7 @@ def build_app(
     door_signs=None,
     glass=None,
     door_hardware=None,
+    floor=None,
 ) -> web.Application:
     """key: what a request must carry (demo.access); None for none, as in the tests."""
     checks = [no_cache] if key is None else [access.middleware(key), no_cache]
@@ -139,6 +141,7 @@ def build_app(
     app["door_hardware"] = door_hardware  # door parts (vision.Detector) or None
     app["door_signs"] = door_signs  # reads PUSH or PULL on a door seen (demo.doorsign), or None
     app["glass"] = glass  # glass in the path, pixel by pixel (vision.GlassSegmenter), or None
+    app["floor"] = floor  # cables and litter (mana_perception.floor_hazards.FloorHazards), or None
     # depth from the camera image (#131): the model, how the camera is held, the last result
     app["depth_model"], app["mount"] = depth, mount or dz.Mount()
     app["depth_reader"] = dz.Reader(app["mount"])  # holds the scale learned from level floor
@@ -569,6 +572,8 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
     if app["detector"] is not None:
         started = mw.clock()
         detections, w, h = app["detector"].detect(jpeg)
+        if app.get("floor") is not None:  # beside the detector, under labels of its own
+            detections = [*detections, *app["floor"].detect(jpeg)]
         mw.latency["detector_ms"] = round((mw.clock() - started) * 1000, 1)
         frame.update(w=w, h=h)
         per_box: dict[int, float] = {}
@@ -585,6 +590,9 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         # obstacle must be the last one it hears
         for ob in reversed(found):  # stamped when the frame was taken (on_frame), as below
             mw.on_obstacle(ob.label, ob.distance_m, ob.confidence, ob.bearing_rad, now)
+            say = fh.say_for(ob.label) if app.get("floor") is not None else None
+            if say is not None:  # "Cable ahead, on your left."
+                mw.on_floor_hazard(fh.sentence(say, fh.side(ob.bearing_rad)), now)
         mw.on_detections([(d.label, nearest.get(d.label)) for d in detections], now)
         if not blind:
             stairs_seen(app, detections, w, h, now)
@@ -907,7 +915,9 @@ def on_the_floor(app: web.Application, det, w: int, h: int, seen):
     """An obstacle for a detection in ON_THE_FLOOR: how far from the depth scaled to the floor,
     else from where the box's bottom edge meets the floor (the camera's height and tilt). None
     without either, or below the detector's confidence for obstacles."""
-    if det.label not in ON_THE_FLOOR or det.confidence < MIN_OBSTACLE_CONFIDENCE:
+    floor = app.get("floor")
+    own = floor is not None and det.label in floor.labels  # over its own class's confidence
+    if not own and (det.label not in ON_THE_FLOOR or det.confidence < MIN_OBSTACLE_CONFIDENCE):
         return None
     distance = None if seen is None else dz.box_distance(seen, det, w, h)
     if distance is None:
@@ -918,7 +928,9 @@ def on_the_floor(app: web.Application, det, w: int, h: int, seen):
     if distance is None:
         return None
     bearing = vision.bearing_rad((det.x1 + det.x2) / 2.0, w)
-    return vision.Obstacle(vision.said_as(det), det.confidence, distance, bearing)
+    # the floor model's names keep their own thresholds (mana_perception.floor_hazards)
+    label = det.label if own else vision.said_as(det)
+    return vision.Obstacle(label, det.confidence, distance, bearing)
 
 
 # an obstacle is in the walker's path when its nearer side is within this of the line straight
@@ -1350,6 +1362,11 @@ def main(argv=None) -> None:
     )
     p.add_argument("--door-signs", action="store_true",
                    help="read PUSH or PULL on doors seen (needs rapidocr_onnxruntime)")  # fmt: skip
+    p.add_argument("--floor-weights", metavar="WEIGHTS",
+                   help="cables and litter on the floor (tools/floor_hazards.py): a second "
+                        "detector, said as 'Cable ahead' or 'Something on the floor' and its "
+                        "side; its classes and thresholds are mana_perception.floor_hazards"
+                        ".FLOOR_CLASSES")  # fmt: skip
     p.add_argument("--door-hardware", metavar="WEIGHTS",
                    help="guess a door's way from its plate or handle")  # fmt: skip
     p.add_argument("--sounds", metavar="EFFICIENTAT",
@@ -1430,6 +1447,7 @@ def main(argv=None) -> None:
         door_signs=doorsign.DoorSign.load() if a.door_signs else None,
         door_hardware=vision.Detector.load(a.door_hardware, a.imgsz) if a.door_hardware else None,
         glass=vision.GlassSegmenter.load(a.glass_seg) if a.glass_seg else None,
+        floor=fh.FloorHazards.load(a.floor_weights) if a.floor_weights else None,
     )
     if a.record:
         print(f"recording the phone into {a.record}")

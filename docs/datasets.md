@@ -121,3 +121,17 @@ was found among the sources below, so a model trained on DoorDetect alone has no
 | [DeepDoors2](https://github.com/gasparramoa/DeepDoors2) | door masks and open/closed/semi-open classes, no handles | none stated, cite the paper; not used |
 | Roboflow Universe ("Door-detection[type,push/pull]", "door_handle_detection") | user-labelled door and handle boxes | CC BY 4.0 as listed on each page; needs a login to download, so put the export in ~/doorhw/extra/ by hand |
 | Niu et al., ICCV Workshops 2017, "A Wearable Assistive Technology for the Visually Impaired with Door Knob Detection and Real-Time Feedback for Hand-to-Handle Manipulation" | door knob and handle detection for the blind, with its own annotated set | paper only; not used |
+## Cables and litter on the floor
+
+Used by tools/floor_hazards.py for the floor model in mana_perception/floor_hazards.py
+(docs/results.md, "Cables and litter on the floor"). `fetch` reads each licence from the source's
+own page or API before it downloads, and writes LICENCES.md next to the data (on the lab PC, not
+in git).
+
+| Dataset | Content | Licence |
+|---|---|---|
+| [Indoor Waste Image Dataset](https://data.mendeley.com/datasets/dy7smxr93r) (Mendeley Data, 2025) | 4,000 frames (1280x720) of 400 videos from a sweeping robot's camera a few centimetres above shiny indoor floors; 6,968 boxes of paper, plastic, cap and shell, all used as "litter"; no frame without litter | CC BY 4.0 (from the Mendeley API) |
+| [REMODEL electric wires](https://amsacta.unibo.it/id/eprint/6654) (University of Bologna, 2020) | 28,584 chroma-key composites of wires on other backgrounds with masks, and 62 real photos of wires in 4 scenes (among them a parquet floor, a metal floor and printed boards), seen from close above; the 62 photos and 47 composites (of 400 asked for) were read out of the 39 GB archive before training, as the server gives about 0.2 MB/s | CC BY 4.0 (the page and its README) |
+| SANPO (above) | negatives: frames with nothing standing in the lower middle and mostly walkable ground there | CC BY 4.0 |
+| [TACO](https://github.com/pedropro/TACO) | litter in the wild | not used: code MIT, but 715 of its 1,500 images carry no licence, 466 ODbL, 319 just "CC" |
+| Roboflow "cable-segmentation" (yolo-elkjk) | cables | not used: the download needs an account key |
