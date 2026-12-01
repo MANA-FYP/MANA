@@ -150,12 +150,42 @@ def test_a_yes_while_already_on_tracks_goes_from_the_question_straight_to_descen
     assert c.decision.reason == ASK_DOWN and sup.state == State.APPROACH
     c.on_command(Command.YES, 0.9)
     run_for(0.5, down)
+    assert c.decision.reason == "Going down the stairs on tracks"
+    assert sup.state == State.APPROACH  # the yes is given, the chair still level at the top edge
+    tilt = sup  # on the flight: nose down
+    for _ in range(5):
+        t += 0.1
+        for r in down:
+            c.on_ground(GroundReport(t, r.trust, r.source, r.ground, r.distance_m))
+        c.on_motion(MotionReport(t, 0.9, pitch_rad=0.5))
+        c.tick(t)
+        tilt.update(c)
     assert sup.state == State.DESCENT, c.decision
     assert not sup.illegal, sup.illegal
+
+
+@pytest.mark.parametrize("pitch, legal", [(0.0, True), (0.5, False)])
+def test_a_yes_still_level_at_the_top_edge_may_ask_again_but_not_on_the_flight(
+    monkeypatch, pitch, legal
+):
+    # Gazebo, 1 Dec: after the yes the chair sat level at the top edge and was asked again; with
+    # the nose down (on the flight) the same change is still flagged
+    sup, core = Supervisor(state=State.APPROACH), DecisionCore()
+    core.now = 1.0
+    core.on_motion(MotionReport(1.0, 0.9, pitch_rad=pitch))
+    going = Decision(Mode.TRACKS, False, 0.3, "Going down the stairs on tracks", Priority.INFO)
+    asking = Decision(Mode.TRACKS, True, 0.0, ASK_DOWN, Priority.URGENT)
+    monkeypatch.setattr(mobility, "read", lambda c: State.DESCENT)
+    core.decision = going
+    assert sup.update(core) == (State.APPROACH if pitch == 0.0 else State.DESCENT)
+    monkeypatch.setattr(mobility, "read", lambda c: State.APPROACH)
+    core.decision = asking
+    sup.update(core)
+    assert sup.state == State.APPROACH and (not sup.illegal) == legal, sup.illegal
 
 
 def test_the_scripted_scenarios_give_the_numbers_in_the_description():
     sups = [watched(s) for s in SCENARIOS.values()]
     pairs = {(c.before, c.after) for s in sups for c in s.changes}
-    assert (len(sups), len(pairs), sum(len(s.changes) for s in sups)) == (22, 17, 68)
+    assert (len(sups), len(pairs), sum(len(s.changes) for s in sups)) == (22, 18, 69)
     assert not any(s.illegal for s in sups)

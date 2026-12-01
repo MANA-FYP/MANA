@@ -65,6 +65,11 @@ def fired(core: DecisionCore) -> str:
     return ""
 
 
+def _pitch(core: DecisionCore) -> float:
+    m = core.motion
+    return m.pitch_rad if m is not None else math.nan
+
+
 def read(core: DecisionCore) -> State:
     """The state the core's last decision puts the device in, without recovery (Supervisor)."""
     d, rule = core.decision, fired(core)
@@ -77,9 +82,9 @@ def read(core: DecisionCore) -> State:
             return State.FLOOR_TO_STAIR
         if rule == "going down" or d.reason == "Going down the stairs on tracks":
             return State.DESCENT
-        m = core.motion
-        pitch = m.pitch_rad if m is not None else math.nan
-        if not abs(pitch) <= core.limits.level_rad:  # tilted, or the tilt unknown: on a flight
+        if (
+            not abs(_pitch(core)) <= core.limits.level_rad
+        ):  # tilted, or the tilt unknown: on a flight
             return State.ASCENT
         return State.STAIR_TO_FLOOR
     if rule == "waiting" or not core.decision.reason:
@@ -115,13 +120,22 @@ class Supervisor:
     illegal_count: int = 0
     _stop_ended: float = -math.inf
     _on_flight: bool = False  # tilted on a flight since the tracks came down
+    _tilted: bool = False  # tilted (or the tilt unknown) since the tracks came down
 
     def update(self, core: DecisionCore) -> State:
         now, new = core.now, read(core)
+        if core.decision.mode != Mode.TRACKS:
+            self._tilted = False
+        elif not abs(_pitch(core)) <= core.limits.level_rad:
+            self._tilted = True
         if self.state == State.DESCENT and new == State.ASCENT:
             # a flight does not turn round: a slow-down on the way down (e.g. a motor overload)
             # replaces the "going down" words, and read() alone would call it a climb
             new = State.DESCENT
+        if new == State.DESCENT and not self._tilted:
+            # the yes was given on tracks and the chair is still level at the top edge: not on the
+            # flight yet, so wheels or the question again are still safe (Gazebo, 1 Dec)
+            new = State.APPROACH
         if core.decision.mode != Mode.TRACKS:
             self._on_flight = False
         elif new in ON_STAIRS:
