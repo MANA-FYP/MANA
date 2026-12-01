@@ -115,7 +115,7 @@ def test_shaking_the_phone_changes_to_tracks_and_holding_it_still_goes_back():
     assert (d["mode"], d["reason"]) == ("TRACKS", "Wheel slip, changing to tracks")
     # keep the ground reports fresh while the phone is held still
     t = end
-    while t < end + 4.0:
+    while t < end + 14.0:  # slip_tracks_s, 12 s, from the shake
         m.on_ground(Source.CLASSIFIER, Ground.FLAT, 0.9, now=t)
         flat(m, t)
         d = m.tick(t)["decision"]

@@ -2062,6 +2062,43 @@ def test_a_real_step_just_after_going_back_to_wheels_still_changes_to_tracks_or_
     assert d.stop and d.reason == STEP_STOP
 
 
+def _tracks_after_slip(c, until=20.0):
+    """Wheel slip at NOW, then level ground and no slip (no wheel turns on tracks, so none can
+    be seen there): the seconds after NOW the chair is still on tracks."""
+    _slip(c, NOW)
+    assert c.mode == Mode.TRACKS
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(1, int(until * 10)):
+        if fed(c, flat, NOW + i * 0.1).mode == Mode.WHEELS:
+            return i * 0.1
+    return until
+
+
+def test_the_tracks_are_kept_slip_tracks_s_after_wheel_slip():
+    """Gazebo, the wet patch (mu 0.1): the slides take switch_s, so tracks_min_s left half a
+    second of driving, the wheels went down on the same wet floor, slipped, and it began again."""
+    kept = _tracks_after_slip(DecisionCore())
+    assert kept >= LIM.slip_tracks_s - 0.1
+    assert kept > LIM.tracks_min_s + DecisionCore().mount.switch_s
+
+
+def test_slip_seen_again_on_tracks_keeps_them_longer():
+    c = DecisionCore()
+    _slip(c, NOW)
+    d = _slip(c, NOW + LIM.slip_tracks_s - 1.0)
+    assert d.mode == Mode.TRACKS
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    assert fed(c, flat, NOW + LIM.slip_tracks_s + 1.0).mode == Mode.TRACKS
+
+
+def test_a_stop_still_stops_while_the_tracks_are_kept_after_slip():
+    c = DecisionCore()
+    _slip(c, NOW)
+    drop = (ground(CAM, Ground.DROP, 0.3), ground(DEPTH, Ground.DROP, 0.3))
+    d = fed(c, drop, NOW + 5.0)
+    assert d.stop and d.mode == Mode.TRACKS
+
+
 # ---- on tracks for a step, the chair stays on them for tracks_min_s after the last one seen
 
 
@@ -2177,6 +2214,64 @@ def test_the_slides_own_curb_alone_stops_only_until_it_clears():
     flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
     d = fed(c, flat, t + c.mount.switch_s + 0.1)
     assert (d.mode, d.stop) == (Mode.WHEELS, False)
+
+
+DIP_MOUNT = Mount(ride_dip_m=0.15, top_mps=1.2, proprio_vote=True)
+
+
+def _dip_read(c, t, height, dist=0.0):
+    c.on_ground(GroundReport(t, 0.9, DEPTH, Ground.CURB, dist, height))
+    c.on_motion(MotionReport(t, 0.9))
+    return c.tick(t)
+
+
+def test_the_chairs_own_ride_height_change_is_not_a_step_after_going_back_to_wheels():
+    """Recorded, wet floor in Gazebo: the 3D camera, carried 0.11 m lower while the slides move,
+    read a curb at 0 m, 0.06 to 0.13 m tall, 0.5 s after every change to wheels, and the chair
+    stopped each time ("Step ahead, stopping"), then slipped again."""
+    c = DecisionCore(mount=DIP_MOUNT)
+    t = _after_the_curb(c)
+    for dt, h in ((0.5, 0.06), (0.6, 0.10), (0.7, 0.13), (0.8, 0.13), (0.9, 0.07)):
+        d = _dip_read(c, t + dt, h)
+        assert (d.mode, d.stop) == (Mode.WHEELS, False)
+
+
+def test_the_same_reads_still_stop_without_a_known_ride_height_change():
+    c = DecisionCore()
+    t = _after_the_curb(c)
+    d = _dip_read(c, t + 0.5, 0.10)
+    assert d.stop and d.reason == STEP_STOP
+
+
+def test_a_step_taller_than_the_ride_height_change_or_of_unknown_height_still_stops():
+    for height in (0.2, math.nan):
+        c = DecisionCore(mount=DIP_MOUNT)
+        t = _after_the_curb(c)
+        d = _dip_read(c, t + 0.5, height)
+        assert d.stop and d.reason == STEP_STOP
+
+
+def test_a_small_step_the_chair_bumped_into_still_stops():
+    c = DecisionCore(mount=DIP_MOUNT)
+    t = _after_the_curb(c)
+    c.proprio.vote = BumpVote(t + 0.5, 0.9, 0.19, "jump")
+    d = _dip_read(c, t + 0.5, 0.10)
+    assert d.stop and d.reason == STEP_STOP
+
+
+def test_a_small_step_after_the_slides_stopped_still_stops():
+    c = DecisionCore(mount=DIP_MOUNT)
+    t = _after_the_curb(c)
+    d = _dip_read(c, t + c.mount.switch_s + 0.3, 0.10)
+    assert d.stop and d.reason == STEP_STOP
+
+
+def test_a_small_step_seen_come_in_from_further_out_still_stops():
+    c = DecisionCore(mount=DIP_MOUNT)
+    t = _after_the_curb(c)
+    for dt, dist in ((0.2, 0.9), (0.3, 0.6), (0.4, 0.3), (0.5, 0.0)):
+        d = _dip_read(c, t + dt, 0.10, dist)
+    assert d.stop and d.reason == STEP_STOP
 
 
 def test_a_real_curb_seen_further_on_while_the_slides_move_still_counts():

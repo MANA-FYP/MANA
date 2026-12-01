@@ -6,6 +6,7 @@ mana_core:
     use_sim_time: true
     front_wheels_m: 0.47  # the front wheels' edge: axle 0.32 m ahead, radius 0.15 m
     front_tracks_m: 1.1  # the tracks' front end: 2.2 m long, centred on the chassis
+    ride_dip_m: 0.15  # the chassis drops 0.115 m at most while the slides move after a change to wheels
     camera_m: 0.35  # frames.SENSORS camera_link
     depth_camera_m: 0.35  # depth_link
     lidar_m: 0.4  # lidar_link
