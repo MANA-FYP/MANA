@@ -217,6 +217,19 @@ def test_a_flight_of_stairs_climbs_to_the_upper_floor_one_riser_at_a_time(seed):
     assert c.ground(29.5, on_floor) == pytest.approx(c.upper)
 
 
+def test_the_mapping_wall_is_only_there_when_asked_and_is_above_the_lidar_plane(capsys):
+    """For a map that reaches past the north door (the lidar passes over the plaza's barrier)."""
+    assert main(["--start", "hall"]) == 0
+    assert "mapping_wall" not in capsys.readouterr().out
+    assert main(["--start", "hall", "--mapping-wall"]) == 0
+    out = capsys.readouterr().out
+    assert "mapping_wall" in out
+    c = build()
+    barrier = next(b for b in c.boxes if b.name == "edge_north")
+    lidar_z = c.starts["hall"][3] + 0.63  # the lidar's plane above the hall's floor (core.yaml)
+    assert barrier.z1 < lidar_z  # why the wall is needed
+
+
 def test_floor_patches_differ_in_friction_and_keep_the_floor_flat_and_clear():
     c = build()
     mu = {b.name: b.mu for b in c.boxes if b.mu is not None}

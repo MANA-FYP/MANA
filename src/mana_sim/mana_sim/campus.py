@@ -601,8 +601,14 @@ def main(argv=None) -> int:
     p.add_argument("--start", default="plaza", help="where the chair starts (a name in the file)")
     p.add_argument("--walkers", action="store_true",
                    help="people walking across the plaza, the corridor and the hall")  # fmt: skip
+    p.add_argument("--mapping-wall", action="store_true",
+                   help="a wall in the plaza north of the north door, at the lidar's height: for "
+                        "making a map only (the lidar passes over the barrier there, so a map "
+                        "made in the hall has no free space beyond the door)")  # fmt: skip
     a = p.parse_args(argv)
     c = build(None if a.seed is None else Variation.from_seed(a.seed))
+    if a.mapping_wall:
+        c.boxes.append(Box("mapping_wall", 8, 28, 33.4, 33.6, 0.12, 2.3, (0.5, 0.5, 0.5)))
     if a.start not in c.starts:
         p.error(f"no start {a.start!r}: one of {', '.join(c.starts)}")
     sys.stdout.write(to_sdf(c, a.start, a.seed, a.walkers))
