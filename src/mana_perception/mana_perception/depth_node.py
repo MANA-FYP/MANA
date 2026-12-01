@@ -184,12 +184,20 @@ class DepthNode(Node):
             self.warned.add(text)
             self.get_logger().warning(text)
 
+    def due(self, now: Time) -> bool:
+        """A frame is read when nine tenths of a period (1 / rate_hz) have passed since the last
+        one read. A whole period skipped every other frame of the 10 Hz camera in Gazebo (5.0
+        reports a second with nothing ahead, lab, 2 Dec): a frame arrived a hair under 0.1 s after
+        the last by the node's clock. A camera faster than rate_hz is still read at about it.
+        """
+        return self.last is None or (now - self.last).nanoseconds / 1e9 >= 0.9 * self.period_s
+
     def on_image(self, m: Image) -> None:
         if self.cam is None:
             self.warn_once("no camera info yet on depth/camera_info; skipping depth frames")
             return
         now = self.get_clock().now()  # not the frame's stamp, which some cameras leave at 0
-        if self.last is not None and (now - self.last).nanoseconds / 1e9 < self.period_s:
+        if not self.due(now):
             return
         image = dp.to_metres(m.encoding, m.height, m.width, m.step, m.data, bool(m.is_bigendian))
         if image is None:
