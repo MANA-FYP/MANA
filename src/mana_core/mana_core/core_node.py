@@ -38,6 +38,7 @@ from mana_msgs.msg import (
     ObstacleReport,
     PositionReport,
     PresenceReport,
+    SoundReport,
     UserCommand,
     UserMessage,
     WayReport,
@@ -89,6 +90,7 @@ class CoreNode(Node):
         self.create_subscription(PositionReport, "position", self.on_position, 10)
         self.create_subscription(LinkReport, "link", self.on_link, 10)
         self.create_subscription(PresenceReport, "presence", self.on_presence, 10)
+        self.create_subscription(SoundReport, "sound", self.on_sound, 10)
         self.create_subscription(HealthReport, "health", self.on_health, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         # which way is open when the way ahead is blocked, from the 3D camera's three corridors
@@ -203,6 +205,15 @@ class CoreNode(Node):
             return self.ignore("presence report", m)
         self.core.on_presence(
             d.PresenceReport(self.measured(m), m.trust, source, m.present, m.zone)
+        )
+
+    def on_sound(self, m: SoundReport) -> None:
+        try:
+            kind = d.SoundKind(m.kind)
+        except ValueError:
+            return self.ignore("sound report", m)
+        self.core.on_sound(
+            d.SoundReport(self.measured(m), m.trust, kind, m.confidence, m.bearing_rad)
         )
 
     def on_health(self, m: HealthReport) -> None:

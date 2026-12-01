@@ -24,6 +24,15 @@ the stairs down at the north door. The arms:
 
 Runs recorded as "autopilot" (before the split) are read as nav2.
 
+stairs_edge for the Nav2 arms: their goal is the same (18, 28.5), on the plaza below the stairs, so
+Nav2 must plan through the door and over the edge, which its lidar cannot see (the stairs lie
+below the lidar's plane). That needs a map with free space beyond the door: the map from the
+hall alone ends at the door (the lidar passes over the plaza's barrier), the planner answers
+"goal outside bounds" and every run aborts. Make the map with
+`tools/indoor_localisation.sh --world campus --route campus_study --mapping-wall`: a wall in the
+plaza, at the lidar's height, gives the rays through the door something to end on, so the cells
+between are free. The study's own world has no such wall.
+
 The user (ManualDriver) steers at the goal with a heading that wanders (a seeded random drift),
 and in some runs (a seeded draw) does not see the hazard until it is in front of them; in the
 others they stop when something is within 2 m straight ahead (ahead_m). A run ends at the goal, a

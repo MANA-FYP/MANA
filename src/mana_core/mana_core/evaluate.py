@@ -27,6 +27,7 @@ from mana_core.decision import (
     PositionReport,
     PresenceReport,
     Priority,
+    SoundReport,
 )
 from mana_core.messages import Message as Heard
 from mana_core.messages import MessageQueue, direction
@@ -47,6 +48,8 @@ def feed(core: DecisionCore, report) -> None:
         core.on_link(report)
     elif isinstance(report, PresenceReport):
         core.on_presence(report)
+    elif isinstance(report, SoundReport):
+        core.on_sound(report)
     else:
         core.on_motion(report)
 

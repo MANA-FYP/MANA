@@ -34,8 +34,10 @@ ROUTES = {
         (12.0, 9.0),
     ],  # fmt: skip
 }
-# the same, with a leg from the hall's east end to 2.5 m before the stairs' top (y 26), so that the
-# map reaches the plaza below them (the assistance study's autopilot plans to the north door's goal)
+# the same, with a leg from the hall's east end to 2.5 m before the stairs' top (y 26). The lidar's
+# plane passes over the plaza's barrier, so the map ends at the door unless it is made with
+# `indoor_localisation.sh --mapping-wall` (a wall in the plaza), which the assistance study's
+# stairs_edge goal, beyond the door, needs for Nav2 to plan to it
 ROUTES["campus_study"] = [*ROUTES["campus"][:6], (18.0, 23.5), *ROUTES["campus"][5:]]
 
 COLUMNS = ["t", "gx", "gy", "gyaw", "mx", "my", "myaw", "ox", "oy", "oyaw"]

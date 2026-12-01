@@ -13,6 +13,7 @@ from mana_msgs.msg import (
     GroundReport,
     LinkReport,
     PresenceReport,
+    SoundReport,
     UserCommand,
     UserMessage,
 )
@@ -109,6 +110,37 @@ def test_a_person_sensed_by_wifi_slows_down_and_never_stops(ros):
         )
         report.header.stamp = stamp
         presence.publish(report)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+
+    warned = [m for m in messages if m.text == said]
+    assert warned and warned[0].priority == UserMessage.WARNING
+    slowed = [d for d in drives if d.reason == said]
+    assert slowed and all(d.speed_limit == pytest.approx(0.3) and not d.stop for d in slowed)
+
+
+def test_a_siren_heard_slows_down_and_never_stops(ros):
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    drives, messages = [], []
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    sound = probe.create_publisher(SoundReport, "sound", 10)
+    ground = probe.create_publisher(GroundReport, "ground", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    said = "A siren on your left, slowing down"
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end and not any(m.text == said for m in messages):
+        stamp = core.get_clock().now().to_msg()
+        for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA):  # level ground ahead
+            flat = GroundReport(source=source, ground=GroundReport.FLAT, trust=0.9)
+            flat.header.stamp = stamp
+            ground.publish(flat)
+        report = SoundReport(kind=SoundReport.SIREN, confidence=0.8, bearing_rad=1.57, trust=0.9)
+        report.header.stamp = stamp
+        sound.publish(report)
         executor.spin_once(timeout_sec=0.05)
     for node in (core, probe):
         node.destroy_node()

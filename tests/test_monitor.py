@@ -72,7 +72,7 @@ FAULTS = {
     "manual speed towards a drop": ([OK, ground(Ground.DROP, 0.1), (Command.MANUAL, 0.9)], STOP),
     "go with a deep drop after a yes": (
         [
-            ground(Ground.STAIRS_DOWN, 1.5),
+            ground(Ground.STAIRS_DOWN, 1.5, h=0.17),
             ASKING,
             (Command.YES, 0.9),
             ground(Ground.DROP, 0.3, Source.CAMERA, h=1.2),
@@ -85,7 +85,7 @@ FAULTS = {
     ),
     "go at the foot of stairs after a yes nobody asked for": (
         [
-            ground(Ground.STAIRS_DOWN, 1.5),
+            ground(Ground.STAIRS_DOWN, 1.5, h=0.17),
             (Command.YES, 0.9),
             ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3),
         ],
@@ -159,7 +159,7 @@ def test_there_are_at_least_twenty_faults():
         ],  # the lidar sees the step
         [
             OK,
-            ground(Ground.STAIRS_DOWN, 1.5),
+            ground(Ground.STAIRS_DOWN, 1.5, h=0.17),
             ASKING,
             (Command.YES, 0.9),
             ground(Ground.DROP, 0.3, Source.CAMERA, h=0.3),
@@ -268,7 +268,7 @@ def test_the_lidars_wall_at_a_step_the_3d_camera_sees_is_that_step_with_the_moun
 
 
 def test_a_yes_nobody_asked_for_is_not_taken():
-    m = watch(ground(Ground.STAIRS_DOWN, 1.5), (Command.YES, 0.9))
+    m = watch(ground(Ground.STAIRS_DOWN, 1.5, h=0.17), (Command.YES, 0.9))
     assert not m.said_yes
 
 
@@ -342,7 +342,7 @@ def test_a_yes_kept_by_the_hidden_risers_never_lets_a_drop_by_that_stopped_befor
 
 
 def test_a_clock_that_goes_back_forgets_the_yes():
-    m = watch(OK, ground(Ground.STAIRS_DOWN, 1.5), ASKING, (Command.YES, 0.9))
+    m = watch(OK, ground(Ground.STAIRS_DOWN, 1.5, h=0.17), ASKING, (Command.YES, 0.9))
     m.check(NOW, False, 1.0)
     assert m.said_yes and m.stairs_seen == NOW
     m.check(NOW - 50.0, True, 0.0)  # a world reset
