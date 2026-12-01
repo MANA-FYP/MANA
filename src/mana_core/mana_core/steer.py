@@ -22,8 +22,9 @@ corridor narrower than the device is never open, so a gap too narrow is "blocked
   sides." (messages.WayTeller) stay as they are.
 
 This only advises: it never stops, never releases a stop and never raises a speed. The core node
-caps the speed while a side is told (automatic mode), and the obstacle stop and the monitor are
-unchanged.
+caps the speed at Limits.slow while a side is told (in manual mode too: a person at full speed
+met the obstacle stop before they had moved over, Gazebo), and the obstacle stop, its distances and
+the monitor are unchanged.
 """
 
 import math

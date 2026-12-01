@@ -270,10 +270,12 @@ class CoreNode(Node):
         now = self.get_clock().now()
         dec = self.core.tick(now.nanoseconds / 1e9)
         side = self.steer.hint(now.nanoseconds / 1e9) if self.controller == "mana" else 0
-        # going round something in automatic mode: at the slow speed (only ever lower; a stop
-        # stays a stop, and the monitor below still checks the result)
-        if side and self.core.automatic and not dec.stop:
-            dec = replace(dec, speed_limit=min(dec.speed_limit, self.core.limits.slow))
+        # going round something: at the slow speed, in manual mode too, so that there is time to
+        # move over before the obstacle stop (only ever lower: a stop stays a stop, the stop
+        # distances stay the tree's, and the monitor below still checks the result)
+        if side and not dec.stop and dec.speed_limit > self.core.limits.slow:
+            dec = replace(dec, speed_limit=self.core.limits.slow)
+            self.core.on_override(dec.stop, dec.speed_limit)  # the travel counts from it
         if self.controller == "mana":
             asking = dec.reason == d.ASK_DOWN
             v = self.monitor.check(now.nanoseconds / 1e9, dec.stop, dec.speed_limit, asking)

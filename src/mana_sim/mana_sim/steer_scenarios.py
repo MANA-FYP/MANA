@@ -3,7 +3,7 @@ Pure Python, no ROS.
 
 The user's ask: "if a chair is ahead it should say move left or right a little until that hazard
 is clear and then go ahead". Each run puts chair-sized boxes (0.6 x 0.6 m, 0.9 m high) on flat
-ground 10 m wide (no ramp, no edge near: only the boxes), the chair facing them 4.7 m off, and is
+ground 20 x 10 m (no ramp, no edge near: only the boxes), the chair facing them 7.7 m off (so the start-up lines are said before they are near), and is
 played twice:
 - manual: a scripted person drives (the supervisor's channel, cmd_vel/supervisor) at 0.6 m/s and
   does what they hear: "move a little to your left" moves one corridor left, "Way clear, go
@@ -34,11 +34,11 @@ class SteerRun:
     sides: tuple[int, ...]  # the sides that are right to tell; none: no way through, stop
     note: str
     start_x: float = 0.0  # the chair's centre
-    end_x: float = 8.0  # and where the run ends, past the boxes
+    end_x: float = 11.0  # and where the run ends, past the boxes
     duration_s: float = 60.0
 
 
-def _chair(y: float, name: str = "chair", x: float = 5.0) -> Box:
+def _chair(y: float, name: str = "chair", x: float = 8.0) -> Box:
     return Box(name, x, CHAIR, y=y, color=(0.55, 0.35, 0.2))
 
 

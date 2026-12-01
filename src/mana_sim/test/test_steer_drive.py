@@ -69,7 +69,7 @@ def test_the_world_has_flat_wide_ground_the_chair_at_the_start_and_the_boxes():
     out = ss.world_for(sdf, ss.RUNS["steer_gap"])
     assert "ramp" not in out and "20 10 0.1" in out
     assert "<pose>0 0 0.38 0 0 0</pose>" in out
-    assert '<model name="chair2">' in out and "<pose>5 1.75 0.45 0 0 0</pose>" in out
+    assert '<model name="chair2">' in out and "<pose>8 1.75 0.45 0 0 0</pose>" in out
 
 
 def test_the_gaps_against_the_corridors_of_the_3d_camera():
@@ -87,7 +87,7 @@ def test_the_gaps_against_the_corridors_of_the_3d_camera():
 
 
 def test_clearance_between_the_footprint_and_a_box():
-    box = ss.Box("chair", 5.0, ss.CHAIR)
+    box = ss.Box("chair", 5.0, ss.CHAIR)  # as a run's chairs, at 5 m
     assert ss.clearance_m(0.0, 0.0, 0.0, box) == pytest.approx(5.0 - 0.3 - 1.1)
     assert ss.clearance_m(3.6, 0.0, 0.0, box) == 0.0  # the tip at the face
     assert ss.clearance_m(5.0, 0.9, 0.0, box) == pytest.approx(0.9 - 0.4 - 0.3)
@@ -101,7 +101,7 @@ def sample(t, x, y=0.0):
 def test_the_marks_of_a_run_that_goes_round():
     run = ss.RUNS["steer_right"]
     heard = [(3.0, "Obstacle ahead, move a little to your left."), (8.0, "Way clear, go ahead.")]
-    trace = {"heard": heard, "samples": [sample(0, 0), sample(30, 8.1, 0.9)], "min_clear_m": 0.2}
+    trace = {"heard": heard, "samples": [sample(0, 0), sample(30, 11.1, 0.9)], "min_clear_m": 0.2}
     assert all(ok for _, ok, _ in ss.score(run, trace))
     flip = heard[:1] + [(5.0, "Obstacle ahead, move a little to your right.")] + heard[1:]
     marks = {t: ok for t, ok, _ in ss.score(ss.RUNS["steer_centre"], {**trace, "heard": flip})}
@@ -116,7 +116,7 @@ def test_the_marks_of_a_run_that_goes_round():
 def test_the_marks_of_a_run_with_no_way_through():
     run = ss.RUNS["steer_narrow"]
     heard = [(4.0, "Way ahead blocked, and to both sides.")]
-    trace = {"heard": heard, "samples": [sample(0, 0), sample(30, 2.5)], "min_clear_m": 1.1}
+    trace = {"heard": heard, "samples": [sample(0, 0), sample(30, 5.5)], "min_clear_m": 1.1}
     assert all(ok for _, ok, _ in ss.score(run, trace))
     told = {**trace, "heard": [(3.0, "Obstacle ahead, move a little to your left."), *heard]}
     assert not all(ok for _, ok, _ in ss.score(run, told))
