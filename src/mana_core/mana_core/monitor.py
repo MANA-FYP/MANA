@@ -136,14 +136,15 @@ class Monitor:
         ahead = min(self.mount.ahead_of_sensor(report.source, m, False, body) for m in Mode)
         return max(0.0, report.distance_m - ahead)
 
-    def _stop_reason(self, now: float, speed_limit: float) -> str | None:
+    def _track(self, now: float) -> list[GroundReport]:
+        """The yes and the foot, kept or lapsed by what is in sight now: run at every check, the
+        core's stops too, so a gap while it stops is a gap (#342). Returns the fresh grounds."""
         lim = self.lim
-        if self.user_stop:
-            return "the user said stop"
-        # the stop distances hold where the host stands still: it goes on for travel_m at this speed
-        reach = self.mount.travel_m(min(speed_limit, TOP))
         grounds = [g for g in self.ground.values() if self._fresh(g, now)]
-        stairs = any(g.ground == Ground.STAIRS_DOWN for g in grounds)
+        # a flight's riser: a deeper or unknown step keeps nothing (a pit read as stairs down)
+        stairs = any(
+            g.ground == Ground.STAIRS_DOWN and g.step_height_m <= lim.riser_max_m for g in grounds
+        )
         # the stairs still in sight after the yes, as the core has it (DecisionCore._still_down):
         # their own stairs down, or the camera classifier's stairs while the 3D camera reads the
         # hidden risers as a shallow drop. At the top edge in Gazebo (30 Nov, run 10) the 3D
@@ -162,6 +163,15 @@ class Monitor:
         self.yes_seen = now if still else self.yes_seen
         self.said_yes = self.said_yes and now - self.yes_seen <= lim.down_forget_s
         self.foot_ok = self.foot_ok and now - self.stairs_seen <= lim.down_forget_s
+        return grounds
+
+    def _stop_reason(self, now: float, speed_limit: float) -> str | None:
+        lim = self.lim
+        if self.user_stop:
+            return "the user said stop"
+        # the stop distances hold where the host stands still: it goes on for travel_m at this speed
+        reach = self.mount.travel_m(min(speed_limit, TOP))
+        grounds = self._track(now)
         for g in grounds:
             near = self._from_front(g) <= lim.edge_m + reach  # False for NaN
             # after a yes, a shallow drop is the foot of those stairs, as in the core
@@ -171,8 +181,8 @@ class Monitor:
             # a yes kept by the hidden risers lets by only stairs a riser can be: a deeper or
             # unknown step is stopped for until a sensor's own stairs down vouch for the yes
             # (review of #340: a pit read as stairs down beside the flight)
-            riser = self.said_yes and g.step_height_m <= lim.riser_max_m  # False for NaN
-            if near and g.ground == Ground.STAIRS_DOWN and not (self.foot_ok or riser):
+            riser = (self.said_yes or self.foot_ok) and g.step_height_m <= lim.riser_max_m
+            if near and g.ground == Ground.STAIRS_DOWN and not riser:  # False for NaN
                 return "stairs down within the stop distance"
         steps = [  # where the 3D camera sees a step begin: the lidar's wall there is that step
             g.distance_m + self._sensor_m(g.source)
@@ -218,6 +228,7 @@ class Monitor:
         if asking:
             self.asked_at = now
         if stop:  # a stop is as cautious as it gets, whatever speed comes with it
+            self._track(now)
             return Verdict(True, speed_limit)
         if why := self._stop_reason(now, speed_limit):
             return self._override(True, 0.0, why)

@@ -1,0 +1,148 @@
+"""#342, the questions left after #344: what a yes to stairs down may carry the chair past.
+
+Q3: after a yes the core took a 3D-camera drop up to down_drop_m near the flight's start for the
+flight, with no second sensor; a 0.5 to 0.8 m pit there went by. Q2: the monitor's yes never
+lapsed while the core itself said stop, so a deep stairs down could pass it after the gap.
+Also: stairs down of unknown step are no flight's riser after a yes."""
+
+import math
+
+import pytest
+from mana_core.decision import (
+    ASK_DOWN,
+    Command,
+    Ground,
+    GroundReport,
+    MotionReport,
+    ObstacleReport,
+    Source,
+)
+from mana_core.monitor import Monitor
+
+from tests.test_decision import CAM, CLS, DEPTH, LIM, NOW, SIM, fed, ground, yes_at
+from tests.test_monitor import Watched
+
+STOP_DROP = "Drop ahead, stopping"
+STOP_STAIRS = "Stairs down ahead, stopping"
+PITCHED = 0.1  # nose down on the flight, past level_rad: what lets one sensor's reading by
+
+
+def drop(at, d, step, src=DEPTH):
+    return GroundReport(at, 0.9, src, Ground.DROP, d, step)
+
+
+# ---- Q3: the relabel after a yes needs a riser-high step, or a second sensor's stairs down
+
+
+@pytest.mark.parametrize("step", [0.5, 0.63, 0.8])
+def test_after_a_yes_a_pit_at_the_flights_start_with_no_second_sensor_still_stops(step):
+    """A 0.5 to 0.8 m drop at 0 m, the 3D camera alone, right after riser-high stairs down were
+    read where the yes was given: not the flight (the tip-over frame of #342 reads like it)."""
+    c = yes_at(0.0, SIM)
+    d = fed(c, (ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.0, step)), NOW + 0.2, PITCHED)
+    assert (d.stop, d.reason) == (True, STOP_DROP)
+
+
+@pytest.mark.parametrize("step", [0.17, 0.25])
+def test_after_a_yes_a_riser_high_drop_at_the_flights_start_is_the_flight(step):
+    """The hidden risers past the top edge, read as one riser-high drop: the chair goes on."""
+    c = yes_at(0.0, SIM)
+    d = fed(c, (ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.0, step)), NOW + 0.2, PITCHED)
+    assert not d.stop
+
+
+def test_after_a_yes_a_deep_drop_with_a_second_sensors_stairs_down_is_still_the_flight():
+    """A second sensor's own stairs down vouch for the flight, as before (#52, #173)."""
+    c = yes_at(0.0, SIM)
+    d = fed(c, (ground(CAM, Ground.STAIRS_DOWN), drop(NOW + 0.2, 0.0, 0.52)), NOW + 0.2, PITCHED)
+    assert not d.stop
+
+
+# ---- stairs down of unknown step after a yes
+
+
+def test_after_a_yes_stairs_down_of_unknown_step_with_a_second_sensor_stop():
+    c = yes_at(1.0, SIM)
+    both = (
+        ground(CAM, Ground.STAIRS_DOWN),
+        GroundReport(NOW + 0.2, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.2, math.nan),
+    )
+    d = fed(c, both, NOW + 0.2)
+    assert (d.stop, d.reason) == (True, STOP_STAIRS)
+
+
+def test_after_a_yes_stairs_down_with_a_riser_step_and_a_second_sensor_go_on():
+    c = yes_at(1.0, SIM)
+    both = (
+        ground(CAM, Ground.STAIRS_DOWN),
+        GroundReport(NOW + 0.2, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.2, 0.17),
+    )
+    assert not fed(c, both, NOW + 0.2).stop
+
+
+# ---- Q2: the monitor's timers run while the core says stop
+
+
+def _monitor_with_a_yes():
+    m = Monitor()
+    m.on_ground(GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.5, 0.17))
+    m.check(NOW, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    assert not m.check(NOW + 0.1, False, 1.0).overridden and m.said_yes
+    return m
+
+
+@pytest.mark.parametrize("step", [0.6, 1.5, math.nan])
+def test_after_a_stop_gap_a_deep_or_unknown_stairs_down_stops_the_monitor(step):
+    """The core says stop for 3 s (a drop, an obstacle) with nothing seen: the yes lapses, and a
+    deep stairs down after it is stopped for, not let by on the old yes."""
+    m = _monitor_with_a_yes()
+    for k in range(1, 31):
+        m.check(NOW + 0.1 + k / 10, True, 0.0)
+    t = NOW + 3.2
+    m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.3, step))
+    v = m.check(t, False, LIM.slow)
+    assert v.stop and v.reason == "stairs down within the stop distance"
+
+
+@pytest.mark.parametrize("step", [0.6, 1.5, math.nan])
+def test_riser_high_stairs_just_seen_never_let_a_deep_or_unknown_one_by(step):
+    """The monitor's yes and foot are kept by riser-high stairs down only: a deeper or unknown
+    step right after them (a pit read as stairs down) is stopped for."""
+    m = _monitor_with_a_yes()
+    t = NOW + 0.2
+    m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.3, step))
+    v = m.check(t, False, LIM.slow)
+    assert v.stop and v.reason == "stairs down within the stop distance"
+
+
+def test_a_tree_that_goes_on_after_a_core_stop_gap_is_held_by_the_monitor():
+    """Paired core and monitor, as core_node drives them: after the yes the core stops for an
+    obstacle for 3.7 s, the stairs out of sight; then, with a fault in the tree that goes on, a
+    0.6 m stairs down 0.2 m ahead. The monitor's yes lapsed in the gap: it stops the chair."""
+    Watched.made, Watched.mount, Watched.tamper = [], SIM, None
+    c = Watched()
+    for k in range(3):
+        c.on_ground(GroundReport(NOW + k / 10, 0.63, CLS, Ground.STAIRS_UP))
+        c.on_ground(GroundReport(NOW + k / 10, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62))
+        c.on_motion(MotionReport(NOW + k / 10, 0.9))
+        d = c.tick(NOW + k / 10)
+    assert d.reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    for k in range(3, 40):
+        at = NOW + k / 10
+        c.on_ground(GroundReport(at, 0.9, CAM, Ground.FLAT))
+        c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.FLAT))
+        c.on_obstacle(ObstacleReport(at, 0.9, Source.LIDAR, 0.3))
+        c.on_motion(MotionReport(at, 0.9))
+        assert c.tick(at).stop
+    at = NOW + 4.6  # the obstacle is gone
+    c.on_ground(GroundReport(at, 0.9, CAM, Ground.FLAT))
+    c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.2, 0.6))
+    c.on_motion(MotionReport(at, 0.9))
+    Watched.tamper = staticmethod(lambda dec: {"stop": False, "speed_limit": 1.0, "mode": dec.mode})
+    try:
+        dec = c.tick(at)
+    finally:
+        Watched.tamper = None
+    assert dec.stop and c.monitor.overrides == 1

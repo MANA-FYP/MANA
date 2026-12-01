@@ -934,7 +934,11 @@ class DecisionCore:
             and r.distance_m <= edge
             and (
                 down - {SENSOR_OF.get(r.source, r.source)}
-                or (recent and abs(self._place_m(r.source) - self.down_start_m) <= lim.down_near_m)
+                or (
+                    recent
+                    and r.step_height_m <= lim.riser_max_m  # NaN never is
+                    and abs(self._place_m(r.source) - self.down_start_m) <= lim.down_near_m
+                )
             )
             else r
             for r in found
@@ -1019,8 +1023,8 @@ class DecisionCore:
         """The 3D camera's own stairs down with a step deeper than riser_max_m. mana_perception's
         reader never sends one (a first step down taller than a riser is a drop there, #310), so
         this holds that limit for any other depth driver. A step of unknown depth is left as it
-        is: the scripted world and the tests send stairs down without one. Not a drop the core
-        takes for the stairs (_grounds: the hidden risers at the top edge, or the floor at the
+        is, unless there is a yes: then it is not known to be a flight's riser (#342). Not a drop
+        the core takes for the stairs (_grounds: the hidden risers at the top edge, or the floor at the
         foot, a drop up to down_drop_m), so it is asked of the report as the sensor gave it; nor the
         classifier's (it has no depth)."""
         own = self.ground.get(report.source)
@@ -1028,7 +1032,10 @@ class DecisionCore:
             report.source == Source.DEPTH_CAMERA
             and own is not None
             and own.ground == Ground.STAIRS_DOWN
-            and own.step_height_m > self.limits.riser_max_m  # NaN never is
+            and (
+                own.step_height_m > self.limits.riser_max_m
+                or (self.down_ok and math.isnan(own.step_height_m))  # no riser known after a yes
+            )
         )
 
     def _the_flight(self, report: GroundReport) -> bool:
