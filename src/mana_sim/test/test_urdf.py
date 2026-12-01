@@ -52,3 +52,8 @@ def test_the_drive_controller_has_the_wheels_of_the_sdf():
 def test_the_lift_gains_are_those_of_the_sdf():
     assert "<p_gain>20000</p_gain><i_gain>0</i_gain><d_gain>800</d_gain>" in SDF
     assert "p: 20000.0, i: 0.0, d: 800.0" in CONTROLLERS
+
+
+def test_the_diff_drive_turns_for_the_skid_steer_scrub():
+    # measured in Gazebo: the chair turned 0.66 of the commanded rate with the multiplier at 1
+    assert re.search(r"wheel_separation_multiplier: 1\.5", CONTROLLERS)
