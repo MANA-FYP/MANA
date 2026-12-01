@@ -11,7 +11,10 @@ The turn is the only thing set here: the host still caps the speed and holds eve
 import math
 
 SHIFT_M = 0.9  # one corridor: the chair's 0.8 m and 0.05 m each side (depth_node device_width_m)
-MAX_ANGLE_RAD = 0.5  # off the route's heading while moving over
+# off the route's heading while moving over. Not more: the 3D camera's corridors turn with the
+# chair, and at 0.5 rad, moving left towards a gap between two chairs, the far chair beyond the gap
+# stood in the corridor ahead and the left one, and the advice turned to the right (Gazebo, 1 Dec)
+MAX_ANGLE_RAD = 0.25
 K_LINE = 1.0  # rad of heading per metre off the line
 K_YAW = 2.0  # rad/s of turn per rad of heading error
 TURN_MAX = 0.6  # rad/s, below the host's TURN_MAX

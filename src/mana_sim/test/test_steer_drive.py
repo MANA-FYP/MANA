@@ -4,7 +4,7 @@ world and marks (steer_scenarios.py). Pure Python."""
 import math
 
 import pytest
-from mana_sim.steer_drive import SHIFT_M, Sidestep, yaw_of
+from mana_sim.steer_drive import MAX_ANGLE_RAD, SHIFT_M, Sidestep, yaw_of
 
 from mana_sim import steer_scenarios as ss
 
@@ -23,10 +23,10 @@ def drive(step: Sidestep, sides, v=0.36, dt=0.05, pose=(0.0, 0.0, 0.0)):
 
 
 def test_a_side_moves_the_chair_one_corridor_over_and_on_along_the_route():
-    poses = drive(Sidestep(), [LEFT] * 400)  # 20 s
+    poses = drive(Sidestep(), [LEFT] * 600)  # 30 s
     x, y, yaw = poses[-1]
     assert y == pytest.approx(SHIFT_M, abs=0.05) and abs(yaw) < 0.05
-    assert max(abs(p[2]) for p in poses) <= 0.5 + 1e-6  # never more than 0.5 rad off the route
+    assert max(abs(p[2]) for p in poses) <= MAX_ANGLE_RAD + 1e-6  # never further off the route
     x, y, _ = drive(Sidestep(), [RIGHT] * 400)[-1]
     assert y == pytest.approx(-SHIFT_M, abs=0.05)
 
