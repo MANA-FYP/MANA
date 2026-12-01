@@ -13,6 +13,8 @@ speed as in the route check):
   brake_plain     the same lane, STOP said on the plain plaza at cruise speed
   brake_polished  STOP said 2 m into the polished patch
   brake_rubber    STOP said 2 m into the rubber patch
+  brake_wet       STOP said 2 m into the wet patch (mu 0.1)
+  accel_*         pulling away from standing on the polished, rubber or wet patch
 `run` writes <id>.json: the chair's true pose, speed and the wheels' speed at 20 Hz beside every
 drive request, the motion report's slip flag and what the user is told. `score` reads those. The
 scoring is pure Python (see tests/test_phys_check.py); only `run` needs ROS 2.
@@ -41,12 +43,13 @@ LANE_X = cp.FRICTION_LANE_X
 SLOPE_RUN = cp.SLOPE_RISE_M / math.tan(math.radians(cp.SLOPE_DEG))
 SLOPE_FAR = cp.SLOPE_Y + 2 * SLOPE_RUN + cp.SLOPE_DECK_M
 SLOPE_CX = sum(cp.SLOPE_X) / 2
-LANE_END = cp.FRICTION_Y0 + 3 * cp.FRICTION_LEN_M + 2.0
+LANE_END = cp.FRICTION_Y0 + 4 * cp.FRICTION_LEN_M - 1.0
 PATCH_Y = {  # y where a patch starts
     "plain": -5.0,
     "polished": cp.FRICTION_Y0,
     "rubber": cp.FRICTION_Y0 + cp.FRICTION_LEN_M,
     "split": cp.FRICTION_Y0 + 2 * cp.FRICTION_LEN_M,
+    "wet": cp.FRICTION_Y0 + 3 * cp.FRICTION_LEN_M,
 }
 # (start, goal, y at which STOP is said or None, time limit in simulation s)
 CASES = {
@@ -55,6 +58,11 @@ CASES = {
     "brake_plain": ("before_friction", (LANE_X, LANE_END), -2.0, 80.0),
     "brake_polished": ("before_friction", (LANE_X, LANE_END), PATCH_Y["polished"] + 2.0, 80.0),
     "brake_rubber": ("before_friction", (LANE_X, LANE_END), PATCH_Y["rubber"] + 2.0, 80.0),
+    "brake_wet": ("before_friction", (LANE_X, LANE_END), PATCH_Y["wet"] + 2.0, 80.0),
+    # pulling away from standing, 1 m into a patch, towards 6 m on
+    "accel_polished": ("on_polished", (LANE_X, PATCH_Y["polished"] + 7.0), None, 60.0),
+    "accel_rubber": ("on_rubber", (LANE_X, PATCH_Y["rubber"] + 7.0), None, 60.0),
+    "accel_wet": ("on_wet", (LANE_X, PATCH_Y["wet"] + 7.0), None, 60.0),
 }
 STILL_MPS = 0.03  # at or under this the chair stands
 SLIP_MIN_MPS = 0.2  # as converters.wheel_slip: below this there is too little movement to tell
@@ -103,7 +111,7 @@ def stopping(rows: list[dict], y_cmd: float) -> dict:
 
 
 def patch_of(y: float) -> str:
-    return next((n for n in ("split", "rubber", "polished") if y >= PATCH_Y[n]), "plain")
+    return next((n for n in ("wet", "split", "rubber", "polished") if y >= PATCH_Y[n]), "plain")
 
 
 def slip_stats(rows: list[dict]) -> dict:
@@ -156,11 +164,15 @@ def summarise(case: str, payload_kg: float, tr: dict) -> dict:
         out["slope_slip"] = slip_stats(on)
     if case == "traverse":
         by: dict[str, dict] = {}
-        for n in ("plain", "polished", "rubber", "split"):
+        for n in ("plain", "polished", "rubber", "split", "wet"):
             part = [r for r in rows if patch_of(r["y"]) == n and r["y"] < PATCH_Y[n] + 8.0]
             by[n] = slip_stats(part)
             by[n]["top_speed"] = max((abs(r["v"]) for r in part), default=0.0)
         out["patches"] = by
+    if case.startswith("accel_"):
+        go = next((r for r in rows if abs(r["v"]) > 0.05), None)
+        fast = next((r for r in rows if abs(r["v"]) >= 1.0), None)
+        out["to_1mps_s"] = fast["t"] - go["t"] if go and fast else None
     if case.startswith("brake_"):
         out["stop"] = stopping(rows, CASES[case][2])
     return out

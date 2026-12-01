@@ -225,6 +225,7 @@ def test_floor_patches_differ_in_friction_and_keep_the_floor_flat_and_clear():
         "friction_rubber": 1.2,
         "friction_split_w": 0.3,
         "friction_split_e": 1.2,
+        "friction_wet": 0.1,
     }
     root = ET.fromstring(to_sdf(c))
     written = {
@@ -234,11 +235,16 @@ def test_floor_patches_differ_in_friction_and_keep_the_floor_flat_and_clear():
     }
     assert written == mu  # nothing else in the world sets a friction
     # flat to 2 mm (no lip for the wheels), and the lane is open ground, not a wall or a table
-    for y in (-4.0, 1.0, 9.0, 17.0, 23.0):
+    for y in (-4.0, 1.0, 9.0, 17.0, 23.0, 25.0, 31.0):
         z = c.ground(-30.5, y)
         assert z == pytest.approx(c.plaza, abs=0.003)
         assert not c.blocked(-30.5, y, 0.6, z)
     assert c.starts["before_friction"][:2] == (-30.5, -5.0)
+    for start, patch in (("on_polished", 0.3), ("on_rubber", 1.2), ("on_wet", 0.1)):
+        x, y = c.starts[start][:2]
+        under = [b for b in c.boxes if b.mu is not None and b.x0 <= x <= b.x1 and b.y0 <= y <= b.y1]
+        assert {b.mu for b in under} <= {patch, 0.3, 1.2}  # the seam of the split patch is not one
+        assert any(b.mu == patch for b in under)
     # the split patch changes under the chair's two sides: the lane's middle is its seam
     west, east = (b for b in c.boxes if b.name.startswith("friction_split"))
     assert west.x1 == east.x0 == -30.5 and west.mu < east.mu

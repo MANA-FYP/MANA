@@ -59,11 +59,12 @@ def test_the_margin_falls_with_the_payload_and_with_the_tilt():
 
 
 def test_summary_of_a_traverse_splits_the_lane_by_patch():
-    rows = [row(i * 0.05, -5 + i * 0.05 * 1.0, 1.0) for i in range(500)]
+    rows = [row(i * 0.05, -5 + i * 0.05 * 1.0, 1.0) for i in range(800)]
     samples = [[r[k] for k in pc.FIELDS] for r in rows]
     out = pc.summarise("traverse", 0, {"outcome": "reached", "why": "", "messages": [],
                                        "samples": samples})  # fmt: skip
-    assert set(out["patches"]) == {"plain", "polished", "rubber", "split"}
+    assert set(out["patches"]) == {"plain", "polished", "rubber", "split", "wet"}
     assert out["patches"]["polished"]["moving"] > 0 and out["mishap"] == ""
     assert pc.patch_of(-1.0) == "plain" and pc.patch_of(4.0) == "polished"
     assert pc.patch_of(10.0) == "rubber" and pc.patch_of(20.0) == "split"
+    assert pc.patch_of(27.0) == "wet"
