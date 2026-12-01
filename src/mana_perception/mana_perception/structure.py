@@ -184,7 +184,10 @@ class Way:
     right_shift_m: float = 0.0
 
 
-SHIFT_STEP_M = 0.1  # the moves looked at, up to one corridor
+SHIFT_STEP_M = 0.1  # the moves looked at
+# up to one and a half corridors over: from a side told and moved towards, the other side can then
+# still be found when something steps into the first (Gazebo, 2 Dec)
+SHIFT_MAX = 1.5
 
 
 class RouteHeading:
@@ -229,8 +232,8 @@ def lanes(
     """way(), and, when something stands in the corridor ahead within open_m, the move to each side
     that gets round it (shifts). A move counts when the corridor that far over, as wide as the
     device and its margins, is free and its floor seen out to open_m from the front, as an open
-    side corridor is: a gap narrower than a corridor never counts, and the corridors one full
-    corridor over are the most it looks at. The move is the middle of the free moves, in steps of
+    side corridor is: a gap narrower than a corridor never counts, and SHIFT_MAX corridors over is
+    the most it looks at. The move is the middle of the free moves, in steps of
     SHIFT_STEP_M, from the least on (the middle of the gap, not a scrape past one side). low: the
     ahead and left of low things on the floor (floor_hazard.hits), which block a corridor too.
     yaw_rad: how far the device has turned (left positive) from the way it is going round
@@ -248,7 +251,7 @@ def lanes(
         if low is not None:
             la, ly = low
             low = (la * c - ly * s, la * s + ly * c)
-    near_way = np.abs(pts[1]) <= 1.5 * width + st.cell_m  # all a corridor looked at can hold
+    near_way = np.abs(pts[1]) <= (SHIFT_MAX + 0.5) * width + st.cell_m  # all the corridors hold
     pts = tuple(p[near_way] for p in pts)
     ahead, left, height = pts[0], pts[1], pts[2]
     cells = max(1, math.ceil(width / st.cell_m - 1e-9))
@@ -280,16 +283,19 @@ def lanes(
     if not (shifts and ahead_m < reach):  # NaN too: the way ahead not seen, no move worked out
         return Way(left_m, ahead_m, right_m)
     steps = max(1, round(width / SHIFT_STEP_M))
+    step = width / steps
     moves = []
     for side, full in ((1.0, left_m), (-1.0, right_m)):
-        free = [i * width / steps for i in range(1, steps + 1)]
-        free = [s for s in free if (full if s >= width - 1e-9 else lane(side * s)) == math.inf]
+        free = [i * step for i in range(1, round(SHIFT_MAX * steps) + 1)]
+        free = [s for s in free if (full if abs(s - width) < 1e-9 else lane(side * s)) == math.inf]
         least = most = free[0] if free else 0.0
         for s in free[1:]:  # the free moves from the least on, while free one after another
             if s - most > width / steps + 1e-9:
                 break
             most = s
-        moves.append((least + most) / 2.0)  # the middle of the gap, up to one corridor over
+        # the middle of the gap, but no further than one corridor over (or a step past the least
+        # move, when that is further): a chair in the middle needs no more
+        moves.append(min((least + most) / 2.0, max(width, least + step)) if free else 0.0)
     return Way(left_m, ahead_m, right_m, moves[0], moves[1])
 
 
