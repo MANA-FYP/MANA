@@ -100,8 +100,10 @@ class Settings:
     tilt_span_m: float = 1.0
     tilt_fit_m: float = 0.03  # how closely that ground follows its line: stairs are off it by 5 cm
     # the chair's pitch changing faster than this (rad/s, PitchRate) is the chair tipping over an
-    # edge, not standing on a slope that goes on ahead: a drop at 0 m then is UNKNOWN (read_ground)
-    fast_pitch_rad_s: float = 0.4
+    # edge, not standing on a slope that goes on ahead: a drop at 0 m then is UNKNOWN (read_ground).
+    # Gazebo tracks: 0.22 rad/s onto the curb, 0.5 to 1.0 tipping level; wheels entering a 7 degree
+    # ramp at 0.8 m/s (axles 0.6 m apart): about 0.16
+    fast_pitch_rad_s: float = 0.15
 
 
 DEFAULTS = Settings()
@@ -489,14 +491,16 @@ def read_ground(
     top of a flight.
 
     pitch_rate_rad_s is how fast that pitch changes (PitchRate; 0 when unknown). Faster than
-    settings.fast_pitch_rad_s, a drop at 0 m is UNKNOWN: classify carries the plane the chair
-    stands on on ahead, as on a ramp, but a chair tipping level over the top step on tracks
-    (Gazebo stairs and curb, 1 Dec: pitch -0.20 to -0.28 rad, 0.6 to 1.0 rad/s) stands on no
-    plane that goes on, and the level landing ahead, under that plane, read as a drop at 0 m of
-    0.33 to 0.43 m. Its pitch was the IMU's at the frame's own stamp, and the landing read level
-    to 3 mm over 1.5 m: the pitch was right, the plane was not. A real drop at 0 m read in such a
-    frame is UNKNOWN too (the core slows), and DROP again in the next frame with the pitch
-    steady; a drop seen ahead (past 0 m) is not touched."""
+    settings.fast_pitch_rad_s, a drop at 0 m is UNKNOWN: classify measures the ground from the
+    plane the chair stands on (carried on ahead as on a ramp, or, climbing, under the camera at
+    its mounting height), but a chair pivoting on an edge stands on no such plane. Gazebo stairs
+    and curb on tracks, 1 Dec: tipping level over the top step (pitch -0.20 to -0.28 rad, 0.6 to
+    1.0 rad/s) the level landing ahead read as a drop at 0 m of 0.33 to 0.43 m; once climbing
+    onto the curb (-0.29 rad, steepening at 0.22 rad/s), 0.31 m. The pitch was the IMU's at the
+    frame's own stamp, and the landing read level to 3 mm over 1.5 m: the pitch was right, the
+    plane was not. A real drop at 0 m read in such a frame is UNKNOWN too (the core slows), and
+    DROP again in the next frame with the pitch steady; a drop seen ahead (past 0 m) is not
+    touched."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
     prof = profile(depth, seen_by, settings)
     r = classify(prof, settings, chair_pitch_rad, after_climb)

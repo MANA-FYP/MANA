@@ -4,6 +4,8 @@ real drop is still a drop: seen level, seen with the pitch steady, and seen ahea
 fixtures/gazebo_tip_over_top.npz is the frame that stopped the chair in Gazebo's curb scenario
 (1 Dec, ~/sim/out_b2p_diag/r1/curb on the lab): on tracks, tipping level over the top step,
 pitch -0.257 rad from the IMU at the frame's own stamp, rising 0.64 rad/s over the 0.2 s before it.
+The limit, 0.15 rad/s, is below the 0.22 rad/s of the chair climbing onto that curb, where a frame
+read a drop at 0 m too (~/sim/out_b2p_br_v04/r3/curb); no frame of that one was kept.
 """
 
 import math
@@ -51,7 +53,7 @@ def read_edge(edge_m, pitch=0.0, rate=0.0):
     return dp.read_ground(image, syn.CAMERA, chair_pitch_rad=pitch, pitch_rate_rad_s=rate)
 
 
-@pytest.mark.parametrize("rate", [0.0, 0.1, -0.1, 0.4], ids=["level", "noise", "-noise", "limit"])
+@pytest.mark.parametrize("rate", [0.0, 0.1, -0.1, 0.15], ids=["level", "noise", "-noise", "limit"])
 def test_a_drop_in_the_blind_zone_seen_level_is_a_drop(rate):
     r = read_edge(0.2, rate=rate)
     assert (r.ground, r.distance_m) == (dp.DROP, 0.0)
