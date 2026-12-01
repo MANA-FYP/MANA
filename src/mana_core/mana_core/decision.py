@@ -257,6 +257,11 @@ class Limits:
     # confirmed or still measured one: a curb seen from an oblique view flickers, and every
     # change of undercarriage moves the slides for switch_s without the chair moving
     tracks_min_s: float = 3.0
+    # after wheel slip the tracks stay this long: no wheel turns on tracks, so slip cannot be seen
+    # there, and tracks_min_s less the slides' switch_s gave 0.5 s of driving before the wheels
+    # went back down onto the same wet floor and slipped again (Gazebo, mu 0.1: 0 of 9 runs got
+    # 6 m in 60 s)
+    slip_tracks_s: float = 12.0
     down_forget_s: float = 1.5  # a yes to stairs down lapses once they are out of sight this long
     # after that yes, a drop no deeper than this is those stairs (#52): passing the top edge of the
     # campus's 12-riser flight, the 3D camera saw four 0.17 m risers as one 0.69 m drop (Gazebo)
@@ -354,6 +359,11 @@ class Mount:
     # the slides take this long: until then the longer front counts. Keep it equal to the
     # `switch_s` parameter of depth_node, which reads the ground past the tracks for as long
     switch_s: float = 2.5
+    # how much lower the body rides while the slides move after a change to wheels (the 3D camera
+    # with it): a step up no taller than this, read at the front by that camera alone in the
+    # switch_s after the change, is the chair's own ride height, not a step (_ride_dip). The
+    # simulated chair dropped 0.115 m at most, with reads up to 0.13 m. 0: not known, it stops.
+    ride_dip_m: float = 0.0
     # how far the chair goes after a stop is decided: at the speed it was last allowed, for
     # reaction_s, then braking at decel_mps2. A stop distance then holds where the chair stands
     # still, not where the stop was decided. 0: no allowance, as in the scripted world.
@@ -495,7 +505,8 @@ class DecisionCore:
         self.limits = limits or Limits()
         self.mount = mount or Mount()
         self.mode_changed_at = -math.inf
-        self.step_seen_at = -math.inf  # the last time a step or slip put the chair on tracks
+        self.step_seen_at = -math.inf  # the last time a step put the chair on tracks
+        self.slip_seen_at = -math.inf  # and the last wheel slip: kept longer, see slip_tracks_s
         self.moving_speed = 1.0  # the speed limit of the last decision that was not a stop
         # how far the device has gone, from the speeds it allowed (with Mount.top_mps), so that
         # an obstacle's own approach can be told from the device's: (stamp, odometer + distance)
@@ -809,7 +820,7 @@ class DecisionCore:
             self.down_really_at, self.down_went = -math.inf, False
             self.down_riser_at = -math.inf
             self._slow_last = None
-            self.step_seen_at = -math.inf
+            self.step_seen_at = self.slip_seen_at = -math.inf
             self._fault_open.clear()
         self._seen_at.update({name: now for name, s in seen.items() if s})
         self._hold_drive_faults()
@@ -1156,10 +1167,19 @@ class DecisionCore:
         stops here, at 0 m too: a short stop, until the slides have stopped and the read clears,
         is the safe side of the flap (#328 review)."""
         edge_m = self.limits.edge_m if edge_m is None else edge_m
+        slides = [r for r in self._slides_reads() if not self._ride_dip(r)]
         return self._confirmed_step() is None and any(
             r.ground in (Ground.STAIRS_UP, Ground.CURB) and r.distance_m <= edge_m
-            for r in self._grounds() + self._slides_reads()
+            for r in self._grounds() + slides
         )
+
+    def _ride_dip(self, r: GroundReport) -> bool:
+        """A read the slides may have made (_maybe_slides) that is no taller than the ride height
+        the chair loses while they move (Mount.ride_dip_m): the 3D camera, carried lower, reads
+        the floor under it as a step. Gazebo, wet floor: 0.06 to 0.13 m at 0 m, 0.5 s after each
+        change back to wheels, a stop every time. Not with a bump of the chair's own front (a
+        riser it met, proprio.py), and a read of unknown height still stops."""
+        return 0.0 < r.step_height_m <= self.mount.ride_dip_m and not self._bump()  # NaN is False
 
     def _may_cross_a_step(self) -> bool:
         """No stop for a lone step on tracks, which can climb it, or when the user has chosen
@@ -1451,7 +1471,8 @@ class DecisionCore:
         """Wheels, unless the chair is on tracks for a step seen less than tracks_min_s ago: the
         branches below "hold tracks" keep their speed and reason, and only the mode stays."""
         recent = 0.0 <= self.now - self.step_seen_at < self.limits.tracks_min_s
-        return Mode.TRACKS if self.mode == Mode.TRACKS and recent else Mode.WHEELS
+        slipped = 0.0 <= self.now - self.slip_seen_at < self.limits.slip_tracks_s
+        return Mode.TRACKS if self.mode == Mode.TRACKS and (recent or slipped) else Mode.WHEELS
 
     def _level_held(self) -> bool:
         return (
@@ -1593,7 +1614,7 @@ class DecisionCore:
         self._set(Mode.TRACKS, False, self.limits.slow, reason, Priority.WARNING)
 
     def _slip(self):
-        self.step_seen_at = self.now
+        self.slip_seen_at = self.now
         self._set(
             Mode.TRACKS, False, self.limits.slow, "Wheel slip, changing to tracks", Priority.WARNING
         )
