@@ -16,6 +16,8 @@ The layout (metres; x east, y north; the street at z = 0):
     terrace       x -26 to -12, y 6 to 20 (further north when its ramp is long), a drop above
                   the plaza on three sides, a ramp up from the south
     slope         x -8 to -5, y 12 to 21: up a 15 degree ramp (0.8 m), a level deck, down again
+    friction      x -33 to -28, y 0 to 24: a polished floor (mu 0.3), a rubber floor (mu 1.2) and a
+                  split patch (mu 0.3 on its west half, 1.2 on its east), 8 m each, 2 mm proud
     upper floor   x 26 to 35, from y 11.63 to 30, 12 risers above the plaza: a flight of stairs
                   up from the south (x 28 to 31, from y 8), walled on both sides; walls round
                   the floor, open only at the top of the stairs
@@ -44,6 +46,14 @@ SLOPE_RISE_M = 0.8  # its rise: a slope about 3 m long, so the chair is on it fo
 SLOPE_X = (-8.0, -5.0)  # across (3 m wide), on the open plaza west of the building
 SLOPE_Y = 12.0  # where its foot is, on the plaza
 SLOPE_DECK_M = 3.0  # the level top between the way up and the way down
+# floor patches of different friction (the plan's "different floor contact surfaces"): west of the
+# terrace's drop, 8 m long each, driven north along x = FRICTION_LANE_X
+FRICTION_X = (-33.0, -28.0)
+FRICTION_Y0 = 0.0
+FRICTION_LEN_M = 8.0
+FRICTION_LANE_X = -30.5  # the lane's middle: the split patch changes under the chair's wheels
+MU_POLISHED, MU_RUBBER = 0.3, 1.2
+PATCH_LIFT_M = 0.002  # proud of the plaza, so the patch is what the wheels touch
 # Glass: the camera sees it, but the 3D camera and the lidar look through it, as their light
 # mostly passes through real glass. Its visuals carry this flag, and the chair's depth camera and
 # lidar leave it out of their visibility mask (models/mana_chair/model.sdf); it still collides.
@@ -89,6 +99,7 @@ class Box:
     colour: tuple[float, float, float]
     collide: bool = True
     glass: bool = False
+    mu: float | None = None  # the floor's friction, where it differs from Gazebo's default of 1
 
 
 @dataclass(frozen=True)
@@ -322,6 +333,18 @@ def build(v: Variation | None = None) -> Campus:
     R(Ramp("slope_down", sx0, sx1, down_start, down_start + slope_run, p, p + SLOPE_RISE_M, "-y",
            ramp_c))  # fmt: skip
 
+    # floor patches of different friction on the open plaza, as colours tell them apart
+    fx0, fx1 = FRICTION_X
+    ya, yb, yc = (FRICTION_Y0 + i * FRICTION_LEN_M for i in range(3))
+    lo, hi = (0.55, 0.62, 0.7), (0.2, 0.2, 0.22)  # polished and pale; rubber and dark
+    top = p + PATCH_LIFT_M
+    B(Box("friction_polished", fx0, fx1, ya, yb, -0.1, top, lo, mu=MU_POLISHED))
+    B(Box("friction_rubber", fx0, fx1, yb, yc, -0.1, top, hi, mu=MU_RUBBER))
+    B(Box("friction_split_w", fx0, FRICTION_LANE_X, yc, yc + FRICTION_LEN_M, -0.1, top, lo,
+          mu=MU_POLISHED))  # fmt: skip
+    B(Box("friction_split_e", FRICTION_LANE_X, fx1, yc, yc + FRICTION_LEN_M, -0.1, top, hi,
+          mu=MU_RUBBER))  # fmt: skip
+
     # the upper floor: a flight of UPPER_RISERS risers up from the south, the floor its last rise.
     # Each step is a box to the top of the flight, as the building's steps, so the highest one
     # under a point is the step there
@@ -363,6 +386,7 @@ def build(v: Variation | None = None) -> Campus:
         "before_terrace_ramp": (-19.0, max(ty - terrace_run - 3, -5.0), math.pi / 2),
         "terrace": (-19.0, ty + 7, math.pi / 2),  # facing the north edge, the drop
         "before_slope": (sum(SLOPE_X) / 2, SLOPE_Y - 4.0, math.pi / 2),  # 4 m before its foot
+        "before_friction": (FRICTION_LANE_X, FRICTION_Y0 - 5.0, math.pi / 2),  # 5 m before it
         "before_upper_stairs": (29.5, UPPER_STAIRS_Y - 3.0, math.pi / 2),  # 3 m before the flight
         "upper_floor": (29.5, top_y + 4.0, -math.pi / 2),  # facing the flight down, 4 m before it
     }
@@ -406,13 +430,22 @@ def _material(rgb) -> str:
     return f"<material><ambient>{amb} 1</ambient><diffuse>{dif} 1</diffuse></material>"
 
 
-def _shape(name: str, pose, size, rgb, collide: bool, glass: bool = False) -> str:
+def _shape(
+    name: str, pose, size, rgb, collide: bool, glass: bool = False, mu: float | None = None
+) -> str:
     pose_s = " ".join(_f(round(x, 4)) for x in pose)
     size_s = " ".join(_f(round(x, 4)) for x in size)
     geo = f"<geometry><box><size>{size_s}</size></box></geometry>"
     out = []
     if collide:
-        out.append(f'        <collision name="{name}"><pose>{pose_s}</pose>{geo}</collision>')
+        surface = (
+            f"<surface><friction><ode><mu>{mu:g}</mu><mu2>{mu:g}</mu2></ode></friction></surface>"
+            if mu is not None
+            else ""
+        )
+        out.append(
+            f'        <collision name="{name}"><pose>{pose_s}</pose>{geo}{surface}</collision>'
+        )
     seen = f"<transparency>0.6</transparency><visibility_flags>{GLASS_FLAG}</visibility_flags>"
     out.append(
         f'        <visual name="{name}"><pose>{pose_s}</pose>{geo}{_material(rgb)}'
@@ -461,7 +494,13 @@ def to_sdf(c: Campus, start: str = "plaza", seed: int | None = None, walkers=Fal
         pose = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2, 0, 0, 0)
         shapes.append(
             _shape(
-                b.name, pose, (b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), b.colour, b.collide, b.glass
+                b.name,
+                pose,
+                (b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0),
+                b.colour,
+                b.collide,
+                b.glass,
+                b.mu,
             )
         )
     for r in c.ramps:

@@ -26,6 +26,7 @@
     before_terrace_ramp            x  -19.00  y   -5.00  yaw  1.571  ground 0.120
     terrace                        x  -19.00  y   13.00  yaw  1.571  ground 1.120
     before_slope                   x   -6.50  y    8.00  yaw  1.571  ground 0.120
+    before_friction                x  -30.50  y   -5.00  yaw  1.571  ground 0.120
     before_upper_stairs            x   29.50  y    5.00  yaw  1.571  ground 0.120
     upper_floor                    x   29.50  y   15.63  yaw -1.571  ground 2.160
     scenario_level                 x   -2.00  y    2.00  yaw  1.571  ground 0.120
@@ -181,6 +182,14 @@
         <visual name="terrace_edge_stripe"><pose>-19 19.9 1.122 0 0 0</pose><geometry><box><size>14 0.2 0.004</size></box></geometry><material><ambient>0.72 0.08 0.08 1</ambient><diffuse>0.9 0.1 0.1 1</diffuse></material></visual>
         <collision name="slope_deck"><pose>-6.5 16.4856 0.52 0 0 0</pose><geometry><box><size>3 3 0.8</size></box></geometry></collision>
         <visual name="slope_deck"><pose>-6.5 16.4856 0.52 0 0 0</pose><geometry><box><size>3 3 0.8</size></box></geometry><material><ambient>0.496 0.48 0.44 1</ambient><diffuse>0.62 0.6 0.55 1</diffuse></material></visual>
+        <collision name="friction_polished"><pose>-30.5 4 0.011 0 0 0</pose><geometry><box><size>5 8 0.222</size></box></geometry><surface><friction><ode><mu>0.3</mu><mu2>0.3</mu2></ode></friction></surface></collision>
+        <visual name="friction_polished"><pose>-30.5 4 0.011 0 0 0</pose><geometry><box><size>5 8 0.222</size></box></geometry><material><ambient>0.44 0.496 0.56 1</ambient><diffuse>0.55 0.62 0.7 1</diffuse></material></visual>
+        <collision name="friction_rubber"><pose>-30.5 12 0.011 0 0 0</pose><geometry><box><size>5 8 0.222</size></box></geometry><surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="friction_rubber"><pose>-30.5 12 0.011 0 0 0</pose><geometry><box><size>5 8 0.222</size></box></geometry><material><ambient>0.16 0.16 0.176 1</ambient><diffuse>0.2 0.2 0.22 1</diffuse></material></visual>
+        <collision name="friction_split_w"><pose>-31.75 20 0.011 0 0 0</pose><geometry><box><size>2.5 8 0.222</size></box></geometry><surface><friction><ode><mu>0.3</mu><mu2>0.3</mu2></ode></friction></surface></collision>
+        <visual name="friction_split_w"><pose>-31.75 20 0.011 0 0 0</pose><geometry><box><size>2.5 8 0.222</size></box></geometry><material><ambient>0.44 0.496 0.56 1</ambient><diffuse>0.55 0.62 0.7 1</diffuse></material></visual>
+        <collision name="friction_split_e"><pose>-29.25 20 0.011 0 0 0</pose><geometry><box><size>2.5 8 0.222</size></box></geometry><surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="friction_split_e"><pose>-29.25 20 0.011 0 0 0</pose><geometry><box><size>2.5 8 0.222</size></box></geometry><material><ambient>0.16 0.16 0.176 1</ambient><diffuse>0.2 0.2 0.22 1</diffuse></material></visual>
         <collision name="upper_stairs_1"><pose>29.5 9.815 0.205 0 0 0</pose><geometry><box><size>3 3.63 0.17</size></box></geometry></collision>
         <visual name="upper_stairs_1"><pose>29.5 9.815 0.205 0 0 0</pose><geometry><box><size>3 3.63 0.17</size></box></geometry><material><ambient>0.44 0.44 0.48 1</ambient><diffuse>0.55 0.55 0.6 1</diffuse></material></visual>
         <collision name="upper_stairs_2"><pose>29.5 9.98 0.29 0 0 0</pose><geometry><box><size>3 3.3 0.34</size></box></geometry></collision>
