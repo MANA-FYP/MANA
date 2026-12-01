@@ -237,19 +237,22 @@ def test_an_unknown_controller_is_refused():
         rclpy.shutdown()
 
 
-def test_with_the_way_ahead_blocked_the_user_is_told_which_side_is_open(ros):
+def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     """The 3D camera's three corridors (WayReport): blocked ahead, open to the right only. The
-    user hears it once (two reports in a row, not again within 10 s); a stale one is ignored."""
-    from mana_msgs.msg import WayReport
+    user hears "move a little to your right" once (three reports in a row, not again within 7 s),
+    not the "Way ahead blocked" line as well, and the host gets the same side; a stale report is
+    ignored."""
+    from mana_msgs.msg import DriveRequest, WayReport
 
     core, probe = CoreNode(), rclpy.create_node("probe")
-    messages = []
+    messages, drives = [], []
     probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
     way = probe.create_publisher(WayReport, "way", 10)
     executor = SingleThreadedExecutor()
     executor.add_node(core)
     executor.add_node(probe)
-    text = "Way ahead blocked. Open to your right."
+    text = "Obstacle ahead, move a little to your right."
     end = time.monotonic() + 5.0
     while time.monotonic() < end and not any(m.text == text for m in messages):
         r = WayReport(trust=0.9, left_m=1.0, ahead_m=1.2, right_m=float("inf"))
@@ -262,6 +265,7 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_is_open(ros):
         r.header.stamp = core.get_clock().now().to_msg()
         way.publish(r)
         executor.spin_once(timeout_sec=0.05)
+    steer_seen = {d.steer for d in drives[-5:]}
     stale = WayReport(trust=0.9, left_m=float("inf"), ahead_m=1.0, right_m=1.0)  # stamped 0
     for _ in range(20):
         way.publish(stale)
@@ -269,9 +273,10 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_is_open(ros):
     for node in (core, probe):
         node.destroy_node()
 
-    told = [m for m in messages if m.text.startswith("Way ahead")]
+    told = [m for m in messages if "move a little" in m.text or m.text.startswith("Way")]
     assert [m.text for m in told] == [text]
     assert told[0].speak and told[0].priority == UserMessage.WARNING
+    assert steer_seen == {DriveRequest.STEER_RIGHT}
 
 
 def test_reports_are_written_to_the_report_log(ros, tmp_path):
