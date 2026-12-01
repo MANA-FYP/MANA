@@ -10,6 +10,7 @@ here is a placeholder: the mechanical team's real masses and centre of mass are 
 the chair's come from the model file (masses and link poses) and the rider's from a seated adult.
 """
 
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -48,6 +49,22 @@ TRACK_LIFT_M = 0.15  # in wheels mode the tracks are lifted by this much (model.
 # slopes): on level ground, on the 0.7 m belt, the tracks' margin is overstated.
 WHEEL_BASE_M, WHEEL_TRACK_M = 0.64, 0.70
 TRACK_LENGTH_M, TRACK_SPACING_M = 1.6, 0.48
+
+
+# The lift controllers are P only (model.sdf), so a slide gives under load: 3 cm under the 65 kg the
+# wheels' slide carries (frames.SETTLED_CHASSIS_M, measured on #92), and 5 cm more under a 100 kg
+# rider. The chair then sat lower than the 3D camera's mount height says, the depth reader took the
+# floor for a step 5 cm high and the core stopped for it at the start of every run with a rider
+# (Gazebo, 1 Dec). A real lift holds its height: the gains grow with the load (sag stays 3 cm).
+LIFT_LOAD_KG = 65.0
+
+
+def stiffen_lifts(model_xml: str, payload_kg: float) -> str:
+    """The lift controllers' gains scaled by (LIFT_LOAD_KG + payload) / LIFT_LOAD_KG."""
+    k = (LIFT_LOAD_KG + payload_kg) / LIFT_LOAD_KG
+    return re.sub(
+        r"<([pd]_gain)>([\d.]+)</\1>", lambda m: f"<{m[1]}>{float(m[2]) * k:g}</{m[1]}>", model_xml
+    )
 
 
 def rider_link(payload_kg: float) -> str:
@@ -101,7 +118,9 @@ def with_rider(world_sdf: str, model_sdf: str, payload_kg: float) -> str:
     model = ET.fromstring(model_sdf).find("model")
     body = ET.tostring(model, encoding="unicode")
     body = body.replace(model.find("pose").text.join(("<pose>", "</pose>")), pose, 1)
-    body = body.replace("</model>", rider_link(payload_kg) + "  </model>")
+    body = stiffen_lifts(body, payload_kg).replace(
+        "</model>", rider_link(payload_kg) + "  </model>"
+    )
     return world_sdf[:start] + body + world_sdf[end:]
 
 

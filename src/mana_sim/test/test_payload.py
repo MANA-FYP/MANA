@@ -61,3 +61,21 @@ def test_every_core_parameter_in_the_yaml_is_a_float_as_core_node_declares_them(
     params = yaml.safe_load(params_yaml(100))["mana_core"]["ros__parameters"]
     assert params["com_left_m"] == 0.0 and set(params) == set(core_params(100))
     assert all(type(v) is float for v in params.values()), params
+
+
+def test_the_lifts_stiffen_with_the_rider_so_the_chair_does_not_sag_under_it():
+    """A 100 kg rider sat 5 cm lower on the soft P-only lifts, and the depth reader read the floor
+    as a 5 cm step (Gazebo, 1 Dec). The gains grow with the load; with no rider nothing changes."""
+    import re
+
+    def gains(sdf):
+        return [float(g) for g in re.findall(r"<p_gain>([\d.e+]+)</p_gain>", sdf)]
+
+    base = gains(MODEL_SDF)
+    assert base == [20000.0] * 3
+    out = with_rider(ROUTE, MODEL_SDF, 130)
+    assert gains(out) == pytest.approx([20000.0 * 3] * 3)  # (65 + 130) / 65
+    assert [float(g) for g in re.findall(r"<d_gain>([\d.e+]+)</d_gain>", out)] == pytest.approx(
+        [2400.0] * 3
+    )
+    assert gains(with_rider(ROUTE, MODEL_SDF, 0)) == []  # the include stays as it is
