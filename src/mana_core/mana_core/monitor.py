@@ -27,7 +27,9 @@ from mana_core.decision import (
     LinkReport,
     Mode,
     Mount,
+    MotionReport,
     ObstacleReport,
+    SENSOR_OF,
     Source,
 )
 
@@ -63,6 +65,7 @@ class Monitor:
         # stairs_seen), as before, so a drop never stops less than it did
         self.said_yes = self.foot_ok = False
         self.stairs_seen = self.yes_seen = -math.inf
+        self.motion: MotionReport | None = None  # pitched on a flight keeps the yes (as the core)
         self.asking = False  # the core's output is the question at the top of stairs down
         self.asked_at = -math.inf
         self.now = math.nan  # the time of the last check; no clock until the first
@@ -90,6 +93,10 @@ class Monitor:
 
     def on_link(self, report: LinkReport) -> None:
         self._keep(self.links, report.link, report)
+
+    def on_motion(self, report: MotionReport) -> None:
+        if self.motion is None or report.stamp >= self.motion.stamp:
+            self.motion = report
 
     def on_command(self, command: Command, trust: float) -> None:
         if command == Command.STOP:
@@ -159,14 +166,23 @@ class Monitor:
                 for g in grounds
             )
         )
-        self.stairs_seen = now if stairs else self.stairs_seen
-        self.yes_seen = now if still else self.yes_seen
-        self.said_yes = self.said_yes and now - self.yes_seen <= lim.down_forget_s
+        # the classifier's stairs down (no depth) are a sensor's own stairs down for the core
+        # (_really_down): they keep the yes and the foot here too (Gazebo, stairs_down: the 3D
+        # camera read only a drop from the top edge on, the classifier the stairs)
+        seen = stairs or any(
+            g.source == Source.CLASSIFIER and g.ground == Ground.STAIRS_DOWN for g in grounds
+        )
+        # still pitched down on the flight after the yes: the yes holds, as in the core (_descending)
+        m = self.motion
+        pitched = m is not None and self._fresh(m, now) and m.pitch_rad > lim.level_rad
+        self.stairs_seen = now if seen else self.stairs_seen
+        self.yes_seen = now if still or seen else self.yes_seen
+        self.said_yes = self.said_yes and (pitched or now - self.yes_seen <= lim.down_forget_s)
         # riser-high stairs down read after the yes (not only before it) keep the foot: in Gazebo
         # the 3D camera read the hidden risers as a drop when the yes was given, and the foot
         # had lapsed at the first check, before its stairs down came (#342, run 02)
         self.foot_ok = (self.foot_ok or (self.said_yes and stairs)) and (
-            now - self.stairs_seen <= lim.down_forget_s
+            now - self.stairs_seen <= lim.down_forget_s or (pitched and self.said_yes)
         )
         return grounds
 
@@ -186,7 +202,14 @@ class Monitor:
                 self.foot_ok
                 and g.step_height_m <= lim.down_drop_m
                 and (
-                    g.step_height_m <= lim.riser_max_m or now - self.stairs_seen <= lim.tip_window_s
+                    g.step_height_m <= lim.riser_max_m
+                    or now - self.stairs_seen <= lim.tip_window_s
+                    # another sensor's stairs down in sight: the core's own rule (_grounds)
+                    or any(
+                        h.ground == Ground.STAIRS_DOWN
+                        and SENSOR_OF.get(h.source, h.source) != SENSOR_OF.get(g.source, g.source)
+                        for h in grounds
+                    )
                 )
             )
             if near and g.ground == Ground.DROP and not foot:
