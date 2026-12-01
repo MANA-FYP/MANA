@@ -105,14 +105,21 @@ def median3(depth: np.ndarray) -> np.ndarray:
         return np.nanmedian(np.stack(stack), axis=0)
 
 
-def points(depth: np.ndarray, cam: Camera, mount: Camera | None = None, roll_rad: float = 0.0):
+def points(
+    depth: np.ndarray,
+    cam: Camera,
+    mount: Camera | None = None,
+    roll_rad: float = 0.0,
+    smooth: bool = True,
+):
     """Ahead, left and height above the ground of every valid pixel (REP 103: left is positive),
     and how far ahead each is along the device itself, with the camera as mounted: when the device
     pitches nose up, its own parts below the camera swing forward in the level frame. roll_rad is
     the device's own roll (REP 103: left side up is positive): on the stairs the tracks sit a
     little unevenly, and 2 degrees made the level floor at the top rise 4 cm across the path, an
-    obstacle."""
-    z = median3(depth)
+    obstacle. smooth=False skips the 3 x 3 median, which wipes out a cable one or two pixels
+    thick (floor_hazard.py)."""
+    z = median3(depth) if smooth else np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
     rows, cols = z.shape
     yn = (np.arange(rows)[:, None] - cam.cy) / cam.fy
     xn = (np.arange(cols)[None, :] - cam.cx) / cam.fx
@@ -136,10 +143,12 @@ def points(depth: np.ndarray, cam: Camera, mount: Camera | None = None, roll_rad
     return ahead[ok], np.broadcast_to(left, z.shape)[ok], height[ok], own[ok]
 
 
-def way_points(depth: np.ndarray, cam: Camera, chair_pitch_rad=0.0, chair_roll_rad=0.0):
+def way_points(
+    depth: np.ndarray, cam: Camera, chair_pitch_rad=0.0, chair_roll_rad=0.0, smooth=True
+):
     """points() for find and way, with the device's own pitch and roll."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
-    return points(depth, seen_by, cam, chair_roll_rad)
+    return points(depth, seen_by, cam, chair_roll_rad, smooth)
 
 
 def way(
