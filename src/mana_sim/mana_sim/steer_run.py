@@ -6,10 +6,12 @@ As gazebo_run.py: for every run a fresh headless simulation of the run's world, 
 then the core with config/core.yaml once the chair has settled. Manual runs start the world with
 the driver channel (driver:=true), auto runs with the host going round on its own (steer:=true).
 Each run's trace and logs go in DIR/<mode>/r<rep>/<scenario>/, the scores in DIR/summary.json.
+With RECORD set in the environment the core also writes every report it gets to reports.csv there.
 """
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -49,6 +51,8 @@ def play(name: str, mode: str, out_dir: Path, extra_s: float = 120.0) -> dict:
             time.sleep(0.5)
         if ready.exists():
             params = ["--params-file", str(share_dir() / "config" / "core.yaml")]
+            if os.environ.get("RECORD"):
+                params += ["-p", f"report_log:={out_dir / 'reports.csv'}"]
             procs.append(
                 _start(
                     ["ros2", "run", "mana_core", "core_node", *clock, *params], out_dir / "core.log"
