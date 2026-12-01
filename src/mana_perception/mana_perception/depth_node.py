@@ -77,6 +77,7 @@ class DepthNode(Node):
             min_height_m=self.declare_parameter("floor_min_height_m", 0.007).value,
         )
         self.floor_seen = floor_hazard.Persist()
+        self.floor_wide = floor_hazard.Persist()  # out to the side corridors
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
         self.rate = dp.PitchRate()  # from the motion reports
@@ -207,16 +208,30 @@ class DepthNode(Node):
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
         roll = self.roll_now(now)
-        left, ahead, right = structure.way(image, self.cam, self.structure, pitch, roll)
-        way = WayReport(trust=self.trust, left_m=left, ahead_m=ahead, right_m=right)
+        # low things on the floor out to the side corridors: they block a corridor as anything
+        # standing does, once seen in 3 of the last 5 frames (floor_hazard.Persist)
+        side_m = 1.5 * (self.structure.device_width_m + 2.0 * self.structure.margin_m)
+        a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
+        seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
+        w = structure.lanes(
+            image, self.cam, self.structure, pitch, roll, low=None if seen is None else (a, y)
+        )
+        way = WayReport(trust=self.trust, left_m=w.left_m, ahead_m=w.ahead_m, right_m=w.right_m)
+        way.left_shift_m, way.right_shift_m = w.left_shift_m, w.right_shift_m
         way.header = msg.header
         self.way.publish(way)
         found = structure.find(image, self.cam, self.structure, pitch, roll)
-        low = self.floor_seen.see(floor_hazard.find(image, self.cam, self.floor, pitch, roll))
+        low = self.floor_seen.see(floor_hazard.nearest(a, y, b, self.floor))
         if low is not None and (found is None or low.distance_m < found.distance_m):
-            found = structure.Obstacle(
-                low.distance_m, floor_hazard.LABEL, low.height_m, low.bearing_rad
+            # across the whole corridor and no move to either side gets round it: a cable or a
+            # hose across the path, said as such (the stop is the core's, as for anything else)
+            across = floor_hazard.spans(y[a <= low.distance_m + 0.3], self.floor)
+            label = (
+                floor_hazard.ACROSS
+                if across and not (w.left_shift_m or w.right_shift_m)
+                else floor_hazard.LABEL
             )
+            found = structure.Obstacle(low.distance_m, label, low.height_m, low.bearing_rad)
         if found is not None:  # the core keeps one report per source: the nearer of the two
             block = ObstacleReport(
                 trust=self.trust,

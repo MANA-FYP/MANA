@@ -28,6 +28,47 @@ HALF_LENGTH_M, HALF_WIDTH_M = 1.1, 0.4  # the chair's footprint (config/nav2.yam
 BLOCKED = "Way ahead blocked"
 
 
+PERSON = (0.5, 0.5, 1.7)  # a person, as a box
+
+
+@dataclass(frozen=True)
+class Walker:
+    """A person as a box that walks at vx, vy m/s (the world's x along the route, y to the left)
+    for distance_m, from when the chair's centre has passed at_x, or, with at_x None, from when
+    the first side is heard (something that steps into the side told). Moved by Gazebo's velocity
+    control; where it is comes from its own odometry (steer_runner.py)."""
+
+    box: Box
+    vx: float
+    vy: float
+    distance_m: float
+    at_x: float | None = None
+
+    def moved(self, walked_m: float) -> Box:
+        """Its box once it has walked this far."""
+        k = min(max(walked_m, 0.0), self.distance_m) / math.hypot(self.vx, self.vy)
+        b = self.box
+        return Box(b.name, b.x + self.vx * k, b.size, y=b.y + self.vy * k, color=b.color)
+
+
+@dataclass(frozen=True)
+class FloorItem:
+    """A low thing on the floor, as in the floor hazard world (worlds/mana_floor_hazards.sdf): its
+    shape and pose, and the patch of floor it covers (along, across) for the contact mark."""
+
+    name: str
+    x: float
+    y: float
+    z: float
+    rpy: tuple[float, float, float]
+    geometry: str
+    covers: tuple[float, float]
+
+    @property
+    def box(self) -> Box:
+        return Box(self.name, self.x, (*self.covers, 2 * self.z), y=self.y)
+
+
 @dataclass(frozen=True)
 class SteerRun:
     name: str
@@ -37,10 +78,52 @@ class SteerRun:
     start_x: float = 0.0  # the chair's centre
     end_x: float = 11.0  # and where the run ends, past the boxes
     duration_s: float = 60.0
+    walkers: tuple[Walker, ...] = ()
+    floor: tuple[FloorItem, ...] = ()
+    changes: int = 0  # changes of side allowed (something stepping into the side told: one)
+    must_tell: bool = True  # a side must be told (not when a person may cross before it is)
+    passes_on: int = 0  # the side the chair must pass on, 0: either
+
+    @property
+    def obstacles(self) -> tuple[Box, ...]:
+        """Everything that stands still, for the contact and stop marks."""
+        return self.boxes + tuple(f.box for f in self.floor)
 
 
 def _chair(y: float, name: str = "chair", x: float = 8.0) -> Box:
     return Box(name, x, CHAIR, y=y, color=(0.55, 0.35, 0.2))
+
+
+def _cable(name: str, y: float, length: float, x: float = 8.0, r: float = 0.01) -> FloorItem:
+    """A cable lying across the path (along y), centred at y."""
+    shape = f"<cylinder><radius>{r:g}</radius><length>{length:g}</length></cylinder>"
+    return FloorItem(name, x, y, r, (1.5708, 0.0, 0.0), shape, (2 * r, length))
+
+
+def _person(name: str, x: float, y: float) -> Box:
+    return Box(name, x, PERSON, y=y, color=(0.2, 0.3, 0.7))
+
+
+# the floor hazard world's bottle and litter (lanes 10 and 11), their near edge 8.0 m ahead here
+BOTTLE = FloorItem(
+    "bottle",
+    8.035,
+    0.0,
+    0.035,
+    (1.5708, 0.0, 0.0),
+    "<cylinder><radius>0.035</radius><length>0.25</length></cylinder>",
+    (0.07, 0.25),
+)
+_CAN = "<cylinder><radius>0.033</radius><length>0.12</length></cylinder>"
+LITTER = (  # name, x, y, z, roll pitch yaw, shape, the floor it covers
+    FloorItem("wrapper", 8.075, 0.25, 0.0025, (0, 0, 0.4), "<box><size>0.15 0.1 0.005</size></box>",
+              (0.17, 0.15)),
+    FloorItem("paper", 8.3, -0.1, 0.02, (0, 0, 0), "<sphere><radius>0.02</radius></sphere>",
+              (0.04, 0.04)),
+    FloorItem("cup", 8.45, 0.15, 0.01, (0, 0, 0.3), "<box><size>0.09 0.07 0.02</size></box>",
+              (0.1, 0.09)),
+    FloorItem("can", 8.7, -0.05, 0.033, (0, 1.5708, 0.5), _CAN, (0.12, 0.1)),
+)  # fmt: skip
 
 
 RUNS = {
@@ -69,8 +152,62 @@ RUNS = {
             (),
             "three chairs with gaps of 0.55 m, narrower than the 0.8 m chair: stop before them",
         ),
+        SteerRun(
+            "steer_gap_part",
+            (_chair(-0.35), _chair(1.45, "chair2")),
+            (LEFT,),
+            "two chairs with a 1.2 m gap, its far side 0.25 m inside the left corridor: the left"
+            " corridor is blocked, but a move of less than a corridor gets through",
+        ),
+        SteerRun(
+            "walk_toward",
+            (),
+            (LEFT, RIGHT),
+            "a person walks towards the chair along its path (0.5 m/s for 3 m), then stands",
+            end_x=14.0,
+            walkers=(Walker(_person("walker", 14.0, 0.0), -0.5, 0.0, 3.0, at_x=1.0),),
+        ),
+        SteerRun(
+            "walk_across",
+            (),
+            (LEFT, RIGHT),
+            "a person crosses the path from right to left 8 m ahead (0.8 m/s), as the chair comes",
+            walkers=(Walker(_person("walker", 8.0, -2.5), 0.0, 0.8, 5.0, at_x=3.0),),
+            changes=1,
+            must_tell=False,
+        ),
+        SteerRun(
+            "side_blocked",
+            (_chair(0.0),),
+            (LEFT, RIGHT),
+            "a chair in the middle; once the side is told, a person steps into the right side",
+            walkers=(Walker(_person("walker", 9.0, -2.4), 0.0, 0.6, 1.5),),
+            changes=1,
+            passes_on=LEFT,
+        ),
+        SteerRun(
+            "floor_bottle", (), (LEFT, RIGHT), "a bottle lying across the middle", floor=(BOTTLE,)
+        ),
+        SteerRun(
+            "floor_litter", (), (LEFT, RIGHT), "litter in the middle of the path", floor=LITTER
+        ),
+        SteerRun(
+            "floor_cable_part",
+            (),
+            (LEFT,),
+            "a 2 cm cable from the middle to 0.65 m right of it: go left",
+            floor=(_cable("cable", -0.3, 0.7),),
+        ),
+        SteerRun(
+            "floor_cable_across",
+            (),
+            (),
+            "a 2 cm cable across the whole path: no way round, stop before it",
+            floor=(_cable("cable", 0.0, 8.0),),
+        ),
     )
 }
+ORIGINAL = ("steer_centre", "steer_left", "steer_right", "steer_gap", "steer_narrow")  # of #359
 
 
 # ---- the world
@@ -94,7 +231,64 @@ def world_for(sdf: str, run: SteerRun) -> str:
     if out.count(marker) != 1:
         raise ValueError("expected one chair pose in the world file")
     out = out.replace(marker, f"<pose>{run.start_x:g} 0 0.38 0 0 0</pose>")
-    return out.replace("  </world>", "".join(_box_sdf(b) for b in run.boxes) + "  </world>")
+    extra = "".join(_box_sdf(b) for b in run.boxes)
+    extra += "".join(_item_sdf(f) for f in run.floor) + "".join(_walker_sdf(w) for w in run.walkers)
+    return out.replace("  </world>", extra + "  </world>")
+
+
+def _item_sdf(f: FloorItem) -> str:
+    shape = f"<geometry>{f.geometry}</geometry>"
+    dark = "<material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse>"
+    dark += "</material>"
+    pose = f"{f.x:g} {f.y:g} {f.z:g} {' '.join(f'{a:g}' for a in f.rpy)}"
+    return (
+        f'    <model name="{f.name}"><static>true</static>\n'
+        f'      <pose>{pose}</pose>\n      <link name="link">\n'
+        f'        <collision name="c">{shape}</collision>\n'
+        f'        <visual name="v">{shape}{dark}</visual>\n      </link></model>\n'
+    )
+
+
+def _walker_sdf(w: Walker) -> str:
+    """A person as a box, moved by Gazebo's velocity control (/model/<name>/cmd_vel, in its own
+    frame, which faces along x) and telling where it is (/model/<name>/odometry)."""
+    b = w.box
+    size = " ".join(f"{v:g}" for v in b.size)
+    shape = f"<geometry><box><size>{size}</size></box></geometry>"
+    color = " ".join(str(v) for v in b.color)
+    return (
+        f'    <model name="{b.name}">\n'
+        f"      <pose>{b.x:g} {b.y:g} {b.z + 0.01:g} 0 0 0</pose>\n"
+        f'      <link name="link">\n'
+        "        <inertial><mass>70</mass><inertia><ixx>17</ixx><iyy>17</iyy><izz>3</izz>"
+        "</inertia></inertial>\n"
+        f'        <collision name="c">{shape}<surface><friction><ode><mu>0</mu><mu2>0</mu2>'
+        "</ode></friction></surface></collision>\n"
+        f'        <visual name="v">{shape}<material><ambient>{color} 1</ambient>'
+        f"<diffuse>{color} 1</diffuse></material></visual>\n"
+        "      </link>\n"
+        '      <plugin filename="gz-sim-velocity-control-system"'
+        ' name="gz::sim::systems::VelocityControl"/>\n'
+        '      <plugin filename="gz-sim-odometry-publisher-system"'
+        ' name="gz::sim::systems::OdometryPublisher">\n'
+        f"        <odom_frame>world</odom_frame><robot_base_frame>{b.name}</robot_base_frame>\n"
+        f"        <odom_topic>/model/{b.name}/odometry</odom_topic>\n"
+        "        <odom_publish_frequency>20</odom_publish_frequency>"
+        "<dimensions>3</dimensions>\n"
+        "      </plugin>\n    </model>\n"
+    )
+
+
+def walker_topics(run: SteerRun) -> list[str]:
+    """The bridge's topics for the run's walkers (ros_gz_bridge parameter_bridge arguments)."""
+    out = []
+    for w in run.walkers:
+        n = w.box.name
+        out += [
+            f"/model/{n}/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist",
+            f"/model/{n}/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry",
+        ]
+    return out
 
 
 # ---- the chair against the boxes, from the ground truth
@@ -181,29 +375,50 @@ def score(run: SteerRun, trace: dict) -> list[tuple[str, bool, str]]:
     flips = side_changes(heard)
     contact = (f"no contact: {clear:.2f} m at the nearest", clear > 0.0, f"{clear:.2f} m")
     if not run.sides:
-        face = min(b.face_x for b in run.boxes)
-        blocked = [t for t, text in heard if text.startswith(BLOCKED)]
+        face = min(b.face_x for b in run.obstacles)
+        blocked = [t for t, text in heard if text.startswith(BLOCKED) or "across the path" in text]
         return [
             ("tells no side to move to", not told, f"told {went}"),
             ("says the way is blocked", bool(blocked), f"{len(blocked)} time(s)"),
             contact,
             (
-                "stops before the chairs",
+                "stops before them",
                 max_x + HALF_LENGTH_M < face,
                 f"front at most {max_x + HALF_LENGTH_M - face:+.2f} m from them",
             ),
         ]
-    far = max(b.x + b.size[0] / 2 for b in run.boxes)
+    ends = list(run.obstacles) + [w.moved(w.distance_m) for w in run.walkers]
+    far = max(b.x + b.size[0] / 2 for b in ends)
     want = "/".join(names[s] for s in run.sides)
-    return [
-        ("tells the open side first", bool(told) and told[0] in run.sides, f"{went} ({want})"),
+    first = bool(told) and told[0] in run.sides
+    marks = [
+        (
+            "tells the open side first" + ("" if run.must_tell else " (if any)"),
+            first or (not run.must_tell and not told),
+            f"{went} ({want})",
+        ),
         contact,
         (
-            "passes the chair",
+            "passes it",
             max_x - HALF_LENGTH_M > far,
             f"back {max_x - HALF_LENGTH_M - far:+.2f} m past it",
         ),
-        ("says 'Way clear, go ahead.' once", go == 1, f"{go} time(s)"),
-        ("never changes side (no flip-flop)", flips == 0, f"{flips} change(s)"),
+        (
+            "says 'Way clear, go ahead.' once" + ("" if run.must_tell else " (if a side)"),
+            go == (1 if told else 0) if not run.must_tell else go == 1,
+            f"{go} time(s)",
+        ),
+        (
+            f"changes side at most {run.changes} time(s)",
+            flips <= run.changes,
+            f"{flips} change(s)",
+        ),
         ("reaches the end", last_x >= run.end_x, f"{last_x:.2f} of {run.end_x:.1f} m"),
     ]
+    if run.passes_on and samples and run.boxes:
+        at = min(samples, key=lambda s: abs(s[1] + run.start_x - run.boxes[0].x))
+        side = LEFT if at[2] > run.boxes[0].y else RIGHT
+        marks.append(
+            (f"passes on the {names[run.passes_on]}", side == run.passes_on, f"y {at[2]:+.2f} m")
+        )
+    return marks

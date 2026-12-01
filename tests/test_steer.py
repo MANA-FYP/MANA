@@ -3,7 +3,8 @@ narrow is blocked, "Way clear, go ahead." once."""
 
 import math
 
-from mana_core.messages import NOTICE, MessageQueue
+from mana_core.decision import Priority
+from mana_core.messages import NOTICE, Message, MessageQueue
 from mana_core.steer import GO_AHEAD, LEFT, RIGHT, SteerGuide, move_text
 
 inf, nan = math.inf, math.nan
@@ -16,6 +17,16 @@ def play(guide, frames, t0=0.0, queue=None, what=""):
     for i, (left, ahead, right) in enumerate(frames):
         t = t0 + i * HZ
         if m := guide.on_frame(left, ahead, right, t, queue, what):
+            said.append((round(t, 2), m.text))
+    return said
+
+
+def play_shifts(guide, frames, t0=0.0):
+    """As play, each frame (left, ahead, right, left move, right move)."""
+    said = []
+    for i, (left, ahead, right, lm, rm) in enumerate(frames):
+        t = t0 + i * HZ
+        if m := guide.on_frame(left, ahead, right, t, shifts=(lm, rm)):
             said.append((round(t, 2), m.text))
     return said
 
@@ -140,3 +151,87 @@ def test_what_is_ahead_is_named_first():
     said = play(SteerGuide(), [(inf, 1.8, 1.0)] * 3, what="chair")
     assert texts(said) == ["Chair ahead, move left a little."]
     assert move_text(RIGHT) == "Obstacle ahead, move right a little."
+
+
+# ---- a move of less than a corridor, the repeat at half the distance, the slow-down line
+
+
+def test_a_side_whose_corridor_is_blocked_is_open_when_a_smaller_move_frees_the_way():
+    """The left corridor holds the far side of a gap, but a 0.4 m move to the left gets through
+    (WayReport.left_shift_m): told left, and the host gets 0.4 m. No move found: blocked, as
+    before."""
+    g = SteerGuide()
+    said = play_shifts(g, [(1.2, 1.8, 1.0, 0.4, 0.0)] * 3)
+    assert texts(said) == [move_text(LEFT)] and g.side == LEFT and g.shift == 0.4
+    g = SteerGuide()
+    assert play_shifts(g, [(1.2, 1.8, 1.0, 0.0, 0.0)] * 10) == [] and g.side == 0
+    assert play_shifts(SteerGuide(), [(1.2, 1.8, 1.0, nan, nan)] * 10) == []  # NaN: none
+
+
+def test_with_moves_both_ways_the_smaller_move_wins_and_the_side_is_kept():
+    assert SteerGuide()._verdict(1.0, 1.8, 1.0, (0.6, 0.3)) == RIGHT
+    assert SteerGuide()._verdict(1.0, 1.8, 1.0, (0.3, 0.6)) == LEFT
+    assert SteerGuide()._verdict(inf, 1.8, inf, (0.9, 0.9)) == RIGHT  # a tie: as before
+    g = SteerGuide()
+    play_shifts(g, [(1.0, 1.8, 1.0, 0.3, 0.6)] * 3)
+    # the right now needs less, but the left still gets round: kept, nothing new said
+    assert play_shifts(g, [(1.0, 1.6, 1.0, 0.5, 0.2)] * 20, t0=0.3) == [] and g.side == LEFT
+    assert g.shift == 0.5  # how far, from the latest frame
+
+
+def test_the_side_is_said_again_when_what_is_ahead_has_come_to_half_the_distance():
+    g = SteerGuide()
+    frames = [(inf, 2.0 - 0.03 * i, 1.0) for i in range(40)]  # nearer by 0.3 m/s
+    said = play(g, frames)
+    assert said[0] == (0.2, move_text(LEFT))
+    # told at 1.94 m; at 0.95 m (3.3 s later) it is said again, as "still ahead"
+    assert said[1:] == [(3.5, move_text(LEFT, still=True))]
+    assert move_text(LEFT, "chair", still=True) == "Chair still ahead, move left a little."
+    # not sooner than half_s after the last line, however near
+    g = SteerGuide(half_s=3.0)
+    said = play(g, [(inf, 1.8, 1.0)] * 3 + [(inf, 0.6, 1.0)] * 40)
+    assert [t for t, _ in said] == [0.2, 3.2]
+
+
+def test_a_side_seen_but_not_yet_told_is_pending():
+    g = SteerGuide()
+    g.on_frame(inf, 1.8, 1.0, 0.0)
+    assert g.pending(0.05) and not g.pending(2.0)  # fresh frames only
+    g.on_frame(inf, 1.8, 1.0, 0.1)
+    g.on_frame(inf, 1.8, 1.0, 0.2)  # told
+    assert not g.pending(0.25)
+    assert not SteerGuide().pending(0.0)
+
+
+def test_the_side_is_heard_even_when_the_slow_down_line_was_already_being_said():
+    """Two of fifteen automatic runs (#359, Gazebo): "Obstacle ahead, slowing down" went out, the
+    side came 0.06 s later and waited behind it, the device moved over and the way cleared 1.6 s
+    later, and the side line was dropped unsaid with its go-ahead. The queue now lets the side
+    out at once when the line being said is the slow-down (the host still says it after that
+    line ends), so the user hears the side and then "Way clear, go ahead."."""
+    slow = "Obstacle ahead, slowing down"
+    q, g = MessageQueue(), SteerGuide()
+    q.push(Message(slow, Priority.WARNING, True, 10.40), 10.40)
+    assert q.release(10.40).text == slow
+    heard = []
+    t = 10.26
+    for i in range(3):  # the side, confirmed at 10.46
+        if m := g.on_frame(inf, 1.9, 1.0, t + i * HZ, q):
+            q.push(m, t + i * HZ)
+            q.cut_short({slow}, t + i * HZ)
+    t = 10.5
+    while t < 14.0:  # the way clears at 12.06
+        clear = t >= 12.06
+        if m := g.on_frame(inf, inf if clear else 1.5, 1.0, t, q):
+            q.push(m, t)
+        if out := q.release(t):
+            heard.append(out.text)
+        t = round(t + HZ, 2)
+    assert heard == [move_text(LEFT), GO_AHEAD]
+    # and a line being said that the side does not supersede is not cut short
+    q = MessageQueue()
+    q.push(Message("Level ground", Priority.INFO, True, 0.0), 0.0)
+    q.release(0.0)
+    q.push(Message(move_text(LEFT), Priority.WARNING, True, 0.1, NOTICE), 0.1)
+    q.cut_short({slow}, 0.1)
+    assert q.release(0.2) is None

@@ -279,6 +279,35 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     assert steer_seen == {DriveRequest.STEER_RIGHT}
 
 
+def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
+    """Both side corridors blocked, but the 3D camera found that 0.5 m to the right frees the
+    way (WayReport.right_shift_m): the side is told, the host gets it and how far over."""
+    from mana_msgs.msg import DriveRequest, WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages, drives = [], []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end and not any(d.steer for d in drives[-1:]):
+        r = WayReport(trust=0.9, left_m=1.0, ahead_m=1.2, right_m=1.1, right_shift_m=0.5)
+        r.header.stamp = core.get_clock().now().to_msg()
+        way.publish(r)
+        executor.spin_once(timeout_sec=0.05)
+    for _ in range(10):
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+    assert drives[-1].steer == DriveRequest.STEER_RIGHT
+    assert drives[-1].steer_m == pytest.approx(0.5)
+    assert "Obstacle ahead, move right a little." in [m.text for m in messages]
+    assert not any(m.text.startswith("Way ahead blocked") for m in messages)
+
+
 def test_reports_are_written_to_the_report_log(ros, tmp_path):
     from rclpy.parameter import Parameter
 

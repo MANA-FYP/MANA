@@ -85,18 +85,47 @@ def test_the_world_has_flat_wide_ground_the_chair_at_the_start_and_the_boxes():
     assert '<model name="chair2">' in out and "<pose>8 1.9 0.45 0 0 0</pose>" in out
 
 
+def clear(things, centre, half=0.45):
+    return all(abs(b.y - centre) >= half + b.size[1] / 2 for b in things)
+
+
 def test_the_gaps_against_the_corridors_of_the_3d_camera():
     """The corridors are 0.9 m wide (the chair's 0.8 m and 0.05 m each side), the side ones
-    centred 0.9 m out: in each scenario only the right side's corridor is clear of every box."""
-    half = 0.45
-
-    def clear(run, centre):
-        return all(abs(b.y - centre) >= half + b.size[1] / 2 for b in run.boxes)
-
-    for run in ss.RUNS.values():
-        assert not clear(run, 0.0), run.name  # something in the way ahead
-        open_sides = tuple(s for s, c in ((LEFT, 0.9), (RIGHT, -0.9)) if clear(run, c))
+    centred 0.9 m out: in #359's scenarios only the right side's corridor is clear of every box."""
+    for name in ss.ORIGINAL:
+        run = ss.RUNS[name]
+        assert not clear(run.boxes, 0.0), run.name  # something in the way ahead
+        open_sides = tuple(s for s, c in ((LEFT, 0.9), (RIGHT, -0.9)) if clear(run.boxes, c))
         assert set(open_sides) == set(run.sides), run.name
+
+
+def test_a_move_of_less_than_a_corridor_opens_only_the_right_sides():
+    """With moves of 0.1 m up to one corridor (structure.lanes): each run that stands still has a
+    move to the sides it may be told and none to the others; the partial gap needs less than a
+    full corridor, and its full left corridor is blocked."""
+    for run in ss.RUNS.values():
+        if run.walkers:
+            continue
+        things = run.obstacles
+        assert not clear(things, 0.0), run.name
+        moves = {s: [k / 10 for k in range(1, 10) if clear(things, s * k / 10)] for s in (1, -1)}
+        assert {s for s, m in moves.items() if m} == set(run.sides), run.name
+    part = ss.RUNS["steer_gap_part"].obstacles
+    assert not clear(part, 0.9) and clear(part, 0.4) and not clear(part, -0.9)
+
+
+def test_the_people_walk_and_the_floor_items_are_in_the_world():
+    sdf = (
+        '<world name="mana_route"><model name="route"><link name="terrain">ramp</link></model>'
+        "<include><pose>1 0 0.38 0 0 0</pose></include>\n  </world>"
+    )
+    out = ss.world_for(sdf, ss.RUNS["side_blocked"])
+    assert "gz::sim::systems::VelocityControl" in out and "/model/walker/odometry" in out
+    assert ss.walker_topics(ss.RUNS["side_blocked"])[0].startswith("/model/walker/cmd_vel@")
+    out = ss.world_for(sdf, ss.RUNS["floor_cable_across"])
+    assert '<model name="cable">' in out and "<length>8</length>" in out
+    w = ss.RUNS["walk_toward"].walkers[0]
+    assert w.moved(1.0).x == pytest.approx(13.0) and w.moved(9.0).x == pytest.approx(11.0)
 
 
 def test_clearance_between_the_footprint_and_a_box():
@@ -118,12 +147,23 @@ def test_the_marks_of_a_run_that_goes_round():
     assert all(ok for _, ok, _ in ss.score(run, trace))
     flip = heard[:1] + [(5.0, "Obstacle ahead, move right a little.")] + heard[1:]
     marks = {t: ok for t, ok, _ in ss.score(ss.RUNS["steer_centre"], {**trace, "heard": flip})}
-    assert not marks["never changes side (no flip-flop)"]
+    assert not marks["changes side at most 0 time(s)"]
     assert marks["tells the open side first"]  # either side is right for the middle
     wrong = {t: ok for t, ok, _ in ss.score(ss.RUNS["steer_left"], trace)}
     assert not wrong["tells the open side first"]
     touched = {t: ok for t, ok, _ in ss.score(run, {**trace, "min_clear_m": 0.0})}
     assert not any(ok for t, ok in touched.items() if t.startswith("no contact"))
+    # someone steps into the side told: one change is right, and it must pass on the left
+    blocked = ss.RUNS["side_blocked"]
+    once = [(3.0, "Chair ahead, move right a little."), (5.0, "Chair ahead, move left a little.")]
+    left = {**trace, "heard": [*once, heard[1]], "samples": [sample(0, 0), sample(20, 8.0, 0.8)]}
+    left["samples"].append(sample(30, 11.1, 0.8))
+    assert all(ok for _, ok, _ in ss.score(blocked, left))
+    right = {**left, "samples": [sample(0, 0), sample(20, 8.0, -0.8), sample(30, 11.1)]}
+    assert not all(ok for _, ok, _ in ss.score(blocked, right))
+    # a person who crosses before any side is told: no side and no go-ahead are right
+    crossed = {**trace, "heard": [], "samples": [sample(0, 0), sample(30, 11.1)]}
+    assert all(ok for _, ok, _ in ss.score(ss.RUNS["walk_across"], crossed))
 
 
 def test_the_marks_of_a_run_with_no_way_through():
@@ -133,3 +173,19 @@ def test_the_marks_of_a_run_with_no_way_through():
     assert all(ok for _, ok, _ in ss.score(run, trace))
     told = {**trace, "heard": [(3.0, "Obstacle ahead, move left a little."), *heard]}
     assert not all(ok for _, ok, _ in ss.score(run, told))
+    cable = ss.RUNS["floor_cable_across"]  # the cable's near side is 7.99 m ahead
+    said = [(4.0, "Stop. Something low across the path ahead, less than a metre.")]
+    stopped = {"heard": said, "samples": [sample(0, 0), sample(30, 6.5)], "min_clear_m": 0.3}
+    assert all(ok for _, ok, _ in ss.score(cable, stopped))
+    over = {**stopped, "samples": [sample(0, 0), sample(30, 7.0)], "min_clear_m": 0.0}
+    marks = {t.split(":")[0]: ok for t, ok, _ in ss.score(cable, over)}
+    assert not marks["no contact"] and not marks["stops before them"]
+
+
+def test_a_move_of_less_than_a_corridor_sets_the_line_that_far_over():
+    s = Sidestep()
+    s.turn(LEFT, 0.0, 0.0, 0.0, 0.4)
+    assert s.line == pytest.approx(0.4)
+    s = Sidestep()
+    s.turn(RIGHT, 0.0, 0.0, 0.0)  # not known: one corridor
+    assert s.line == pytest.approx(-SHIFT_M)

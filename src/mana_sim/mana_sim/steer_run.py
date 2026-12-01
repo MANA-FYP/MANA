@@ -39,6 +39,13 @@ def play(name: str, mode: str, out_dir: Path, extra_s: float = 120.0) -> dict:
             out_dir / "launch.log",
         )
     ]
+    if topics := ss.walker_topics(run):  # the people's speed in, where they are out
+        procs.append(
+            _start(
+                ["ros2", "run", "ros_gz_bridge", "parameter_bridge", *topics, *clock],
+                out_dir / "bridge.log",
+            )
+        )
     try:
         runner = _start(
             ["ros2", "run", "mana_sim", "steer_runner", name, mode, "--out", str(trace)]

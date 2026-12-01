@@ -14,6 +14,7 @@ the time limit; the trace is written as JSON.
 
 import argparse
 import json
+import math
 import sys
 
 import rclpy
@@ -56,6 +57,7 @@ class SteerRunner(Node):
         self.finished = self.failed = False
         # the scripted person: the side last heard, and whether they were told it is blocked
         self.side, self.halted, self.sidestep = 0, False, Sidestep(max_angle_rad=PERSON_ANGLE_RAD)
+        self.first_side, self.shift = 0, 0.0
         self.create_subscription(Odometry, "/model/mana_chair/ground_truth", self.on_truth, 10)
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         self.create_subscription(UserMessage, "user_message", self.on_message, 10)
@@ -64,6 +66,17 @@ class SteerRunner(Node):
         self.drive = self.create_publisher(Twist, "cmd_vel/supervisor", 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.control = self.create_publisher(Bool, "supervisor/control", latched)
+        # the people of the run: when each started walking (None: not yet), where each is
+        self.walk_from: list[float | None] = [None] * len(run.walkers)
+        self.walker_at: list[tuple[float, float] | None] = [None] * len(run.walkers)
+        self.walker_rel: set[int] = set()  # whose odometry counts from where they started
+        self.walker_cmd = []
+        for i, w in enumerate(run.walkers):
+            name = w.box.name
+            self.walker_cmd.append(self.create_publisher(Twist, f"/model/{name}/cmd_vel", 10))
+            self.create_subscription(
+                Odometry, f"/model/{name}/odometry", lambda m, i=i: self.on_walker(i, m), 10
+            )
         self.create_timer(TICK_S, self.tick)
 
     def now_s(self) -> float:
@@ -75,6 +88,38 @@ class SteerRunner(Node):
         self.settling = [s for s in self.settling if s[0] > self.now_s() - 1.0]
         self.settling.append((self.now_s(), p.x))
 
+    def on_walker(self, i: int, m: Odometry) -> None:
+        p, b = m.pose.pose.position, self.run_.walkers[i].box
+        if self.walker_at[i] is None and math.hypot(p.x - b.x, p.y - b.y) > 0.5:
+            self.walker_rel.add(i)  # its odometry counts from where it started
+        dx, dy = (b.x, b.y) if i in self.walker_rel else (0.0, 0.0)
+        self.walker_at[i] = (p.x + dx, p.y + dy)
+
+    def walkers_now(self, now: float) -> list:
+        """Each person's box where they are now: from their odometry, else from how far they have
+        walked at their speed."""
+        out = []
+        for i, w in enumerate(self.run_.walkers):
+            if (at := self.walker_at[i]) is not None:
+                out.append(gs.Box(w.box.name, at[0], w.box.size, y=at[1]))
+            else:
+                t0 = self.walk_from[i]
+                out.append(w.moved(0.0 if t0 is None else (now - t0) * math.hypot(w.vx, w.vy)))
+        return out
+
+    def walk(self, now: float, x: float) -> None:
+        """Starts each person at their cue, and stops them once they have walked their way."""
+        for i, w in enumerate(self.run_.walkers):
+            t0 = self.walk_from[i]
+            if t0 is None and (x >= w.at_x if w.at_x is not None else bool(self.first_side)):
+                self.walk_from[i] = t0 = now
+                self.get_logger().info(f"{w.box.name} walks from t={now - self.t0:.1f} s")
+            if t0 is None:
+                continue
+            going = (now - t0) * math.hypot(w.vx, w.vy) < w.distance_m
+            vx, vy = (w.vx, w.vy) if going else (0.0, 0.0)
+            self.walker_cmd[i].publish(Twist(linear=Vector3(x=vx, y=vy)))
+
     def on_request(self, m: DriveRequest) -> None:
         self.request = m
 
@@ -84,6 +129,10 @@ class SteerRunner(Node):
         self.heard.append((round(self.now_s() - self.t0, 2), m.text))
         if side := ss.side_of(m.text):
             self.side, self.halted = side, False
+            self.first_side = self.first_side or side
+            # how far over: the core's own figure (DriveRequest.steer_m) stands in for the
+            # person's judgement of "a little", as they hear no distance
+            self.shift = float(self.request.steer_m) if self.request is not None else 0.0
         elif m.text == GO_AHEAD:
             self.side, self.halted = 0, False
         elif m.text.startswith(ss.BLOCKED):
@@ -126,13 +175,17 @@ class SteerRunner(Node):
         t, (x, y, yaw), r = now - self.t0, self.pose, self.request
         if self.manual:
             forward = 0.0 if self.halted else PERSON_MPS
-            turn = 0.0 if self.halted else self.sidestep.turn(self.side, x, y, yaw)
+            turn = 0.0 if self.halted else self.sidestep.turn(self.side, x, y, yaw, self.shift)
             self.drive.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
+        self.walk(now, x)
+        people = self.walkers_now(now)
         self.samples.append(
             [round(t, 2), round(x - self.run_.start_x, 3), round(y, 3), round(yaw, 3)]
             + [bool(r.stop), round(float(r.speed_limit), 3), int(r.steer), r.reason]
+            + [round(float(r.steer_m), 2), [[round(b.x, 2), round(b.y, 2)] for b in people]]
         )
-        clear = min(ss.clearance_m(x, y, yaw, b) for b in self.run_.boxes)
+        things = list(self.run_.obstacles) + people
+        clear = min((ss.clearance_m(x, y, yaw, b) for b in things), default=math.inf)
         self.min_clear = min(self.min_clear, clear)
         if clear <= 0.0:
             self.finish(f"contact at {t:.1f} s")

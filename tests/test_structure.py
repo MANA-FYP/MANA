@@ -325,3 +325,36 @@ def test_a_side_whose_far_floor_gives_no_reading_is_not_called_open(from_m):
     assert ahead_m == pytest.approx(1.2, abs=0.1)
     assert math.isnan(right_m), right_m
     assert left_m == math.inf
+
+
+def test_a_gap_that_needs_less_than_a_corridor_of_move_is_found_with_its_move():
+    """Two chairs 1.5 to 1.8 m ahead, one from 0.65 m right to 0.05 m right of the middle, the
+    other from 1.15 m left: the left corridor (0.45 to 1.35 m) is blocked, but a move of 0.4 m to
+    the left frees a corridor as wide as the chair (0.9 m), with up to 0.2 m more where there is
+    room (0.6 m, below 0.7 m where the far chair would be met). No move right gets round."""
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    for image in frames(boxes, seeds=2):
+        w = st.lanes(image, syn.CAMERA, CHAIR)
+        assert w.left_m < 2.5 and w.ahead_m == pytest.approx(1.5, abs=0.1), w
+        assert 0.4 <= w.left_shift_m <= 0.7 and w.right_shift_m == 0.0, w
+    # the old three corridors are unchanged, and a clear way has no move
+    w = st.lanes(syn.render_boxes(boxes), syn.CAMERA, CHAIR)
+    assert st.way(syn.render_boxes(boxes), syn.CAMERA, CHAIR) == (w.left_m, w.ahead_m, w.right_m)
+    assert st.lanes(syn.render_boxes([]), syn.CAMERA, CHAIR).left_shift_m == 0.0
+
+
+def test_a_gap_too_narrow_has_no_move_and_low_things_block_the_moves_too():
+    """Chairs with 0.55 m gaps: no move frees a corridor 0.9 m wide. A cable lying across the
+    whole path (low, given as floor_hazard.hits points) blocks every move; one lying only to the
+    right leaves a move to the left."""
+    narrow = [(1.5, 1.8, x - 0.3, x + 0.3, 0.0, 0.9) for x in (-1.15, 0.0, 1.15)]
+    w = st.lanes(syn.render_boxes(narrow), syn.CAMERA, CHAIR)
+    assert (w.left_shift_m, w.right_shift_m) == (0.0, 0.0)
+    clear = syn.render_boxes([])
+    ys = np.linspace(-1.4, 1.4, 141)
+    across = (np.full_like(ys, 1.6), ys)  # from the camera: 0.85 m from the chair's front
+    w = st.lanes(clear, syn.CAMERA, CHAIR, low=across)
+    assert w.ahead_m == pytest.approx(1.6) and (w.left_shift_m, w.right_shift_m) == (0.0, 0.0)
+    right = (np.full(60, 1.6), np.linspace(-0.65, 0.05, 60))
+    w = st.lanes(clear, syn.CAMERA, CHAIR, low=right)
+    assert w.left_shift_m >= 0.5 and w.right_shift_m == 0.0, w

@@ -190,3 +190,26 @@ def test_with_a_noise_free_camera_cables_are_found_but_a_floor_lip_the_code_allo
 def test_the_simulated_chair_tells_the_depth_node_its_camera_has_no_noise():
     launch = (ROOT / "src" / "mana_sim" / "launch" / "world.launch.py").read_text()
     assert re.search(r'"floor_noise_per_m2":\s*0\.0\b', launch)
+
+
+def test_hits_out_to_the_side_corridors_and_a_cable_across_the_path():
+    """hits() looks out past the device's corridor when asked (the side corridors of
+    structure.lanes); nearest() keeps to the corridor. spans(): a cable across the whole corridor,
+    not a bottle in it, nor two things at its two edges."""
+    clean = replace(S, noise_per_m2=0.0)
+    side = render([(1.2, 1.27, 0.7, 0.95, 0.0, 0.07)])  # a bottle in the left corridor only
+    a, y, _ = fh.hits(side, CAM, clean)
+    assert a.size == 0  # the default: only the device's own corridor
+    a, y, b = fh.hits(side, CAM, clean, across_m=1.35)
+    assert a.size and y.min() > 0.6 and fh.nearest(a, y, b, clean) is None
+    assert fh.nearest(a, y, b, clean, across_m=1.35).distance_m == pytest.approx(1.2, abs=0.06)
+    cable = render([(1.2, 1.22, -W, W, 0.0, 0.02)])
+    a, y, b = fh.hits(cable, CAM, clean, across_m=1.35)
+    assert fh.spans(y, clean)
+    bottle = render([(1.2, 1.27, -0.12, 0.12, 0.0, 0.07)])
+    assert not fh.spans(fh.hits(bottle, CAM, clean, across_m=1.35)[1], clean)
+    edges = render([(1.2, 1.27, -0.45, -0.3, 0.0, 0.07), (1.2, 1.27, 0.3, 0.45, 0.0, 0.07)])
+    assert not fh.spans(fh.hits(edges, CAM, clean, across_m=1.35)[1], clean)
+    # find() is nearest() of the corridor's hits, as before
+    h = fh.find(bottle, CAM, clean)
+    assert h == fh.nearest(*fh.hits(bottle, CAM, clean), clean)

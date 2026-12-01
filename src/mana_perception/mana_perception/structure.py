@@ -168,33 +168,93 @@ def way(
     seen is not called open, #254 review). A corridor whose floor drops drop_m or more below the
     device's (a platform edge, a stairwell beside the path) is blocked where the lower floor is
     seen: never called open."""
+    w = lanes(depth, cam, settings, chair_pitch_rad, chair_roll_rad, open_m, shifts=False)
+    return w.left_m, w.ahead_m, w.right_m
+
+
+@dataclass(frozen=True)
+class Way:
+    """way(), and how far to move to each side to pass what is in the way ahead (0: no move up to
+    one corridor over frees it; also 0 when the way ahead is clear)."""
+
+    left_m: float
+    ahead_m: float
+    right_m: float
+    left_shift_m: float = 0.0
+    right_shift_m: float = 0.0
+
+
+SHIFT_STEP_M = 0.1  # the moves looked at, up to one corridor
+SHIFT_ROOM_M = 0.2  # past the least move that frees the way, where there is room: not a scrape
+
+
+def lanes(
+    depth: np.ndarray,
+    cam: Camera,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    chair_roll_rad: float = 0.0,
+    open_m: float = 2.5,
+    low: tuple[np.ndarray, np.ndarray] | None = None,
+    shifts: bool = True,
+) -> Way:
+    """way(), and, when something stands in the corridor ahead within open_m, the move to each side
+    that gets round it (shifts). A move counts when the corridor that far over, as wide as the
+    device and its margins, is free and its floor seen out to open_m from the front, as an open
+    side corridor is: a gap narrower than a corridor never counts, and the corridors one full
+    corridor over are the most it looks at. The least such move, in steps of SHIFT_STEP_M, plus
+    up to SHIFT_ROOM_M more while the corridors stay free. low: the ahead and left of low things on
+    the floor (floor_hazard.hits), which block a corridor too."""
     reach = settings.body_m + open_m  # from the camera
     st = replace(settings, max_range_m=max(settings.max_range_m, reach))
-    pts = way_points(depth, cam, chair_pitch_rad, chair_roll_rad)
-    ahead, left, height = pts[0], pts[1], pts[2]
     width = st.device_width_m + 2.0 * st.margin_m
+    pts = way_points(depth, cam, chair_pitch_rad, chair_roll_rad)
+    near_way = np.abs(pts[1]) <= 1.5 * width + st.cell_m  # all a corridor looked at can hold
+    pts = tuple(p[near_way] for p in pts)
+    ahead, left, height = pts[0], pts[1], pts[2]
     cells = max(1, math.ceil(width / st.cell_m - 1e-9))
-    out = []
-    for offset in (width, 0.0, -width):
+
+    def lane(offset: float) -> float:
         near = max(st.min_range_m, st.body_m) if offset == 0.0 else st.min_range_m
         bins = max(1, math.ceil((reach - near) / st.bin_m))
         found = find(depth, cam, st, chair_pitch_rad, chair_roll_rad, offset, pts)
-        if found is not None:  # blocked: what stands there hides the floor behind it
-            out.append(found.distance_m)
-            continue
+        d = math.inf if found is None else found.distance_m
+        if low is not None:
+            a, y = low
+            on = (np.abs(y - offset) <= width / 2.0) & (a >= near) & (a < reach)
+            d = min(d, float(a[on].min())) if on.any() else d
+        if d < math.inf:  # blocked: what stands there hides the floor behind it
+            return d
         lane = (np.abs(left - offset) <= width / 2.0) & (ahead >= near) & (ahead < reach)
         below = lane & (height < -st.drop_m)
         if below.sum() >= st.min_points * cells:  # the floor drops away in this corridor
-            out.append(float(np.percentile(ahead[below], 5)))
-            continue
+            return float(np.percentile(ahead[below], 5))
         lane &= np.abs(height) <= st.riser_max_m  # floor at about the device's own level
         row = np.minimum(np.floor((ahead[lane] - near) / st.bin_m).astype(int), bins - 1)
         col = np.clip(np.floor((left[lane] - offset + width / 2.0) / st.cell_m), 0, cells - 1)
         patches = np.unique(row * cells + col.astype(int))  # floor patches with a reading
         far = (patches // cells >= bins // 2).sum()  # in the far half of the corridor
         seen = patches.size >= bins * cells / 2.0 and far >= (bins - bins // 2) * cells / 2.0
-        out.append(math.inf if seen else NAN)
-    return out[0], out[1], out[2]
+        return math.inf if seen else NAN
+
+    left_m, ahead_m, right_m = lane(width), lane(0.0), lane(-width)
+    if not (shifts and ahead_m < reach):  # NaN too: the way ahead not seen, no move worked out
+        return Way(left_m, ahead_m, right_m)
+    steps = max(1, round(width / SHIFT_STEP_M))
+    moves = []
+    for side, full in ((1.0, left_m), (-1.0, right_m)):
+        free = [i * width / steps for i in range(1, steps + 1)]
+        free = [s for s in free if (full if s >= width - 1e-9 else lane(side * s)) == math.inf]
+        least = free[0] if free else 0.0
+        run = [s for s in free if s <= least + SHIFT_ROOM_M + 1e-9]
+        # the free moves from the least on, while they stay free one after another
+        best = least
+        for s in run[1:]:
+            if s - best > width / steps + 1e-9:
+                break
+            best = s
+        moves.append(best)
+    return Way(left_m, ahead_m, right_m, moves[0], moves[1])
 
 
 def min_height(distance_m: float, settings: Settings = DEFAULTS) -> float:
@@ -223,8 +283,9 @@ def find(
     ahead, left, height, own = pts
     left = left - offset_m
     keep = (np.abs(left) <= half) & (ahead >= st.min_range_m) & (ahead < st.max_range_m)
-    if not offset_m:  # the device's own front (its tracks) is only in its own corridor: beside
-        keep &= own >= st.body_m  # it, someone near is still seen (review of #254)
+    # the device's own front (its tracks) is only in its own corridor: beside it, someone near is
+    # still seen (review of #254), and a corridor moved part of the way over still holds it
+    keep &= (own >= st.body_m) | (np.abs(left + offset_m) > half)
     ahead, left, height = ahead[keep], left[keep], height[keep]
     cells = max(1, math.ceil(2 * half / st.cell_m - 1e-9))
     bins = np.floor((ahead - st.min_range_m) / st.bin_m).astype(int)
