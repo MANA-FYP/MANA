@@ -291,9 +291,11 @@ class CoreNode(Node):
         side = self.steer.hint(now.nanoseconds / 1e9) if self.controller == "mana" else 0
         # going round something: at the slow speed, in manual mode too, so that there is time to
         # move over before the obstacle stop (only ever lower: a stop stays a stop, the stop
-        # distances stay the tree's, and the monitor below still checks the result)
-        if side and not dec.stop and dec.speed_limit > self.core.limits.slow:
-            dec = replace(dec, speed_limit=self.core.limits.slow)
+        # distances stay the tree's, and the monitor below still checks the result); slower still
+        # through a gap that needs less than a corridor of move (steer.TIGHT)
+        slow = self.core.limits.slow * (steer.TIGHT if side and self.steer.tight else 1.0)
+        if side and not dec.stop and dec.speed_limit > slow:
+            dec = replace(dec, speed_limit=slow)
             self.core.on_override(dec.stop, dec.speed_limit)  # the travel counts from it
         if self.controller == "mana":
             asking = dec.reason == d.ASK_DOWN

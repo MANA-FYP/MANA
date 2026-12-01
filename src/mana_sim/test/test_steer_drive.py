@@ -204,3 +204,47 @@ def test_a_safe_stop_meets_the_marks_of_a_run_that_allows_it():
     assert all(ok for _, ok, _ in ss.score(run, stop))
     silent = {**stop, "heard": heard[:1]}  # stopped but never told the way is blocked
     assert not all(ok for _, ok, _ in ss.score(run, silent))
+
+
+def _nearest_ahead(x, y, yaw, box, half=0.45):
+    """The nearest point of a box in the chair's corridor (half wide, along its heading), from
+    the chair's front; inf: none."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    fx, fy = x + ss.HALF_LENGTH_M * c, y + ss.HALF_LENGTH_M * s
+    hx, hy = box.size[0] / 2, box.size[1] / 2
+    best = math.inf
+    for k in range(13):
+        f = -1.0 + k / 6
+        for px, py in (
+            (box.x - hx, box.y + f * hy),
+            (box.x + hx, box.y + f * hy),
+            (box.x + f * hx, box.y - hy),
+            (box.x + f * hx, box.y + hy),
+        ):
+            ahead = (px - fx) * c + (py - fy) * s
+            if ahead >= 0.0 and abs(-(px - fx) * s + (py - fy) * c) <= half:
+                best = min(best, ahead)
+    return best
+
+
+@pytest.mark.parametrize("name", ["steer_gap_part", "steer_gap_tight"])
+@pytest.mark.parametrize("v", [0.3, 0.15])
+def test_a_gap_of_less_than_a_corridor_is_lined_up_before_the_obstacle_stop(name, v):
+    """The two gap runs of less than a corridor (Gazebo, 1 Dec): told left, with the core's move
+    (the middle of the gap), once the chair's front is 1.8 m from the chairs, and told until the
+    way along the route is clear. No chair is ever in the corridor ahead (0.45 m each side of
+    the heading) within 0.95 m of the front, the obstacle stop at the slow speed as measured at
+    the stops of those runs, and the footprint never touches. Held at its first angle until the
+    way was clear, the turn swung that corridor onto the gap's far chair: 12 of 12 runs stopped."""
+    near, far = ss.RUNS[name].boxes
+    lo, hi = near.y + near.size[1] / 2, far.y - far.size[1] / 2  # the gap
+    step, dt = Sidestep(), 0.05
+    x, y, yaw = near.face_x - ss.HALF_LENGTH_M - 1.8, 0.0, 0.0
+    while x < far.x + 2 * ss.HALF_LENGTH_M:
+        side = LEFT if y < lo + 0.45 else 0  # the corridor along the route still holds the chair
+        yaw += step.turn(side, x, y, yaw, (lo + hi) / 2) * dt
+        x, y = x + v * math.cos(yaw) * dt, y + v * math.sin(yaw) * dt
+        for box in (near, far):
+            assert _nearest_ahead(x, y, yaw, box) > 0.95, (box.name, x, y, yaw)
+            assert ss.clearance_m(x, y, yaw, box) > 0.0, (box.name, x, y, yaw)
+    assert lo + 0.4 < y < hi - 0.4  # through the gap

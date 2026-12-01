@@ -266,6 +266,7 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
         way.publish(r)
         executor.spin_once(timeout_sec=0.05)
     steer_seen = {d.steer for d in drives[-5:]}
+    slow = drives[-1].speed_limit, core.core.limits.slow  # its corridor open: the slow speed
     stale = WayReport(trust=0.9, left_m=float("inf"), ahead_m=1.0, right_m=1.0)  # stamped 0
     for _ in range(20):
         way.publish(stale)
@@ -277,11 +278,13 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     assert [m.text for m in told] == [text]
     assert told[0].speak and told[0].priority == UserMessage.WARNING
     assert steer_seen == {DriveRequest.STEER_RIGHT}
+    assert slow[0] == pytest.approx(slow[1])
 
 
 def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
     """Both side corridors blocked, but the 3D camera found that 0.5 m to the right frees the
     way (WayReport.right_shift_m): the side is told, the host gets it and how far over."""
+    from mana_core import steer
     from mana_msgs.msg import DriveRequest, WayReport
 
     core, probe = CoreNode(), rclpy.create_node("probe")
@@ -303,6 +306,8 @@ def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
         node.destroy_node()
     assert drives[-1].steer == DriveRequest.STEER_RIGHT
     assert drives[-1].steer_m == pytest.approx(0.5)
+    # the right corridor itself is blocked, only the move gets round: slower than the slow speed
+    assert drives[-1].speed_limit == pytest.approx(core.core.limits.slow * steer.TIGHT)
     assert text in [m.text for m in messages]
     assert not any(m.text.startswith("Way ahead blocked") for m in messages)
 
