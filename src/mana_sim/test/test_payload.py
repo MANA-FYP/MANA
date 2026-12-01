@@ -51,3 +51,13 @@ def test_the_model_is_found_in_the_share_folder_when_installed(tmp_path):
     gone = tmp_path / "site-packages" / "models" / "mana_chair" / "model.sdf"  # not installed there
     assert find_model(gone, tmp_path / "share") == share_model
     assert find_model(MODEL, tmp_path / "share") == MODEL  # the source tree first
+
+
+def test_every_core_parameter_in_the_yaml_is_a_float_as_core_node_declares_them():
+    """A centre of mass with no sideways offset was written as `com_left_m: 0`, an integer, and
+    core_node refused it (InvalidParameterTypeException) when started with payload_kg:=100."""
+    import yaml
+
+    params = yaml.safe_load(params_yaml(100))["mana_core"]["ros__parameters"]
+    assert params["com_left_m"] == 0.0 and set(params) == set(core_params(100))
+    assert all(type(v) is float for v in params.values()), params

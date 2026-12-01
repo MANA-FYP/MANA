@@ -123,7 +123,7 @@ def core_params(payload_kg: float, model_sdf: str | None = None) -> dict[str, fl
 
 
 def params_yaml(payload_kg: float, model_sdf: str | None = None) -> str:
-    lines = [f"    {k}: {v:g}" for k, v in core_params(payload_kg, model_sdf).items()]
+    lines = [f"    {k}: {float(v)!r}" for k, v in core_params(payload_kg, model_sdf).items()]
     head = f"# placeholders for a {payload_kg:g} kg rider (mana_sim/payload.py)\n"
     return head + "mana_core:\n  ros__parameters:\n" + "\n".join(lines) + "\n"
 
