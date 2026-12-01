@@ -292,19 +292,18 @@ def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
     executor = SingleThreadedExecutor()
     executor.add_node(core)
     executor.add_node(probe)
-    end = time.monotonic() + 5.0
-    while time.monotonic() < end and not any(d.steer for d in drives[-1:]):
+    text = "Obstacle ahead, move right a little."
+    end = time.monotonic() + 10.0  # the start-up line is said first
+    while time.monotonic() < end and not any(m.text == text for m in messages):
         r = WayReport(trust=0.9, left_m=1.0, ahead_m=1.2, right_m=1.1, right_shift_m=0.5)
         r.header.stamp = core.get_clock().now().to_msg()
         way.publish(r)
-        executor.spin_once(timeout_sec=0.05)
-    for _ in range(10):
         executor.spin_once(timeout_sec=0.05)
     for node in (core, probe):
         node.destroy_node()
     assert drives[-1].steer == DriveRequest.STEER_RIGHT
     assert drives[-1].steer_m == pytest.approx(0.5)
-    assert "Obstacle ahead, move right a little." in [m.text for m in messages]
+    assert text in [m.text for m in messages]
     assert not any(m.text.startswith("Way ahead blocked") for m in messages)
 
 
