@@ -26,6 +26,7 @@ within about 2 degrees (2 degrees of error also looks like a slope of 3.5 %).
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -98,6 +99,9 @@ class Settings:
     # degrees), over tilt_span_m, from the nearest ground in view, is the camera pitched nose up
     tilt_span_m: float = 1.0
     tilt_fit_m: float = 0.03  # how closely that ground follows its line: stairs are off it by 5 cm
+    # the chair's pitch changing faster than this (rad/s, PitchRate) is the chair tipping over an
+    # edge, not standing on a slope that goes on ahead: a drop at 0 m then is UNKNOWN (read_ground)
+    fast_pitch_rad_s: float = 0.4
 
 
 DEFAULTS = Settings()
@@ -477,11 +481,22 @@ def read_ground(
     chair_pitch_rad: float = 0.0,
     after_climb: bool = False,
     flight_ahead: bool = False,
+    pitch_rate_rad_s: float = 0.0,
 ) -> Reading:
     """The ground ahead in one depth image, with the camera as mounted and the chair's own pitch
     (REP 103: nose down is positive; 0 when unknown). after_climb: see classify. flight_ahead:
     stairs down were read ahead just before (FlightMemory); only then may a drop at 0 m be the
-    top of a flight."""
+    top of a flight.
+
+    pitch_rate_rad_s is how fast that pitch changes (PitchRate; 0 when unknown). Faster than
+    settings.fast_pitch_rad_s, a drop at 0 m is UNKNOWN: classify carries the plane the chair
+    stands on on ahead, as on a ramp, but a chair tipping level over the top step on tracks
+    (Gazebo stairs and curb, 1 Dec: pitch -0.20 to -0.28 rad, 0.6 to 1.0 rad/s) stands on no
+    plane that goes on, and the level landing ahead, under that plane, read as a drop at 0 m of
+    0.33 to 0.43 m. Its pitch was the IMU's at the frame's own stamp, and the landing read level
+    to 3 mm over 1.5 m: the pitch was right, the plane was not. A real drop at 0 m read in such a
+    frame is UNKNOWN too (the core slows), and DROP again in the next frame with the pitch
+    steady; a drop seen ahead (past 0 m) is not touched."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
     prof = profile(depth, seen_by, settings)
     r = classify(prof, settings, chair_pitch_rad, after_climb)
@@ -495,7 +510,13 @@ def read_ground(
         and r.distance_m == 0.0
         and abs(chair_pitch_rad) < LEVEL_RAD
     ):
-        return _flight_from_the_top(r, depth, cam, settings, chair_pitch_rad)
+        r = _flight_from_the_top(r, depth, cam, settings, chair_pitch_rad)
+    if (
+        r.ground == DROP
+        and r.distance_m == 0.0
+        and abs(pitch_rate_rad_s) > settings.fast_pitch_rad_s
+    ):
+        return Reading(UNKNOWN, seen_to_m=r.seen_to_m)
     return r
 
 
@@ -524,9 +545,12 @@ class FlightMemory:
         chair_pitch_rad=0.0,
         now_s=0.0,
         after_climb: bool = False,
+        pitch_rate_rad_s: float = 0.0,
     ) -> Reading:
         recent = 0.0 <= now_s - self.down_at_s <= self.max_age_s and self.frames < self.max_frames
-        r = read_ground(depth, cam, settings, chair_pitch_rad, after_climb, recent)
+        r = read_ground(
+            depth, cam, settings, chair_pitch_rad, after_climb, recent, pitch_rate_rad_s
+        )
         self.frames += 1
         if r.ground == STAIRS_DOWN and r.step_height_m <= settings.riser_max_m:
             self.down_at_s, self.frames = now_s, 0
@@ -644,3 +668,26 @@ class PitchHold:
             self.after_climb = True
         self.last = None
         return 0.0
+
+
+class PitchRate:
+    """How fast the chair's pitch changes (rad/s), from the motion reports of the last window_s:
+    from the oldest of them to the newest. 0 with fewer than two, or none apart in time: unknown
+    is read as steady, so a drop is still read as one (read_ground)."""
+
+    def __init__(self, window_s: float = 0.2):
+        self.window_s = window_s
+        self.seen: deque[tuple[float, float]] = deque()  # (seconds, pitch), oldest first
+
+    def add(self, t_s: float, pitch: float) -> None:
+        if self.seen and t_s < self.seen[-1][0]:  # out of order: start again
+            self.seen.clear()
+        self.seen.append((t_s, pitch))
+        while t_s - self.seen[0][0] > self.window_s:
+            self.seen.popleft()
+
+    def rad_s(self) -> float:
+        if len(self.seen) < 2 or self.seen[-1][0] <= self.seen[0][0]:
+            return 0.0
+        (t0, p0), (t1, p1) = self.seen[0], self.seen[-1]
+        return (p1 - p0) / (t1 - t0)

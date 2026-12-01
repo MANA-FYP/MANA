@@ -11,7 +11,9 @@ Topics (remap them to the camera's):
                      frame stamped 0 gets the time it arrived, or the core would see it as stale
   depth/camera_info  sensor_msgs/CameraInfo, for the focal lengths and the principal point
   motion             mana_msgs/MotionReport, the chair's pitch, added to the camera's tilt: on a
-                     ramp or on the stairs the mounting tilt alone reads level ground as a step
+                     ramp or on the stairs the mounting tilt alone reads level ground as a step;
+                     and how fast it changes: a chair tipping over the top step reads a drop at
+                     0 m as UNKNOWN (depth.read_ground)
   ground             mana_msgs/GroundReport, source DEPTH_CAMERA
   obstacle           mana_msgs/ObstacleReport, source DEPTH_CAMERA, the nearest thing in the path
                      with its label ("wall", "obstacle", "overhang", "narrow opening"); nothing is
@@ -63,6 +65,7 @@ class DepthNode(Node):
         )
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
+        self.rate = dp.PitchRate()  # from the motion reports
         self.chair_roll = 0.0  # with the pitch, from the same report
         self.cam: dp.Camera | None = None
         self.flight = dp.FlightMemory()  # stairs down read just before: the top of a flight
@@ -92,10 +95,12 @@ class DepthNode(Node):
     def on_motion(self, m: MotionReport) -> None:
         if m.trust < 0.5 or m.pitch_rad != m.pitch_rad:  # untrusted, or NaN: no pitch to go by
             self.chair_pitch, self.chair_roll = None, 0.0
+            self.rate.seen.clear()
             return
         stamped = m.header.stamp.sec or m.header.stamp.nanosec  # aged as the core ages it
         at = Time.from_msg(m.header.stamp) if stamped else self.get_clock().now()
         self.chair_pitch = (float(m.pitch_rad), at)
+        self.rate.add(at.nanoseconds / 1e9, float(m.pitch_rad))
         self.chair_roll = float(m.roll_rad) if m.roll_rad == m.roll_rad else 0.0
 
     def on_drive(self, m: DriveRequest) -> None:
@@ -132,6 +137,14 @@ class DepthNode(Node):
             found = dp.floor_pitch(image, self.cam)
         return self.hold.pitch(now.nanoseconds / 1e9, found)
 
+    def rate_now(self, now: Time) -> float:
+        """How fast the chair's pitch changes, from the recent motion reports; 0 (steady) when
+        none is fresh: the pitch then comes from the floor plane or the hold, and has no rate."""
+        if self.chair_pitch is None:
+            return 0.0
+        fresh = (now - self.chair_pitch[1]).nanoseconds / 1e9 <= self.motion_max_age_s
+        return self.rate.rad_s() if fresh else 0.0
+
     def roll_now(self, now: Time) -> float:
         """The chair's roll from the same recent motion report as its pitch; else 0."""
         if self.chair_pitch is None:
@@ -164,6 +177,7 @@ class DepthNode(Node):
             pitch,
             now.nanoseconds / 1e9,
             self.hold.after_climb,
+            self.rate_now(now),
         )
         msg = GroundReport(
             trust=0.0 if r.ground == dp.UNKNOWN else self.trust,
