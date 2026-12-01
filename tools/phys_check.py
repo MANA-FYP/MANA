@@ -389,7 +389,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_case(args.case, path, args.speed, ros_args)
     runs = []
     for f in sorted(Path(args.folder).glob("*.json")):
-        case, kg, n = f.stem.rsplit("_", 2)
+        parts = f.stem.rsplit("_", 2)
+        if len(parts) != 3:
+            continue  # summary.json
+        case, kg, n = parts
         if case in CASES and kg.replace(".", "").isdigit():
             s = summarise(case, float(kg), json.loads(f.read_text()))
             runs.append({**s, "run": int(n)})
