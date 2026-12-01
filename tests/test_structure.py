@@ -11,6 +11,7 @@ pixels with no reading.
 import math
 import re
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -390,3 +391,58 @@ def test_moves_never_go_past_the_furthest_corridor_looked_at():
     width = CHAIR.device_width_m + 2 * CHAIR.margin_m
     assert 0.0 < w.left_shift_m <= st.SHIFT_MAX * width + 1e-9
     assert 0.0 < w.right_shift_m <= st.SHIFT_MAX * width + 1e-9
+
+
+def _nanmedian3(depth):
+    """median3 as it was: np.nanmedian of each pixel's 3 x 3 neighbours."""
+    z = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan).astype(np.float64)
+    pad = np.pad(z, 1, constant_values=np.nan)
+    rows, cols = z.shape
+    stack = [pad[i : i + rows, j : j + cols] for i in range(3) for j in range(3)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN neighbourhoods
+        return np.nanmedian(np.stack(stack), axis=0)
+
+
+def test_the_cheaper_depth_frame_gives_the_same_answers_to_the_last_bit(monkeypatch):
+    """lanes() ran find() for up to 29 corridors a frame and the depth node took about 90 ms a
+    frame with something ahead (Gazebo, lab, 2 Dec): find's percentiles, the 3 x 3 median and the
+    points worked out once for lanes and find are now cheaper, and give the same answers as
+    np.percentile, np.nanmedian and the points worked out again, to the last bit."""
+    rng = np.random.default_rng(3)
+    for n in [1, 2, 3, 4, 5, 9, 10, 37, 200]:
+        a = rng.normal(0.0, 1.0, n)
+        a[: n // 3] = a[0]  # ties
+        for q in (0.0, 5.0, 100 * st.DEFAULTS.floor_share, 50.0, 95.0, 100.0):
+            assert st._pct(a, q) == np.percentile(a, q), (n, q)
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    images = frames(boxes, seeds=3) + frames([(1.2, 2.0, -0.6, 0.6, 0.72, 0.75)], seeds=1)
+    images[1][20:30, 40:60] = np.nan  # a patch with no readings at all
+    for image in images:
+        assert np.array_equal(st.median3(image), _nanmedian3(image), equal_nan=True)
+    cheap = [
+        st.lanes(
+            image,
+            syn.CAMERA,
+            CHAIR,
+            0.05,
+            0.02,
+            yaw_rad=yaw,
+            pts=st.way_points(image, syn.CAMERA, 0.05, 0.02),
+        )
+        for image in images
+        for yaw in (0.0, 0.2)
+    ]
+    found = [st.find(image, syn.CAMERA, CHAIR, 0.05, 0.02) for image in images]
+    monkeypatch.setattr(st, "_pct", lambda a, q: float(np.percentile(a, q)))
+    monkeypatch.setattr(st, "median3", _nanmedian3)
+    again = [
+        st.lanes(image, syn.CAMERA, CHAIR, 0.05, 0.02, yaw_rad=yaw)
+        for image in images
+        for yaw in (0.0, 0.2)
+    ]
+    assert [repr(w) for w in cheap] == [repr(w) for w in again]
+    assert any(w.left_shift_m > 0.0 for w in cheap)  # the moves were worked out
+    assert [repr(f) for f in found] == [
+        repr(st.find(image, syn.CAMERA, CHAIR, 0.05, 0.02)) for image in images
+    ]
