@@ -1024,9 +1024,9 @@ class DecisionCore:
         reader never sends one (a first step down taller than a riser is a drop there, #310), so
         this holds that limit for any other depth driver. A step of unknown depth is left as it
         is, unless there is a yes: then it is not known to be a flight's riser (#342). Not a drop
-        the core takes for the stairs (_grounds: the hidden risers at the top edge, or the floor at the
-        foot, a drop up to down_drop_m), so it is asked of the report as the sensor gave it; nor the
-        classifier's (it has no depth)."""
+        the core takes for the stairs (_grounds: the hidden risers at the top edge, or the floor
+        at the foot, a drop up to down_drop_m), so it is asked of the report as the sensor gave it;
+        nor the classifier's (it has no depth)."""
         own = self.ground.get(report.source)
         return (
             report.source == Source.DEPTH_CAMERA
