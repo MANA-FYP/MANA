@@ -35,11 +35,33 @@ def drop(at, d, step, src=DEPTH):
 
 
 @pytest.mark.parametrize("step", [0.5, 0.63, 0.8])
-def test_after_a_yes_a_pit_at_the_flights_start_with_no_second_sensor_still_stops(step):
+def test_after_a_yes_a_pit_at_the_flights_start_while_level_stops(step):
     """A 0.5 to 0.8 m drop at 0 m, the 3D camera alone, right after riser-high stairs down were
-    read where the yes was given: not the flight (the tip-over frame of #342 reads like it)."""
+    read where the yes was given, the chair level: a pit, not the flight."""
     c = yes_at(0.0, SIM)
-    d = fed(c, (ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.0, step)), NOW + 0.2, PITCHED)
+    d = fed(c, (ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.0, step)), NOW + 0.2, 0.0)
+    assert (d.stop, d.reason) == (True, STOP_DROP)
+
+
+@pytest.mark.parametrize("pitch", [0.06, 0.2, 0.46])
+@pytest.mark.parametrize("step", [0.37, 0.5, 0.63, 0.74])
+def test_after_a_yes_the_tip_over_drop_just_after_riser_high_stairs_goes_on(step, pitch):
+    """Gazebo run (reports.csv): riser-high stairs down at 0 m, 0.1 s later a 0.37 to 0.74 m drop
+    at 0 m while the chair pitches over 0.06 to 0.46 rad: the hidden risers, the flight goes on."""
+    c = yes_at(0.0, SIM)
+    d = fed(c, (ground(CAM, Ground.FLAT), drop(NOW + 0.2, 0.0, step)), NOW + 0.2, pitch)
+    assert not d.stop
+
+
+@pytest.mark.parametrize("step", [0.5, 0.63, 0.8])
+def test_after_a_yes_a_pitched_drop_with_no_recent_riser_high_stairs_stops(step):
+    """Pitched, but the stairs down were last read 0.8 s before (more than tip_window_s): not
+    the tip-over of the flight, a drop."""
+    c = yes_at(0.0, SIM)
+    for k in range(2, 8):  # 0.6 s of level floor from the camera, no stairs down
+        fed(c, (ground(CAM, Ground.FLAT),), NOW + 0.1 + k / 10, 0.0)
+    at = NOW + 0.9
+    d = fed(c, (ground(CAM, Ground.FLAT), drop(at, 0.0, step)), at, 0.2)
     assert (d.stop, d.reason) == (True, STOP_DROP)
 
 
@@ -54,7 +76,7 @@ def test_after_a_yes_a_riser_high_drop_at_the_flights_start_is_the_flight(step):
 def test_after_a_yes_a_deep_drop_with_a_second_sensors_stairs_down_is_still_the_flight():
     """A second sensor's own stairs down vouch for the flight, as before (#52, #173)."""
     c = yes_at(0.0, SIM)
-    d = fed(c, (ground(CAM, Ground.STAIRS_DOWN), drop(NOW + 0.2, 0.0, 0.52)), NOW + 0.2, PITCHED)
+    d = fed(c, (ground(CAM, Ground.STAIRS_DOWN), drop(NOW + 0.2, 0.0, 0.52)), NOW + 0.2, 0.0)
     assert not d.stop
 
 
@@ -146,3 +168,36 @@ def test_a_tree_that_goes_on_after_a_core_stop_gap_is_held_by_the_monitor():
     finally:
         Watched.tamper = None
     assert dec.stop and c.monitor.overrides == 1
+
+
+def test_the_monitor_agrees_with_the_core_at_the_tip_over():
+    """Paired core and monitor, as core_node drives them: yes, riser-high stairs down, then the
+    chair pitches over and the 3D camera reads a 0.5 then 0.37 m drop at 0 m (Gazebo, run 02).
+    The core goes on and the monitor does not override it (its foot lets the drop by, as after
+    any yes); level, the same drop stops the core."""
+    for pitch, stops in ((0.0, True), (0.2, False)):
+        Watched.made, Watched.mount, Watched.tamper = [], SIM, None
+        c = Watched()
+        for k in range(3):
+            c.on_ground(GroundReport(NOW + k / 10, 0.63, CLS, Ground.STAIRS_UP))
+            flight = GroundReport(NOW + k / 10, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.65, 0.17, 2.62)
+            c.on_ground(flight)
+            c.on_motion(MotionReport(NOW + k / 10, 0.9))
+            d = c.tick(NOW + k / 10)
+        assert d.reason == ASK_DOWN
+        c.on_command(Command.YES, 0.9)
+        for k in range(3, 30):
+            at = NOW + k / 10
+            c.on_ground(GroundReport(at, 0.63, CLS, Ground.STAIRS_UP))
+            c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.STAIRS_DOWN, 0.0, 0.17, 2.62))
+            c.on_motion(MotionReport(at, 0.9))
+            c.tick(at)
+        for k, step in enumerate((0.5, 0.37)):
+            at = NOW + 3.0 + k / 10
+            c.on_ground(GroundReport(at, 0.63, CLS, Ground.STAIRS_UP))
+            c.on_ground(GroundReport(at, 0.9, CAM, Ground.FLAT))
+            c.on_ground(GroundReport(at, 0.9, DEPTH, Ground.DROP, 0.0, step, 2.9))
+            c.on_motion(MotionReport(at, 0.9, pitch_rad=pitch))
+            d = c.tick(at)
+            assert d.stop is stops, (pitch, step, d.reason)
+        assert c.monitor.overrides == 0  # it never has to step in: the core's own output agrees
