@@ -166,11 +166,12 @@ class Monitor:
                 for g in grounds
             )
         )
-        # the classifier's stairs down (no depth) are a sensor's own stairs down for the core
-        # (_really_down): they keep the yes and the foot here too (Gazebo, stairs_down: the 3D
-        # camera read only a drop from the top edge on, the classifier the stairs)
+        # a camera's stairs down that measure no step (the classifier's, the scripted camera's)
+        # are a sensor's own stairs down for the core (_really_down): they keep the yes and the
+        # foot here too (Gazebo, stairs_down: the 3D camera read only a drop from the top edge
+        # on, the other camera the stairs)
         seen = stairs or any(
-            g.source == Source.CLASSIFIER and g.ground == Ground.STAIRS_DOWN for g in grounds
+            g.source != Source.DEPTH_CAMERA and g.ground == Ground.STAIRS_DOWN for g in grounds
         )
         # still pitched on the flight after the yes: the yes holds, as in the core
         m = self.motion

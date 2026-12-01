@@ -257,7 +257,7 @@ def test_the_monitor_lets_the_drop_by_while_the_classifier_still_sees_the_stairs
     m.on_command(Command.YES, 0.9)
     for k in range(1, 31):
         t = NOW + k / 10
-        m.on_ground(GroundReport(t, 0.9, CLS, Ground.STAIRS_DOWN))
+        m.on_ground(GroundReport(t, 0.9, CAM, Ground.STAIRS_DOWN))  # as the scripted camera is
         m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.DROP, 0.0, 0.35))
         assert not m.check(t, False, LIM.slow).overridden
 
