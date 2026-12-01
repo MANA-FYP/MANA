@@ -20,16 +20,16 @@ from dataclasses import dataclass
 
 from mana_core.decision import (
     NARROW_PASSAGE,
+    SENSOR_OF,
     Command,
     Ground,
     GroundReport,
     Limits,
     LinkReport,
     Mode,
-    Mount,
     MotionReport,
+    Mount,
     ObstacleReport,
-    SENSOR_OF,
     Source,
 )
 
@@ -172,7 +172,7 @@ class Monitor:
         seen = stairs or any(
             g.source == Source.CLASSIFIER and g.ground == Ground.STAIRS_DOWN for g in grounds
         )
-        # still pitched down on the flight after the yes: the yes holds, as in the core (_descending)
+        # still pitched on the flight after the yes: the yes holds, as in the core
         m = self.motion
         pitched = m is not None and self._fresh(m, now) and m.pitch_rad > lim.level_rad
         self.stairs_seen = now if seen else self.stairs_seen
