@@ -140,6 +140,11 @@ CAM_STAIRS = Stretch(STAIRS_AT, STAIRS_TOP, Ground.STAIRS_UP, pitch_rad=-0.55, h
 DOWN_AT = 2.5  # the stairs down, 26 m along the route, from a start on the top at 23.5 m
 DOWN_END = 3.16  # the foot of the third step
 CAM_DOWN = Stretch(DOWN_AT, DOWN_END, Ground.STAIRS_DOWN, pitch_rad=0.55, height_m=0.17)
+# Not "back on wheels" on this route: the chair (tracks 2.2 m long) has been level for level_hold_s
+# only once the next edge is in the 3D camera's reach (the stairs down after the stairs, the
+# platform's step down after the curb, the curb after the stairs down), and the core rightly stays
+# on tracks for it. The scripted scenarios have the level ground to show the change back to wheels.
+LEVEL_HOLD = sc.tells("On tracks until the ground is level", aloud=False)
 
 RUNS = {
     r.scripted: r
@@ -168,7 +173,7 @@ RUNS = {
             end_x=25.0,
             camera=Route(6.8, (CAM_STAIRS,)),
             duration_s=90.0,
-            marks=(sc.tracks_before(STAIRS_AT), sc.wheels_after(5.7), sc.reaches_end(6.8)),
+            marks=(sc.tracks_before(STAIRS_AT), LEVEL_HOLD, sc.reaches_end(6.8)),
             note="3 steps of 17 cm in 0.66 m; the run ends 1 m before the stairs down",
         ),
         GazeboRun(
@@ -177,7 +182,7 @@ RUNS = {
             end_x=33.2,  # from the front, 0.8 m before the step down, where the core stops
             camera=Route(6.2, (Stretch(4.0, 4.3, Ground.CURB, pitch_rad=0.3, height_m=0.12),)),
             duration_s=60.0,
-            marks=(sc.tracks_before(4.0), sc.wheels_after(6.0), sc.reaches_end(6.2)),
+            marks=(sc.tracks_before(4.0), LEVEL_HOLD, sc.reaches_end(6.2)),
             note="the 12 cm curb is the edge of a 3 m platform; the end is 0.8 m before its end",
         ),
         GazeboRun(
@@ -205,7 +210,7 @@ RUNS = {
             marks=(
                 sc.tells(sc.ASK_DOWN),
                 sc.waits_before(DOWN_AT, Command.YES, "stairs"),
-                sc.wheels_after(DOWN_END + 1.2),
+                LEVEL_HOLD,
                 sc.reaches_end(6.0),
             ),
             note="from the top of the stairs up (51 cm): 3 steps down of 17 cm in 0.66 m; "
