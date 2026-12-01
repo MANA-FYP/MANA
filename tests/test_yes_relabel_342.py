@@ -201,3 +201,44 @@ def test_the_monitor_agrees_with_the_core_at_the_tip_over():
             d = c.tick(at)
             assert d.stop is stops, (pitch, step, d.reason)
         assert c.monitor.overrides == 0  # it never has to step in: the core's own output agrees
+
+
+def _yes_before_the_stairs_were_read():
+    """Gazebo run 02: the yes given while the 3D camera read the hidden risers as a 0.25 m drop
+    (the classifier seeing stairs), the flight's own stairs down read 0.2 s later."""
+    m = Monitor()
+    m.on_ground(GroundReport(NOW, 0.63, CLS, Ground.STAIRS_UP))
+    m.on_ground(GroundReport(NOW, 0.9, DEPTH, Ground.DROP, 1.6, 0.25))
+    m.check(NOW, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    for k in range(1, 4):  # the core goes on, the monitor checks, no stairs down read yet
+        t = NOW + k / 20
+        m.on_ground(GroundReport(t, 0.63, CLS, Ground.STAIRS_UP))
+        m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.DROP, 1.6, 0.25))
+        assert not m.check(t, False, LIM.slow).overridden
+    t = NOW + 0.2
+    m.on_ground(GroundReport(t, 0.63, CLS, Ground.STAIRS_UP))
+    m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.6, 0.17))
+    assert not m.check(t, False, LIM.slow).overridden
+    return m, t
+
+
+@pytest.mark.parametrize("step", [0.35, 0.63, 0.8])
+def test_the_monitor_lets_the_tip_over_drop_by_just_after_riser_high_stairs(step):
+    """The monitor's foot is kept by the stairs read after the yes, not only before it: the
+    tip-over drop 0.1 s after them is let by (Gazebo run 02: "a drop within the stop distance"
+    for 0.2 s at the tip-over, the foot lapsed at the first check after the yes)."""
+    m, t = _yes_before_the_stairs_were_read()
+    t += 0.1
+    m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.DROP, 0.0, step))
+    assert not m.check(t, False, LIM.slow).overridden
+
+
+@pytest.mark.parametrize("step", [0.35, 0.63, 0.8])
+def test_the_monitor_stops_for_a_deep_drop_long_after_the_stairs(step):
+    """A deeper than riser drop is the foot only within tip_window_s of riser-high stairs down."""
+    m, t = _yes_before_the_stairs_were_read()
+    t += 0.8
+    m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.DROP, 0.0, step))
+    v = m.check(t, False, LIM.slow)
+    assert v.stop and v.reason == "a drop within the stop distance"

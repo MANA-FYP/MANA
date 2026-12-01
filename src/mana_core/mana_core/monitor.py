@@ -162,7 +162,12 @@ class Monitor:
         self.stairs_seen = now if stairs else self.stairs_seen
         self.yes_seen = now if still else self.yes_seen
         self.said_yes = self.said_yes and now - self.yes_seen <= lim.down_forget_s
-        self.foot_ok = self.foot_ok and now - self.stairs_seen <= lim.down_forget_s
+        # riser-high stairs down read after the yes (not only before it) keep the foot: in Gazebo
+        # the 3D camera read the hidden risers as a drop when the yes was given, and the foot
+        # had lapsed at the first check, before its stairs down came (#342, run 02)
+        self.foot_ok = (self.foot_ok or (self.said_yes and stairs)) and (
+            now - self.stairs_seen <= lim.down_forget_s
+        )
         return grounds
 
     def _stop_reason(self, now: float, speed_limit: float) -> str | None:
@@ -175,7 +180,15 @@ class Monitor:
         for g in grounds:
             near = self._from_front(g) <= lim.edge_m + reach  # False for NaN
             # after a yes, a shallow drop is the foot of those stairs, as in the core
-            foot = self.foot_ok and g.step_height_m <= lim.down_drop_m
+            # a drop deeper than a riser is that foot only just after riser-high stairs down (the
+            # chair tipping over onto the flight, as in the core), not any time in the 1.5 s
+            foot = (
+                self.foot_ok
+                and g.step_height_m <= lim.down_drop_m
+                and (
+                    g.step_height_m <= lim.riser_max_m or now - self.stairs_seen <= lim.tip_window_s
+                )
+            )
             if near and g.ground == Ground.DROP and not foot:
                 return "a drop within the stop distance"
             # a yes kept by the hidden risers lets by only stairs a riser can be: a deeper or
