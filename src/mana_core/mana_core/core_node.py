@@ -187,9 +187,9 @@ class CoreNode(Node):
     def on_motion(self, m: MotionReport) -> None:
         kind = "slip" if m.wheel_slip else "-"
         self.record("motion", m, "MOTION", kind, math.nan, pitch_rad=m.pitch_rad)
-        self.core.on_motion(
-            d.MotionReport(self.measured(m), m.trust, m.pitch_rad, m.roll_rad, m.wheel_slip)
-        )
+        report = d.MotionReport(self.measured(m), m.trust, m.pitch_rad, m.roll_rad, m.wheel_slip)
+        self.core.on_motion(report)
+        self.monitor.on_motion(report)
 
     def on_position(self, m: PositionReport) -> None:
         try:

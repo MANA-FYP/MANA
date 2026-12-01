@@ -242,3 +242,37 @@ def test_the_monitor_stops_for_a_deep_drop_long_after_the_stairs(step):
     m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.DROP, 0.0, step))
     v = m.check(t, False, LIM.slow)
     assert v.stop and v.reason == "a drop within the stop distance"
+
+
+# ---- Gazebo, stairs_down: the 3D camera reads only a drop from the top edge on
+
+
+def test_the_monitor_lets_the_drop_by_while_the_classifier_still_sees_the_stairs_down():
+    """The yes given, riser-high stairs down read, then for 3 s the 3D camera only says drop
+    (0.35 m, at 0 m) while the classifier says stairs down: the core's own rule (another sensor's
+    stairs down vouch for it), so the monitor does not stop the chair at the top edge."""
+    m = Monitor()
+    m.on_ground(GroundReport(NOW, 0.9, DEPTH, Ground.STAIRS_DOWN, 1.5, 0.17))
+    m.check(NOW, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    for k in range(1, 31):
+        t = NOW + k / 10
+        m.on_ground(GroundReport(t, 0.9, CAM, Ground.STAIRS_DOWN))  # as the scripted camera is
+        m.on_ground(GroundReport(t, 0.9, DEPTH, Ground.DROP, 0.0, 0.35))
+        assert not m.check(t, False, LIM.slow).overridden
+
+
+def test_the_monitor_keeps_the_yes_while_the_device_is_pitched_on_the_flight():
+    """Pitched on the flight the sensors may lose it (the classifier flat, the 3D camera blind):
+    the yes holds as the core's does, and goes once the device is level."""
+    m = _monitor_with_a_yes()
+    for k in range(1, 41):
+        t = NOW + 0.1 + k / 10
+        m.on_motion(MotionReport(t, 0.9, pitch_rad=0.35))
+        m.check(t, False, LIM.slow)
+    assert m.said_yes
+    for k in range(1, 21):
+        t = NOW + 4.1 + k / 10
+        m.on_motion(MotionReport(t, 0.9, pitch_rad=0.0))
+        m.check(t, False, LIM.slow)
+    assert not m.said_yes
