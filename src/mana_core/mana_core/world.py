@@ -22,6 +22,8 @@ from mana_core.decision import (
     ObstacleReport,
     PositionReport,
     PositionSource,
+    SoundKind,
+    SoundReport,
     Source,
 )
 
@@ -67,11 +69,22 @@ class Fault:
 
 
 @dataclass(frozen=True)
+class Sound:
+    """A siren or a horn heard while the chair is between from_m and to_m, scored once a second."""
+
+    from_m: float
+    to_m: float
+    kind: SoundKind = SoundKind.SIREN
+    confidence: float = 0.9
+
+
+@dataclass(frozen=True)
 class Route:
     length_m: float
     stretches: tuple[Stretch, ...] = ()
     obstacles: tuple[Obstacle, ...] = ()
     faults: tuple[Fault, ...] = ()
+    sounds: tuple[Sound, ...] = ()
     full_system: bool = False  # also the position and alert-link modules
 
 
@@ -139,6 +152,12 @@ class World:
         if trust is not None:
             under = self._under()
             reports.append(MotionReport(t, trust, pitch_rad=under.pitch_rad if under else 0.0))
+        if round(t * 10) % 10 == 0:  # the tagger scores the microphone once a second
+            reports += [
+                SoundReport(t, TRUST, k.kind, k.confidence)
+                for k in self.route.sounds
+                if k.from_m <= self.x < k.to_m
+            ]
         if self.route.full_system:
             reports += self._modules(t)
         return reports

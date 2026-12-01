@@ -29,6 +29,8 @@ from mana_core.decision import (
     MotionReport,
     ObstacleReport,
     Priority,
+    SoundKind,
+    SoundReport,
     Source,
 )
 from mana_core.gps_trust import GpsTrust
@@ -398,8 +400,10 @@ class Edge:
 
 
 USER_STOP_TEXT = "MANA deactivated. Press GO or say go to restart."
-# a siren or a horn heard on the microphone (#47): said, not a decision of its own
+# a siren or a horn heard on the microphone (#47): the core slows down and says it (decision.py,
+# "sound"); this is only what the log shows
 SOUND_TEXT = {"siren": "A siren nearby. Take care.", "horn": "A horn nearby. Take care."}
+SOUND_KIND = {"siren": SoundKind.SIREN, "horn": SoundKind.HORN}
 # how urgent each kind of line is, when the core does not give a priority of its own
 KIND_PRIORITY = {
     "link": Priority.WARNING,
@@ -1155,11 +1159,13 @@ class Middleware:
 
     def on_sounds(self, heard: dict[str, float], now: float | None = None) -> None:
         """Sirens and horns heard in the last 10 s of the microphone (demo.sounds), with their
-        scores. Each is said once, and not again within 10 s while it goes on."""
+        scores. Each goes to the decision core, which slows down and says so (never a stop, and
+        never above one: #47); the log shows it once, and not again within 10 s while it goes on."""
         now = self.clock() if now is None else now
         for hazard, score in heard.items():
             self.sounds[hazard] = (score, now)
-            self._decide(now, "sound", SOUND_TEXT[hazard])
+            self.core.on_sound(SoundReport(now, 0.9, SOUND_KIND[hazard], score))
+            self._decide(now, "sound", SOUND_TEXT[hazard], say=False)
 
     def on_word(
         self,
