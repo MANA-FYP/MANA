@@ -898,9 +898,8 @@ def on_the_floor(app: web.Application, det, w: int, h: int, seen):
     else from where the box's bottom edge meets the floor (the camera's height and tilt). None
     without either, or below the detector's confidence for obstacles."""
     floor = app.get("floor")
-    if floor is not None and det.label in floor.labels:
-        pass  # the floor model's, already over its own class's confidence
-    elif det.label not in ON_THE_FLOOR or det.confidence < MIN_OBSTACLE_CONFIDENCE:
+    own = floor is not None and det.label in floor.labels  # over its own class's confidence
+    if not own and (det.label not in ON_THE_FLOOR or det.confidence < MIN_OBSTACLE_CONFIDENCE):
         return None
     distance = None if seen is None else dz.box_distance(seen, det, w, h)
     if distance is None:
@@ -911,7 +910,9 @@ def on_the_floor(app: web.Application, det, w: int, h: int, seen):
     if distance is None:
         return None
     bearing = vision.bearing_rad((det.x1 + det.x2) / 2.0, w)
-    return vision.Obstacle(vision.said_as(det), det.confidence, distance, bearing)
+    # the floor model's names keep their own thresholds (mana_perception.floor_hazards)
+    label = det.label if own else vision.said_as(det)
+    return vision.Obstacle(label, det.confidence, distance, bearing)
 
 
 # an obstacle is in the walker's path when its nearer side is within this of the line straight
