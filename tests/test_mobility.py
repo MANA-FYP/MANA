@@ -184,6 +184,28 @@ def test_a_yes_still_level_at_the_top_edge_may_ask_again_but_not_on_the_flight(
     assert sup.state == State.APPROACH and (not sup.illegal) == legal, sup.illegal
 
 
+def test_past_the_flight_with_the_yes_not_lapsed_a_new_question_is_not_a_change_on_the_flight(
+    monkeypatch,
+):
+    # Gazebo, 1 Dec (stairs_down, health runs): down the 3 steps, level again at the foot with the
+    # words "Going down" still held, then the next drop ahead asks again
+    sup, core = Supervisor(state=State.APPROACH), DecisionCore()
+    going = Decision(Mode.TRACKS, False, 0.3, "Going down the stairs on tracks", Priority.INFO)
+    asking = Decision(Mode.TRACKS, True, 0.0, ASK_DOWN, Priority.URGENT)
+    for pitch, want, decision, read_as in [
+        (0.0, State.APPROACH, going, State.DESCENT),  # the yes, still level at the top
+        (0.5, State.DESCENT, going, State.DESCENT),  # on the flight
+        (0.0, State.STAIR_TO_FLOOR, going, State.DESCENT),  # off it, the words held
+        (0.0, State.APPROACH, asking, State.APPROACH),  # asked again at the foot
+    ]:
+        core.now += 0.1
+        core.motion = MotionReport(core.now, 0.9, pitch_rad=pitch)
+        core.decision = decision
+        monkeypatch.setattr(mobility, "read", lambda c, s=read_as: s)
+        assert sup.update(core) == want
+    assert not sup.illegal, sup.illegal
+
+
 def test_the_scripted_scenarios_give_the_numbers_in_the_description():
     sups = [watched(s) for s in SCENARIOS.values()]
     pairs = {(c.before, c.after) for s in sups for c in s.changes}

@@ -132,10 +132,11 @@ class Supervisor:
             # a flight does not turn round: a slow-down on the way down (e.g. a motor overload)
             # replaces the "going down" words, and read() alone would call it a climb
             new = State.DESCENT
-        if new == State.DESCENT and not self._tilted:
-            # the yes was given on tracks and the chair is still level at the top edge: not on the
-            # flight yet, so wheels or the question again are still safe (Gazebo, 1 Dec)
-            new = State.APPROACH
+        if new == State.DESCENT and abs(_pitch(core)) <= core.limits.level_rad:
+            # "going down" with the chair level is not on the flight: before it (the yes was given
+            # on tracks and the chair still sits at the top edge) or past it (the foot, with the
+            # yes not yet lapsed); wheels or the question again are safe in both (Gazebo, 1 Dec)
+            new = State.STAIR_TO_FLOOR if self._tilted else State.APPROACH
         if core.decision.mode != Mode.TRACKS:
             self._on_flight = False
         elif new in ON_STAIRS:
