@@ -40,3 +40,14 @@ def test_a_heavier_rider_raises_the_centre_of_mass_and_moves_it_back():
     assert heavy["com_fore_m"] < light["com_fore_m"] < 0
     assert heavy["track_spacing_m"] == 0.48
     assert "com_height_m:" in params_yaml(100)
+
+
+def test_the_model_is_found_in_the_share_folder_when_installed(tmp_path):
+    from mana_sim.payload import find_model
+
+    share_model = tmp_path / "share" / "models" / "mana_chair" / "model.sdf"
+    share_model.parent.mkdir(parents=True)
+    share_model.write_text(MODEL_SDF)
+    gone = tmp_path / "site-packages" / "models" / "mana_chair" / "model.sdf"  # not installed there
+    assert find_model(gone, tmp_path / "share") == share_model
+    assert find_model(MODEL, tmp_path / "share") == MODEL  # the source tree first

@@ -16,7 +16,22 @@ from pathlib import Path
 
 from mana_core.stability import with_payload
 
-MODEL = Path(__file__).resolve().parents[1] / "models" / "mana_chair" / "model.sdf"
+
+def find_model(source: Path | None = None, share: Path | None = None) -> Path:
+    """The chair's model file: in the source tree, or, in an installed package (colcon build, where
+    this module sits under lib/python3.x/site-packages and has no models folder beside it), in the
+    package's share folder. Before this the installed launch failed on payload_kg:=N."""
+    source = source or Path(__file__).resolve().parents[1] / "models" / "mana_chair" / "model.sdf"
+    if source.exists():
+        return source
+    if share is None:
+        from ament_index_python.packages import get_package_share_directory
+
+        share = Path(get_package_share_directory("mana_sim"))
+    return share / "models" / "mana_chair" / "model.sdf"
+
+
+MODEL = find_model()
 
 # Placeholders (a seated adult, the seat block of model.sdf: centre -0.1 m, top 0.345 m above the
 # chassis origin). Positions are in the chassis frame: x ahead, z up.
