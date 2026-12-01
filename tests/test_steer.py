@@ -168,23 +168,6 @@ def test_a_side_whose_corridor_is_blocked_is_open_when_a_smaller_move_frees_the_
     assert play_shifts(SteerGuide(), [(1.2, 1.8, 1.0, nan, nan)] * 10) == []  # NaN: none
 
 
-def test_a_side_open_only_by_a_move_is_tight_and_one_whose_corridor_is_open_is_not():
-    """tight (the core then caps the speed lower, steer.TIGHT): the side told is open only by a
-    move of less than a corridor, from the latest frame; its own corridor open, or no side told,
-    is not."""
-    g = SteerGuide()
-    play_shifts(g, [(1.2, 1.8, 1.0, 0.6, 0.0)] * 3)
-    assert g.side == LEFT and g.tight
-    play_shifts(g, [(inf, 1.6, 1.0, 0.6, 0.0)], t0=0.3)  # the left corridor itself opens
-    assert g.side == LEFT and not g.tight
-    g = SteerGuide()
-    play_shifts(g, [(1.0, 1.8, inf, 0.0, 0.5)] * 3)
-    assert g.side == RIGHT and not g.tight
-    g = SteerGuide()
-    play_shifts(g, [(1.0, 1.8, 1.0, 0.0, 0.0)] * 5)
-    assert g.side == 0 and not g.tight
-
-
 def test_with_moves_both_ways_the_smaller_move_wins_and_the_side_is_kept():
     assert SteerGuide()._verdict(1.0, 1.8, 1.0, (0.6, 0.3)) == RIGHT
     assert SteerGuide()._verdict(1.0, 1.8, 1.0, (0.3, 0.6)) == LEFT

@@ -30,9 +30,8 @@ corridor does), so a gap that needs less than a full corridor of move is open to
 
 This only advises: it never stops, never releases a stop and never raises a speed. The core node
 caps the speed at Limits.slow while a side is told (in manual mode too: a person at full speed
-met the obstacle stop before they had moved over, Gazebo), and at TIGHT of that while the side is
-open only by a move of less than a corridor; the obstacle stop, its distances and the monitor are
-unchanged.
+met the obstacle stop before they had moved over, Gazebo), and the obstacle stop, its distances and
+the monitor are unchanged.
 
 Who acts on the side: a person, and a host that steers itself from DriveRequest.steer and steer_m
 (the simulated chair with steer:=true, mana_sim.steer_drive). The Nav2 autopilot
@@ -57,11 +56,6 @@ STEER_M = WAY_OPEN_M  # something in the corridor ahead nearer than this, from t
 # until something is nearer than KEEP_M in it, so noise at the edge of reach does not flip it
 KEEP_M = 2.0
 FRESH_S = 1.0  # a hint older than this (no corridor report since) is no hint
-# the side told is open only by a move of less than a corridor (a gap 0.3 to 0.45 m wider than
-# the device's corridor): the core caps the speed at this share of its slow speed. The device has
-# to be lined up with the gap before the obstacle stop, which comes nearer the slower it goes; at
-# the slow speed the 2.2 m chair met it before it had moved over in 12 of 12 runs (Gazebo, 1 Dec)
-TIGHT = 0.5
 # the 3D camera's own labels: a detector's name ("chair", "person") is said before them
 GENERIC = frozenset({"obstacle", "wall", "overhang", "narrow opening"})
 # the 3D camera's label for a low thing across the whole path with no move round it (a cable, a
@@ -94,8 +88,7 @@ def _ours(text: str) -> bool:
 class SteerGuide:
     """Which side to steer to, from the corridors of each 3D camera frame. side is the side told
     (LEFT, RIGHT) or 0 (the way clear, or no side open); shift how far over to it, in metres, from
-    the latest frame (0: not known); tight, the side told is open only by a move (its corridor one
-    device width over is not), in the latest frame."""
+    the latest frame (0: not known)."""
 
     def __init__(self, repeat_s: float = 7.0, confirm: int = 3, half_s: float = 3.0):
         # repeat_s: above the queue's max_age_s (6 s), which drops the same notice again sooner;
@@ -105,7 +98,6 @@ class SteerGuide:
         self.confirm = confirm
         self.side = 0
         self.shift = 0.0
-        self.tight = False
         self.at = -math.inf  # the last frame's time
         self._state = _CLEAR  # the confirmed verdict
         self._seen: tuple[int | None, int] = (_CLEAR, 0)  # a new verdict, and frames in a row
@@ -160,8 +152,8 @@ class SteerGuide:
         verdict = self._verdict(left_m, ahead, right_m, shifts)
         if verdict == self._state:
             self._seen = (verdict, 0)
-            self._track(left_m, right_m, shifts)
             if self.side:
+                self.shift = _move(shifts[0 if self.side == LEFT else 1])
                 if now - self._told_at >= self.repeat_s:
                     return self._tell(move_text(self.side, what), now, ahead)
                 if ahead <= self._told_ahead / 2.0 and now - self._told_at >= self.half_s:
@@ -172,7 +164,7 @@ class SteerGuide:
         if n < self.confirm:
             return None
         self._state, self.side, self._seen = verdict, verdict or 0, (verdict, 0)
-        self._track(left_m, right_m, shifts)
+        self.shift = _move(shifts[0 if self.side == LEFT else 1]) if self.side else 0.0
         text = None
         if verdict:
             if not self._steering:
@@ -186,12 +178,6 @@ class SteerGuide:
             if text == GO_AHEAD and any(m.stamp == self._first_at for m in dropped):
                 text = None  # the side was never said: nothing to go ahead from
         return self._tell(text, now, ahead) if text else None
-
-    def _track(self, left_m, right_m, shifts) -> None:
-        """shift and tight for the side told, from this frame."""
-        on_left = self.side == LEFT
-        self.shift = _move(shifts[0 if on_left else 1]) if self.side else 0.0
-        self.tight = bool(self.side) and not free(left_m if on_left else right_m)
 
     def _tell(self, text: str, now: float, ahead: float = math.inf) -> Message:
         self._told_at, self._told_ahead = now, ahead
