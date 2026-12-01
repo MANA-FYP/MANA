@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from mana_sim.world_variants import without_rendering_sensors
+from mana_sim.world_variants import without_chair, without_rendering_sensors
 
 WORLD = Path(__file__).parents[1] / "worlds" / "mana_route.sdf"
 
@@ -41,3 +41,20 @@ def test_only_the_sensors_system_goes_when_it_is_written_short():
 def test_a_world_with_no_sensors_system_is_refused():
     with pytest.raises(ValueError):
         without_rendering_sensors("<sdf><world name='w'></world></sdf>")
+
+
+def test_the_chair_is_taken_out_with_its_pose_and_the_rest_stays():
+    sdf = (
+        '<sdf><world name="w"><plugin filename="gz-sim-imu-system" name="i"/>'
+        "<include><uri>model://mana_chair</uri><name>mana_chair</name>"
+        "<pose>17 15.5 0.38 0 0 0.5</pose></include>"
+        "<include><uri>model://other</uri></include></world></sdf>"
+    )
+    out, pose = without_chair(sdf)
+    assert pose == (17.0, 15.5, 0.38, 0.0, 0.0, 0.5)
+    assert "mana_chair" not in out and "model://other" in out and "gz-sim-imu-system" in out
+
+
+def test_a_world_with_no_chair_is_unchanged():
+    sdf = '<sdf><world name="w"/></sdf>'
+    assert without_chair(sdf) == (sdf, None)

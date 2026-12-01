@@ -268,6 +268,10 @@ class Limits:
     # a step down no taller than this is a flight's riser (as the 3D camera's reader has it): only
     # stairs down with such a step are the flight a yes was for (review of #318)
     riser_max_m: float = 0.25
+    # past the top edge, the chair tipping over onto the flight (pitched nose down, riser-high
+    # stairs down read within this long before), a drop deeper than a riser is the hidden risers
+    # (#342; Gazebo: 0.37 to 0.74 m at 0 m within 0.12 s of the stairs, pitch 0.06 to 0.7 rad)
+    tip_window_s: float = 0.5
     hold_s: float = 0.5  # a stop holds this long after its hazard was last seen (#97)
     # and a slow-down this long: one camera report coming late now and then made "Possible step
     # ahead, slowing down" and "Level ground" take turns several times a second (Gazebo)
@@ -521,6 +525,7 @@ class DecisionCore:
         self.asking_down = False  # stopped at the top of stairs down, waiting for a yes
         self.down_ok = False  # the user said yes to the stairs down in sight
         self.down_went = False  # and the device went down pitched since that yes
+        self.down_riser_at = -math.inf  # riser-high stairs down of a sensor last seen: when
         self.down_really_at = -math.inf  # a sensor's own stairs down last seen: when, and
         self.down_start_m = 0.0  # where they begin, along the way the device has travelled
         self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
@@ -802,12 +807,19 @@ class DecisionCore:
             self._edge.clear()
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self.down_really_at, self.down_went = -math.inf, False
+            self.down_riser_at = -math.inf
             self._slow_last = None
             self.step_seen_at = -math.inf
             self._fault_open.clear()
         self._seen_at.update({name: now for name, s in seen.items() if s})
         self._hold_drive_faults()
         self._update_latch(seen)
+        if any(
+            r.ground == Ground.STAIRS_DOWN and r.step_height_m <= lim.riser_max_m
+            for r in self.ground.values()
+            if self._ok(r)
+        ):
+            self.down_riser_at = now
         if self._really_down():  # a sensor's own stairs down: where, for _grounds' recent memory
             self.down_really_at = now
             self.down_start_m = min(
@@ -955,6 +967,13 @@ class DecisionCore:
             and not self._held("drop")
             and not any(r.ground == Ground.CURB for r in found)
         )
+        # the chair tipping over onto the flight: nose down, riser-high stairs down just read
+        m = self.motion if self._ok(self.motion) else None
+        tipping = (
+            m is not None
+            and m.pitch_rad > lim.level_rad
+            and self.now - self.down_riser_at <= lim.tip_window_s
+        )
         return [
             replace(
                 r,
@@ -966,7 +985,11 @@ class DecisionCore:
             and r.distance_m <= edge
             and (
                 down - {SENSOR_OF.get(r.source, r.source)}
-                or (recent and abs(self._place_m(r.source) - self.down_start_m) <= lim.down_near_m)
+                or (
+                    recent
+                    and (r.step_height_m <= lim.riser_max_m or tipping)  # NaN never is
+                    and abs(self._place_m(r.source) - self.down_start_m) <= lim.down_near_m
+                )
             )
             else r
             for r in found
@@ -1051,16 +1074,19 @@ class DecisionCore:
         """The 3D camera's own stairs down with a step deeper than riser_max_m. mana_perception's
         reader never sends one (a first step down taller than a riser is a drop there, #310), so
         this holds that limit for any other depth driver. A step of unknown depth is left as it
-        is: the scripted world and the tests send stairs down without one. Not a drop the core
-        takes for the stairs (_grounds: the hidden risers at the top edge, or the floor at the
-        foot, a drop up to down_drop_m), so it is asked of the report as the sensor gave it; nor the
-        classifier's (it has no depth)."""
+        is, unless there is a yes: then it is not known to be a flight's riser (#342). Not a drop
+        the core takes for the stairs (_grounds: the hidden risers at the top edge, or the floor
+        at the foot, a drop up to down_drop_m), so it is asked of the report as the sensor gave it;
+        nor the classifier's (it has no depth)."""
         own = self.ground.get(report.source)
         return (
             report.source == Source.DEPTH_CAMERA
             and own is not None
             and own.ground == Ground.STAIRS_DOWN
-            and own.step_height_m > self.limits.riser_max_m  # NaN never is
+            and (
+                own.step_height_m > self.limits.riser_max_m
+                or (self.down_ok and math.isnan(own.step_height_m))  # no riser known after a yes
+            )
         )
 
     def _the_flight(self, report: GroundReport) -> bool:
