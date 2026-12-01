@@ -333,6 +333,10 @@ def generate_launch_description():
                         # the chair is 0.8 m wide (its footprint, config/nav2.yaml), not the
                         # node's default of a manual wheelchair's 0.7 m
                         "device_width_m": 0.8,
+                        # Gazebo's depth camera has no noise (its floor strays less than 1 mm
+                        # from flat): no sensor noise floor for the low things on the floor. The
+                        # noise measured in each frame still raises the threshold if there is any
+                        "floor_noise_per_m2": 0.0,
                     }
                 ],
             ),

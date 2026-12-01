@@ -1,0 +1,192 @@
+"""Tests for low things on the floor in a 3D camera frame (mana_perception.floor_hazard).
+Pure numpy.
+
+The frames are rendered by mana_perception.synthetic with the simulated chair's depth camera
+(320 x 240, 1.2 rad across, 0.945 m up, tilted 0.6 rad down). Each scene that must stay clear is
+read clean and with stereo depth noise as test_structure.py adds it (0.5 % of the depth at 1 m,
+growing with the square of the depth, a tenth of the pixels with no reading): more than the
+0.0035 per square metre the module assumes, so the noise it measures in the frame must hold it.
+"""
+
+import math
+import re
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src" / "mana_perception"))
+
+from mana_perception import depth as dp  # noqa: E402
+from mana_perception import floor_hazard as fh  # noqa: E402
+from mana_perception import synthetic as syn  # noqa: E402
+
+CAM = dp.Camera.from_fov(320, 240, 1.2, 0.945, 0.6)
+S = fh.Settings(device_width_m=0.8)
+W = 3.0
+
+
+def render(boxes):
+    return syn.render_boxes(boxes, CAM, rows=240, cols=320)
+
+
+def stereo_noise(image, rng, at_1m=0.005, missing=0.1):
+    seen = np.where(np.isfinite(image), image, 0.0)
+    out = image * (1.0 + rng.normal(0.0, 1.0, image.shape) * at_1m * seen)
+    out[rng.random(image.shape) < missing] = np.nan
+    return out
+
+
+FOUND = {  # name: (boxes, near side ahead, side: +1 left, -1 right, 0 across the path)
+    "cable 2 cm across the path at 0.9 m": ([(0.9, 0.92, -W, W, 0.0, 0.02)], 0.9, 0),
+    "cable 2 cm along the path, left": ([(0.8, 2.4, 0.15, 0.17, 0.0, 0.02)], 0.8, 1),
+    "bottle lying across, right": ([(1.5, 1.57, -0.3, -0.05, 0.0, 0.07)], 1.5, -1),
+    "paper ball 4 cm": ([(1.2, 1.24, -0.02, 0.02, 0.0, 0.04)], 1.2, 0),
+    "can 6.6 cm along, left": ([(1.8, 1.92, 0.1, 0.166, 0.0, 0.066)], 1.8, 1),
+}
+
+
+@pytest.mark.parametrize("name", FOUND)
+def test_low_things_above_the_noise_are_found_where_they_are(name):
+    boxes, near, side = FOUND[name]
+    h = fh.find(render(boxes), CAM, S)
+    assert h is not None, name
+    assert near - 0.05 <= h.distance_m <= near + 0.06, (name, h)
+    if side:
+        assert math.copysign(1, h.bearing_rad) == side, (name, h)
+    else:
+        assert abs(h.bearing_rad) < 0.1, (name, h)
+
+
+def test_the_height_found_grows_with_distance_as_the_noise_does():
+    """A 2 cm cable stands above the noise threshold (3 sigma of 0.0035 per square metre of
+    range) out to about 1 m ahead of this camera, not at 2 m: there 3 sigma is about 5 cm."""
+    assert fh.find(render([(1.0, 1.02, -W, W, 0.0, 0.02)]), CAM, S) is not None
+    assert fh.find(render([(2.0, 2.02, -W, W, 0.0, 0.02)]), CAM, S) is None
+    assert fh.find(render([(2.0, 2.05, -W, W, 0.0, 0.05)]), CAM, S) is None
+    assert fh.find(render([(2.0, 2.07, -W, W, 0.0, 0.07)]), CAM, S) is not None
+
+
+def test_a_cable_thinner_than_the_noise_is_not_found_but_a_clean_sensor_would_see_it():
+    cable = render([(0.9, 0.91, -W, W, 0.0, 0.01)])
+    assert fh.find(cable, CAM, S) is None
+    clean = replace(S, noise_per_m2=0.0)
+    assert fh.find(cable, CAM, clean) is not None
+
+
+CLEAR = {
+    "flat floor": syn.flat,
+    "ramp 1:12": syn.ramp(1.0, 1 / 12),
+    "ramp 1:6": syn.ramp(0.9, 1 / 6),
+    "curb 12 cm": syn.step(1.2, 0.12),
+    "lip 3 cm": syn.step(1.0, 0.03),
+    "step down": syn.step(1.0, -0.15),
+    "stairs up": syn.stairs(1.2, 0.17),
+    "stairs down": syn.stairs(1.2, -0.17),
+}
+
+
+@pytest.mark.parametrize("name", CLEAR)
+def test_floors_ramps_and_steps_are_never_something_on_the_floor(name):
+    clean = syn.render(CLEAR[name], CAM, rows=240, cols=320)
+    rng = np.random.default_rng(5)
+    for image in [clean] + [stereo_noise(clean, rng) for _ in range(10)]:
+        assert fh.find(image, CAM, S) is None, name
+        # as in Gazebo, no sensor noise floor: the noise measured in the frame holds it
+        assert fh.find(image, CAM, replace(S, noise_per_m2=0.0)) is None, name
+
+
+BESIDE = {
+    "wall beside the path": [(0.5, 3.0, 0.6, 0.8, 0.0, 2.5)],
+    "wall across the path": [(1.5, 1.6, -W, W, 0.0, 2.5)],
+    "cable beside the path": [(0.9, 0.92, 0.7, 2.0, 0.0, 0.03)],
+    "person's feet": [(1.3, 1.6, -0.2, 0.2, 0.0, 1.7)],
+}
+
+
+@pytest.mark.parametrize("name", BESIDE)
+def test_tall_things_and_things_beside_the_path_are_left_to_structure(name):
+    """What stands taller than max_height_m is structure.py's obstacle, with its own label."""
+    rng = np.random.default_rng(9)
+    clean = render(BESIDE[name])
+    for image in [clean] + [stereo_noise(clean, rng) for _ in range(5)]:
+        assert fh.find(image, CAM, S) is None, name
+        assert fh.find(image, CAM, replace(S, noise_per_m2=0.0)) is None, name
+
+
+def test_a_found_cable_survives_stereo_noise_near():
+    rng = np.random.default_rng(11)
+    clean = render([(0.9, 1.0, -0.3, 0.3, 0.0, 0.06)])  # a low box, 6 cm, close
+    found = [fh.find(stereo_noise(clean, rng), CAM, S) for _ in range(10)]
+    assert sum(h is not None for h in found) >= 8
+
+
+def test_the_device_body_is_not_read():
+    body = replace(S, body_m=1.0)
+    assert fh.find(render([(0.8, 0.82, -W, W, 0.0, 0.03)]), CAM, body) is None
+
+
+H = fh.Hazard(1.2, 0.1, 0.02)
+
+
+def test_a_hazard_is_reported_after_three_of_five_frames():
+    p = fh.Persist()
+    assert p.see(H) is None
+    assert p.see(None) is None
+    assert p.see(replace(H, distance_m=1.1)) is None
+    assert p.see(replace(H, distance_m=1.0)) is not None
+    assert p.see(None) is None  # nothing in this frame: nothing to report
+
+
+def test_one_noisy_frame_or_hazards_that_jump_about_are_not_reported():
+    p = fh.Persist()
+    for h in (
+        H,
+        None,
+        None,
+        None,
+        None,
+        replace(H, distance_m=2.0),
+        H,
+        replace(H, bearing_rad=-0.5),
+    ):
+        assert p.see(h) is None
+
+
+GAZEBO = np.load(ROOT / "tests" / "fixtures" / "gazebo_depth.npz")
+
+
+def test_no_gazebo_frame_of_stairs_curbs_drops_or_climbing_is_something_on_the_floor():
+    """The saved Gazebo frames (test_gazebo_depth_frames.py): stairs, a curb and a drop at 1 to
+    2.5 m, flat ground, and the chair climbing the stairs pitched 6 to 39 degrees nose up."""
+    fx, fy, cx, cy = GAZEBO["k"]
+    cam = dp.Camera(fx, fy, cx, cy, 0.945, 0.6)
+    i = 0
+    while f"f{i}_name" in GAZEBO:
+        mm = GAZEBO[f"f{i}_depth_mm"]
+        _gap, pitch = GAZEBO[f"f{i}_meta"]
+        image = np.where(mm > 0, mm / 1000.0, np.nan)
+        for st in (S, replace(S, noise_per_m2=0.0)):
+            assert fh.find(image, cam, st, float(pitch)) is None, str(GAZEBO[f"f{i}_name"])
+        i += 1
+    assert i >= 20
+
+
+def test_with_a_noise_free_camera_cables_are_found_but_a_floor_lip_the_code_allows_is_not():
+    """Gazebo's depth camera has no noise: world.launch.py sets floor_noise_per_m2 to 0, so only
+    min_height_m (7 mm, above the 6.4 mm level change ADA 303.2 allows) and the noise measured in
+    the frame are left."""
+    clean = replace(S, noise_per_m2=0.0)
+    for at in (0.9, 1.5, 2.0):
+        assert fh.find(render([(at, at + 0.02, -W, W, 0.0, 0.02)]), CAM, clean) is not None, at
+        assert fh.find(render([(at, at + 0.03, -W, W, 0.0, 0.006)]), CAM, clean) is None, at
+    for at in (0.9, 1.5):
+        assert fh.find(render([(at, at + 0.01, -W, W, 0.0, 0.01)]), CAM, clean) is not None, at
+
+
+def test_the_simulated_chair_tells_the_depth_node_its_camera_has_no_noise():
+    launch = (ROOT / "src" / "mana_sim" / "launch" / "world.launch.py").read_text()
+    assert re.search(r'"floor_noise_per_m2":\s*0\.0\b', launch)

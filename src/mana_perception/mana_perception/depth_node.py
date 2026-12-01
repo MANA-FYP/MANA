@@ -16,7 +16,9 @@ Topics (remap them to the camera's):
                      0 m as UNKNOWN (depth.read_ground)
   ground             mana_msgs/GroundReport, source DEPTH_CAMERA
   obstacle           mana_msgs/ObstacleReport, source DEPTH_CAMERA, the nearest thing in the path
-                     with its label ("wall", "obstacle", "overhang", "narrow opening"); nothing is
+                     with its label ("wall", "obstacle", "overhang", "narrow opening", or "something
+                     on the floor" for a low thing lying in the path: a cable, a bottle, litter,
+                     seen in 3 of the last 5 frames, mana_perception.floor_hazard); nothing is
                      sent when the path is clear, and the core lets the last report age out
 
 Parameters:
@@ -34,6 +36,11 @@ Parameters:
                     from the floor plane under the camera when the bottom rows are one, at about
                     the mounting height (#156); else the climbing pitch found within pitch_hold_s
                     (default 0.45 s, #171); else the tilt is the mounting's alone
+  floor_noise_per_m2  the depth sensor's noise, sigma per square metre of range, for the lowest
+                    thing on the floor reported (3 sigma; default 0.0035, a D435-class stereo
+                    camera); the noise measured in each frame raises it when larger
+  floor_min_height_m  the lowest thing on the floor reported however clean the depth (default
+                    0.007: above the 6.4 mm change in level a floor may have, ADA 303.2)
 """
 
 from dataclasses import replace
@@ -46,7 +53,7 @@ from sensor_msgs.msg import CameraInfo, Image
 
 from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleReport, WayReport
 from mana_perception import depth as dp
-from mana_perception import stairs_geometry, structure
+from mana_perception import floor_hazard, stairs_geometry, structure
 
 
 class DepthNode(Node):
@@ -63,6 +70,13 @@ class DepthNode(Node):
             body_m=self.declare_parameter("body_m", 0.0).value,
             max_range_m=self.settings.max_range_m,
         )
+        self.floor = floor_hazard.Settings(
+            device_width_m=self.structure.device_width_m,
+            body_m=self.structure.body_m,
+            noise_per_m2=self.declare_parameter("floor_noise_per_m2", 0.0035).value,
+            min_height_m=self.declare_parameter("floor_min_height_m", 0.007).value,
+        )
+        self.floor_seen = floor_hazard.Persist()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
         self.rate = dp.PitchRate()  # from the motion reports
@@ -198,7 +212,12 @@ class DepthNode(Node):
         way.header = msg.header
         self.way.publish(way)
         found = structure.find(image, self.cam, self.structure, pitch, roll)
-        if found is not None:
+        low = self.floor_seen.see(floor_hazard.find(image, self.cam, self.floor, pitch, roll))
+        if low is not None and (found is None or low.distance_m < found.distance_m):
+            found = structure.Obstacle(
+                low.distance_m, floor_hazard.LABEL, low.height_m, low.bearing_rad
+            )
+        if found is not None:  # the core keeps one report per source: the nearer of the two
             block = ObstacleReport(
                 trust=self.trust,
                 source=ObstacleReport.DEPTH_CAMERA,
