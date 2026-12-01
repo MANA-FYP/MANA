@@ -145,7 +145,17 @@ _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensor
 
 
 def _reach(r: "GroundReport") -> float:
-    """How far ahead a ground report measured ground: seen_to_m; for a ramp also where it starts."""
+    """How far ahead a ground report measured ground: seen_to_m; for a ramp also where it starts.
+    For a step, curb, drop or stairs down, ground up to where that change begins, and no further
+    than seen_to_m: the 3D camera reads the first change from its nearest ground on, so a change
+    1.9 m ahead is level ground measured to 1.9 m, as a flat read to 1.9 m is. Gazebo stairs and
+    curb (1 Dec): a drop at 0 m read once as the chair tipped level over the top step held the stop
+    for good, the 3D camera reading level ground to the next drop or curb 1.6 to 1.9 m on."""
+    if r.ground == Ground.UNKNOWN:
+        return math.nan
+    if r.ground not in (Ground.FLAT, Ground.RAMP):
+        both = (r.distance_m, r.seen_to_m)
+        return min(both) if all(math.isfinite(x) for x in both) else math.nan
     near = r.distance_m if r.ground == Ground.RAMP else math.nan
     return max((x for x in (r.seen_to_m, near) if math.isfinite(x)), default=math.nan)
 
@@ -1256,7 +1266,8 @@ class DecisionCore:
 
     def _update_edge(self, name: str, seen: bool, kinds: tuple) -> None:
         """A stop also holds where its edge is, as travelled_m plus the hazard's distance, until
-        the 3D camera measures ground at least EDGE_CLEAR_M past it. Close to the edge the camera
+        the 3D camera measures ground at least EDGE_CLEAR_M past it (_reach: flat ground, or level
+        ground up to a change further on). Close to the edge the camera
         is blind (its near ground is out of view), so fresh reports of level ground there prove
         nothing. Needs the device's speed (Mount.top_mps) to tell where the edge is. A yes to the
         stairs down, or tracks that may cross the step, end it: those stops are not held then.
@@ -1289,7 +1300,6 @@ class DecisionCore:
                 or (name == "lone step" and self._confirmed_step() is not None)
                 or any(
                     r.source == Source.DEPTH_CAMERA
-                    and r.ground in (Ground.FLAT, Ground.RAMP)
                     and self.travelled_m + _reach(r) >= past  # NaN never is
                     for r in self.ground.values()
                     if self._ok(r)

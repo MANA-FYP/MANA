@@ -2929,6 +2929,78 @@ def test_the_phones_core_has_no_edge_latch_so_its_false_drops_do_not_stick():
     assert not fed(c, (ground(DEPTH, Ground.FLAT),), NOW + 1.0).stop
 
 
+# ---- Gazebo stairs and curb (1 Dec, recorded reports.csv): as the chair tipped level over the top
+# step on tracks (pitch -0.3 rad and rising about 1.5 rad/s) the 3D camera read one drop at 0 m
+# (0.33 to 0.43 m), then level ground up to the next drop or curb further on, and the edge stop
+# held for good on level ground
+
+
+def _over_the_top(after, frames=25):
+    """Climbing on tracks (the 3D camera unsure while pitched), one drop at 0 m read as the chair
+    tips level, a curb at 0 m, then `after` (kind, distance, seen_to from the camera) each 0.2 s
+    with the chair level. The decisions from the drop on."""
+    c = DecisionCore(mount=SIM)
+    c.mode = Mode.TRACKS
+    out = []
+    reads = [(-0.45, (Ground.UNKNOWN, math.nan, math.nan, 2.97, 0.0))] * 10
+    reads += [
+        (-0.27, (Ground.DROP, 0.0, 0.42, 2.97, 0.9)),
+        (-0.1, (Ground.CURB, 0.0, 0.18, 2.83, 0.9)),
+    ]
+    reads += [(0.0, (after[0], after[1], math.nan, after[2], 0.9))] * frames
+    for i, (pitch, (kind, distance, step, seen_to, trust)) in enumerate(reads):
+        at = NOW + i / 5
+        for k in (0.0, 0.1):
+            c.on_ground(GroundReport(at + k, 0.9, CAM, Ground.FLAT))
+            if k == 0.0:
+                c.on_ground(GroundReport(at, trust, DEPTH, kind, distance, step, seen_to))
+            c.on_motion(MotionReport(at + k, 0.9, pitch_rad=pitch))
+            d = c.tick(at + k)
+            if i >= 10:
+                out.append(d)
+    return out
+
+
+@pytest.mark.parametrize(
+    "after", [(Ground.DROP, 2.70, 2.67), (Ground.CURB, 2.35, 2.33)], ids=["stairs", "curb"]
+)
+def test_a_drop_read_once_as_the_chair_tips_level_does_not_hold_it_on_level_ground(after):
+    out = _over_the_top(after)
+    assert out[0].stop and out[0].reason == "Drop ahead, stopping"  # a drop at 0 m still stops
+    assert not any(d.stop for d in out[-30:]), [d.reason for d in out[-30:]]
+
+
+def test_a_drop_at_0_m_that_stays_after_the_chair_levels_out_holds_the_stop():
+    """A real ledge at the top of the steps: the 3D camera keeps reading it at 0 m once level."""
+    out = _over_the_top((Ground.DROP, 0.0, 2.97))
+    assert all(d.stop for d in out), [d.reason for d in out]
+
+
+@pytest.mark.parametrize(
+    "kind, distance, seen_to",
+    [
+        (Ground.DROP, 0.9, 2.97),  # the drop itself, still in view
+        (Ground.DROP, 0.0, 2.97),  # the floor below, read from the blind zone
+        (Ground.STAIRS_DOWN, 0.0, 2.8),
+        (Ground.DROP, 1.8, 1.8),  # a change less than EDGE_CLEAR_M past the edge
+        (Ground.CURB, 2.5, math.nan),  # no measured ground
+        (Ground.DROP, 2.5, 1.5),  # ground measured only to 1.5 m, then a hole
+        (Ground.UNKNOWN, 2.5, 2.5),
+    ],
+)
+def test_an_edge_stop_holds_while_the_3d_camera_reads_no_level_ground_past_it(
+    kind, distance, seen_to
+):
+    c = _stopped_at_an_edge()  # the edge is 0.9 m ahead: ground must be measured to 1.9 m
+    assert all(_blind(c, NOW + 0.1 + i / 10, distance, kind, seen_to).stop for i in range(60))
+
+
+@pytest.mark.parametrize("kind", [Ground.DROP, Ground.CURB, Ground.STAIRS_UP, Ground.STAIRS_DOWN])
+def test_level_ground_measured_up_to_a_change_past_the_edge_lets_the_stop_go(kind):
+    c = _stopped_at_an_edge()
+    assert not _blind(c, NOW + 1.0, 2.5, kind, seen_to=2.4).stop  # as a flat read to 2.4 m
+
+
 # ---- an edge stop lets go once its own branch handles the hazard (#323 review)
 
 
