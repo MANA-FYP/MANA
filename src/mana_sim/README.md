@@ -233,7 +233,7 @@ One straight course along +x, 3 m wide. The chair starts at x = 1 m.
 | 22 to 22.66 | stairs up: 3 risers of 17 cm (x = 22, 22.33, 22.66) | tracks, slow |
 | 22.66 to 26 | top of the stairs, 51 cm high | stay on tracks until level for 2 s |
 | 26 to 26.66 | stairs down: 3 risers (x = 26, 26.33, 26.66) | stop and ask |
-| 26.66 to 31 | level ground | back on wheels |
+| 26.66 to 31 | level ground | on tracks: the curb is in reach before the ground has been level 2 s |
 | 31 to 34 | curb, 12 cm high | tracks |
 | 34 to 38 | level ground | |
 | 38 to 46 | a drop of 1 m (the ground ends) | stop 0.5 m before the edge |
