@@ -189,3 +189,6 @@ def test_a_move_of_less_than_a_corridor_sets_the_line_that_far_over():
     s = Sidestep()
     s.turn(RIGHT, 0.0, 0.0, 0.0)  # not known: one corridor
     assert s.line == pytest.approx(-SHIFT_M)
+    s = Sidestep()  # a gap of less than a corridor: no sharper than its line over LOOK_M
+    s.turn(LEFT, 0.0, 0.0, 0.0, 0.6)
+    assert s.limit == pytest.approx(math.atan2(0.6, 2.0))

@@ -213,3 +213,10 @@ def test_hits_out_to_the_side_corridors_and_a_cable_across_the_path():
     # find() is nearest() of the corridor's hits, as before
     h = fh.find(bottle, CAM, clean)
     assert h == fh.nearest(*fh.hits(bottle, CAM, clean), clean)
+
+
+def test_the_across_label_is_the_one_the_core_says():
+    sys.path.insert(0, str(ROOT / "src" / "mana_core"))
+    from mana_core import steer
+
+    assert fh.ACROSS == steer.ACROSS

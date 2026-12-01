@@ -52,6 +52,10 @@ KEEP_M = 2.0
 FRESH_S = 1.0  # a hint older than this (no corridor report since) is no hint
 # the 3D camera's own labels: a detector's name ("chair", "person") is said before them
 GENERIC = frozenset({"obstacle", "wall", "overhang", "narrow opening"})
+# the 3D camera's label for a low thing across the whole path with no move round it (a cable, a
+# hose: mana_perception.floor_hazard.ACROSS): no side, so said in place of "Way ahead blocked, ..."
+ACROSS = "something low across the path"
+ACROSS_TEXT = "Something low across the path, no way round. Stop."
 _CLEAR = None  # a frame's verdict: the way ahead is clear; 0 is blocked with no side open
 
 

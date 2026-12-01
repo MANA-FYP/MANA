@@ -185,7 +185,6 @@ class Way:
 
 
 SHIFT_STEP_M = 0.1  # the moves looked at, up to one corridor
-SHIFT_ROOM_M = 0.2  # past the least move that frees the way, where there is room: not a scrape
 
 
 def lanes(
@@ -202,9 +201,9 @@ def lanes(
     that gets round it (shifts). A move counts when the corridor that far over, as wide as the
     device and its margins, is free and its floor seen out to open_m from the front, as an open
     side corridor is: a gap narrower than a corridor never counts, and the corridors one full
-    corridor over are the most it looks at. The least such move, in steps of SHIFT_STEP_M, plus
-    up to SHIFT_ROOM_M more while the corridors stay free. low: the ahead and left of low things on
-    the floor (floor_hazard.hits), which block a corridor too."""
+    corridor over are the most it looks at. The move is the middle of the free moves, in steps of
+    SHIFT_STEP_M, from the least on (the middle of the gap, not a scrape past one side). low: the
+    ahead and left of low things on the floor (floor_hazard.hits), which block a corridor too."""
     reach = settings.body_m + open_m  # from the camera
     st = replace(settings, max_range_m=max(settings.max_range_m, reach))
     width = st.device_width_m + 2.0 * st.margin_m
@@ -245,15 +244,12 @@ def lanes(
     for side, full in ((1.0, left_m), (-1.0, right_m)):
         free = [i * width / steps for i in range(1, steps + 1)]
         free = [s for s in free if (full if s >= width - 1e-9 else lane(side * s)) == math.inf]
-        least = free[0] if free else 0.0
-        run = [s for s in free if s <= least + SHIFT_ROOM_M + 1e-9]
-        # the free moves from the least on, while they stay free one after another
-        best = least
-        for s in run[1:]:
-            if s - best > width / steps + 1e-9:
+        least = most = free[0] if free else 0.0
+        for s in free[1:]:  # the free moves from the least on, while free one after another
+            if s - most > width / steps + 1e-9:
                 break
-            best = s
-        moves.append(best)
+            most = s
+        moves.append((least + most) / 2.0)  # the middle of the gap, up to one corridor over
     return Way(left_m, ahead_m, right_m, moves[0], moves[1])
 
 

@@ -212,6 +212,8 @@ class CoreNode(Node):
         if said := self.way.on_frame(
             left, math.inf if sides_open else ahead, right, now, self.queue
         ):
+            if what == steer.ACROSS:  # a cable across the whole path: say what it is
+                said = replace(said, text=steer.ACROSS_TEXT)
             self.queue.push(said, now)
 
     def ahead_name(self, now: float) -> str:

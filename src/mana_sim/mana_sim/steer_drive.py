@@ -19,6 +19,7 @@ import math
 SHIFT_M = 0.9  # one corridor: the chair's 0.8 m and 0.05 m each side (depth_node device_width_m)
 MAX_ANGLE_RAD = 0.5  # off the route's heading, at most
 MIN_ANGLE_RAD = 0.1  # onto the new line after the way is clear, at least this sharp
+LOOK_M = 2.0  # about how far ahead a side is first told, from the front
 K_LINE = 1.0  # rad of heading per metre off the line
 K_YAW = 2.0  # rad/s of turn per rad of heading error
 TURN_MAX = 0.3  # rad/s: the corridor ahead is read about 10 times a second, so this turns about
@@ -63,6 +64,11 @@ class Sidestep:
         off, heading = self.lateral(x, y), _wrap(yaw - self.origin[2])
         if side and side != self.side:
             self.line, self.limit = off + side * (shift_m or self.shift_m), self.max_angle
+            if 0.0 < shift_m < self.shift_m - 1e-6:
+                # a gap of less than a corridor: its far side is near the corridors, so no sharper
+                # than the line it asks for over LOOK_M (turned further, the far side stood in the
+                # corridor ahead and the chair stopped, Gazebo, 2 Dec)
+                self.limit = min(self.max_angle, math.atan2(shift_m, LOOK_M))
         elif self.side and not side:  # the way ahead is clear: no sharper than now
             self.limit = min(self.max_angle, max(MIN_ANGLE_RAD, abs(heading)))
         self.side = side
