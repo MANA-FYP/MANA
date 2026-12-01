@@ -157,6 +157,7 @@ def build_app(
         "phone_seen": None,
         "snapshot": None,  # the last tick's state, for /api/status
         "stairs": None,  # the detector's last stairs, measured from the camera (#159)
+        "stairs_frames": collections.deque(maxlen=STAIRS_WINDOW),  # per frame: stairs box?
         "door_read_at": None,  # when a door's sign was last read: at most once a second
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
@@ -837,21 +838,37 @@ DEPTH_FOR_STAIRS_S = (
 # the depth sees stairs up as something in the path from the second or third riser: on real frames
 # 0.2 to 1.3 m past where they start (#159)
 STAIRS_RISE_M = 1.5
+# A single stairs box does not make the depth's something the stairs: at STAIRS_CONFIDENCE the
+# detector's stairs were 0.92 precise on held-out ADE20K frames at 640 (1 wrong box, #360), and one
+# wrong box would hide a real obstacle for up to a second. The box must be in STAIRS_FRAMES of
+# the last STAIRS_WINDOW detector frames (as OBSTACLE_FRAMES), or the depth must read stairs up.
+STAIRS_FRAMES = 3
+STAIRS_WINDOW = 5
 
 
-def the_stairs(report, ahead_m: float, now: float) -> bool:
+def the_stairs(report, ahead_m: float, now: float, confirmed: bool) -> bool:
     """The depth's something in the path is the stairs up that the detector saw in the last second:
     from where they start to STAIRS_RISE_M past it. Not an obstacle, so the stairs rule handles
     them; something nearer than the stairs, or further past them, still is. Stairs without a
     distance (no tilt) cannot be placed, and the obstacle stays. Both distances are from the
     camera: the report is the one the server made (app["live"]["stairs"]), not the core's copy,
-    which counts from the device's front (Waqas, #160)."""
+    which counts from the device's front (Waqas, #160). Only when confirmed (stairs_confirmed): a
+    single box is not enough to hide an obstacle."""
     return (
-        report is not None
+        confirmed
+        and report is not None
         and report.ground == Ground.STAIRS_UP
         and 0.0 <= now - report.stamp <= 1.0
         and math.isfinite(report.distance_m)
         and report.distance_m - 0.2 <= ahead_m <= report.distance_m + STAIRS_RISE_M
+    )
+
+
+def stairs_confirmed(live: dict, reading) -> bool:
+    """The detector's stairs are more than one box: seen in STAIRS_FRAMES of the last
+    STAIRS_WINDOW detector frames, or the depth's own ground reading is stairs up."""
+    return sum(live["stairs_frames"]) >= STAIRS_FRAMES or (
+        reading is not None and reading.ground == Ground.STAIRS_UP
     )
 
 
@@ -860,6 +877,7 @@ def stairs_seen(app: web.Application, detections, w: int, h: int, now: float) ->
     box, where from the floor under its bottom edge (the camera's height and tilt), and up or
     down from the depth when it is there."""
     stairs = [d for d in detections if d.label == "stairs" and d.confidence >= STAIRS_CONFIDENCE]
+    app["live"]["stairs_frames"].append(bool(stairs))
     if not stairs:
         return
     mw: Middleware = app["mw"]
@@ -993,7 +1011,10 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     r = seen.reading
     if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN:
         mw.on_ground(Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m)
-    stairs = seen.ahead_m is not None and the_stairs(app["live"]["stairs"], seen.ahead_m, now)
+    live = app["live"]
+    stairs = seen.ahead_m is not None and the_stairs(
+        live["stairs"], seen.ahead_m, now, stairs_confirmed(live, r)
+    )
     if seen.ahead_m is not None and not stairs:
         mw.on_obstacle("something", seen.ahead_m, 0.8, 0.0, now, source=Source.CAMERA)
     if seen.cam is not None and not stairs:  # which way is open, when the way ahead is blocked

@@ -547,14 +547,81 @@ def test_something_from_where_the_stairs_start_to_1_5_m_past_them_is_the_stairs(
     from demo.server import the_stairs
 
     seen = GroundReport(10.0, 0.6, Source.DETECTOR, Ground.STAIRS_UP, 2.0)
-    assert the_stairs(seen, 2.8, now=10.5)  # the second or third riser
-    assert not the_stairs(seen, 1.5, now=10.5)  # nearer than the stairs: in front of them
-    assert not the_stairs(seen, 3.8, now=10.5)  # well past: at the top, or beyond
-    assert not the_stairs(seen, 2.8, now=11.5)  # the stairs were seen too long ago
+    assert the_stairs(seen, 2.8, 10.5, True)  # the second or third riser
+    assert not the_stairs(seen, 2.8, 10.5, False)  # one box, the depth not agreeing
+    assert not the_stairs(seen, 1.5, 10.5, True)  # nearer than the stairs: in front of them
+    assert not the_stairs(seen, 3.8, 10.5, True)  # well past: at the top, or beyond
+    assert not the_stairs(seen, 2.8, 11.5, True)  # the stairs were seen too long ago
     down = GroundReport(10.0, 0.6, Source.DETECTOR, Ground.STAIRS_DOWN, 2.0)
     unplaced = GroundReport(10.0, 0.6, Source.DETECTOR, Ground.STAIRS_UP, math.nan)
-    assert not the_stairs(down, 2.8, now=10.5) and not the_stairs(unplaced, 2.8, now=10.5)
-    assert not the_stairs(None, 2.8, now=10.5)
+    assert not the_stairs(down, 2.8, 10.5, True) and not the_stairs(unplaced, 2.8, 10.5, True)
+    assert not the_stairs(None, 2.8, 10.5, True)
+
+
+def depth_app(depth):
+    """A server on this depth with the camera 30 degrees down and the scale learned."""
+    from test_demo_server import jpeg
+
+    from demo import server
+
+    app = server.build_app(depth=depth, mount=MOUNT)
+    app["mw"].gravity = (0.0, 9.81 * math.cos(PITCH), 9.81 * math.sin(PITCH))
+    for _ in range(3):  # level floor first: the scale is learned
+        server.depth_step(app, jpeg())
+    return app
+
+
+def stairs_frames(app, boxes):
+    """The detector's frames, each with or without the stairs box, then one depth frame."""
+    from test_demo_server import jpeg
+
+    from demo import server
+
+    for box in boxes:
+        server.stairs_seen(app, [stairs_box(300)] if box else [], 480, 360, app["mw"].clock())
+    server.depth_step(app, jpeg(), app["mw"].clock())
+
+
+START = dz.floor_at(MOUNT.camera(480, 360, PITCH), 300)  # where stairs_box(300) meets the floor
+
+
+@pytest.mark.parametrize("boxes", [[True], [True, False, True], [False, False, False, True]])
+def test_a_wrong_stairs_box_does_not_hide_a_real_obstacle(boxes):
+    # #360: at STAIRS_CONFIDENCE the detector's stairs were 0.92 precise on held-out ADE20K.
+    # A wall 0.5 m past where the wrong box meets the floor, read level by the depth: an obstacle
+    pytest.importorskip("aiohttp")
+    from mana_core.decision import Source
+
+    app = depth_app(RenderedDepth(wall(START + 0.5)))
+    stairs_frames(app, boxes)
+    view = app["depth"]["view"]
+    assert view["ground"] == "flat" and view["ahead_m"] == pytest.approx(START + 0.5, abs=0.1)
+    assert not view["ahead_is_stairs"]
+    assert app["mw"].core.obstacles[Source.CAMERA].label == "something"
+
+
+def test_a_stairs_box_held_over_frames_is_the_stairs_though_the_depth_reads_none():
+    # the depth on a real phone does not always read the steps: the box in 3 of 5 frames is enough
+    pytest.importorskip("aiohttp")
+    from mana_core.decision import Source
+
+    app = depth_app(RenderedDepth(wall(START + 0.5)))
+    stairs_frames(app, [True, False, True, True])
+    assert app["depth"]["view"]["ahead_is_stairs"]
+    assert Source.CAMERA not in app["mw"].core.obstacles
+
+
+def test_one_stairs_box_the_depth_reads_as_stairs_up_is_not_also_an_obstacle():
+    # the reason for the_stairs (#159): real stairs up are not also "something" in the path
+    pytest.importorskip("aiohttp")
+    from mana_core.decision import Source
+
+    app = depth_app(RenderedStairs())
+    stairs_frames(app, [True])
+    view = app["depth"]["view"]
+    assert view["ground"] == "stairs_up" and view["ahead_m"] is not None
+    assert view["ahead_is_stairs"]
+    assert Source.CAMERA not in app["mw"].core.obstacles
 
 
 class RenderedStairs(RenderedDepth):
@@ -618,9 +685,9 @@ def test_the_stairs_window_uses_the_cameras_distance_not_the_cores_from_the_fron
     assert app["live"]["stairs"].distance_m == pytest.approx(from_camera, abs=0.05)
     assert mw.core.ground[Source.DETECTOR].distance_m == pytest.approx(from_camera - 0.12, abs=0.05)
     # a riser 1.45 m past where the stairs start, from the camera: inside the window
-    assert the_stairs(app["live"]["stairs"], from_camera + 1.45, mw.clock())
+    assert the_stairs(app["live"]["stairs"], from_camera + 1.45, mw.clock(), True)
     # the core's copy, 0.12 m less, would have put it outside: an obstacle, as before this change
-    assert not the_stairs(mw.core.ground[Source.DETECTOR], from_camera + 1.45, mw.clock())
+    assert not the_stairs(mw.core.ground[Source.DETECTOR], from_camera + 1.45, mw.clock(), True)
 
 
 def test_the_models_run_where_mana_device_says_else_on_the_gpu_when_there_is_one(monkeypatch):
