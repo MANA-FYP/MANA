@@ -12,6 +12,7 @@
     ros2 launch mana_sim world.launch.py imu_yaw:=-1.5708 # the spawn faces -90 deg in the map frame
     ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
     ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
+    ros2 launch mana_sim world.launch.py steer:=true      # no driver: go round as the core asks
 
 The launch file sets the model path, starts Gazebo, bridges the chair's topics to ROS 2
 (config/bridge.yaml) and starts the host node, the sensors node, MANA's position and link nodes
@@ -191,6 +192,12 @@ def generate_launch_description():
                 description="follow cmd_vel (forward and turn) from a driver, capped by MANA",
             ),
             DeclareLaunchArgument(
+                "steer",
+                default_value="false",
+                description="with no driver, go round what is in the way to the side the core "
+                "asks (DriveRequest.steer)",
+            ),
+            DeclareLaunchArgument(
                 "panel",
                 default_value="false",
                 description="the supervisor's panel on http://localhost:8090",
@@ -270,6 +277,7 @@ def generate_launch_description():
                         "follow_driver": ParameterValue(
                             LaunchConfiguration("driver"), value_type=bool
                         ),
+                        "steer": ParameterValue(LaunchConfiguration("steer"), value_type=bool),
                     }
                 ],
             ),

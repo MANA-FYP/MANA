@@ -25,8 +25,9 @@ from rclpy.time import Time
 from std_msgs.msg import Int32, String
 
 from mana_core import decision as d
+from mana_core import steer
 from mana_core.baseline import BaselineController
-from mana_core.messages import Message, MessageQueue, WayTeller, direction
+from mana_core.messages import SAID_AS, Message, MessageQueue, WayTeller, direction
 from mana_core.mobility import Supervisor
 from mana_core.monitor import Monitor
 from mana_msgs.msg import (
@@ -43,6 +44,10 @@ from mana_msgs.msg import (
     UserMessage,
     WayReport,
 )
+
+# a decision that the steer line ("Obstacle ahead, move left a little.") already tells: said before
+# it, it held the side back until the way was clear and the side was dropped (Gazebo, 1 Dec)
+STEER_SAYS = frozenset({"Obstacle ahead, slowing down"})
 
 
 class CoreNode(Node):
@@ -95,6 +100,8 @@ class CoreNode(Node):
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         # which way is open when the way ahead is blocked, from the 3D camera's three corridors
         self.way = WayTeller()
+        # and which side to move to when something is in the way and a side is open (steer.py)
+        self.steer = steer.SteerGuide()
         self.create_subscription(WayReport, "way", self.on_way, 10)
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
@@ -181,8 +188,37 @@ class CoreNode(Node):
             return
         lanes = (m.left_m, m.ahead_m, m.right_m)
         left, ahead, right = (self.core.from_front_m(d.Source.DEPTH_CAMERA, x) for x in lanes)
-        if said := self.way.on_frame(left, ahead, right, now, self.queue):
+        before = self.steer.side
+        if said := self.steer.on_frame(left, ahead, right, now, self.queue, self.ahead_name(now)):
             self.queue.push(said, now)
+            if self.steer.side:  # "Obstacle ahead, move left a little." says the slow-down too
+                self.queue.waiting = [m for m in self.queue.waiting if m.text not in STEER_SAYS]
+        if self.steer.side != before:
+            self.get_logger().info(f"t={now:.2f} steer={self.steer.side} lanes={lanes}")
+        # "Way ahead blocked, ..." only when no side is open to steer to: with one open, the
+        # steer guide's "move left a little" says it (an ahead of inf clears its line)
+        sides_open = bool(self.steer.side) or any(steer.free(x) for x in (left, right))
+        if said := self.way.on_frame(
+            left, math.inf if sides_open else ahead, right, now, self.queue
+        ):
+            self.queue.push(said, now)
+
+    def ahead_name(self, now: float) -> str:
+        """What is in the way, for "Chair ahead, move ...": the nearest fresh, trusted obstacle
+        that a sensor named (a detector's label before the 3D camera's "obstacle"), else ""."""
+        lim = self.core.limits
+        named = [
+            r
+            for r in self.core.obstacles.values()
+            if r.label
+            and r.label != d.NARROW_PASSAGE
+            and r.trust >= lim.min_trust
+            and 0.0 <= now - r.stamp <= lim.max_age_s
+        ]
+        if not named:
+            return ""
+        best = min(named, key=lambda r: (r.label in steer.GENERIC, r.distance_m))
+        return SAID_AS.get(best.label, best.label)
 
     def on_motion(self, m: MotionReport) -> None:
         kind = "slip" if m.wheel_slip else "-"
@@ -239,6 +275,13 @@ class CoreNode(Node):
     def tick(self) -> None:
         now = self.get_clock().now()
         dec = self.core.tick(now.nanoseconds / 1e9)
+        side = self.steer.hint(now.nanoseconds / 1e9) if self.controller == "mana" else 0
+        # going round something: at the slow speed, in manual mode too, so that there is time to
+        # move over before the obstacle stop (only ever lower: a stop stays a stop, the stop
+        # distances stay the tree's, and the monitor below still checks the result)
+        if side and not dec.stop and dec.speed_limit > self.core.limits.slow:
+            dec = replace(dec, speed_limit=self.core.limits.slow)
+            self.core.on_override(dec.stop, dec.speed_limit)  # the travel counts from it
         if self.controller == "mana":
             asking = dec.reason == d.ASK_DOWN
             v = self.monitor.check(now.nanoseconds / 1e9, dec.stop, dec.speed_limit, asking)
@@ -255,7 +298,11 @@ class CoreNode(Node):
                 )
                 self.overrides.publish(Int32(data=self.monitor.overrides))
         out = DriveRequest(
-            mode=int(dec.mode), stop=dec.stop, speed_limit=dec.speed_limit, reason=dec.reason
+            mode=int(dec.mode),
+            stop=dec.stop,
+            speed_limit=dec.speed_limit,
+            reason=dec.reason,
+            steer=side,
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)
@@ -267,7 +314,8 @@ class CoreNode(Node):
         seconds = now.nanoseconds / 1e9
         if dec.reason != self.last_reason:
             speak = dec.priority >= d.Priority.WARNING
-            self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)
+            if not (side and dec.reason in STEER_SAYS):  # the steer line says it (on_way)
+                self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)
             self.last_reason = dec.reason
             self.get_logger().info(
                 f"t={seconds:.2f} reason={dec.reason!r} stop={dec.stop} "

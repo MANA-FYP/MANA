@@ -8,3 +8,10 @@ uint8 mode
 bool stop               # true overrides mode and speed
 float32 speed_limit     # 0.0 to 1.0 of the host's top speed
 string reason           # short, for the log and the screen, for example "stairs ahead"
+
+# the way around something in the path (mana_core.steer): a host that steers itself moves over to
+# this side, a person hears it. Advice only: stop and speed_limit above still hold
+int8 STEER_RIGHT=-1
+int8 STEER_NONE=0
+int8 STEER_LEFT=1
+int8 steer

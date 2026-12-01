@@ -13,6 +13,11 @@ send is passed through a speed tracker (mana_sim.tracker) that uses the speed fr
 pitch from motion (REP 103, as sent). The tracker is clipped to the request's speed limit, never
 reverses, and a stop bypasses it. If odom is older than odom_max_age_s the tracker is bypassed and
 the host's own speed is sent, with a warning.
+
+With steer true (default false, which changes nothing) and no driver, the host also goes round
+what the core asks it to (DriveRequest.steer, mana_core.steer): it moves one corridor over to that
+side and holds that line (steer_drive.Sidestep), from the pose in odom. Only the turn changes: the
+speed is the request's limit, and a stop is a stop, with no turn.
 """
 
 import math
@@ -27,6 +32,7 @@ from std_msgs.msg import Float64
 
 from mana_msgs.msg import DriveRequest, MotionReport
 from mana_sim.host import TOP_SPEED, TRACKS, WATCHDOG_S, WHEELS, Host, HostCommand
+from mana_sim.steer_drive import Sidestep, yaw_of
 from mana_sim.tracker import MpcTracker, PidTracker, track_speed
 
 CHAIR = "/model/mana_chair"
@@ -38,6 +44,9 @@ class HostNode(Node):
         super().__init__("mana_host")
         self.watchdog_s = self.declare_parameter("watchdog_s", WATCHDOG_S).value
         self.follow_driver = self.declare_parameter("follow_driver", False).value
+        self.sidestep = Sidestep() if self.declare_parameter("steer", False).value else None
+        self.steer_side = 0
+        self.pose: tuple[float, float, float] | None = None  # x, y, yaw from odom
         self.host = Host()
         kind = self.declare_parameter("tracker", "none").value
         self.tracker = {"pid": PidTracker, "mpc": MpcTracker}.get(kind)
@@ -76,6 +85,7 @@ class HostNode(Node):
                 throttle_duration_sec=5.0,
             )
         self.request = (int(m.mode), bool(m.stop), float(m.speed_limit))
+        self.steer_side = max(-1, min(int(m.steer), 1))
         self.received_at = self.now()
 
     def on_driver(self, m: Twist) -> None:
@@ -83,6 +93,8 @@ class HostNode(Node):
 
     def on_odom(self, m: Odometry) -> None:
         self.v_meas = float(m.twist.twist.linear.x)  # the encoders' forward speed
+        p, q = m.pose.pose.position, m.pose.pose.orientation
+        self.pose = (float(p.x), float(p.y), yaw_of(q.x, q.y, q.z, q.w))
         self.odom_at = self.now()
 
     def on_motion(self, m: MotionReport) -> None:
@@ -90,14 +102,13 @@ class HostNode(Node):
 
     def tick(self) -> None:
         now = self.now()  # the simulation clock (use_sim_time): the slides move on it
+        driver, driver_at, follow = self.driver, self.driver_at, self.follow_driver
+        if self.sidestep and not follow and self.request is not None and self.pose is not None:
+            _, stop, limit = self.request  # going round: the turn only; a stop does not turn
+            turn = 0.0 if stop else self.sidestep.turn(self.steer_side, *self.pose)
+            driver, driver_at, follow = (limit * TOP_SPEED, turn), now, True
         command = self.host.follow(
-            self.request,
-            self.received_at,
-            now,
-            self.watchdog_s,
-            self.driver,
-            self.driver_at,
-            self.follow_driver,
+            self.request, self.received_at, now, self.watchdog_s, driver, driver_at, follow
         )
         self.send(self.track(command))
 
