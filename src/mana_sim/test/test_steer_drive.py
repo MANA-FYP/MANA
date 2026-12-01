@@ -113,10 +113,10 @@ def sample(t, x, y=0.0):
 
 def test_the_marks_of_a_run_that_goes_round():
     run = ss.RUNS["steer_right"]
-    heard = [(3.0, "Obstacle ahead, move a little to your left."), (8.0, "Way clear, go ahead.")]
+    heard = [(3.0, "Obstacle ahead, move left a little."), (8.0, "Way clear, go ahead.")]
     trace = {"heard": heard, "samples": [sample(0, 0), sample(30, 11.1, 0.9)], "min_clear_m": 0.2}
     assert all(ok for _, ok, _ in ss.score(run, trace))
-    flip = heard[:1] + [(5.0, "Obstacle ahead, move a little to your right.")] + heard[1:]
+    flip = heard[:1] + [(5.0, "Obstacle ahead, move right a little.")] + heard[1:]
     marks = {t: ok for t, ok, _ in ss.score(ss.RUNS["steer_centre"], {**trace, "heard": flip})}
     assert not marks["never changes side (no flip-flop)"]
     assert marks["tells the open side first"]  # either side is right for the middle
@@ -131,5 +131,5 @@ def test_the_marks_of_a_run_with_no_way_through():
     heard = [(4.0, "Way ahead blocked, and to both sides.")]
     trace = {"heard": heard, "samples": [sample(0, 0), sample(30, 5.5)], "min_clear_m": 1.1}
     assert all(ok for _, ok, _ in ss.score(run, trace))
-    told = {**trace, "heard": [(3.0, "Obstacle ahead, move a little to your left."), *heard]}
+    told = {**trace, "heard": [(3.0, "Obstacle ahead, move left a little."), *heard]}
     assert not all(ok for _, ok, _ in ss.score(run, told))

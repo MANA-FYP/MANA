@@ -45,6 +45,10 @@ from mana_msgs.msg import (
     WayReport,
 )
 
+# a decision that the steer line ("Obstacle ahead, move left a little.") already tells: said before
+# it, it held the side back until the way was clear and the side was dropped (Gazebo, 1 Dec)
+STEER_SAYS = frozenset({"Obstacle ahead, slowing down"})
+
 
 class CoreNode(Node):
     def __init__(self, **node_args):  # for example parameter_overrides, in tests
@@ -187,10 +191,12 @@ class CoreNode(Node):
         before = self.steer.side
         if said := self.steer.on_frame(left, ahead, right, now, self.queue, self.ahead_name(now)):
             self.queue.push(said, now)
+            if self.steer.side:  # "Obstacle ahead, move left a little." says the slow-down too
+                self.queue.waiting = [m for m in self.queue.waiting if m.text not in STEER_SAYS]
         if self.steer.side != before:
             self.get_logger().info(f"t={now:.2f} steer={self.steer.side} lanes={lanes}")
         # "Way ahead blocked, ..." only when no side is open to steer to: with one open, the
-        # steer guide's "move a little to your left" says it (an ahead of inf clears its line)
+        # steer guide's "move left a little" says it (an ahead of inf clears its line)
         sides_open = bool(self.steer.side) or any(steer.free(x) for x in (left, right))
         if said := self.way.on_frame(
             left, math.inf if sides_open else ahead, right, now, self.queue
@@ -308,7 +314,8 @@ class CoreNode(Node):
         seconds = now.nanoseconds / 1e9
         if dec.reason != self.last_reason:
             speak = dec.priority >= d.Priority.WARNING
-            self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)
+            if not (side and dec.reason in STEER_SAYS):  # the steer line says it (on_way)
+                self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)
             self.last_reason = dec.reason
             self.get_logger().info(
                 f"t={seconds:.2f} reason={dec.reason!r} stop={dec.stop} "

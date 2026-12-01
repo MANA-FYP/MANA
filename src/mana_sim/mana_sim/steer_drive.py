@@ -1,6 +1,6 @@
 """How the test host, or a scripted person, goes round something in the path. Pure Python, no ROS.
 
-The core tells a side (DriveRequest.steer, or "Chair ahead, move a little to your left."): the
+The core tells a side (DriveRequest.steer, or "Chair ahead, move left a little."): the
 3D camera saw the corridor one device width over to that side open (mana_core.steer). Moving over
 means moving onto that corridor: the line held moves one corridor (SHIFT_M) to that side. While the
 side is told the chair turns towards it, a little more each moment (up to MAX_ANGLE_RAD), and when
@@ -40,12 +40,12 @@ class Sidestep:
     """The turn that moves the chair one corridor over for each side told, and holds that line
     parallel to the route. The route is where and how the chair faced at the first call."""
 
-    def __init__(self, shift_m: float = SHIFT_M):
-        self.shift_m = shift_m
+    def __init__(self, shift_m: float = SHIFT_M, max_angle_rad: float = MAX_ANGLE_RAD):
+        self.shift_m, self.max_angle = shift_m, max_angle_rad
         self.origin: tuple[float, float, float] | None = None
         self.line = 0.0  # metres left of the route
         self.side = 0
-        self.limit = MAX_ANGLE_RAD  # the sharpest heading off the route allowed now
+        self.limit = max_angle_rad  # the sharpest heading off the route allowed now
 
     def lateral(self, x: float, y: float) -> float:
         """How far left of the route the point is."""
@@ -58,9 +58,9 @@ class Sidestep:
             self.origin = (x, y, yaw)
         off, heading = self.lateral(x, y), _wrap(yaw - self.origin[2])
         if side and side != self.side:
-            self.line, self.limit = off + side * self.shift_m, MAX_ANGLE_RAD
+            self.line, self.limit = off + side * self.shift_m, self.max_angle
         elif self.side and not side:  # the way ahead is clear: no sharper than now
-            self.limit = min(MAX_ANGLE_RAD, max(MIN_ANGLE_RAD, abs(heading)))
+            self.limit = min(self.max_angle, max(MIN_ANGLE_RAD, abs(heading)))
         self.side = side
         if side:
             want = side * self.limit  # turning towards the side until the way ahead is clear

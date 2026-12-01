@@ -124,10 +124,19 @@ def test_a_line_waiting_in_the_queue_that_is_no_longer_true_is_dropped():
             q.push(m, i * HZ)
     assert [(m.text, m.kind) for m in q.waiting] == [(move_text(LEFT), NOTICE)]
     play(g, [(inf, inf, inf)] * 3, t0=0.3, queue=q)
-    assert q.waiting == []  # the go-ahead itself is returned, for the caller to push
+    assert q.waiting == []
+    # and as the side was never said, there is no "go ahead" either
+    assert not any(t == GO_AHEAD for t in texts(play(g, [(inf, inf, inf)] * 5, t0=0.6, queue=q)))
+    # said, then clear: the go-ahead is returned, for the caller to push
+    q, g = MessageQueue(), SteerGuide()
+    for i in range(3):
+        if m := g.on_frame(inf, 1.8, 1.0, i * HZ):
+            q.push(m, i * HZ)
+    assert q.release(0.25).text == move_text(LEFT)
+    assert texts(play(g, [(inf, inf, inf)] * 3, t0=0.3, queue=q)) == [GO_AHEAD]
 
 
 def test_what_is_ahead_is_named_first():
     said = play(SteerGuide(), [(inf, 1.8, 1.0)] * 3, what="chair")
-    assert texts(said) == ["Chair ahead, move a little to your left."]
-    assert move_text(RIGHT) == "Obstacle ahead, move a little to your right."
+    assert texts(said) == ["Chair ahead, move left a little."]
+    assert move_text(RIGHT) == "Obstacle ahead, move right a little."

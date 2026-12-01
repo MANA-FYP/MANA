@@ -239,7 +239,7 @@ def test_an_unknown_controller_is_refused():
 
 def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     """The 3D camera's three corridors (WayReport): blocked ahead, open to the right only. The
-    user hears "move a little to your right" once (three reports in a row, not again within 7 s),
+    user hears "move right a little" once (three reports in a row, not again within 7 s),
     not the "Way ahead blocked" line as well, and the host gets the same side; a stale report is
     ignored."""
     from mana_msgs.msg import DriveRequest, WayReport
@@ -252,7 +252,7 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     executor = SingleThreadedExecutor()
     executor.add_node(core)
     executor.add_node(probe)
-    text = "Obstacle ahead, move a little to your right."
+    text = "Obstacle ahead, move right a little."
     end = time.monotonic() + 5.0
     while time.monotonic() < end and not any(m.text == text for m in messages):
         r = WayReport(trust=0.9, left_m=1.0, ahead_m=1.2, right_m=float("inf"))
@@ -273,7 +273,7 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     for node in (core, probe):
         node.destroy_node()
 
-    told = [m for m in messages if "move a little" in m.text or m.text.startswith("Way")]
+    told = [m for m in messages if "a little" in m.text or m.text.startswith("Way")]
     assert [m.text for m in told] == [text]
     assert told[0].speak and told[0].priority == UserMessage.WARNING
     assert steer_seen == {DriveRequest.STEER_RIGHT}

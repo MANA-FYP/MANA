@@ -35,6 +35,9 @@ READY_TIMEOUT_S = 90.0
 SETTLE_AFTER_S = 5.0
 SETTLED_M = 0.002
 PERSON_MPS = 0.6  # the scripted person's pace; the host caps it at the core's speed limit
+# how far "a little" turns them: the go-ahead reaches them only once the side has been said (about
+# 2 s), and at the host's 0.5 rad they had turned onto the far chair of the gap by then (Gazebo)
+PERSON_ANGLE_RAD = 0.3
 
 
 class SteerRunner(Node):
@@ -52,7 +55,7 @@ class SteerRunner(Node):
         self.min_clear = float("inf")
         self.finished = self.failed = False
         # the scripted person: the side last heard, and whether they were told it is blocked
-        self.side, self.halted, self.sidestep = 0, False, Sidestep()
+        self.side, self.halted, self.sidestep = 0, False, Sidestep(max_angle_rad=PERSON_ANGLE_RAD)
         self.create_subscription(Odometry, "/model/mana_chair/ground_truth", self.on_truth, 10)
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         self.create_subscription(UserMessage, "user_message", self.on_message, 10)

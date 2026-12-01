@@ -1,5 +1,5 @@
-"""Steering around something in the path: "Chair ahead, move a little to your left.", then "Way
-clear, go ahead.". Pure Python, no ROS.
+"""Steering around something in the path: "Chair ahead, move left a little.", then "Way clear, go
+ahead.". Pure Python, no ROS.
 
 The user's ask: "if a chair is ahead it should say move left or right a little until that hazard
 is clear and then go ahead", for a person driving and for a device that drives itself. The 3D
@@ -33,9 +33,10 @@ from mana_core.decision import Priority
 from mana_core.messages import NOTICE, WAY_OPEN_M, Message, MessageQueue
 
 LEFT, RIGHT = 1, -1  # REP 103: left is positive, as DriveRequest.steer
-# short, with what is ahead first ("Chair ahead, move a little to your left."): guidance studies
+# short (said at about 14 characters a second, and "Way clear, go ahead." waits for it), with
+# what is ahead first ("Chair ahead, move left a little."): guidance studies
 # found a bare "slight left" followed unreliably
-MOVE = {LEFT: "move a little to your left.", RIGHT: "move a little to your right."}
+MOVE = {LEFT: "move left a little.", RIGHT: "move right a little."}
 GO_AHEAD = "Way clear, go ahead."
 STEER_M = WAY_OPEN_M  # something in the corridor ahead nearer than this, from the front: steer
 # two thresholds: a side opens with nothing in it out to WAY_OPEN_M, and the side told stays open
@@ -52,7 +53,7 @@ def free(d, within: float = WAY_OPEN_M) -> bool:
 
 
 def move_text(side: int, what: str = "") -> str:
-    """ "Chair ahead, move a little to your left.", or without a name "Obstacle ahead, ..."."""
+    """ "Chair ahead, move left a little.", or without a name "Obstacle ahead, ..."."""
     return f"{(what or 'obstacle').capitalize()} ahead, {MOVE[side]}"
 
 
@@ -74,6 +75,7 @@ class SteerGuide:
         self._seen: tuple[int | None, int] = (_CLEAR, 0)  # a new verdict, and frames in a row
         self._told_at = -math.inf
         self._steering = False  # a side told since the way was last clear
+        self._first_at = -math.inf  # when the first side of this way round was told
 
     def hint(self, now: float) -> int:
         """The side for the host now: 0 once the corridor reports have stopped coming."""
@@ -123,15 +125,16 @@ class SteerGuide:
         self._state, self.side = verdict, verdict or 0
         text = None
         if verdict:
+            if not self._steering:
+                self._first_at = now  # the first side of this way round
             text, self._steering = move_text(verdict, what), True
         elif verdict is _CLEAR and self._steering:
             text, self._steering = GO_AHEAD, False
         if queue is not None:
-            queue.waiting = [
-                m
-                for m in queue.waiting
-                if not (m.kind == NOTICE and _ours(m.text) and m.text != text)
-            ]
+            dropped = [m for m in queue.waiting if m.kind == NOTICE and _ours(m.text)]
+            queue.waiting = [m for m in queue.waiting if m not in dropped or m.text == text]
+            if text == GO_AHEAD and any(m.stamp == self._first_at for m in dropped):
+                text = None  # the side was never said: nothing to go ahead from
         return self._tell(text, now) if text else None
 
     def _tell(self, text: str, now: float) -> Message:

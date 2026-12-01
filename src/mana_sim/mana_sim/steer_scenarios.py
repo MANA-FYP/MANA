@@ -6,8 +6,9 @@ is clear and then go ahead". Each run puts chair-sized boxes (0.6 x 0.6 m, 0.9 m
 ground 20 x 10 m (no ramp, no edge near: only the boxes), the chair facing them 7.7 m off (so the
 start-up lines are said before they are near), and is played twice:
 - manual: a scripted person drives (the supervisor's channel, cmd_vel/supervisor) at 0.6 m/s and
-  does what they hear: "move a little to your left" moves one corridor left, "Way clear, go
-  ahead." goes straight on, "Way ahead blocked, ..." stops (steer_drive.Sidestep). The core is in
+  does what they hear: "move left a little" turns left a little (at most 0.3 rad) and moves one
+  corridor left, "Way clear, go ahead." goes on, "Way ahead blocked, ..." stops
+  (steer_drive.Sidestep). The core is in
   manual mode, as for a person who drives.
 - auto: nobody drives; the host follows the core's speed and its steer side (world.launch.py
   steer:=true).
