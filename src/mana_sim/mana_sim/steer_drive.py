@@ -9,9 +9,10 @@ MAX_ANGLE_RAD), and when the core says the way ahead is clear ("Way clear, go ah
 back to none) it goes on along the new line, never turned more sharply than it was then. The 3D
 camera's corridors turn with the chair: turned further, a second chair beyond a gap stood in the
 corridor ahead and the advice changed side (Gazebo, 1 Dec, at a fixed 0.5 rad); turned less, the
-chair met the obstacle stop before the first one was out of the way (at a fixed 0.25 rad). A new
-side moves the line again from where the chair is. Only the turn is set here: the host still
-caps the speed and holds every stop.
+chair met the obstacle stop before the first one was out of the way (at a fixed 0.25 rad). For a
+move of less than a corridor it aims at the new line LOOK_M on, so the turn eases off as the chair
+comes over. A new side moves the line again from where the chair is. Only the turn is set here:
+the host still caps the speed and holds every stop.
 """
 
 import math
@@ -49,6 +50,7 @@ class Sidestep:
         self.line = 0.0  # metres left of the route
         self.side = 0
         self.limit = max_angle_rad  # the sharpest heading off the route allowed now
+        self.aim = False  # the side told is a move of less than a corridor: aimed at its line
 
     def lateral(self, x: float, y: float) -> float:
         """How far left of the route the point is."""
@@ -64,7 +66,8 @@ class Sidestep:
         off, heading = self.lateral(x, y), _wrap(yaw - self.origin[2])
         if side and side != self.side:
             self.line, self.limit = off + side * (shift_m or self.shift_m), self.max_angle
-            if 0.0 < shift_m < self.shift_m - 1e-6:
+            self.aim = 0.0 < shift_m < self.shift_m - 1e-6
+            if self.aim:
                 # a gap of less than a corridor: its far side is near the corridors, so no sharper
                 # than the line it asks for over LOOK_M (turned further, the far side stood in the
                 # corridor ahead and the chair stopped, Gazebo, 2 Dec)
@@ -74,6 +77,12 @@ class Sidestep:
         self.side = side
         if side:
             want = side * self.limit  # turning towards the side until the way ahead is clear
+            if self.aim:
+                # and aimed at the line LOOK_M on, so the turn eases off as the chair comes over:
+                # held until the way was clear, the corridor ahead swung onto the gap's far side
+                # before the chair was over, and it met the obstacle stop (12 of 12, Gazebo, 1 Dec)
+                gap = max(0.0, side * (self.line - off))
+                want = side * min(self.limit, math.atan2(gap, LOOK_M))
         else:
             want = _clamp(K_LINE * (self.line - off), self.limit)
         return _clamp(K_YAW * _wrap(want - heading), TURN_MAX)
