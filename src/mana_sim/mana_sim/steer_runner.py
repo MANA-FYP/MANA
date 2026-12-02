@@ -138,8 +138,8 @@ class SteerRunner(Node):
         self.request = m
 
     def goal_taken(self) -> bool:
-        """Not Nav2: True. Nav2: sends the goal once its server is up, again until it is taken (it is
-        refused until bt_navigator is active); True once taken."""
+        """Not Nav2: True. Nav2: sends the goal once its server is up, again until it is taken
+        (it is refused until bt_navigator is active); True once taken."""
         if self.mode != "nav2":
             return True
         if self.goal is None and self.nav.server_is_ready():
