@@ -138,7 +138,8 @@ class SteerRunner(Node):
         self.request = m
 
     def goal_taken(self) -> bool:
-        """Not Nav2: True. Nav2: sends the goal once its server is up; True once it took it."""
+        """Not Nav2: True. Nav2: sends the goal once its server is up, again until it is taken (it is
+        refused until bt_navigator is active); True once taken."""
         if self.mode != "nav2":
             return True
         if self.goal is None and self.nav.server_is_ready():
@@ -148,8 +149,8 @@ class SteerRunner(Node):
 
     def on_goal(self, future) -> None:
         handle = future.result()
-        if not handle.accepted:
-            self.goal = "refused"
+        if not handle.accepted:  # its server is up before bt_navigator is active: again
+            self.goal = None
             return
         self.goal = "taken"
         handle.get_result_async().add_done_callback(
@@ -193,9 +194,7 @@ class SteerRunner(Node):
                 self.finish("the chair did not settle", failed=True)
             return
         if self.t0 is None:
-            if self.goal == "refused":
-                self.finish("Nav2 refused the goal", failed=True)
-            elif self.request is not None and self.goal_taken():
+            if self.request is not None and self.goal_taken():
                 self.t0 = now
                 if self.manual:
                     self.command.publish(
