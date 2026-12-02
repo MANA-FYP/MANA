@@ -397,3 +397,58 @@ def test_a_sign_read_is_drawn_on_the_camera_view_while_fresh():
     assert b["label"] == "door: PULL" and (b["x1"], b["y2"]) == (10, 40) and b["confidence"] == 0.91
     assert sign_box(live, 100.0 + SIGN_BOX_S + 0.1) is None
     assert sign_box({"sign_box": None}, 1.0) is None
+
+
+def test_letters_read_one_under_another_say_which_way():
+    from demo.doorsign import column_says
+
+    assert column_says([(10, "P"), (40, "U"), (70, "S"), (100, "H")]) == "push"
+    assert column_says([(70, "S"), (10, "P"), (40, "U")]) == "push"  # read top to bottom
+    assert column_says([(10, "P"), (30, "U"), (45, "I"), (60, "S")]) == "push"  # a stray I
+    assert column_says([(10, "P"), (40, "U"), (70, "L"), (100, "L")]) == "pull"
+    assert column_says([(10, "P"), (40, "U")]) is None  # not enough to tell
+    assert column_says([(10, "B"), (40, "U"), (70, "S")]) is None
+    assert column_says([]) is None
+
+
+def _door_frame():
+    """A dark door frame with a light sticker 20 x 70 px on it, in a light corridor."""
+    import numpy as np
+
+    image = np.full((480, 360, 3), 200, np.uint8)
+    image[:, 150:230] = 25  # the frame
+    image[200:270, 170:190] = 150  # the sticker
+    return image
+
+
+def test_a_tall_light_sticker_on_a_dark_frame_is_found():
+    from demo.doorsign import stickers
+
+    assert stickers(_door_frame()) == [(170, 200, 20, 70)]
+    import numpy as np
+
+    assert stickers(np.full((480, 360, 3), 200, np.uint8)) == []  # a plain wall: none
+
+
+class Stacked(Engine):
+    """Reads P, U, S one under another in a small picture (a sticker's crop), nothing in a big
+    one."""
+
+    def __call__(self, image):
+        self.shapes.append(image.shape)
+        if image.shape[0] > 400 and image.shape[1] > 300:
+            return None, 0.01
+        return [
+            [[[0, top], [9, top], [9, top + 9], [0, top + 9]], letter, 0.8]
+            for top, letter in ((10, "P"), (40, "U"), (70, "S"))
+        ], 0.01
+
+
+def test_a_stacked_sign_on_a_sticker_is_read_and_boxed_round_the_sticker():
+    sign = DoorSign(Stacked())
+    sign.turn = False
+    assert sign.read_array(_door_frame()) == ("push", 0.8)
+    x1, y1, x2, y2 = sign.box
+    assert x1 < 170 and y1 < 200 and x2 > 190 and y2 > 270  # round the sticker
+    sign.stacked = False
+    assert sign.read_array(_door_frame()) == (None, 0.0) and sign.box is None
