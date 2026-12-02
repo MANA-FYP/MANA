@@ -167,6 +167,7 @@ def build_app(
         "seen": collections.deque(maxlen=OBSTACLE_WINDOW),  # per frame: anything in the path?
         "glass_kind": (None, 0),  # what the glass looked like, and for how many frames in a row
         "sign": (None, None),  # the last PUSH or PULL read, and when
+        "sign_box": None,  # (side, confidence, (x1, y1, x2, y2), when) of the last sign read
         "people": [],  # the last frame's people boxes, for who moves across the glass
     }
     app["frame"] = {"seq": 0, "jpeg": b"", "boxes": [], "w": 0, "h": 0}
@@ -613,6 +614,8 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
                  "y1": box.y1, "x2": box.x2, "y2": box.y2,
                  "distance_m": round(glass.distance_m, 1)}
             )  # fmt: skip
+        if (sign := sign_box(app["live"], now)) is not None:
+            frame["boxes"].append(sign)
     if app["classifier"] is not None and not blind:
         extra = {}
         if getattr(app["classifier"], "wants_depth", False):
@@ -734,6 +737,21 @@ DOOR_READ_S = 1.0  # OCR takes longer than the detector: a door's sign is read t
 FRAME_READ_S = 2.0
 
 
+SIGN_BOX_S = 2.0  # a sign read is drawn on the camera view this long (it is read once a second)
+
+
+def sign_box(live: dict, now: float) -> dict | None:
+    """The last PUSH or PULL sign read, as a box for the camera view ("door: PULL"), while it is
+    fresh; the detector seldom boxes a door, so the sign's own place is drawn."""
+    if live.get("sign_box") is None:
+        return None
+    side, score, (x1, y1, x2, y2), at = live["sign_box"]
+    if not 0.0 <= now - at <= SIGN_BOX_S:
+        return None
+    return {"label": f"door: {side.upper()}", "confidence": round(score, 2), "x1": x1, "y1": y1,
+            "x2": x2, "y2": y2, "distance_m": None}  # fmt: skip
+
+
 def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None:
     """Read the sign of the largest door in view, or the whole frame when none is boxed, in its
     own thread so that the next frame does not wait for it; the middleware says which way the
@@ -755,17 +773,20 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
 
     def read():
         try:
-            side, _ = reader.read(jpeg, box)
+            side, score = reader.read(jpeg, box)
             if side is None and box is not None:
                 # the detector may box another door than the one with the sign, or the sign may
                 # be on the wall beside it: on a door photo with PULL drawn on, the detector boxed
                 # the door next to it, and only the whole frame read the sign. Not turned: turning
                 # is only inside the door's box, so a cycle is at most 3 + 1 OCR passes, not 6
-                side, _ = reader.read(jpeg, turn=False)
+                side, score = reader.read(jpeg, turn=False)
             # with a door boxed it is a door's sign, even when found beside its box; with none,
             # the text may be on anything, so only what it says is told
             if side is not None:
                 live["sign"] = (side, now)  # glass_kind: a sign read lately, near glass
+                where = getattr(reader, "box", None)
+                if where is not None:  # drawn on the camera view for SIGN_BOX_S (analyse)
+                    live["sign_box"] = (side, score, where, now)
             if side is not None and loop is not None:
                 loop.call_soon_threadsafe(app["mw"].on_door_sign, side, None, box is not None)
             elif side is not None:
