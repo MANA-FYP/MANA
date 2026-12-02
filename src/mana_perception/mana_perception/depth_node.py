@@ -184,18 +184,33 @@ class DepthNode(Node):
             self.warned.add(text)
             self.get_logger().warning(text)
 
+    def due(self, at: Time) -> bool:
+        """A frame taken at this time is read when nine tenths of a period (1 / rate_hz) have
+        passed since the last one read (or the time went back: a new simulation). By the node's
+        own clock with a whole period, the node read every other frame of the 10 Hz camera in
+        Gazebo (5.0 a second with nothing ahead, lab, 2 Dec); by that clock frames still came
+        0.09 to 0.13 s apart, so the frame's own stamp is used when it has one (on_image). A camera
+        faster than rate_hz is still read at about rate_hz.
+        """
+        if self.last is None:
+            return True
+        passed = (at - self.last).nanoseconds / 1e9
+        return passed >= 0.9 * self.period_s or passed < 0.0
+
     def on_image(self, m: Image) -> None:
         if self.cam is None:
             self.warn_once("no camera info yet on depth/camera_info; skipping depth frames")
             return
         now = self.get_clock().now()  # not the frame's stamp, which some cameras leave at 0
-        if self.last is not None and (now - self.last).nanoseconds / 1e9 < self.period_s:
+        stamp = m.header.stamp
+        at = Time.from_msg(stamp) if stamp.sec or stamp.nanosec else now
+        if not self.due(at):
             return
         image = dp.to_metres(m.encoding, m.height, m.width, m.step, m.data, bool(m.is_bigendian))
         if image is None:
             self.warn_once(f"depth encoding {m.encoding!r} is not supported; use 32FC1 or 16UC1")
             return
-        self.last = now
+        self.last = at
         pitch = self.pitch_now(now, image)
         r = self.flight.read(
             image,

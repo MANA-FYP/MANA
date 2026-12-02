@@ -265,3 +265,19 @@ def test_the_pitch_rate_comes_from_the_fresh_motion_reports(ros):
     node.on_motion(MotionReport(trust=0.1, pitch_rad=0.0))
     assert node.rate_now(now) == 0.0
     node.destroy_node()
+
+
+def test_each_frame_of_a_camera_at_the_rate_is_read(ros):
+    """rate_hz 10 and a 10 Hz camera: a frame a hair under 0.1 s after the last one read is read
+    too (with a whole period, every other frame of the Gazebo camera was skipped, 5 reports a
+    second); one 0.05 s after is not; one from before the last (a new simulation) is."""
+    from rclpy.duration import Duration
+
+    node = DepthNode()
+    now = node.get_clock().now()
+    assert node.due(now)  # none read yet
+    node.last = now
+    assert node.due(now + Duration(nanoseconds=99_990_000))
+    assert not node.due(now + Duration(seconds=0.05))
+    assert node.due(now - Duration(seconds=5.0))
+    node.destroy_node()
