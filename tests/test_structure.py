@@ -383,6 +383,34 @@ def test_going_round_the_way_is_read_along_the_heading_the_device_had():
     assert st.RouteHeading().turned(True, None, 0.0) == 0.0  # no heading known
 
 
+def test_held_by_a_stop_the_route_is_kept_and_so_is_the_side():
+    """Stopped 1.4 m before a 1.2 m gap, 0.15 m left of the route and turned 0.22 rad towards it,
+    as every manual run of steer_gap_tight stood (Gazebo, 2 Dec): read along the route, the move is
+    still to the left. The route used to be let go 15 s after the side was told, stopped or not;
+    read along the turned heading the gap's far side is ahead, no move to the left is found and one
+    to the right is, and the stopped device was told "move right a little" (in every gap run that
+    stood that long, 15.3 to 16.2 s after the side). Time held by a stop does not count now; once
+    moving again, max_s of going round still lets it go."""
+    a, dy = 0.75 + 1.4, 0.15  # from the camera: the front is 0.75 m ahead of it
+    boxes = [
+        (a, a + 0.6, -0.65 - dy, -0.05 - dy, 0.0, 0.9),
+        (a, a + 0.6, 1.15 - dy, 1.75 - dy, 0, 0.9),
+    ]
+    image = syn.render_boxes(boxes, yaw_rad=0.22)
+    r = st.RouteHeading(max_s=15.0)
+    assert r.turned(True, 0.0, 0.0) == 0.0  # the side told: the route is the heading then
+    assert r.turned(True, 0.22, 4.6) == pytest.approx(0.22)  # turned towards the gap, then stopped
+    for i in range(1, 201):  # 20 s held by the stop, a frame each 0.1 s
+        turned = r.turned(True, 0.22, 4.6 + 0.1 * i, stopped=True)
+    assert turned == pytest.approx(0.22)
+    along = st.lanes(image, syn.CAMERA, CHAIR, yaw_rad=turned)
+    assert along.left_shift_m > 0.0 and along.right_shift_m == 0.0, along  # still the left
+    own = st.lanes(image, syn.CAMERA, CHAIR)  # as it read once the route was let go
+    assert own.left_shift_m == 0.0 and own.right_shift_m > 0.0, own
+    assert r.turned(True, 0.22, 30.0) == pytest.approx(0.22)  # 10 s of going round, moving again
+    assert r.turned(True, 0.22, 36.0) == 0.0 and r.route is None  # past max_s of going round
+
+
 def test_moves_never_go_past_the_furthest_corridor_looked_at():
     """At most SHIFT_MAX corridors over (1.35 m for the 0.9 m corridor): a step that rounds past it
     looked at a corridor the low things were not looked for in (Gazebo, 2 Dec, a move of 1.4 m by
