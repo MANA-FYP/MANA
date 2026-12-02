@@ -230,14 +230,15 @@ class DepthNode(Node):
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
         turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9)
         low_pts = None if seen is None else (a, y)
+        pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
         w = structure.lanes(
-            image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned
+            image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned, pts=pts
         )
         way = WayReport(trust=self.trust, left_m=w.left_m, ahead_m=w.ahead_m, right_m=w.right_m)
         way.left_shift_m, way.right_shift_m = w.left_shift_m, w.right_shift_m
         way.header = msg.header
         self.way.publish(way)
-        found = structure.find(image, self.cam, self.structure, pitch, roll)
+        found = structure.find(image, self.cam, self.structure, pitch, roll, pts=pts)
         low = self.floor_seen.see(floor_hazard.nearest(a, y, b, self.floor))
         if low is not None and (found is None or low.distance_m < found.distance_m):
             # across the whole corridor and no move to either side gets round it: a cable or a
