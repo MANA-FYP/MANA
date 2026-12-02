@@ -12,6 +12,8 @@ start-up lines are said before they are near), and is played twice:
   manual mode, as for a person who drives.
 - auto: nobody drives; the host follows the core's speed and its steer side (world.launch.py
   steer:=true).
+- nav2: the Nav2 autopilot (autopilot.launch.py) drives to a goal 1 m past the end, through MANA
+  as on the campus (cmd_vel/autopilot, capped by the core), with nav2_params(): no saved map.
 
 steer_runner.py records a run, steer_run.py plays and scores it.
 """
@@ -19,6 +21,7 @@ steer_runner.py records a run, steer_run.py plays and scores it.
 import math
 from dataclasses import dataclass
 
+import yaml
 from mana_core.steer import GO_AHEAD, LEFT, MOVE, RIGHT
 
 from mana_sim.gazebo_scenarios import Box, _box_sdf
@@ -291,6 +294,19 @@ def _walker_sdf(w: Walker) -> str:
     )
 
 
+def nav2_params(text: str) -> str:
+    """config/nav2.yaml for the flat ground of these runs: no saved map, so the global costmap is
+    the ground itself (20 x 10 m, as world_for lays it) with what the sensors mark, and off it is
+    out of bounds, so no path leaves the ground. The map frame is odom (the ground truth)."""
+    p = yaml.safe_load(text)
+    g = p["global_costmap"]["global_costmap"]["ros__parameters"]
+    g["plugins"] = [x for x in g["plugins"] if x != "static_layer"]
+    g.pop("static_layer", None)
+    g.update(rolling_window=False, track_unknown_space=False, width=20, height=10)
+    g.update(origin_x=-4.0, origin_y=-5.0)
+    return yaml.safe_dump(p, sort_keys=False)
+
+
 def walker_topics(run: SteerRun) -> list[str]:
     """The bridge's topics for the run's walkers (ros_gz_bridge parameter_bridge arguments)."""
     out = []
@@ -371,6 +387,18 @@ def side_changes(heard: list) -> int:
     """How often the side told went from one to the other."""
     sides = [s for s in (side_of(text) for _, text in heard) if s]
     return sum(a != b for a, b in zip(sides, sides[1:], strict=False))
+
+
+def nav2_score(run: SteerRun, trace: dict) -> list[tuple[str, bool, str]]:
+    """The marks of a run Nav2 drove: no contact, and the end reached when there is a way round in
+    the camera's corridors. With none (the runs with no side), stopping before them and a way
+    round further out on the open ground both meet the marks, as long as nothing is touched."""
+    clear = trace["min_clear_m"]
+    last_x = trace["samples"][-1][1] if trace["samples"] else run.start_x
+    marks = [(f"no contact: {clear:.2f} m at the nearest", clear > 0.0, trace["end"])]
+    if run.sides:
+        marks.append(("reaches the end", last_x >= run.end_x, f"{last_x:.2f} of {run.end_x:.1f} m"))
+    return marks
 
 
 def score(run: SteerRun, trace: dict) -> list[tuple[str, bool, str]]:
