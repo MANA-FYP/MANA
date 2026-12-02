@@ -41,6 +41,13 @@ Parameters:
                     camera); the noise measured in each frame raises it when larger
   floor_min_height_m  the lowest thing on the floor reported however clean the depth (default
                     0.007: above the 6.4 mm change in level a floor may have, ADA 303.2)
+  cloud_frame       a frame on the device: publish the low things on the floor, out to the side
+                    corridors, as floor_cloud (sensor_msgs/PointCloud2) in it, for a planner's
+                    costmap (the simulated chair's Nav2, config/nav2.yaml floor_layer); only once
+                    seen in 3 of the last 5 frames, and only while something subscribes. Default
+                    "": no cloud
+  cloud_x_m, cloud_z_m  where the camera is in cloud_frame: ahead of its origin and above it
+                    (default 0.0 and 0.0; the simulated chair's depth_link on base_link: 0.35, 0.6)
 """
 
 import math
@@ -51,7 +58,7 @@ from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 
 from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleReport, WayReport
 from mana_perception import depth as dp
@@ -59,8 +66,8 @@ from mana_perception import floor_hazard, stairs_geometry, structure
 
 
 class DepthNode(Node):
-    def __init__(self):
-        super().__init__("mana_depth_ground")
+    def __init__(self, **kwargs):  # kwargs: Node's (parameter_overrides in the tests)
+        super().__init__("mana_depth_ground", **kwargs)
         self.height_m = self.declare_parameter("camera_height_m", 1.0).value
         self.pitch_rad = self.declare_parameter("camera_pitch_rad", 0.6).value
         self.settings = dp.Settings(max_range_m=self.declare_parameter("max_range_m", 3.0).value)
@@ -108,6 +115,29 @@ class DepthNode(Node):
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
         self.way = self.create_publisher(WayReport, "way", 10)  # which way is open
+        self.cloud_frame = self.declare_parameter("cloud_frame", "").value
+        self.cloud_at = (
+            self.declare_parameter("cloud_x_m", 0.0).value,
+            self.declare_parameter("cloud_z_m", 0.0).value,
+        )
+        self.cloud = (
+            self.create_publisher(PointCloud2, "floor_cloud", 10) if self.cloud_frame else None
+        )
+
+    def publish_cloud(self, a, y, b, stamp) -> None:
+        """The low things on the floor as floor_cloud, for a planner's costmap."""
+        if self.cloud is None or not a.size or not self.cloud.get_subscription_count():
+            return
+        pts = floor_hazard.cloud(a, y, b, self.height_m, *self.cloud_at)
+        m = PointCloud2(height=1, width=len(pts), is_bigendian=False, is_dense=True)
+        m.header.stamp, m.header.frame_id = stamp, self.cloud_frame
+        m.fields = [
+            PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
+            for i, n in enumerate("xyz")
+        ]
+        m.point_step, m.row_step = 12, 12 * len(pts)
+        m.data = pts.astype("<f4").tobytes()
+        self.cloud.publish(m)
 
     def on_info(self, m: CameraInfo) -> None:
         fx, fy, cx, cy = m.k[0], m.k[4], m.k[2], m.k[5]
@@ -243,6 +273,8 @@ class DepthNode(Node):
         side_m = (structure.SHIFT_MAX + 0.5) * width
         a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
+        if seen is not None:
+            self.publish_cloud(a, y, b, msg.header.stamp)
         turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9, self.stopped)
         low_pts = None if seen is None else (a, y)
         pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
