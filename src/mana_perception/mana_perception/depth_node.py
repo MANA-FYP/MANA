@@ -80,7 +80,7 @@ class DepthNode(Node):
         )
         self.floor_seen = floor_hazard.Persist()
         self.floor_wide = floor_hazard.Persist()  # out to the side corridors
-        self.steering, self.yaw = False, None
+        self.steering, self.stopped, self.yaw = False, False, None
         self.route = structure.RouteHeading()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
@@ -130,7 +130,7 @@ class DepthNode(Node):
         if tracks != self.on_tracks:
             self.switched_at = self.get_clock().now()
         self.on_tracks = tracks
-        self.steering = bool(m.steer)
+        self.steering, self.stopped = bool(m.steer), bool(m.stop)
 
     def on_odom(self, m: Odometry) -> None:
         q = m.pose.pose.orientation
@@ -228,7 +228,7 @@ class DepthNode(Node):
         side_m = (structure.SHIFT_MAX + 0.5) * width
         a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
-        turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9)
+        turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9, self.stopped)
         low_pts = None if seen is None else (a, y)
         pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
         w = structure.lanes(

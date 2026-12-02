@@ -199,15 +199,20 @@ class RouteHeading:
     (DriveRequest.steer). While it goes round, the way is read along that heading (lanes yaw_rad):
     read along the device's own heading, turning towards a gap swung the corridors onto the gap's
     far side, and the advice changed side or the way read blocked (Gazebo, 2 Dec). Let go once no
-    side is told and the device faces within settle_rad of that heading again, or after max_s."""
+    side is told and the device faces within settle_rad of that heading again, or after max_s of
+    going round. Time held by a stop does not count: stopped in front of a 1.2 m gap, turned
+    towards it, the route was let go 15 s after the side was told, the corridors read along the
+    turned heading put the gap's far side ahead, and a stopped device was told the other side
+    (Gazebo, 2 Dec, every stopped gap run)."""
 
     def __init__(self, settle_rad: float = 0.1, max_s: float = 15.0):
         self.settle_rad, self.max_s = settle_rad, max_s
         self.route: float | None = None
-        self.since = 0.0
+        self.since = self.at = 0.0  # when the route was taken (less the time stopped); last call
 
-    def turned(self, steering: bool, yaw: float | None, now: float) -> float:
-        """How far the device has turned from the route now (left positive), 0 with none."""
+    def turned(self, steering: bool, yaw: float | None, now: float, stopped: bool = False) -> float:
+        """How far the device has turned from the route now (left positive), 0 with none. stopped:
+        a stop holds the device (DriveRequest.stop), since the last call."""
         if yaw is None:
             self.route = None
             return 0.0
@@ -215,6 +220,9 @@ class RouteHeading:
             if not steering:
                 return 0.0
             self.route, self.since = yaw, now
+        elif stopped:
+            self.since += now - self.at
+        self.at = now
         d = math.atan2(math.sin(yaw - self.route), math.cos(yaw - self.route))
         if (not steering and abs(d) < self.settle_rad) or now - self.since > self.max_s:
             self.route = None
