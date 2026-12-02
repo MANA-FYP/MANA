@@ -220,3 +220,37 @@ def test_the_across_label_is_the_one_the_core_says():
     from mana_core import steer
 
     assert fh.ACROSS == steer.ACROSS
+
+
+def test_the_hits_as_a_cloud_in_the_frame_the_camera_sits_on():
+    """cloud(): a cable 1.2 m ahead of a camera 0.945 m up, mounted 0.35 m ahead of and 0.6 m above
+    base_link (the simulated chair): x 1.55 to 1.57 m, up to 2 cm above the floor 0.345 m below
+    base_link, across the path."""
+    clean = replace(S, noise_per_m2=0.0)
+    a, y, b = fh.hits(render([(1.2, 1.22, -W, W, 0.0, 0.02)]), CAM, clean)
+    xyz = fh.cloud(a, y, b, CAM.height_m, 0.35, 0.6)
+    assert xyz.dtype == np.float32 and xyz.shape == (a.size, 3) and a.size
+    assert 1.54 < xyz[:, 0].min() and xyz[:, 0].max() < 1.58
+    assert xyz[:, 1].min() < -0.3 and xyz[:, 1].max() > 0.3
+    floor = 0.6 - 0.945  # its points are on the cable, from the floor up to its top
+    assert floor < xyz[:, 2].min() and xyz[:, 2].max() < floor + 0.021
+
+
+def test_the_simulated_chair_gives_nav2_the_low_things_on_the_floor():
+    """world.launch.py has the depth node publish floor_cloud in base_link, and config/nav2.yaml
+    marks it in both costmaps, in a layer of its own that the lidar's rays cannot clear."""
+    import yaml
+
+    launch = (ROOT / "src" / "mana_sim" / "launch" / "world.launch.py").read_text()
+    assert re.search(r'"cloud_frame":\s*BASE\b', launch)
+    nav2 = yaml.safe_load((ROOT / "src" / "mana_sim" / "config" / "nav2.yaml").read_text())
+    for name in ("local_costmap", "global_costmap"):
+        p = nav2[name][name]["ros__parameters"]
+        assert p["plugins"].index("floor_layer") < p["plugins"].index("inflation_layer")
+        layer = p["floor_layer"]
+        assert layer["plugin"] == "nav2_costmap_2d::ObstacleLayer"
+        src = layer[layer["observation_sources"]]
+        assert src["topic"] == "/floor_cloud" and src["data_type"] == "PointCloud2"
+        assert src["marking"] and not src["clearing"]
+        assert src["min_obstacle_height"] < -0.4  # its points lie below base_link
+        assert "floor" not in p["obstacle_layer"]["observation_sources"]

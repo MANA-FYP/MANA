@@ -8,8 +8,9 @@ started then), stands in for the camera's ground classifier (level ground), and 
 with the core's first drive request. It records the chair's pose from the ground truth, the drive
 requests and what the user hears, and the nearest the chair's footprint came to a box. In manual
 mode it is also the person who drives (steer_scenarios.py): it says MANUAL to the core, takes the
-supervisor's controls and drives by what it hears. The run ends at the end, at a contact, or at
-the time limit; the trace is written as JSON.
+supervisor's controls and drives by what it hears. In nav2 mode it gives Nav2 a goal 1 m past the
+end (navigate_to_pose), and the run begins once Nav2 has taken it. The run ends at the end, at a
+contact, when Nav2 gives the goal up, or at the time limit; the trace is written as JSON.
 """
 
 import argparse
@@ -39,12 +40,25 @@ PERSON_MPS = 0.6  # the scripted person's pace; the host caps it at the core's s
 # how far "a little" turns them: the go-ahead reaches them only once the side has been said (about
 # 2 s), and at the host's 0.5 rad they had turned onto the far chair of the gap by then (Gazebo)
 PERSON_ANGLE_RAD = 0.3
+NAV2_UP_S = 240.0  # Nav2's bring-up on a busy computer, before it takes the goal
+GOAL_STATUS = {4: "reached", 5: "cancelled", 6: "aborted"}  # action_msgs GoalStatus
 
 
 class SteerRunner(Node):
     def __init__(self, run: ss.SteerRun, mode: str, out: str, ready: str) -> None:
         super().__init__("steer_runner")
         self.run_, self.manual, self.out, self.ready_file = run, mode == "manual", out, ready
+        self.mode = mode
+        self.goal: str | None = None  # Nav2's goal: None, "sent", "taken", or its end
+        if mode == "nav2":
+            from nav2_msgs.action import NavigateToPose  # only in the Nav2 image
+            from rclpy.action import ActionClient
+
+            self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
+            self.nav_goal = NavigateToPose.Goal()
+            p = self.nav_goal.pose
+            p.header.frame_id = "map"  # the ground truth's odom (sensors_node), the world's origin
+            p.pose.position.x, p.pose.orientation.w = run.end_x + 1.0, 1.0
         self.pose: tuple[float, float, float] | None = None
         self.settling: list[tuple[float, float]] = []
         self.ready_at: float | None = None
@@ -123,6 +137,26 @@ class SteerRunner(Node):
     def on_request(self, m: DriveRequest) -> None:
         self.request = m
 
+    def goal_taken(self) -> bool:
+        """Not Nav2: True. Nav2: sends the goal once its server is up, again until it is taken
+        (it is refused until bt_navigator is active); True once taken."""
+        if self.mode != "nav2":
+            return True
+        if self.goal is None and self.nav.server_is_ready():
+            self.goal = "sent"
+            self.nav.send_goal_async(self.nav_goal).add_done_callback(self.on_goal)
+        return self.goal not in (None, "sent")
+
+    def on_goal(self, future) -> None:
+        handle = future.result()
+        if not handle.accepted:  # its server is up before bt_navigator is active: again
+            self.goal = None
+            return
+        self.goal = "taken"
+        handle.get_result_async().add_done_callback(
+            lambda f: setattr(self, "goal", GOAL_STATUS.get(f.result().status, "ended"))
+        )
+
     def on_message(self, m: UserMessage) -> None:
         if self.t0 is None:
             return
@@ -160,7 +194,7 @@ class SteerRunner(Node):
                 self.finish("the chair did not settle", failed=True)
             return
         if self.t0 is None:
-            if self.request is not None:
+            if self.request is not None and self.goal_taken():
                 self.t0 = now
                 if self.manual:
                     self.command.publish(
@@ -169,8 +203,8 @@ class SteerRunner(Node):
                         )
                     )
                     self.control.publish(Bool(data=True))
-            elif now - self.ready_at > READY_TIMEOUT_S:
-                self.finish("the core did not answer", failed=True)
+            elif now - self.ready_at > READY_TIMEOUT_S + (NAV2_UP_S if self.mode == "nav2" else 0):
+                self.finish("the core did not answer, or Nav2 took no goal", failed=True)
             return
         t, (x, y, yaw), r = now - self.t0, self.pose, self.request
         if self.manual:
@@ -191,7 +225,9 @@ class SteerRunner(Node):
             self.finish(f"contact at {t:.1f} s")
         elif x >= self.run_.end_x:
             self.finish("reached the end")
-        elif t >= self.run_.duration_s:
+        elif self.goal not in (None, "sent", "taken"):  # Nav2 gave it up (60 s with no progress)
+            self.finish(f"Nav2 goal {self.goal}")
+        elif t >= self.run_.duration_s * (3 if self.mode == "nav2" else 1):
             self.finish("time limit")
 
     def finish(self, why: str, failed: bool = False) -> None:
@@ -201,7 +237,7 @@ class SteerRunner(Node):
         else:
             self.get_logger().info(f"run over: {why}")
             trace = {
-                "mode": "manual" if self.manual else "auto",
+                "mode": self.mode,
                 "end": why,
                 "samples": self.samples,
                 "heard": self.heard,
@@ -215,7 +251,7 @@ class SteerRunner(Node):
 def main() -> None:
     parser = argparse.ArgumentParser(prog="steer_runner")
     parser.add_argument("scenario", choices=sorted(ss.RUNS))
-    parser.add_argument("mode", choices=("manual", "auto"))
+    parser.add_argument("mode", choices=("manual", "auto", "nav2"))
     parser.add_argument("--out", required=True)
     parser.add_argument("--ready", required=True)
     ours, ros_args = parser.parse_known_args(sys.argv[1:])

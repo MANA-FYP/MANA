@@ -134,6 +134,14 @@ def nearest(a, y, b, settings: Settings = DEFAULTS, across_m: float | None = Non
     return Hazard(distance, math.atan2(float(np.median(y[sel])), distance), float(b[sel].max()))
 
 
+def cloud(a, y, b, camera_height_m: float, x_m: float = 0.0, z_m: float = 0.0) -> np.ndarray:
+    """The hits (hits()) as points for a planner's costmap (Nav2's obstacle layer), in a frame on
+    the device with the camera x_m ahead of its origin and z_m above it (depth_link on base_link):
+    x ahead, y left, z up, one float32 row per point, each at its height above the floor beside
+    it. The level frame's points: the device's own pitch and roll are left out, as in hits()."""
+    return np.column_stack((a + x_m, y, z_m - camera_height_m + b)).astype(np.float32)
+
+
 def spans(y, settings: Settings = DEFAULTS) -> bool:
     """The hits reach across the device's whole corridor, from one edge to the other (within a
     block) with no gap of two blocks: a cable or a hose across the path, not things to go round."""

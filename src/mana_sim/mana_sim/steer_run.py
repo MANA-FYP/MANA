@@ -1,10 +1,12 @@
 """Plays the steer scenarios of steer_scenarios.py in Gazebo and scores them.
 
-    python3 -m mana_sim.steer_run --mode manual|auto [--reps N] [--out DIR] [scenario ...]
+    python3 -m mana_sim.steer_run --mode manual|auto|nav2 [--reps N] [--out DIR] [scenario ...]
 
 As gazebo_run.py: for every run a fresh headless simulation of the run's world, the steer runner,
 then the core with config/core.yaml once the chair has settled. Manual runs start the world with
-the driver channel (driver:=true), auto runs with the host going round on its own (steer:=true).
+the driver channel (driver:=true), auto runs with the host going round on its own (steer:=true),
+nav2 runs with the driver channel and Nav2 as the driver (autopilot.launch.py with
+steer_scenarios.nav2_params), started with the core.
 Each run's trace and logs go in DIR/<mode>/r<rep>/<scenario>/, the scores in DIR/summary.json.
 With RECORD set in the environment the core also writes every report it gets to reports.csv there.
 """
@@ -31,7 +33,7 @@ def play(name: str, mode: str, out_dir: Path, extra_s: float = 120.0) -> dict:
     world = out_dir / "world.sdf"
     world.write_text(ss.world_for((share_dir() / "worlds" / "mana_route.sdf").read_text(), run))
     clock = ["--ros-args", "-p", "use_sim_time:=true"]
-    how = "driver:=true" if mode == "manual" else "steer:=true"
+    how = "steer:=true" if mode == "auto" else "driver:=true"
     procs = [
         _start(
             ["ros2", "launch", "mana_sim", "world.launch.py", "headless:=true", f"world:={world}"]
@@ -65,6 +67,16 @@ def play(name: str, mode: str, out_dir: Path, extra_s: float = 120.0) -> dict:
                     ["ros2", "run", "mana_core", "core_node", *clock, *params], out_dir / "core.log"
                 )
             )
+            if mode == "nav2":
+                nav2 = out_dir / "nav2.yaml"
+                nav2.write_text(ss.nav2_params((share_dir() / "config" / "nav2.yaml").read_text()))
+                procs.append(
+                    _start(
+                        ["ros2", "launch", "mana_sim", "autopilot.launch.py", f"params:={nav2}"],
+                        out_dir / "nav2.log",
+                    )
+                )
+                extra_s += 600.0  # its bring-up, and three times the time limit
         try:
             runner.wait(timeout=run.duration_s * 4 + extra_s)
         except subprocess.TimeoutExpired:  # scored as not played
@@ -80,7 +92,7 @@ def play(name: str, mode: str, out_dir: Path, extra_s: float = 120.0) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="steer_run")
-    p.add_argument("--mode", choices=("manual", "auto"), required=True)
+    p.add_argument("--mode", choices=("manual", "auto", "nav2"), required=True)
     p.add_argument("--reps", type=int, default=1)
     p.add_argument("--out", default="steer_runs")
     p.add_argument("names", nargs="*")
@@ -98,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
             where = out / a.mode / f"r{rep}" / name
             try:
                 trace = play(name, a.mode, where)
-                marks = ss.score(ss.RUNS[name], trace)
+                marks = (ss.nav2_score if a.mode == "nav2" else ss.score)(ss.RUNS[name], trace)
                 end = trace["end"]
             except RunFailed as e:
                 marks, end = [("played", False, str(e))], "not played"

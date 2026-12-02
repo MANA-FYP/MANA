@@ -281,3 +281,52 @@ def test_each_frame_of_a_camera_at_the_rate_is_read(ros):
     assert not node.due(now + Duration(seconds=0.05))
     assert node.due(now - Duration(seconds=5.0))
     node.destroy_node()
+
+
+def test_the_low_things_on_the_floor_go_to_a_planner_as_a_cloud_when_asked(ros):
+    """cloud_frame set (the simulated chair's Nav2): a 2 cm cable across the path 1.2 m ahead,
+    seen in 3 frames, comes out on floor_cloud in base_link, the camera 0.35 m ahead of it and
+    0.6 m above it: x 1.55 to 1.57 m, up to 2 cm above the floor 0.4 m below base_link."""
+    from rclpy.parameter import Parameter
+    from sensor_msgs.msg import PointCloud2
+
+    params = {"cloud_frame": "base_link", "cloud_x_m": 0.35, "cloud_z_m": 0.6}
+    params["floor_noise_per_m2"] = 0.0  # a clean camera, as Gazebo's
+    node = DepthNode(parameter_overrides=[Parameter(k, value=v) for k, v in params.items()])
+    probe = rclpy.create_node("probe")
+    clouds = []
+    probe.create_subscription(PointCloud2, "floor_cloud", clouds.append, 10)
+    info_pub = probe.create_publisher(CameraInfo, "depth/camera_info", 10)
+    image_pub = probe.create_publisher(Image, "depth/image", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    executor.add_node(probe)
+    info = CameraInfo(width=syn.COLS, height=syn.ROWS)
+    info.k = [CAM.fx, 0.0, CAM.cx, 0.0, CAM.fy, CAM.cy, 0.0, 0.0, 1.0]
+    metres = syn.render_boxes([(1.2, 1.22, -3.0, 3.0, 0.0, 0.02)])
+    image = Image(height=syn.ROWS, width=syn.COLS, encoding="32FC1", is_bigendian=0)
+    image.step = syn.COLS * 4
+    image.data = np.where(np.isfinite(metres), metres, np.nan).astype("<f4").tobytes()
+    end = time.monotonic() + 5.0
+    while not clouds and time.monotonic() < end:
+        info_pub.publish(info)
+        image_pub.publish(image)
+        executor.spin_once(timeout_sec=0.05)
+    for n in (node, probe):
+        n.destroy_node()
+
+    assert clouds, "no floor cloud was published"
+    c = clouds[0]
+    assert c.header.frame_id == "base_link" and c.point_step == 12 and c.width > 10
+    assert [(f.name, f.offset) for f in c.fields] == [("x", 0), ("y", 4), ("z", 8)]
+    xyz = np.frombuffer(bytes(c.data), "<f4").reshape(-1, 3)
+    assert xyz[:, 0].min() > 1.5 and xyz[:, 0].max() < 1.6
+    assert xyz[:, 1].min() < -0.3 and xyz[:, 1].max() > 0.3  # across the path
+    floor = 0.6 - 1.0  # its points are on the cable, from the floor up to its top
+    assert floor < xyz[:, 2].min() and xyz[:, 2].max() < floor + 0.021
+
+
+def test_no_cloud_unless_a_frame_is_given(ros):
+    node = DepthNode()
+    assert node.cloud is None and node.count_publishers("floor_cloud") == 0
+    node.destroy_node()

@@ -143,7 +143,7 @@ local_costmap:
       # ends 0.25 to 0.5 m above the floor, under any wall, so the footprint is the tracks' length:
       # 2.2 m by 0.8 m (Waqas, #187)
       footprint: "[[1.1, 0.4], [1.1, -0.4], [-1.1, -0.4], [-1.1, 0.4]]"
-      plugins: ["obstacle_layer", "inflation_layer"]
+      plugins: ["obstacle_layer", "floor_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         observation_sources: scan
@@ -155,6 +155,23 @@ local_costmap:
           max_obstacle_height: 2.0
           raytrace_max_range: 8.0
           obstacle_max_range: 7.5
+      # what lies on the floor below the lidar's plane (a cable, a bottle, litter), from the 3D
+      # camera (depth_node floor_cloud, mana_perception.floor_hazard). A layer of its own, so the
+      # lidar's rays, which pass over it, never clear it; and no clearing of its own either: the
+      # camera reads the floor from 0.75 m ahead of itself, so a cable the chair comes up to leaves
+      # its view, and rays to things further on would clear it there. The footprint clears it
+      # (footprint_clearing_enabled) and the local costmap's window rolls past it.
+      floor_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: floor
+        floor:
+          topic: /floor_cloud
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: -1.0  # at their height above the floor: below base_link
+          max_obstacle_height: 2.0
+          obstacle_max_range: 4.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         inflation_radius: 1.2  # at least the footprint's circumscribed radius, 1.17 m
@@ -171,7 +188,7 @@ global_costmap:
       resolution: 0.05
       track_unknown_space: true
       footprint: "[[1.1, 0.4], [1.1, -0.4], [-1.1, -0.4], [-1.1, 0.4]]"
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "floor_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
@@ -187,6 +204,23 @@ global_costmap:
           max_obstacle_height: 2.0
           raytrace_max_range: 8.0
           obstacle_max_range: 7.5
+      # what lies on the floor below the lidar's plane (a cable, a bottle, litter), from the 3D
+      # camera (depth_node floor_cloud, mana_perception.floor_hazard). A layer of its own, so the
+      # lidar's rays, which pass over it, never clear it; and no clearing of its own either: the
+      # camera reads the floor from 0.75 m ahead of itself, so a cable the chair comes up to leaves
+      # its view, and rays to things further on would clear it there. The footprint clears it
+      # (footprint_clearing_enabled) and the local costmap's window rolls past it.
+      floor_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: floor
+        floor:
+          topic: /floor_cloud
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: -1.0  # at their height above the floor: below base_link
+          max_obstacle_height: 2.0
+          obstacle_max_range: 4.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         inflation_radius: 1.2  # at least the footprint's circumscribed radius, 1.17 m

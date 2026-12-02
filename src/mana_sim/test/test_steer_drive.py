@@ -248,3 +248,32 @@ def test_a_gap_of_less_than_a_corridor_is_lined_up_before_the_obstacle_stop(name
             assert _nearest_ahead(x, y, yaw, box) > 0.95, (box.name, x, y, yaw)
             assert ss.clearance_m(x, y, yaw, box) > 0.0, (box.name, x, y, yaw)
     assert lo + 0.4 < y < hi - 0.4  # through the gap
+
+
+def test_nav2_params_put_the_global_costmap_on_the_flat_ground():
+    """The steer runs have no saved map: the global costmap is the 20 x 10 m ground of world_for
+    (centred at x 6), its edges out of bounds, the rest of the autopilot's parameters kept."""
+    from pathlib import Path
+
+    import yaml
+
+    nav2 = Path(__file__).resolve().parents[1] / "config" / "nav2.yaml"
+    p = yaml.safe_load(ss.nav2_params(nav2.read_text()))
+    g = p["global_costmap"]["global_costmap"]["ros__parameters"]
+    assert "static_layer" not in g["plugins"] and "static_layer" not in g
+    assert (g["origin_x"], g["origin_x"] + g["width"]) == (-4.0, 16.0)
+    assert (g["origin_y"], g["origin_y"] + g["height"]) == (-5.0, 5.0)
+    assert g["rolling_window"] is False and g["track_unknown_space"] is False
+    assert p["local_costmap"] == yaml.safe_load(nav2.read_text())["local_costmap"]
+
+
+def test_nav2_marks_count_contacts_and_the_end():
+    run = ss.RUNS["floor_bottle"]
+    went = {"min_clear_m": 0.3, "end": "reached the end", "samples": [[9.0, 11.0]]}
+    assert all(ok for _, ok, _ in ss.nav2_score(run, went))
+    held = {"min_clear_m": 0.4, "end": "Nav2 goal aborted", "samples": [[70.0, 5.6]]}
+    assert [ok for _, ok, _ in ss.nav2_score(run, held)] == [True, False]
+    hit = {"min_clear_m": 0.0, "end": "contact at 9.1 s", "samples": [[9.1, 6.5]]}
+    assert not ss.nav2_score(run, hit)[0][1]
+    across = ss.RUNS["floor_cable_across"]  # no way round in the corridors: no contact is the mark
+    assert [ok for _, ok, _ in ss.nav2_score(across, held)] == [True]

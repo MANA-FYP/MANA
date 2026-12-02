@@ -40,7 +40,7 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from mana_sim.frames import depth_mount
+from mana_sim.frames import BASE, SENSORS, depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
 from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
 
@@ -345,6 +345,11 @@ def generate_launch_description():
                         # from flat): no sensor noise floor for the low things on the floor. The
                         # noise measured in each frame still raises the threshold if there is any
                         "floor_noise_per_m2": 0.0,
+                        # the low things on the floor for Nav2's costmaps (config/nav2.yaml
+                        # floor_layer), published only while Nav2 (autopilot.launch.py) listens
+                        "cloud_frame": BASE,
+                        "cloud_x_m": SENSORS["depth_link"][0],
+                        "cloud_z_m": SENSORS["depth_link"][2],
                     }
                 ],
             ),

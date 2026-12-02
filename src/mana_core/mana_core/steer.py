@@ -35,9 +35,10 @@ the monitor are unchanged.
 
 Who acts on the side: a person, and a host that steers itself from DriveRequest.steer and steer_m
 (the simulated chair with steer:=true, mana_sim.steer_drive). The Nav2 autopilot
-(mana_sim autopilot.launch.py) does not read them: its planner goes round what its lidar costmap
-holds, on the side it finds cheaper, which need not be the side said, and a low thing on the floor
-is not in that costmap, so it drives at it and the obstacle stop holds it.
+(mana_sim autopilot.launch.py) does not read them: its planner goes round what its costmaps hold,
+on the side it finds cheaper, which need not be the side said. The low things on the floor the 3D
+camera finds are in those costmaps too (depth_node floor_cloud, mana_sim config/nav2.yaml
+floor_layer), so it plans round them as round what its lidar sees; the obstacle stop is unchanged.
 """
 
 import math
