@@ -56,7 +56,9 @@ connectors:
     state: /model/elevator/state  # std_msgs/Int32, the level the cabin is at
   stairs:
     kind: stairs
-    levels: all
+    # not the roof: its stair tower's door is shut in the roof's map (level5.yaml), so Nav2 has
+    # no way between the tower's landing and the roof; the roof is reached by the lift
+    levels: storeys
     # on the landing, straight in through the stairwell's 1.1 m door from its junction
     stop: {x: 2.0, y: 13.9, junction: c02, door: true}
     box: [0.3, 3.925, 6.3, 14.925]           # the stairwell's walls: x0, x1, y0, y1

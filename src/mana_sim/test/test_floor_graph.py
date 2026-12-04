@@ -151,8 +151,7 @@ def test_the_two_floor_building_uses_the_same_graph(tmp_path):
         ("lift", 0, 1, "lift@1"),
         ("drive", 1, 1, "room_205"),
     ]
-    assert kinds(g.route(*LOBBY, "roof", blocked={"lift"}))[1:3] == [
-        ("stairs", 0, 1, "stairs@1"),
-        ("stairs", 1, 2, "stairs@2"),
-    ]
+    assert kinds(g.route(*LOBBY, "room_205", blocked={"lift"}))[1] == ("stairs", 0, 1, "stairs@1")
+    with pytest.raises(NoRoute):  # the roof is the lift's: the stairs stop a floor below it
+        g.route(*LOBBY, "roof", blocked={"lift"})
     assert "<actor" not in (tmp_path / "campus2.sdf").read_text()  # no walking people
