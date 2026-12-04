@@ -106,8 +106,9 @@ def stairs_ground(
     down comes from the depth when a scaled one is there: the middle of the box above the floor
     is steps up, below it steps down; without depth, steps up. A box says what is there; the
     floor and the depth say where and which way. `held`: the depth has read a drop on enough of
-    its last images (Persist.held); only then does a stairs box in the lower half count as
-    stairs down."""
+    its last images (Persist.held; the server passes it only with --depth-ground); only then does
+    a stairs box in the lower half whose middle is not clearly above the floor count as stairs
+    down."""
     distance = math.nan
     if pitch_rad is not None:
         at = floor_at(mount.camera(frame_w, frame_h, pitch_rad), box.y2)
@@ -119,6 +120,7 @@ def stairs_ground(
             ground = dp.STAIRS_DOWN
         elif (
             held
+            and (height is None or height <= 0.1)  # stairs clearly going up stay up
             and box.y2 >= frame_h / 2
             and seen.reading is not None
             and (seen.reading.ground in (dp.DROP, dp.STAIRS_DOWN))
@@ -363,7 +365,9 @@ class Persist:
     drop image within the stop distance, and beyond it from the second of 3 on. The count is of
     depth images processed, so a far drop seen on every image waits one image: 80 ms at 12.5
     images a second, 0.2 s at 5.
-    Anything else is sent at once. A gap of more than `gap_s` between images starts over."""
+    Anything else is sent at once. A gap of more than `gap_s` between images starts the count
+    over, and the drop on the image after the gap is sent: at under one image a second, a drop is
+    never held."""
 
     def __init__(self, frames: int = 2, window: int = 3, gap_s: float = 1.0):
         self.frames, self.gap_s = frames, gap_s
@@ -377,12 +381,14 @@ class Persist:
     def ok(
         self, ground: int | None, now: float, distance_m: float = math.inf, near_m: float = 0.0
     ) -> bool:
-        if self.last is not None and now - self.last > self.gap_s:
+        gap = self.last is not None and now - self.last > self.gap_s
+        if gap:
             self.recent.clear()
         self.last = now
         drop = ground in (dp.DROP, dp.STAIRS_DOWN)
         self.recent.append(drop)
-        return not drop or self.held or not distance_m > near_m  # NaN: not known, sent
+        # after a gap there is no earlier image to wait for: images that slow never hold a drop
+        return not drop or gap or self.held or not distance_m > near_m  # NaN: not known, sent
 
 
 def floor_plane(depth: np.ndarray, cam: dp.Camera, rows_share=0.15, strip=0.3,

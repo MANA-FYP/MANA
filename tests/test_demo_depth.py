@@ -563,6 +563,42 @@ def test_the_glare_fill_limit_is_pinned():
     assert np.allclose(out[0, 15:20], 1.0) and np.allclose(out[1, 15:20], 1.9)
 
 
+def bright_doorway():
+    """A wall 2 m ahead with an open doorway across the path, bright (sunlit) and reading the
+    floor beyond it. Returns the depth and the doorway's bright pixels."""
+    w, f = scene(wall(2.0), scale=1.2), scene(syn.flat, scale=1.2)
+    door = np.zeros(w.shape[1], bool)
+    door[95:255] = True
+    mask = np.zeros(w.shape, bool)
+    mask[:, door] = f[:, door] > w[:, door] * 1.05
+    return np.where(door[None, :], f, w), mask
+
+
+def test_a_bright_open_doorway_is_filled_as_a_wall_so_the_glare_fill_is_opt_in():
+    """Review of #276 (komail0): a bright doorway between near frames fits the glare rule and is
+    filled to the frames' distance, a wall that is not there. This limit is why the fill is off
+    unless --depth-glare is given."""
+    depth, mask = bright_doorway()
+    assert reader_on(scale=1.2).read(depth, PITCH).ahead_m is None  # the way through is open
+    filled = reader_on(scale=1.2).read(depth, PITCH, glare=mask).ahead_m
+    assert filled == pytest.approx(2.0, abs=0.1)
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_the_server_leaves_glare_in_unless_asked(asked, monkeypatch):
+    pytest.importorskip("aiohttp")
+    from test_demo_server import jpeg
+
+    from demo import server
+
+    called = []
+    monkeypatch.setattr(dz, "glare_mask", lambda *a: called.append(1) or None)
+    app = server.build_app(depth=RenderedDepth(syn.flat), mount=MOUNT, depth_glare=asked)
+    app["mw"].gravity = (0.0, 9.81 * math.cos(PITCH), 9.81 * math.sin(PITCH))
+    server.depth_step(app, jpeg())
+    assert bool(called) == asked
+
+
 def test_a_far_drop_is_sent_when_two_of_the_last_three_images_say_it():
     hold = dz.Persist(2, 3)
     assert [hold.ok(DROP, t * 0.08, 4.0) for t in range(3)] == [False, True, True]
@@ -570,7 +606,18 @@ def test_a_far_drop_is_sent_when_two_of_the_last_three_images_say_it():
     assert hold.ok(DROP, 0.32, 4.0)  # still 2 of the last 3
     assert hold.ok(FLAT, 0.40) and hold.ok(FLAT, 0.48)
     assert not hold.ok(dz.dp.STAIRS_DOWN, 0.56, 4.0)  # one stray image changes nothing
-    assert not hold.ok(DROP, 5.0, 4.0)  # a long gap between images starts over
+    hold.ok(FLAT, 0.64)
+    assert hold.ok(DROP, 5.0, 4.0)  # after a long gap there is nothing to wait for: sent
+    assert hold.ok(FLAT, 5.08) and hold.ok(FLAT, 5.16)
+    assert not hold.ok(DROP, 5.24, 4.0)  # a stray one between images that come fast: held
+
+
+def test_at_under_one_image_a_second_a_far_drop_is_never_held():
+    """Review of #276 (komail0): with images over 1 s apart the hold started over on each, so a
+    drop beyond the core's stop distance was never sent and its early slow-down was lost."""
+    hold = dz.Persist(2, 3)
+    sent = [hold.ok(DROP, t * 1.5, 4.0, near_m=2.6) for t in range(5)]
+    assert sent == [False] + [True] * 4  # the first image of all waits for one more, as before
 
 
 def test_a_far_drop_that_flickers_is_still_sent_from_its_second_image():
@@ -583,8 +630,10 @@ def test_a_far_drop_that_flickers_is_still_sent_from_its_second_image():
 
 def test_a_near_drop_or_one_with_no_distance_is_sent_at_once():
     hold = dz.Persist(2, 3)
-    assert hold.ok(DROP, 0.0, 1.5, near_m=2.6) and hold.ok(DROP, 1.5, math.nan)
-    assert not hold.ok(DROP, 3.0, 2.7, near_m=2.6)  # beyond the core's stop distance: held
+    assert hold.ok(DROP, 0.0, 1.5, near_m=2.6)
+    assert hold.ok(FLAT, 0.08) and hold.ok(FLAT, 0.16) and hold.ok(DROP, 0.24, math.nan)
+    assert hold.ok(FLAT, 0.32) and hold.ok(FLAT, 0.40)
+    assert not hold.ok(DROP, 0.48, 2.7, near_m=2.6)  # beyond the core's stop distance: held
 
 
 def test_the_hold_is_80_ms_at_12_and_a_half_frames_per_second():
@@ -713,6 +762,86 @@ def test_stairs_in_the_lower_picture_with_the_floor_falling_away_are_stairs_down
     assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, seen)[0] == STAIRS_UP
     assert dz.stairs_ground(high, 480, 360, MOUNT, PITCH, seen)[0] == STAIRS_UP
     assert dz.stairs_ground(low, 480, 360, MOUNT, PITCH, level)[0] == STAIRS_UP  # floor level
+
+
+def test_stairs_clearly_above_the_floor_stay_up_with_the_floor_falling_away():
+    """Review of #276 (komail0): a false depth drop must not turn stairs going up into stairs
+    down. Only a box whose middle is not clearly above the floor (0.1 m) is taken as down."""
+    from dataclasses import replace
+
+    from demo.vision import Detection
+
+    seen = reader_on(scale=1.2).read(scene(syn.stairs(1.5, 0.17), scale=1.2), PITCH)
+    box = Detection("stairs", 0.6, 120, 40, 360, 250)
+    assert dz.box_height(seen, box, 480, 360) > 0.1
+    seen = replace(seen, reading=dz.dp.Reading(DROP, 0.0))
+    assert (
+        box.y2 >= 180 and dz.stairs_ground(box, 480, 360, MOUNT, PITCH, seen, True)[0] == STAIRS_UP
+    )
+
+
+@pytest.mark.parametrize("depth_ground, kind", [(False, STAIRS_UP), (True, dz.dp.STAIRS_DOWN)])
+def test_the_stairs_down_rule_is_only_on_with_depth_ground(depth_ground, kind):
+    """Review of #276 (komail0), reproduced: a 1 m drop 1.8 m ahead held over images and a
+    stairs box in the lower half whose middle is level with the floor. Without --depth-ground the
+    stairs stay as main has them (up: "Possible step ahead"); with it, stairs down."""
+    pytest.importorskip("aiohttp")
+    from test_demo_server import jpeg
+
+    from demo import server
+    from demo.vision import Detection
+
+    app = server.build_app(
+        depth=RenderedDepth(syn.step(1.8, -1.0)), mount=MOUNT, depth_ground=depth_ground
+    )
+    app["mw"].gravity = (0.0, 9.81 * math.cos(PITCH), 9.81 * math.sin(PITCH))
+    for i in range(6):  # level floor, then the drop on three images: held
+        server.depth_step(app, jpeg(), i * 0.08)
+    assert app["depth"]["view"]["ground"] == "drop" and app["depth_hold"].held
+    box = Detection("stairs", 0.6, 120, 300, 360, 359)
+    seen = app["depth"]["seen"]
+    assert abs(dz.box_height(seen, box, 480, 360)) <= 0.1  # its middle is level with the floor
+    server.stairs_seen(app, [box], 480, 360, 0.45)
+    assert app["live"]["stairs"].ground == kind
+
+
+def test_a_drop_held_back_still_counts_for_the_edge_kept_on_foot():
+    """Review of #276 (komail0), reproduced: on foot with --depth-ground, a 1 m drop read on two
+    images at about 2.70 and 2.65 m, then 1.3 m walked with no ground reading, then a level
+    image. Main stops the walker ("Drop ahead, stopping"): the two drop reports keep the edge.
+    The hold kept back the first image, so the edge was never kept and the walker heard "Level
+    ground". A held image still counts for the edge, so the walker is stopped as on main."""
+    pytest.importorskip("aiohttp")
+    from mana_core.decision import Source
+    from test_demo_server import jpeg
+
+    from demo import server
+    from demo.middleware import Middleware
+    from demo.navigation import Step
+
+    class Model:
+        images = [scene(syn.flat, scale=1.2)] * 3 + [
+            scene(syn.step(at, -1.0), scale=1.2, noise=0.01) for at in (2.70, 2.65)
+        ]
+
+        def estimate(self, jpeg):
+            return self.images.pop(0) if self.images else scene(syn.flat, scale=1.2)
+
+    t = [0.0]
+    mw = Middleware(clock=lambda: t[0])
+    app = server.build_app(mw=mw, depth=Model(), mount=MOUNT, depth_ground=True)
+    mw.set_on_foot(True)
+    mw.nav.track.on_heading(90.0)
+    mw.gravity = (0.0, 9.81 * math.cos(PITCH), 9.81 * math.sin(PITCH))
+    for _ in range(5):
+        t[0] += 0.08
+        server.depth_step(app, jpeg(), t[0])
+    assert Source.CAMERA in mw._edges
+    t[0] += 1.3
+    mw.nav.track.on_step(Step(t[0], 1.3), t[0])
+    server.depth_step(app, jpeg(), t[0])  # level ground, with the edge 1.35 m ahead
+    d = mw.core.tick(t[0])
+    assert d.stop and d.reason == "Drop ahead, stopping"
 
 
 class StairsDetector:

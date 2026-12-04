@@ -1317,11 +1317,19 @@ class Middleware:
         distance_m: float = math.nan,
         now: float | None = None,
         step_height_m: float = math.nan,
+        send: bool = True,
     ) -> None:
+        """send=False: a report held back (the server's depth hold) still counts for the edge
+        kept on foot, and a nearer edge kept in its place is still sent, but the report itself
+        does not reach the core."""
         now = self.clock() if now is None else now
         trust = confidence * camera_trust_factor(self.brightness)
         if self.on_foot:
-            ground, distance_m, trust = self._edge(source, ground, distance_m, trust)
+            kept = self._edge(source, ground, distance_m, trust)
+            send = send or kept != (ground, distance_m, trust)
+            ground, distance_m, trust = kept
+        if not send:
+            return
         self.core.on_ground(GroundReport(now, trust, source, ground, distance_m, step_height_m))
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 

@@ -130,6 +130,7 @@ def build_app(
     glass=None,
     door_hardware=None,
     floor=None,
+    depth_glare=False,
 ) -> web.Application:
     """key: what a request must carry (demo.access); None for none, as in the tests."""
     checks = [no_cache] if key is None else [access.middleware(key), no_cache]
@@ -151,6 +152,9 @@ def build_app(
     # the ground read from the depth's shape goes to the core only when asked: on real phone
     # frames it took level floors for ramps and drops (docs/results.md, #131)
     app["depth_ground"] = depth_ground
+    # glare left out of the ground's reading (dz.fill_glare): off unless asked, as a bright open
+    # doorway between near frames can be filled to the frames' distance
+    app["depth_glare"] = depth_glare
     app["depth"] = {
         "seq": 0, "jpeg": b"", "seen": None, "t": None, "busy": False, "ms": None, "raw": None,
     }  # fmt: skip
@@ -647,7 +651,7 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
             pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
             d = app["depth"]
             seen = d["seen"] if d["t"] is not None and now - d["t"] <= 1.5 else None
-            held = app["depth_hold"].held
+            held = app["depth_ground"] and app["depth_hold"].held  # the stairs-down rule: opt-in
             code, distance = dz.stairs_ground(box, w, h, app["mount"], pitch, seen, held)
             mw.on_ground(Source.CLASSIFIER, Ground(code), conf, distance, now)
             frame["boxes"] = [b for b in frame.get("boxes", []) if b["label"] != SEGMENTED] + [
@@ -922,7 +926,7 @@ def stairs_seen(app: web.Application, detections, w: int, h: int, now: float) ->
     pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
     d = app["depth"]
     seen = d["seen"] if d["t"] is not None and now - d["t"] <= 1.5 else None
-    held = app["depth_hold"].held
+    held = app["depth_ground"] and app["depth_hold"].held  # the stairs-down rule: opt-in
     ground, distance = dz.stairs_ground(box, w, h, app["mount"], pitch, seen, held)
     stamp = now  # when the frame was taken
     app["live"]["stairs"] = GroundReport(
@@ -1047,10 +1051,12 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
         # wall or a closed door 0.5 m away must still stop the walker)
         seen = app["depth_reader"].look(image, pitch)
     else:
-        try:  # glare is left out of the reading; a picture that will not decode is read as it is
-            glare = dz.glare_mask(jpeg, *image.shape)
-        except Exception:
-            glare = None
+        glare = None
+        if app["depth_glare"]:  # glare is left out of the ground's reading (--depth-glare)
+            try:  # a picture that will not decode is read as it is
+                glare = dz.glare_mask(jpeg, *image.shape)
+            except Exception:
+                glare = None
         seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps, glare)
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
     now = mw.clock() if taken is None else taken
@@ -1064,8 +1070,10 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
         math.inf if r is None else r.distance_m,
         mw.core.drop_stop_m(Source.CAMERA),
     )
-    if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN and held:
-        mw.on_ground(Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m)
+    if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN:
+        # a drop held back still counts for the edge kept on foot, as it does on main
+        args = Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m
+        mw.on_ground(*args, send=held)
     live = app["live"]
     stairs = seen.ahead_m is not None and the_stairs(
         live["stairs"], seen.ahead_m, now, stairs_confirmed(live, r)
@@ -1420,6 +1428,9 @@ def main(argv=None) -> None:
     p.add_argument("--depth-ground", action="store_true",
                    help="also send the ground read from the depth's shape (unreliable on "
                         "real frames, see docs/results.md)")  # fmt: skip
+    p.add_argument("--depth-glare", action="store_true",
+                   help="leave mirrored lights on a glossy floor out of the depth's ground; "
+                        "a bright open doorway can be filled in as a wall")  # fmt: skip
     p.add_argument("--camera-height", type=float, default=1.2,
                    help="metres from the floor to the camera, as it is held")  # fmt: skip
     p.add_argument("--camera-fov", type=float, default=66.0,
@@ -1480,6 +1491,7 @@ def main(argv=None) -> None:
         depth,
         mount,
         depth_ground=a.depth_ground,
+        depth_glare=a.depth_glare,
         recorder=recorder,
         tile_cache=tiles.TileCache(a.tile_cache),
         key=key,
