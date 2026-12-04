@@ -141,6 +141,9 @@ def nodes(context):
                 "maps_dir": os.path.join(share, "config", "campus5"),
                 "web_dir": os.path.join(share, "web"),
                 "start": a["start"],
+                "chase_width": int(a["chase_width"]),
+                "chase_height": int(a["chase_height"]),
+                "jpeg_quality": int(a["jpeg_quality"]),
             }
         ],
         remappings=[("gate_out", "/mana/cmd_vel"), ("sahara/mode", "/sahara/mode"),
@@ -202,6 +205,9 @@ ARGS = {
     "key_file": ("", "a file holding the access key (no key: every request is refused)"),
     "traffic": ("true", "the cars and the cyclist"),
     "detector_weights": ("", "YOLO weights for the object detector (none: no detector)"),
+    "chase_width": ("800", "the chase view's size in pixels (1280 x 720 for recordings)"),
+    "chase_height": ("450", "the chase view's height in pixels"),
+    "jpeg_quality": ("60", "JPEG quality of the frames sent to the page (85 for recordings)"),
 }
 
 

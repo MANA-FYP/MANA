@@ -232,3 +232,18 @@ def test_the_launch_keeps_ros_and_gazebo_to_this_machine(monkeypatch):
     env = ctx.environment
     assert env["ROS_AUTOMATIC_DISCOVERY_RANGE"] == "LOCALHOST"
     assert env["GZ_PARTITION"].startswith("mana_game_")
+
+
+def test_x_takes_the_dropped_things_away_but_not_a_person_and_a_start_point_begins_a_new_drive(gn):
+    game = make_game(gn)
+    game.world, calls = "campus5", []
+    game.call = lambda service, req, timeout_ms=3000: calls.append(req.name) or True
+    game.drops = {"game_person_1": ("person", 2.5, 0.0, 0), "game_box_2": ("box", 2.0, 0.0, 0)}
+    game.clear_drops()
+    # Gazebo refuses to remove an actor: the person stays and is still tracked for contacts
+    assert calls == ["game_box_2"] and list(game.drops) == ["game_person_1"]
+    assert "a dropped person stays" in game.notes[-1]
+    game.counters = g.Counters(people_hit=2, stops=3)
+    game.teleport = lambda where: True
+    game.on_page({"t": "start", "where": "plaza"})
+    assert game.counters == g.Counters()

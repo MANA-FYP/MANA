@@ -424,12 +424,21 @@ class Game(Node):
             self.note(f"Could not drop a {kind}")
 
     def clear_drops(self) -> None:
+        """X: takes the dropped things away. Gazebo cannot take a person (an actor) away, so a
+        dropped person stays, and is still counted if the chair drives into them."""
+        people = 0
         for name, (kind, *_) in list(self.drops.items()):
+            if kind == "person":
+                people += 1
+                continue
             e = Entity()
-            e.name, e.type = name, (Entity.ACTOR if kind == "person" else Entity.MODEL)
-            self.call(f"/world/{self.world}/remove", e, 2000)
-            self.drops.pop(name, None)
-        self.note("Cleared the dropped things")
+            e.name, e.type = name, Entity.MODEL
+            if self.call(f"/world/{self.world}/remove", e, 2000):
+                self.drops.pop(name, None)
+        self.note(
+            "Cleared the dropped things"
+            + (f" (a dropped person stays: {people})" if people else "")
+        )
 
     def teleport(self, where: str) -> bool:
         if where not in g.STARTS:
@@ -560,8 +569,9 @@ class Game(Node):
             self.drop(str(m.get("what")))
         elif t == "clear":
             self.clear_drops()
-        elif t == "start":
-            self.teleport(str(m.get("where")))
+        elif t == "start":  # a new drive: the counters from zero
+            if self.teleport(str(m.get("where"))):
+                self.counters = g.Counters()
         elif t == "mission":
             mid = str(m.get("id"))
             if mid in g.MISSIONS and self.teleport(g.MISSIONS[mid].start):
