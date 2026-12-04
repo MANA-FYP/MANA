@@ -149,16 +149,14 @@ def _box_model(name: str, track: Track) -> ET.Element:
 
 
 def with_walkers(sdf: str) -> str:
-    """A copy of the world with people walking and a box with each. The city world gets its own
-    people (mana_sim.city) if it has none; another world must already have actors."""
+    """A copy of the city world with people walking and a box with each: its own people if it was
+    made with --walkers, else those of mana_sim.city. Another world is refused: the boxes are set
+    to the city's walking mesh."""
     root = ET.fromstring(sdf)
     world = root.find("world")
+    if (name := world.get("name")) != "mana_city":
+        raise ValueError(f"walkers:=true takes the city world (mana_city), not {name!r}")
     if world.find("actor") is None:
-        if world.get("name") != "mana_city":
-            raise ValueError(
-                f"the world {world.get('name')!r} has no people: walkers:=true takes "
-                "world:=mana_city, or a world made with --walkers"
-            )
         city = build()
         world.extend(ET.fromstring(_actor(city, w)) for w in city.walkers)
     walks = tracks(ET.tostring(root, encoding="unicode"))

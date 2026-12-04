@@ -90,9 +90,9 @@ def test_the_city_gets_its_people_each_with_a_box_that_only_collides():
         assert z - BOX[2] / 2 == pytest.approx(walk[0][1][2] - HIP_M + 0.01)  # on its ground
 
 
-def test_a_world_with_people_keeps_them_and_one_without_is_refused():
+def test_a_city_made_with_people_keeps_them_and_another_world_is_refused():
     made = with_walkers(to_sdf(CITY, walkers=True))
     assert made.count("<actor ") == len(CITY.walkers)
-    with pytest.raises(ValueError, match="no people"):
+    with pytest.raises(ValueError, match="takes the city world"):
         with_walkers((SIM / "worlds" / "mana_route.sdf").read_text())
     assert "<actor" in without_rendering_sensors(PEOPLE)  # sensors:=false still takes it

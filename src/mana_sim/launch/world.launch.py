@@ -211,8 +211,8 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "walkers",
                 default_value="false",
-                description="true: people walking (world:=mana_city, or a world with actors), "
-                "each with a collision box that walks with it",
+                description="true: people walking in the city world (world:=mana_city), each "
+                "with a collision box that walks with them",
             ),
             DeclareLaunchArgument(
                 "weights", default_value="yolo26n.pt", description="the object detector's weights"

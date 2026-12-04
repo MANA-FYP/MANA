@@ -386,8 +386,9 @@ All the start poses are listed at the top of the world file.
   box walking into a standing chair carried it 6.3 m; with it, the chair moved 0.000 m (the chair
   set on the plaza walker's line, one run each). The chair driven into a waiting box is stopped
   (a run without the core, the wheels commanded forward: it stopped at x -4.76; without the box it
-  went on to -10.04). `walkers:=true` also takes a world made with `--walkers`; `--walkers` alone
-  writes the people without boxes.
+  went on to -10.04). `walkers:=true` also takes a city made with `--walkers`; `--walkers` alone
+  writes the people without boxes. Only the city world takes
+  `walkers:=true`.
 - **The chair stops for a person crossing its path** (Gazebo on the laptop, headless, from the
   plaza start, nobody driving, `walkers:=true`, 0.36 m/s, 0.34 to 0.37 of real time). The core was
   started late enough for the chair to meet the person. Started at 6.6 s of simulation time, it
