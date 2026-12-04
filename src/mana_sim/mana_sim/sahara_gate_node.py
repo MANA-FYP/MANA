@@ -48,6 +48,7 @@ from std_msgs.msg import String
 
 from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
 from mana_sim import converters as conv
+from mana_sim import sahara
 from mana_sim import sahara_flight as fl
 from mana_sim import sahara_view as sv
 from mana_sim import surround as sr
@@ -329,6 +330,10 @@ class SaharaGate(RobotGate):
             self.lim,
         )
         why = ""
+        if req_fresh and sahara.wheels_held(req[0], self.reason, self.arm):
+            # never down a flight on the wheels: after a yes, or any TRACKS but a climb up, the
+            # chair stands until stair mode is all in (sahara.wheels_held)
+            fwd, why = 0.0, "held: stair mode not in yet"
         at, xy, rev = self.solid
         if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
             fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
