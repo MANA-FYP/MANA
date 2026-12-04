@@ -38,6 +38,7 @@ class Sim(Robot):
         self.nav_on_the_spot = False  # Nav2 was asked to turn the chair round where it stands
         self.nav_short = 0.0  # Nav2 stands this far short of its goals, askew (MANA holds it)
         self.nav_into_wall = False  # a Nav2 goal faced one of the corridor's walls, close ahead
+        self.desks = False  # a room's furniture stands 1 m past its place: MANA holds the chair
         self.cables = []  # (level, x): across the corridor there
         self.lift_floor, self.lift_queue, self.lift_dead = 0, [], False
         self.door, self.door_state, self.door_timer = 0.0, "shut", 0.0  # 0 shut .. 1 open
@@ -122,7 +123,11 @@ class Sim(Robot):
                 self.door_state = "shutting"
         elif self.door_state == "shutting":
             self.door = max(0.0, self.door - dt / SLIDE_S)
-            if self.y - self.p.rear_m < DOOR_Y < self.y + self.p.front_m:
+            # the footprint's reach along the lift's axis, whichever way the chair is turned
+            sn, cs = math.sin(self.yaw), abs(math.cos(self.yaw))
+            ahead = (self.p.front_m if sn > 0 else self.p.rear_m) * abs(sn) + 0.37 * cs
+            behind = (self.p.rear_m if sn > 0 else self.p.front_m) * abs(sn) + 0.37 * cs
+            if self.y - behind < DOOR_Y < self.y + ahead:
                 if abs(self.x - LIFT["stop"]["x"]) < 1.0 and self.lift_floor == self.level:
                     self.crushed = True
             if self.door <= 0.0:
@@ -292,7 +297,19 @@ class Sim(Robot):
     def _at_top(self):
         return self._top_ahead() is not None
 
+    def _desk_ahead(self):
+        """In a room, facing on past its place and within 0.12 m of it: the furniture ahead is
+        inside MANA's stop distance (Gazebo, 5 Dec: the teacher's desk 1.0 m past room 105's)."""
+        for n in GRAPH.nodes.values():
+            if n.level == self.level and n.kind in ("classroom", "lab", "staff", "toilets"):
+                along = (n.x - self.x) * math.cos(self.yaw) + (n.y - self.y) * math.sin(self.yaw)
+                if abs(n.x - self.x) < 0.5 and abs(n.y - self.y) < 0.5 and 0.0 < along < 0.12:
+                    return math.cos(self.yaw - n.yaw) > 0.7
+        return False
+
     def mana(self):
+        if self.desks and self._desk_ahead():
+            return Mana(True, "Obstacle ahead, stopping", self.tracks)
         for a, b, reason in self.stops:
             if a <= self.t < b:
                 return Mana(True, reason, self.tracks)
@@ -457,6 +474,16 @@ def test_a_goal_nav2_stands_short_of_is_finished_by_go_to(goal):
     assert run(go, sim) == "arrived" and at(sim, name, within) and safe(sim) and go.reroutes == 0
 
 
+def test_a_room_whose_furniture_holds_the_chair_a_step_short_of_its_place():
+    """MANA stops the chair for the desk ahead 0.1 m before the room's place: that is arrived
+    (as near as MANA lets the chair go), not a blocked way (Gazebo, 5 Dec, room 105)."""
+    go, sim = trip("room 105")
+    sim.desks = True
+    assert run(go, sim) == "arrived" and at(sim, "room_105") and safe(sim) and go.reroutes == 0
+    assert go.start("room 107")  # and out again, and into the next room
+    assert run(go, sim, seconds=sim.t + 1000) == "arrived" and at(sim, "room_107") and safe(sim)
+
+
 def test_another_floor_by_the_lift():
     go, sim = trip("room 305")
     assert run(go, sim) == "arrived" and at(sim, "room_305") and safe(sim)
@@ -505,6 +532,22 @@ def test_held_in_the_doorway_the_chair_backs_out_and_tries_again():
     assert "Not in the lift in time. Backing out" in sim.said
     assert "Calling the lift again" in sim.said
     assert at(sim, "room_205")
+
+
+@pytest.mark.parametrize("every,held", [(2, 1.0), (3, 1.0), (3, 2.0), (4, 2.0), (5, 3.5)])
+def test_stopped_again_and_again_the_chair_is_never_in_the_doorway_as_the_door_shuts(every, held):
+    """MANA stopping the chair every few seconds (Gazebo, 5 Dec: for a second or two, again and
+    again, on its lidar tracker's reports): the lift's door has no sensors and shuts 12 s after
+    it opened. The chair starts through only with time for it, and backs out while it still can
+    rather than at a fixed time (it once began to back out 0.25 m from being in)."""
+    for shift in (0.0, 0.7, 1.4):
+        go, sim = trip("room 205")
+        sim.stops = [
+            (a + shift, a + shift + held, "Obstacle ahead, stopping") for a in range(0, 3000, every)
+        ]
+        state = run(go, sim, seconds=3000)
+        assert not sim.crushed, (every, held, shift, round(sim.t))
+        assert state == "arrived" and at(sim, "room_205") and safe(sim), (every, held, shift)
 
 
 def test_a_lift_that_does_not_come_is_left_for_the_stairs():

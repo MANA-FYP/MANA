@@ -158,13 +158,15 @@ class GoTo:
     nav_retries: int = 2
     wait_s: float = 90.0  # a stop of MANA's is waited out this long before the way is blocked
     lift_wait_s: float = 120.0
-    # through the lift's door this long after it opened, or back out: it shuts after 12 s
-    door_s: float = 9.0
+    # the lift's door is taken to shut this long before it does (its open time: the
+    # connector's open_s)
+    door_margin_s: float = 1.0
     answer_wait_s: float = 120.0
     # Nav2 standing this near its goal for near_s (MANA holding it before a wall, the controller
     # not turning on the spot): go_to takes the last step itself
     near_m: float = 0.45
     near_s: float = 3.0
+    held_s: float = 6.0  # held by MANA this long without a break, a step short of a door hop's end
 
     state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
     trips: int = 0  # how many were asked for
@@ -479,7 +481,7 @@ class GoTo:
             self._hold()  # into the stairwell: MANA sees the stairs from its door
         yaw = math.atan2(b.y - a.y, b.x - a.x)
         yield from self._to(a.x, a.y, yaw)  # onto the door's line, facing along it
-        last, at = r.now(), self._here()
+        last, at, held = r.now(), self._here(), None
         for _ in self._line(b.x, b.y, yaw, self.profile.drive_mps * 0.6, 600.0):
             here = self._here()
             if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
@@ -487,6 +489,13 @@ class GoTo:
             if r.now() - last > self.wait_s:
                 r.drive(0.0, 0.0)
                 raise Blocked(leg.edges[i], self._blocked_words(leg))
+            # a step short of the far point with MANA holding the chair (a room's furniture
+            # ahead, the corridor's far wall): as near as it lets the chair go
+            held = (held or r.now()) if r.mana().stop else None
+            off = math.hypot(here[0] - b.x, here[1] - b.y)
+            if held is not None and off < self.near_m and r.now() - held > self.held_s:
+                r.drive(0.0, 0.0)
+                break
             yield
         end = b.yaw
         if last_hop and nxt is not None and nxt.kind == "stairs":
@@ -565,14 +574,17 @@ class GoTo:
         self._note("The lift is here. Going in")
         cabin = (stop.x + math.cos(yaw) * c["cabin_m"], stop.y + math.sin(yaw) * c["cabin_m"])
         rear_in = lambda: self._along(stop, yaw) - p.rear_m > door + 0.2  # noqa: E731
-        late = lambda: r.now() - opened > self.door_s and not rear_in()  # noqa: E731
-        done = lambda: late() or (rear_in() and r.mana().stop)  # noqa: E731
+        # still to go until the rear is in; to back until the nose is out again
+        fwd = lambda: door + 0.2 + p.rear_m - self._along(stop, yaw)  # noqa: E731
+        back = lambda: self._along(stop, yaw) + p.front_m - (door - 0.2)  # noqa: E731
+        done = self._door_rule(opened + c.get("open_s", 12.0), fwd, back, p.drive_mps)
         yield from self._line(*cabin, yaw, p.drive_mps, 30.0, stop=done)
         if rear_in():
             return True
+        # not in: straight back to the stop (no turning round before the door)
         if self._along(stop, yaw) + p.front_m > door - 0.2:  # the nose is in the doorway
             self._note("Not in the lift in time. Backing out")
-            yield from self._line(stop.x, stop.y, yaw, -p.back_mps, 15.0)
+        yield from self._line(stop.x, stop.y, yaw, -p.back_mps, 15.0)
         return False
 
     def _alight(self, c: dict, stop, level: int, reported: float | None):
@@ -602,16 +614,50 @@ class GoTo:
         d = max(0.0, door - p.rear_m - 0.4)
         to = (stop.x + math.cos(yaw) * d, stop.y + math.sin(yaw) * d)
         clear = lambda: self._along(stop, yaw) + p.rear_m < door - 0.2  # noqa: E731
-        late = lambda: r.now() - opened > self.door_s and not clear()  # noqa: E731
-        done = lambda: late() or (clear() and r.mana().stop)  # noqa: E731
+        stood = self._along(stop, yaw)  # where it stood in the cabin while the door moved
+        fwd = lambda: self._along(stop, yaw) + p.rear_m - (door - 0.2)  # noqa: E731
+        back = lambda: stood - self._along(stop, yaw)  # noqa: E731
+        done = self._door_rule(opened + c.get("open_s", 12.0), fwd, back, p.drive_mps)
         yield from self._line(*to, out, p.drive_mps, 30.0, stop=done)
         if clear():
             return True
-        if self._along(stop, yaw) - p.front_m < door + 0.2:  # the nose is in the doorway
+        if stood - self._along(stop, yaw) > 0.02:  # back to where it stood in the cabin
             self._note("Not out of the lift in time. Backing in")
-            cabin = (stop.x + math.cos(yaw) * c["cabin_m"], stop.y + math.sin(yaw) * c["cabin_m"])
-            yield from self._line(*cabin, out, -p.back_mps, 15.0)
+            back_to = (stop.x + math.cos(yaw) * stood, stop.y + math.sin(yaw) * stood)
+            yield from self._line(*back_to, out, -p.back_mps, 15.0)
         return False
+
+    def _door_rule(self, shuts: float, fwd, back, v: float):
+        """When to give up going on through the lift's doorway (the stop() of that move). The
+        door has no sensors and shuts at `shuts` on whatever stands in it, and MANA may hold
+        the chair on the way; it lets a chair back away. fwd(): metres still to go until the
+        chair is clear of the door beyond it; back(): metres to back until it is clear on this
+        side (0 or less: not in the doorway yet).
+
+        Not into the doorway without time for all of it twice over. In it, on while backing
+        out would still be in time. At the last moment for that: back out if MANA is holding
+        the chair or the way on would take more than half the time there is; else on, to the
+        end (from then on a hold of MANA's can leave the chair in the doorway: only door
+        sensors, which a real lift has, would help). Through: on until MANA holds the chair
+        (the wall ahead)."""
+        r, p = self.robot, self.profile
+        on = [False]  # past the last moment to back out
+
+        def stop() -> bool:
+            f, b = fwd(), back()
+            if f <= 0.0:
+                return r.mana().stop
+            left = shuts - self.door_margin_s - r.now()
+            if b <= 0.0:
+                return b > -0.15 and left < 2.0 * f / v + 1.0
+            if on[0] or b / p.back_mps < left - 0.3:
+                return False
+            if r.mana().stop or f / v > left / 2.0:
+                return True
+            on[0] = True
+            return False
+
+        return stop
 
     def _along(self, stop, yaw: float) -> float:
         """How far the chair is on from the lift's stop, along the way in."""
