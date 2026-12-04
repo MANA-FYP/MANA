@@ -116,6 +116,7 @@ class SaharaGate(RobotGate):
         self.mode_sent, self.mode_at = "", -math.inf
         self.heights: dict[str, float] = {}
         self.solid = (-math.inf, np.zeros((0, 2)), False)  # (time, travel-frame points, reversed)
+        self.seen3d: dict[str, tuple[float, float, str]] = {}  # 3D reports: (time, m, label)
         self.drops = (-math.inf, np.zeros((0, 2)), False)  # the same for edges (sahara_view.drops)
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
@@ -170,6 +171,14 @@ class SaharaGate(RobotGate):
         if hasattr(m, "distance_m") and math.isfinite(m.distance_m):
             front = self.fronts.at(self.arm, self.reversed, body=not ground)
             m.distance_m = sv.to_core(m.distance_m, self.camera_x(name), front, self.core_lead_m)
+        if isinstance(m, ObstacleReport):
+            now = self.now()
+            if m.source == ObstacleReport.DETECTOR:
+                seen = [(d, lab) for at, d, lab in self.seen3d.values() if 0.0 <= now - at <= 0.5]
+                if not sv.detector_confirmed(m.label, m.distance_m, seen):
+                    return  # a picture the 3D sensors do not bear out (sahara_view)
+            elif m.source == ObstacleReport.DEPTH_CAMERA:
+                self.seen3d["depth"] = (now, m.distance_m, m.label)
         pub.publish(m)
         if ground and m.source == GroundReport.DEPTH_CAMERA:
             # where the step begins, in the travel frame: from the distance as measured
@@ -291,6 +300,7 @@ class SaharaGate(RobotGate):
         r.header.frame_id = "base_link"
         r.trust, r.source = self.obstacle_trust, ObstacleReport.SURROUND
         r.distance_m, r.bearing_rad, r.label = found.distance_m, found.bearing_rad, found.label
+        self.seen3d["surround"] = (now, found.distance_m, found.label)
         self.obstacle.publish(r)
 
     # ---- the gate

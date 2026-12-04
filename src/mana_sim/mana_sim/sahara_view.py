@@ -128,3 +128,26 @@ def drops(pts: np.ndarray, fp: sr.Footprint) -> np.ndarray:
     out = sr.gap(xy, fp)
     low = pts[:, 2] < -(DROP_M + DROP_SLOPE * out)
     return xy[low & (out <= DROP_REACH_M)]
+
+
+CONFIRM_M = 1.0  # a 3D report this near the detector's distance is the same thing
+
+
+def detector_confirmed(label: str, distance_m: float, seen: list[tuple[float, str]]) -> bool:
+    """Whether a report of the RGB object detector goes on to the core: glass always (the 3D
+    cameras and the lidar see through it); anything else only where a 3D sensor (the 3D camera
+    the chair travels towards, the all-round view) reports something in the path within CONFIRM_M
+    of it. seen: their fresh (distance, label) reports. In Gazebo (campus5, 5 Dec) the detector
+    took the corridor's plain floor for a bed 0.7 m ahead, and the chair stopped 8 times in 25 s
+    with nothing in its lane; what the detector finds, a person, the 3D sensors find too: it names
+    it."""
+    if label == "glass":
+        return True
+    if not math.isfinite(distance_m):
+        return False
+    return any(
+        math.isfinite(d)
+        and abs(d - distance_m) <= CONFIRM_M
+        and lab not in (sr.BESIDE, sr.NARROW_PASSAGE)
+        for d, lab in seen
+    )

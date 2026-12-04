@@ -119,3 +119,13 @@ def test_the_flights_rise_counts_from_its_first_riser_not_the_chairs_front():
     assert len(xy) == 0
     old_floor_from_front = sr.solid(steps, fp, STEPS)  # what the view did
     assert len(old_floor_from_front) > 0
+
+
+def test_the_detector_only_names_what_the_3d_sensors_find_except_glass():
+    """Gazebo, campus5, 5 Dec: the detector took the corridor's plain floor for a bed 0.7 m ahead
+    and the chair stopped 8 times in 25 s with nothing in its lane."""
+    assert not sv.detector_confirmed("obstacle", 0.7, [])  # the "bed": nothing 3D there
+    assert not sv.detector_confirmed("obstacle", 0.7, [(0.0, "close beside")])  # a wall beside
+    assert sv.detector_confirmed("person", 2.4, [(2.0, "obstacle")])  # the 3D camera's person
+    assert not sv.detector_confirmed("person", 2.4, [(4.0, "")])  # something else, further on
+    assert sv.detector_confirmed("glass", 1.2, [])  # the 3D sensors see through glass
