@@ -47,3 +47,10 @@ Office Localization (Wi-Fi CSI)
   Licence: Creative Commons Attribution 4.0 (CC BY 4.0)
   https://creativecommons.org/licenses/by/4.0/
   The model fitted on it (demo/csi_model/, a few kilobytes) is in this repository, with this credit.
+
+Gazebo simulation models (campus5 world)
+  mana_sim/campus_fetch.py downloads 51 models from Gazebo Fuel (https://fuel.gazebosim.org);
+  they are not in this repository. Each is under CC0 1.0 or CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/), as its Fuel page states. The owner, name,
+  licence and link of every model, and the changes made to them, are listed in
+  src/mana_sim/docs/campus5_world.md (Models and licences).
