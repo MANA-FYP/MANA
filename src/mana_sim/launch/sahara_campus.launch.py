@@ -185,7 +185,11 @@ def setup(context):
             executable="spawner",
             output="screen",
             arguments=["joint_state_broadcaster", "body_controller", "wheel_controller"]
-            + ["--controller-manager-timeout", "120"],
+            # the switch waits for the controller manager's next cycles: in the campus world, at
+            # a third of real time, the default 5 s timed out and the wheels never got their
+            # controller (Gazebo, 5 Dec: the chair stood with its wheels commanded)
+            + ["--controller-manager-timeout", "120", "--switch-timeout", "60"]
+            + ["--service-call-timeout", "60"],
             parameters=[sim],
         ),
         Node(
