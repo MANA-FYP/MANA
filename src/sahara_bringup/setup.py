@@ -16,6 +16,7 @@ setup(
         ("share/" + package_name + "/rviz", glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
+    extras_require={"test": ["pytest"]},  # tells colcon to run the tests with pytest
     zip_safe=True,
     maintainer="SAHARA team",
     maintainer_email="sahara@example.com",
