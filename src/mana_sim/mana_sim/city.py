@@ -5,7 +5,6 @@ hazard MANA must handle, made from simple shapes and textures of our own. It gro
     python3 -m mana_sim.city > worlds/mana_city.sdf                 # the default city
     python3 -m mana_sim.city --start before_lift > /tmp/city.sdf    # the chair elsewhere
     python3 -m mana_sim.city --walkers > /tmp/city.sdf              # with people walking
-    python3 -m mana_sim.city --ready ~/.mana/city_assets > ...      # and the fetched buildings
 
 The layout (metres; x east, y north; the road at z = 0):
 
@@ -22,7 +21,7 @@ The layout (metres; x east, y north; the road at z = 0):
                   with tables and chairs behind a hinged PULL door
     east wing     x 24 to 36: a flight of 16 risers and a lift up to an upper floor (y 19 to 26,
                   over a room), railed, open at the head of the stairs and at the lift
-    ready lot     x 38 to 62: empty in the default world; where the fetched house stands
+    ready lot     x 38 to 62: an empty paved lot, kept for a ready-made building
 
 Gazebo has one ambient light for the whole world, so the dark room is dark by its roof and
 near-black surfaces. The lift is a platform on a vertical slide:
@@ -32,11 +31,8 @@ near-black surfaces. The lift is a platform on a vertical slide:
 
 import argparse
 import math
-import re
 import sys
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from mana_sim.campus import (
     CHAIR_Z,
@@ -76,17 +72,6 @@ DOOR_L, DOOR_T, DOOR_H = 1.34, 0.05, 2.05  # a hinged door's leaf
 DOOR_PLAY = 0.03  # between the hinge and the leaf, so it turns clear of the wall
 DOOR_OPEN = 1.75  # radians
 DOOR_MASS, DOOR_SPRING, DOOR_DAMPING = 8.0, 2.0, 4.0  # a light door with a weak closer
-# the ready buildings (tools/fetch_city_assets.py): where they stand
-HOUSE_AT = (50.0, 8.0)  # the AWS small house's origin, on the ready lot
-HOUSE_PREFIX = "aws_robomaker_residential_"
-HOUSE_LEFT_OUT = re.compile(r"(Portrait|RoomCeiling|_Door_01)")  # and its shut front door
-STAIRWELL_AT = (120.0, 0.0, 0.0)  # the Fuel stairwell, a long way east of the city: on its own
-# the starts the fetched buildings add: x, y, yaw, ground. In the stairwell it is the lower
-# landing (0.94 m in its mesh), facing its first flight up
-HOUSE_START = ("ready_house", (56.0, -0.5, math.pi / 2))  # before the house's front door
-STAIRWELL_START = ("ready_stairwell", (STAIRWELL_AT[0] - 17.3, 9.0, math.pi / 2, 0.94))
-STAIRWELL_LAMPS = ((-17.3, 10.0, 4.0), (-14.0, 16.5, 6.0))  # it has no light of its own
-
 CHAIR_LENGTH, CHAIR_WIDTH = 2.2, 0.84  # with the tracks, for a start to be clear
 
 
@@ -792,77 +777,7 @@ def _lift(c: City) -> str:
 """
 
 
-# ---- the ready buildings, fetched by tools/fetch_city_assets.py and never kept here
-
-
-def default_assets() -> Path:
-    import os
-
-    return Path(os.environ.get("MANA_CITY_ASSETS") or Path.home() / ".mana" / "city_assets")
-
-
-def _include(uri: str, name: str, pose) -> str:
-    return (
-        f"    <include><uri>{uri}</uri><name>{name}</name>"
-        f"<pose>{_nums(pose)}</pose><static>true</static></include>\n"
-    )
-
-
-def house_includes(world_text: str, z: float) -> str:
-    """The AWS small house on the ready lot: each model its own world places, moved there."""
-    out = []
-    for i, m in enumerate(ET.fromstring(world_text).findall("./world/model")):
-        uri = (m.findtext("include/uri") or "").strip()
-        match = re.fullmatch(r"model://(" + HOUSE_PREFIX + r"\w+)", uri)
-        if not match or HOUSE_LEFT_OUT.search(uri):
-            continue
-        x, y, dz, *angles = (float(n) for n in m.findtext("pose", "0 0 0 0 0 0").split())
-        short = match.group(1)[len(HOUSE_PREFIX) :]
-        out.append(
-            _include(uri, f"house_{short}_{i}", (x + HOUSE_AT[0], y + HOUSE_AT[1], dz + z, *angles))
-        )
-    return "".join(out)
-
-
-def _lamp(name: str, x: float, y: float, z: float) -> str:
-    return (
-        f'    <light type="point" name="{name}"><cast_shadows>false</cast_shadows>'
-        f"<pose>{_nums((x, y, z, 0, 0, 0))}</pose><diffuse>0.8 0.8 0.75 1</diffuse>"
-        "<attenuation><range>14</range><constant>0.4</constant><linear>0.08</linear>"
-        "<quadratic>0.02</quadratic></attenuation></light>\n"
-    )
-
-
-def ready(c: City, assets: Path) -> tuple[str, list[str], list[str]]:
-    """(SDF to add for the ready buildings found under assets, folders for Gazebo's resource
-    path, what is missing). Each building found also adds its start to c."""
-    sdf, paths, missing = "", [], []
-    house = assets / "house"
-    if (house / "COMPLETE").is_file():
-        sdf += house_includes((house / "worlds" / "small_house.world").read_text(), c.plaza)
-        paths.append(str(house / "models"))
-        name, at = HOUSE_START
-        c.starts[name] = (*at[:2], round(at[2], 4), round(c.plaza, 3))
-    else:
-        missing.append(f"the AWS small house is not in {house}")
-    stairs = assets / "stairs"
-    if (stairs / "COMPLETE").is_file():
-        sdf += _include("model://mana_urban_stairwell", "urban_stairwell",
-                        (*STAIRWELL_AT, 0, 0, 0))  # fmt: skip
-        for i, (x, y, z) in enumerate(STAIRWELL_LAMPS):
-            sdf += _lamp(f"stairwell_lamp_{i}", STAIRWELL_AT[0] + x, y, z)
-        paths.append(str(stairs))
-        name, at = STAIRWELL_START
-        c.starts[name] = (round(at[0], 3), at[1], round(at[2], 4), at[3])
-    else:
-        missing.append(f"the Fuel stairwell is not in {stairs}")
-    return sdf, paths, missing
-
-
-FETCH_HINT = "fetch it with: python3 tools/fetch_city_assets.py (README of mana_sim)"
-
-
-def to_sdf(c: City, start: str = "plaza", walkers: bool = False, extra: str = "") -> str:
+def to_sdf(c: City, start: str = "plaza", walkers: bool = False) -> str:
     v = c.variation
     x, y, yaw, ground = c.starts[start]
     starts = "\n".join(
@@ -952,7 +867,7 @@ def to_sdf(c: City, start: str = "plaza", walkers: bool = False, extra: str = ""
       <name>mana_chair</name>
       <pose>{_f(x)} {_f(y)} {_f(round(ground + CHAIR_Z, 3))} 0 0 {_f(yaw)}</pose>
     </include>
-{extra}{people}  </world>
+{people}  </world>
 </sdf>
 """
 
@@ -962,28 +877,11 @@ def main(argv=None) -> int:
     p.add_argument("--start", default="plaza", help="where the chair starts (a name in the file)")
     p.add_argument("--walkers", action="store_true",
                    help="people walking on the pavement, in the corridor and the hall")  # fmt: skip
-    p.add_argument(
-        "--ready",
-        nargs="?",
-        const="",
-        metavar="DIR",
-        help="add the fetched buildings (default folder: ~/.mana/city_assets); Gazebo then needs "
-        "their folders on GZ_SIM_RESOURCE_PATH, printed here",
-    )
     a = p.parse_args(argv)
     c = build()
-    extra = ""
-    if a.ready is not None:
-        extra, paths, missing = ready(c, Path(a.ready) if a.ready else default_assets())
-        for what in missing:
-            print(f"mana_city: {what}, so the world is written without it; {FETCH_HINT}",
-                  file=sys.stderr)  # fmt: skip
-        if paths:
-            print(f"export GZ_SIM_RESOURCE_PATH={':'.join(paths)}:$GZ_SIM_RESOURCE_PATH",
-                  file=sys.stderr)  # fmt: skip
     if a.start not in c.starts:
         p.error(f"no start {a.start!r}: one of {', '.join(c.starts)}")
-    sys.stdout.write(to_sdf(c, a.start, a.walkers, extra))
+    sys.stdout.write(to_sdf(c, a.start, a.walkers))
     return 0
 
 

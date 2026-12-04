@@ -17,7 +17,6 @@ from mana_sim.city import (
     RISERS_UP,
     ROAD_END_X,
     build,
-    house_includes,
     main,
     to_sdf,
 )
@@ -323,38 +322,3 @@ def test_the_command_line(capsys, tmp_path):
     assert [float(v) for v in pose[:3]] == pytest.approx([x, y, ground + CHAIR_Z], abs=1e-3)
     with pytest.raises(SystemExit):
         main(["--start", "the moon"])
-    capsys.readouterr()
-    # --ready with nothing fetched: the plain city, and a line that says what to do
-    assert main(["--ready", str(tmp_path)]) == 0
-    said = capsys.readouterr()
-    assert said.out == to_sdf(build())
-    assert "fetch_city_assets.py" in said.err and "AWS small house" in said.err
-
-
-HOUSE = """<sdf version='1.6'><world name='default'>
-  <model name='FloorB_01_001'><static>true</static>
-    <include><uri>model://aws_robomaker_residential_FloorB_01</uri></include>
-    <pose>1 2 0 0 0 1.5</pose></model>
-  <model name='P'><include><uri>model://aws_robomaker_residential_PortraitA_01</uri></include></model>
-  <model name='C'><include><uri>model://aws_robomaker_residential_RoomCeiling_01</uri></include>
-  </model>
-  <model name='D'><include><uri>model://aws_robomaker_residential_Door_01</uri></include></model>
-  <model name='E'><include><uri>model://something_else</uri></include></model>
-</world></sdf>"""
-
-
-def test_the_fetched_house_is_placed_on_the_ready_lot(capsys, tmp_path):
-    from mana_sim.city import HOUSE_AT
-
-    assert house_includes(HOUSE, 0.12).count("<include>") == 1
-    (tmp_path / "house" / "worlds").mkdir(parents=True)
-    (tmp_path / "house" / "worlds" / "small_house.world").write_text(HOUSE)
-    (tmp_path / "house" / "COMPLETE").write_text("x\n")
-    assert main(["--ready", str(tmp_path)]) == 0
-    said = capsys.readouterr()
-    assert "GZ_SIM_RESOURCE_PATH" in said.err and "stairwell" in said.err
-    world = ET.fromstring(said.out).find("world")
-    floor = next(i for i in world.findall("include") if i.findtext("name") == "house_FloorB_01_0")
-    pose = [float(v) for v in floor.findtext("pose").split()]
-    assert pose == pytest.approx([HOUSE_AT[0] + 1, HOUSE_AT[1] + 2, CITY.plaza, 0, 0, 1.5])
-    assert floor.findtext("static") == "true"

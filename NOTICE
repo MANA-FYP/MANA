@@ -62,23 +62,9 @@ Gazebo simulation models (campus5 world)
   licence and link of every model, and the changes made to them, are listed in
   src/mana_sim/docs/campus5_world.md (Models and licences).
 
-Simulation assets from outside (src/mana_sim). The textures, signs and meshes of the city world
-(models/mana_city) are drawn by our own code (mana_sim/city_art.py). None of the assets below is
-in this repository.
-
-AWS RoboMaker Small House World
-  Copyright 2019 Amazon.com, Inc. or its affiliates.
-  https://github.com/aws-robotics/aws-robomaker-small-house-world (commit ff9631ca)
-  Licence: MIT No Attribution (MIT-0), read from the repository's LICENSE file
-  Fetched on request by tools/fetch_city_assets.py, without its ceiling and framed photographs.
-
-Gazebo Fuel: Urban Stairwell Straight, and textures of Urban Platform
-  OpenRobotics. https://app.gazebosim.org/OpenRobotics/fuel/models/Urban%20Stairwell%20Straight
-  https://app.gazebosim.org/OpenRobotics/fuel/models/Urban%20Platform
-  Licence: Creative Commons Attribution 4.0 (CC BY 4.0), as stated in Fuel's record of each
-  https://creativecommons.org/licenses/by/4.0/
-  Fetched on request by tools/fetch_city_assets.py. Changed on the way: only the colour textures
-  are kept, from files beside the model, and the model's scripts and plugins are taken out.
+Simulation assets (src/mana_sim). The textures, signs and meshes of the city world
+(models/mana_city) are drawn by our own code (mana_sim/city_art.py). The city world needs no
+download. The asset below is not in this repository.
 
 Gazebo Fuel: actor (the walking person of the campus and city worlds, --walkers only)
   Its address is WALK_MESH in src/mana_sim/mana_sim/campus.py. Gazebo downloads it on first use.
