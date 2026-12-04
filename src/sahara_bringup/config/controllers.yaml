@@ -1,0 +1,56 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    wheel_controller:
+      type: velocity_controllers/JointGroupVelocityController
+
+    body_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+wheel_controller:
+  ros__parameters:
+    joints:
+      - front_wheel_left_joint
+      - front_wheel_right_joint
+      - rear_wheel_left_joint
+      - rear_wheel_right_joint
+      - track_left_front_sprocket_joint
+      - track_left_rear_sprocket_joint
+      - track_right_front_sprocket_joint
+      - track_right_rear_sprocket_joint
+
+body_controller:
+  ros__parameters:
+    joints:
+      - rear_arm_left_joint
+      - rear_arm_right_joint
+      - front_arm_left_joint
+      - front_arm_right_joint
+      - seat_lift_joint
+      - backrest_joint
+      - legrest_joint
+      - armrest_joint
+      - joystick_side_joint
+      - joystick_forward_joint
+      - seat_lift_lower_joint
+      - seat_lift_upper_joint
+      - front_shock_body_left_joint
+      - front_shock_body_right_joint
+      - front_shock_rod_left_joint
+      - front_shock_rod_right_joint
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    allow_partial_joints_goal: true
+    open_loop_control: true
+    constraints:
+      stopped_velocity_tolerance: 0.0
+      goal_time: 0.0
+
+# gz_ros2_control turns position commands into velocity commands: v = gain * (target - position)
+gz_ros_control:
+  ros__parameters:
+    position_proportional_gain: 15.0
