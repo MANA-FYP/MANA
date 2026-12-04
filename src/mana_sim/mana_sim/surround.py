@@ -232,6 +232,8 @@ class Track:
     vx: float = 0.0
     vy: float = 0.0
     seen: int = 1  # scans it was matched in
+    x0: float = math.nan  # where it was first seen
+    y0: float = math.nan
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,9 @@ class TrackSettings:
     smooth: float = 0.5  # weight of the newest velocity
     min_seen: int = 3  # scans before a velocity counts
     min_mps: float = 0.2  # slower than this is standing
+    min_walked_m: float = 0.15  # and it must have gone this far from where it was first seen: the
+    # centroid of a still thing at the edge of the scan wanders, its "speed" pointed at the chair,
+    # and the chair stood stopped for a walker that was not there (Gazebo, campus5, 5 Dec)
     max_mps: float = 3.0  # faster is a bad match, not a person
     horizon_s: float = 4.0  # how far ahead a walker's way is followed (2 m at 0.5 m/s)
     step_s: float = 0.1
@@ -285,7 +290,7 @@ class Tracker:
                 if d < d_best:
                     best, d_best = t, d
             if best is None:
-                self.tracks.append(Track(x, y, r, now))
+                self.tracks.append(Track(x, y, r, now, x0=x, y0=y))
                 continue
             free.remove(best)
             dt = now - best.at
@@ -294,6 +299,7 @@ class Tracker:
                 if math.hypot(vx, vy) > st.max_mps:  # a jump: start afresh
                     best.vx = best.vy = 0.0
                     best.seen = 0
+                    best.x0, best.y0 = x, y
                 else:
                     a = st.smooth if best.seen > 1 else 1.0
                     best.vx, best.vy = a * vx + (1 - a) * best.vx, a * vy + (1 - a) * best.vy
@@ -305,7 +311,9 @@ class Tracker:
         return [
             t
             for t in self.tracks
-            if t.seen >= self.st.min_seen and math.hypot(t.vx, t.vy) >= self.st.min_mps
+            if t.seen >= self.st.min_seen
+            and math.hypot(t.vx, t.vy) >= self.st.min_mps
+            and not math.hypot(t.x - t.x0, t.y - t.y0) < self.st.min_walked_m
         ]
 
 
