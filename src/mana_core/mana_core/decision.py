@@ -1181,15 +1181,17 @@ class DecisionCore:
         Kept while the stop holds: at a 0.2 m ledge, turning on the spot, the 3D camera's reading
         went from a drop to stairs down and back several times a second, and so did the reason
         (Gazebo, mws2, 4 Dec)."""
-        last = self.decision.reason
-        if self._was_stop and last in DROP_REASONS:
-            return last
         kinds = {r.ground for r in self.ground.values() if self._ok(r)}  # as the sensors said
         if Ground.STAIRS_DOWN in kinds and Ground.DROP not in kinds:
-            return "Stairs down ahead, stopping"
-        if "drop" in self._latch and not self._latch["drop"] <= self._usable_sensors():
-            return "Drop ahead, stopping: ground sensors not available"
-        return "Drop ahead, stopping"
+            fresh = DROP_REASONS[0]
+        elif "drop" in self._latch and not self._latch["drop"] <= self._usable_sensors():
+            return DROP_REASONS[1]  # the sensors that saw it are gone: said as it happens
+        else:
+            fresh = DROP_REASONS[2]
+        last = self.decision.reason
+        if self._was_stop and last in (DROP_REASONS[0], DROP_REASONS[2]):
+            return last  # not flipped between stairs down and a drop while the stop holds
+        return fresh
 
     def _lone_step_at_edge(self, edge_m: float | None = None) -> bool:
         """A step up or a curb measured within edge_m that no second sensor confirms, as when the
