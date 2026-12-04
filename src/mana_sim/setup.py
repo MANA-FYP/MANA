@@ -63,6 +63,8 @@ setup(
             "truth_probe = mana_sim.truth_probe:main",
             "hil_bridge = mana_sim.hil_bridge:main",
             "level_frame_node = mana_sim.level_frame_node:main",
+            "go_to_node = mana_sim.go_to_node:main",
+            "go_to = mana_sim.go_to_cli:main",
         ]
     },
 )

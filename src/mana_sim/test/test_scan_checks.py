@@ -1,0 +1,133 @@
+"""The lidar checks go_to uses (mana_sim.scan_checks), on scans cast in the campus stairwell and
+at the lift's door. No ROS."""
+
+import math
+
+import numpy as np
+import pytest
+from mana_sim.scan_checks import box_fix, to_base, way_clear
+
+BOX = [0.3, 3.925, 6.3, 14.925]  # the stairwell (campus_world.STAIR)
+
+
+def walls(box, door=(1.45, 2.55), extra=()):
+    """The stairwell's walls as segments: the north wall with its door open to the corridor
+    (the corridor's far wall seen through it), and anything else in the room."""
+    x0, x1, y0, y1 = box
+    return [
+        ((x0, y0), (x1, y0)),
+        ((x0, y0), (x0, y1)),
+        ((x1, y0), (x1, y1)),
+        ((x0, y1), (door[0], y1)),
+        ((door[1], y1), (x1, y1)),
+        ((door[0] - 1.0, y1 + 3.1), (door[1] + 1.0, y1 + 3.1)),
+        *extra,
+    ]
+
+
+def cast(segments, x, y, yaw, rays=360, fov=2 * math.pi, range_max=12.0, noise=0.0, seed=1):
+    """A LaserScan from a lidar at (x, y, yaw): ranges, angle_min, angle_step."""
+    rng = np.random.default_rng(seed)
+    angle_min, step = -fov / 2, fov / rays
+    ranges = []
+    for i in range(rays):
+        a = yaw + angle_min + i * step
+        dx, dy = math.cos(a), math.sin(a)
+        best = math.inf
+        for (ax, ay), (bx, by) in segments:
+            ex, ey = bx - ax, by - ay
+            den = dx * ey - dy * ex
+            if abs(den) < 1e-12:
+                continue
+            t = ((ax - x) * ey - (ay - y) * ex) / den
+            u = ((ax - x) * dy - (ay - y) * dx) / den
+            if t > 0 and 0 <= u <= 1:
+                best = min(best, t)
+        ranges.append(best + rng.normal(0, noise) if best < range_max else math.inf)
+    return ranges, angle_min, step
+
+
+def scan(segments, x, y, yaw, mount=(0.0, 0.0, 0.0), **kw):
+    lx = x + math.cos(yaw) * mount[0] - math.sin(yaw) * mount[1]
+    ly = y + math.sin(yaw) * mount[0] + math.cos(yaw) * mount[1]
+    ranges, a0, step = cast(segments, lx, ly, yaw + mount[2], **kw)
+    return to_base(ranges, a0, step, kw.get("range_max", 12.0), mount)
+
+
+RISERS = [((0.3, 12.4 - 0.28 * 2), (2.06, 12.4 - 0.28 * 2))]  # the up flight at the lidar's height
+SPINE = [((2.06, 9.88), (2.06, 12.4)), ((2.16, 9.88), (2.16, 12.4)), ((2.06, 9.88), (2.16, 9.88))]
+
+
+@pytest.mark.parametrize(
+    "true",
+    [
+        (1.9, 13.9, -math.pi / 2),  # just inside the door, as Nav2 leaves the chair
+        (1.18, 13.66, math.pi / 2),  # before the up flight, rear to it
+        (3.04, 13.3, -math.pi / 2),  # at the top of the down flight
+        (1.18, 8.1, math.pi / 2),  # the half landing
+        (3.04, 8.1, 0.0),
+        (2.2, 7.6, 2.4),
+    ],
+)
+def test_the_chair_is_found_from_the_stairwells_walls(true):
+    room = walls(BOX, extra=RISERS + SPINE)
+    x, y, yaw = true
+    _a, pts = scan(room, x, y, yaw, mount=(0.3, 0.0, 0.0), noise=0.01)
+    for dx, dy, dyaw in ((0.3, -0.25, 0.2), (-0.4, 0.3, -0.25), (0.0, 0.0, 0.0)):
+        fix = box_fix(pts, (x + dx, y + dy, yaw + dyaw), BOX)
+        assert fix is not None
+        assert abs(fix[0] - x) < 0.04 and abs(fix[1] - y) < 0.04
+        assert abs(math.atan2(math.sin(fix[2] - yaw), math.cos(fix[2] - yaw))) < 0.02
+
+
+def test_no_fix_from_too_little():
+    _a, pts = scan(walls(BOX), 2.0, 13.0, 0.3, range_max=0.5)  # nothing within range
+    assert box_fix(pts, (2.0, 13.0, 0.3), BOX) is None
+    # a lidar that sees one wall only: a line fixes one coordinate, not both
+    _a, pts = scan([((0.3, 6.3), (3.925, 6.3))], 2.0, 8.0, -math.pi / 2, fov=1.0)
+    assert box_fix(pts, (2.0, 8.0, -math.pi / 2), BOX) is None
+
+
+# the lift, seen from its stop in the corridor (floor_graph.yaml): the door's panel 1.775 m
+# ahead, 1.4 m wide, the cabin's back wall 4.39 m ahead, its sides 0.94 m either side
+def lift(door_open: float, person=None):
+    """Segments in the chair's frame at the stop (x ahead): the corridor's wall with the
+    doorway, the door's panel slid open by door_open metres, the cabin."""
+    seg = [
+        ((1.9, -5.0), (1.9, -0.7)),
+        ((1.9, 0.7), (1.9, 5.0)),
+        ((2.05, -0.94), (4.39, -0.94)),
+        ((2.05, 0.94), (4.39, 0.94)),
+        ((4.39, -0.94), (4.39, 0.94)),
+    ]
+    if door_open < 1.4:
+        seg.append(((1.775, -0.7 - door_open), (1.775, 0.7 - door_open)))
+    if person is not None:
+        px, py = person
+        seg += [((px, py - 0.2), (px, py + 0.2)), ((px - 0.1, py - 0.2), (px - 0.1, py + 0.2))]
+    return seg
+
+
+def test_the_doorway_is_clear_only_with_the_door_open_and_nobody_in_it():
+    depth, half, front = 4.39 - 0.5, 0.6, 0.74
+    look = lambda seg: way_clear(*scan(seg, 0.0, 0.0, 0.0, mount=(0.3, 0, 0)), depth, half, front)  # noqa: E731
+    assert look(lift(0.0)) is False  # shut
+    assert look(lift(0.7)) is False  # half open
+    assert look(lift(1.4)) is True  # open, the cabin empty
+    assert look(lift(1.4, person=(2.6, 0.1))) is False  # somebody in the cabin's doorway
+    assert look(lift(1.4, person=(4.2, -0.3))) is True  # at the back wall: behind `depth`
+    assert look(lift(1.4, person=(1.2, 0.0))) is False  # somebody between the chair and the door
+    assert look(lift(1.4, person=(1.2, 1.3))) is True  # beside the lane: not in the way
+
+
+def test_a_lidar_that_does_not_look_ahead_says_nothing():
+    bearings, pts = scan(lift(1.4), 0.0, 0.0, 0.0, mount=(0.0, 0.0, math.pi), fov=math.pi / 2)
+    assert way_clear(bearings, pts, 3.9, 0.6) is None
+
+
+def test_the_chairs_own_front_is_not_an_obstacle():
+    """A lidar behind the footrest sees it: points nearer than the front end do not count."""
+    own = [((0.5, -0.3), (0.5, 0.3))]
+    bearings, pts = scan(lift(1.4) + own, 0.0, 0.0, 0.0)
+    assert way_clear(bearings, pts, 3.9, 0.6, front_m=0.74) is True
+    assert way_clear(bearings, pts, 3.9, 0.6, front_m=0.0) is False

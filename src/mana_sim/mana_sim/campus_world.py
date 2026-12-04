@@ -744,8 +744,8 @@ def building(s: Site) -> None:
     B = "building"
     # the plinth under the ground floor, with the lift's pit
     pit = (LIFT[0] + 0.075, LIFT[1] - 0.075, LIFT[2] + 0.13, LIFT[3] - 0.075)
-    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):
-        s.solid(B, "level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
+    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):  # drawn; the floor is what collides
+        s.meshes.box("level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
     s.solid(B, "level0", *pit, -0.2, Z0 - 0.6, "concrete", skip="b")
     for k in range(LEVELS + 1):
         floor_slab(s, k)
@@ -773,8 +773,12 @@ def floor_slab(s: Site, k: int) -> None:
         top = "roof" if k == LEVELS else mat
         for r in subtract((x0, x1, y0, y1), holes):
             if k == 0:
+                # the ground floor collides as one thick box down through the plinth. As a 1 cm
+                # box lying on the plinth's own box (2 mm lower), the SAHARA chair's wheels sank
+                # through it and jammed: it stood still in the lobby and before the lift with
+                # its wheels commanded (Gazebo, Bullet, 5 Dec)
                 s.meshes.box(g, *r, z0, z, "concrete", top=top, skip="bNSEW")
-                s.col(B, *r, z0, z)
+                s.col(B, *r, -0.2, z)
             else:
                 s.solid(B, g, *r, z0, z, "render", top=top, bottom="ceiling", skip="NSEW")
     if k:  # the slab's edge round the outside

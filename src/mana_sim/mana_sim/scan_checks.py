@@ -1,0 +1,83 @@
+"""What go_to reads from the 2D lidar: whether the way ahead is clear (a lift's doorway), and
+where the chair is in a room with straight walls (the stairwell's landings). No ROS.
+
+A scan here is two arrays in the chair's own frame (x ahead, y to the left, from base_link):
+the bearing of each ray, and the point it hit (NaN where it hit nothing within range).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+
+def to_base(ranges, angle_min: float, angle_step: float, range_max: float, mount=(0.0, 0.0, 0.0)):
+    """A LaserScan's rays as (bearings from base_link, points in base_link's frame). mount:
+    the lidar's x, y and yaw on the chair. A ray with no return is a point at NaN."""
+    r = np.asarray(ranges, dtype=float)
+    a = angle_min + angle_step * np.arange(r.size) + mount[2]
+    hit = np.isfinite(r) & (r > 0.02) & (r < range_max)
+    r = np.where(hit, r, np.nan)
+    pts = np.stack([mount[0] + r * np.cos(a), mount[1] + r * np.sin(a)], axis=1)
+    return a, pts
+
+
+def way_clear(bearings, points, depth_m: float, half_width_m: float, front_m: float = 0.0):
+    """True: nothing between the chair's front end (front_m ahead of base_link) and depth_m,
+    within half_width_m of its line. None: the lidar does not look that way (fewer than three
+    rays in the lane's far end), so nothing can be said."""
+    span = math.atan2(half_width_m, depth_m)
+    looking = np.abs(np.arctan2(np.sin(bearings), np.cos(bearings))) < span
+    if int(looking.sum()) < 3:
+        return None
+    x, y = points[:, 0], points[:, 1]
+    inside = (x > front_m) & (x < depth_m) & (np.abs(y) < half_width_m)
+    return not bool(np.any(inside))
+
+
+def box_fix(points, guess, box, search_m: float = 0.6, search_rad: float = 0.35):
+    """The chair's (x, y, yaw) in a room whose walls are the rectangle box = [x0, x1, y0, y1],
+    from the lidar's points and a guess good to search_m and search_rad (the odometry). The
+    heading is the one that makes the points fall into the straightest lines along x and y; the
+    position, the one that puts most points on the four walls. None: too few points on walls
+    to say (a flight's risers and an open door are in the scan too, so the walls must win)."""
+    pts = points[np.isfinite(points).all(axis=1)]
+    if len(pts) < 40:
+        return None
+    gx, gy, gyaw = guess
+    x0, x1, y0, y1 = box
+
+    def turned(yaw):
+        c, s = math.cos(yaw), math.sin(yaw)
+        return c * pts[:, 0] - s * pts[:, 1], s * pts[:, 0] + c * pts[:, 1]
+
+    def lines(yaw):  # how peaked the two histograms are: walls along the axes give tall bins
+        score = 0.0
+        for v in turned(yaw):
+            counts = np.bincount(((v + 20.0) / 0.04).astype(int).clip(0, 999), minlength=1000)
+            score += float((counts.astype(float) ** 2).sum())
+        return score
+
+    yaws = gyaw + np.arange(-search_rad, search_rad + 1e-9, 0.01)
+    best = max(yaws, key=lines)
+    fine = best + np.arange(-0.01, 0.0101, 0.002)
+    yaw = float(max(fine, key=lines))
+    px, py = turned(yaw)
+
+    def along(values, low, high, at):
+        """The offset that puts most points on the two walls at `low` and `high`."""
+        tries = at + np.arange(-search_m, search_m + 1e-9, 0.02)
+        on = [int(((np.abs(values + t - low) < 0.04) | (np.abs(values + t - high) < 0.04)).sum())
+              for t in tries]  # fmt: skip
+        t = float(tries[int(np.argmax(on))])
+        near_low, near_high = np.abs(values + t - low) < 0.06, np.abs(values + t - high) < 0.06
+        fits = [low - float(np.median(values[near_low]))] if near_low.sum() >= 8 else []
+        fits += [high - float(np.median(values[near_high]))] if near_high.sum() >= 8 else []
+        return (sum(fits) / len(fits) if fits else None), max(on)
+
+    x, nx = along(px, x0, x1, gx)
+    y, ny = along(py, y0, y1, gy)
+    if x is None or y is None or nx < 15 or ny < 10:
+        return None
+    return x, y, math.atan2(math.sin(yaw), math.cos(yaw))

@@ -215,13 +215,18 @@ class Sim(Robot):
         if level not in self.lift_queue:
             self.lift_queue.append(level)
 
-    def lift_level(self, connector):
+    def lift_level(self, connector):  # as Gazebo's: the next level 2 s before the cabin is there
+        moving = self.door_state == "shut" and self.lift_queue and not self.lift_dead
+        if moving and self.lift_queue[0] != self.lift_floor and self.door_timer > MOVE_S - 2.0:
+            return self.lift_floor + (1 if self.lift_queue[0] > self.lift_floor else -1)
         return self.lift_floor
 
     def way_clear(self, depth_m, half_width_m):
         return self._ahead() > depth_m
 
-    def box_fix(self, box):
+    def box_fix(self, box, guess):
+        gx, gy, gyaw = guess
+        assert math.hypot(gx - self.x, gy - self.y) < 0.6 and abs(wrap(gyaw - self.yaw)) < 0.35
         if self.tracks or self._flight() is not None or not self._in_stairwell():
             return None
         return self.x, self.y, self.yaw
@@ -411,7 +416,7 @@ def test_a_stop_of_manas_on_the_way_is_waited_out_not_taken_for_a_blocked_way():
 def test_a_place_nobody_knows_and_a_cancelled_trip():
     sim = Sim()
     go = GoTo(GRAPH, sim)
-    assert not go.start("the moon") and go.state == "idle"
+    assert not go.start("the moon") and go.state == "failed"
     assert sim.said == ["I do not know a place called the moon"]
     assert go.start("room 305")
     for _ in range(100):

@@ -112,8 +112,9 @@ class Robot:
         lidar); None: no fresh scan."""
         raise NotImplementedError
 
-    def box_fix(self, box: list[float]) -> tuple[float, float, float] | None:
-        """Where the chair is in a room with straight walls (the stairwell), from the lidar."""
+    def box_fix(self, box: list[float], guess: tuple) -> tuple[float, float, float] | None:
+        """Where the chair is in a room with straight walls (the stairwell), from the lidar and
+        a guess (x, y, yaw); None: not to be told now."""
         raise NotImplementedError
 
     def say(self, text: str, urgent: bool = False) -> None:
@@ -152,6 +153,7 @@ class GoTo:
     answer_wait_s: float = 120.0
 
     state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
+    trips: int = 0  # how many were asked for
     goal: str = ""
     text: str = ""
     legs: list[Leg] = field(default_factory=list)
@@ -168,11 +170,13 @@ class GoTo:
     # ---- the user's side
     def start(self, text: str) -> bool:
         name = self.graph.find(text)
-        if name is None:
-            self._note(f"I do not know a place called {text.strip()}", urgent=True)
-            return False
         if self.state in ("running", "asking"):
             self.cancel()
+        self.trips += 1
+        if name is None:
+            self.goal, self.state = text.strip(), "failed"
+            self._note(f"I do not know a place called {text.strip()}", urgent=True)
+            return False
         self.goal, self.state, self.reroutes, self.blocked = name, "running", 0, set()
         self.stepwise, self.cuts = set(), {}
         self.legs, self.leg, self._answer = [], 0, None
@@ -206,6 +210,7 @@ class GoTo:
     def status(self) -> dict:
         return {
             "state": self.state,
+            "trip": self.trips,
             "goal": self.goal,
             "level": self.level,
             "leg": self.leg,
@@ -417,12 +422,13 @@ class GoTo:
             r.lift_call(c, leg.to_level)
             if not (yield from self._until(there, self.lift_wait_s)):
                 raise Failed(f"The lift did not reach {name}. I am in the lift")
+        reported = r.now()
         self.level = leg.to_level
         r.set_level(self.level, *self._here())
-        # out to the stop in the corridor. The door that opens as the lift arrives is fresh; one
-        # found open later must be seen shut first
+        # out into the corridor. The door that opens as the lift arrives is fresh; one found
+        # open later must be seen shut first
         for attempt in range(4):
-            if (yield from self._alight(c, stop, leg.to_level, 6.0 if attempt == 0 else 0.0)):
+            if (yield from self._alight(c, stop, leg.to_level, reported if attempt == 0 else None)):
                 return
         raise Failed(f"The lift's door at {name} did not open, or the way out is not clear")
 
@@ -448,7 +454,7 @@ class GoTo:
             yield from self._line(stop.x, stop.y, yaw, -p.back_mps, 15.0)
         return False
 
-    def _alight(self, c: dict, stop, level: int, fresh_s: float):
+    def _alight(self, c: dict, stop, level: int, reported: float | None):
         """From the cabin out into the corridor, nose first, once the door is open and the way
         out clear. Not through in time: back into the cabin. True: out."""
         r, p = self.robot, self.profile
@@ -456,9 +462,19 @@ class GoTo:
         out = wrap(yaw + math.pi)
         half = c["width_m"] / 2 - 0.1
         reach = self._along(stop, yaw) + p.front_m
-        if not (yield from self._door_opens(c, level, reach, half, fresh_s)):
-            return False
-        opened = r.now()
+        if reported is not None:
+            # the lift reports a level a few seconds before its door opens there (Gazebo: the
+            # state changed 2.5 s before the cabin stood, the door was open 2 s later). A door
+            # seen open within 8 s of the report has just opened; it is taken to have opened 3 s
+            # after the report, sooner than it does, so the time left is never overestimated
+            wait = max(0.0, reported + 8.0 - r.now())
+            if not (yield from self._until(lambda: r.way_clear(reach, half), wait)):
+                return False
+            opened = reported + 3.0
+        else:
+            if not (yield from self._door_opens(c, level, reach, half)):
+                return False
+            opened = r.now()
         self._note(f"{self.graph.levels[level]['name'].capitalize()}. Going out")
         # as far as its rear well clear of the door: the corridor's far wall is close ahead, and
         # MANA would hold the chair before the stop itself
@@ -481,10 +497,9 @@ class GoTo:
         hx, hy, _ = self._here()
         return (hx - stop.x) * math.cos(yaw) + (hy - stop.y) * math.sin(yaw)
 
-    def _door_opens(self, c: dict, level: int, depth: float, half: float, fresh_s: float = 0.0):
+    def _door_opens(self, c: dict, level: int, depth: float, half: float):
         """Call the lift and wait for its door to open with the way through clear. The door must
-        first be seen shut, since one found open may shut at any moment (no door sensors);
-        unless it is seen open within fresh_s of the call (the lift has just arrived)."""
+        first be seen shut, since one found open may shut at any moment (no door sensors)."""
         r = self.robot
         t0 = called = r.now()
         r.lift_call(c, level)
@@ -496,7 +511,7 @@ class GoTo:
                 if r.now() - called > 25.0:  # shut for long: the call was lost, or it shut again
                     called = r.now()
                     r.lift_call(c, level)
-            elif clear and r.lift_level(c) == level and (seen_shut or r.now() - t0 < fresh_s):
+            elif clear and seen_shut and r.lift_level(c) == level:
                 return True
             yield
         return False
@@ -558,7 +573,8 @@ class GoTo:
     def _fix(self, c: dict, tries: int = 20):
         """Place the chair from the stairwell's walls (level, on wheels)."""
         for _ in range(tries):
-            fix = self.robot.box_fix(c["box"])
+            guess = self._here() or self.robot.pose()
+            fix = self.robot.box_fix(c["box"], guess) if guess is not None else None
             if fix is not None:
                 self._place(*fix)
                 return True
