@@ -344,6 +344,8 @@ ros2 launch mana_sim world.launch.py world:=mana_city headless:=true   # the cha
 python3 -m mana_sim.city --start before_lift > /tmp/city.sdf            # the chair elsewhere
 python3 -m mana_sim.city --walkers > /tmp/city_people.sdf               # with people walking
 ros2 launch mana_sim world.launch.py world:=/tmp/city.sdf headless:=true
+ros2 launch mana_sim world.launch.py world:=mana_city walkers:=true headless:=true  # with boxes
+python3 tools/sim_sounds.py --efficientat ~/EfficientAT                 # beside it: sirens, horns
 gz topic -t /city/lift/cmd_pos -m gz.msgs.Double -p "data: 2.72"        # the lift up (0: down)
 ```
 
@@ -372,8 +374,44 @@ All the start poses are listed at the top of the world file.
   about 70 to 160.
 - **Lift.** A platform on a vertical slide, with no doors and no buttons, moved by the gz topic
   above.
-- **People walking** (`--walkers`) are Gazebo actors (the walking person of Gazebo Fuel, downloaded
-  once): they pass through the chair.
+- **People walking** (`--walkers`, or `walkers:=true`) are Gazebo actors (the walking person of
+  Gazebo Fuel, downloaded once) on four paths, there and back: along the pavement (1.2 m/s), the
+  corridor (1.0) and the hall (0.8), and across the plaza 3 m north of the plaza start (1.0, 8 m
+  each way). Actors are only drawn: by themselves they pass through the chair.
+- **A box with each person** (`walkers:=true`, `mana_sim/walker_boxes.py`, #378): a collision box,
+  0.4 by 0.5 by 1.7 m and not drawn, moved along the person's path in simulation time. The lidar
+  and the cameras see the drawn person, the physics feels the box. A person **gives way**: while
+  the walk would take the box into the chair, the box waits beside it, so a person never pushes the
+  chair; the drawn person cannot be held back and is seen walking on through it. Without that, a
+  box walking into a standing chair carried it 6.3 m; with it, the chair moved 0.000 m (the chair
+  set on the plaza walker's line, one run each). The chair driven into a waiting box is stopped
+  (a run without the core, the wheels commanded forward: it stopped at x -4.76; without the box it
+  went on to -10.04). `walkers:=true` also takes a world made with `--walkers`; `--walkers` alone
+  writes the people without boxes.
+- **The chair stops for a person crossing its path** (Gazebo on the laptop, headless, from the
+  plaza start, nobody driving, `walkers:=true`, 0.36 m/s, 0.34 to 0.37 of real time). The core was
+  started late enough for the chair to meet the person. Started at 6.6 s of simulation time, it
+  stopped at 12.4 s ("Obstacle ahead, stopping"), came to rest with its front wheels 0.88 m short
+  of the person's line, stood 2.1 s and drove on. Started at 15.5 s, it stopped at 21.4 s, 0.48 m
+  short, stood 2.0 s and drove on. With that later start and no walkers it drove past the line
+  without a stop. Started at 10.1 s, the person had crossed while the chair was still 2 m off: it
+  slowed and did not stop (that run had an earlier version of the boxes). The stop is measured from the front wheels, but the model's raised
+  tracks reach 1.1 m ahead of the chair's centre: in the second run their ends were 0.15 m into the
+  person's line.
+- **Sirens and horns** (`mana_sim/sound_zones.py`, `tools/sim_sounds.py`, #378): Gazebo has no
+  sound, so while the chair is in a zone the zone's clip (`sounds/`, CC0, NOTICE) is what its
+  microphone would hear: the samples go, in simulation time, to the demo's listener and sound model
+  (`demo/sounds.py`, EfficientAT-mn10, #47), and what it hears goes to the core as a `SoundReport`.
+  Zones: `siren` on the plaza (x -12 to -0.2, y 9 to 17, ahead of the plaza start) and `horn` on
+  the road at the crossing (x -8 to 4, y -15 to -7, start `before_kerb_ramp`). Nothing plays on a
+  speaker, and there is no distance, direction or street noise. Run the tool with a Python that has
+  torch, torchvision and torchaudio and sees the sourced workspace. In Gazebo on the laptop, from
+  the plaza start with nobody driving: the chair came into the siren zone at 22.9 s of simulation
+  time, the siren was heard from 24.5 s (31 reports, scores 0.27 to 0.82) and "A siren nearby,
+  slowing down" was said once, at 24.6 s; the chair left the zone at 46.0 s, and the siren was heard
+  until 55.5 s, as the listener keeps the last 10 s. The chair was already at the slow speed there
+  (one ground sensor of two up), so the speed did not change. From `before_kerb_ramp` the horn was
+  heard from 1.0 s, and said three times, as "Ramp ahead, slowing down" took over twice on the way.
 - **Real-time factor** with the sensors on, headless, on a laptop (WSL Ubuntu, 8 logical
   processors, the sensors rendered on the processor), shadows on, the chair standing on the plaza:
   0.35 and 0.33 (two runs; simulation time over wall time across 60 s, load average 1.7 and 2.9
