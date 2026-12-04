@@ -19,7 +19,7 @@ Cameras on the sides, the front corners, the back and low at the front fill that
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -234,6 +234,7 @@ class Track:
     seen: int = 1  # scans it was matched in
     x0: float = math.nan  # where it was first seen
     y0: float = math.nan
+    path: list = field(default_factory=list)  # (t, x, y) over the last window_s
 
 
 @dataclass(frozen=True)
@@ -245,6 +246,7 @@ class TrackSettings:
     smooth: float = 0.5  # weight of the newest velocity
     min_seen: int = 3  # scans before a velocity counts
     min_mps: float = 0.2  # slower than this is standing
+    window_s: float = 1.0  # the velocity is the line through the last this many seconds of places
     min_walked_m: float = 0.15  # and it must have gone this far from where it was first seen: the
     # centroid of a still thing at the edge of the scan wanders, its "speed" pointed at the chair,
     # and the chair stood stopped for a walker that was not there (Gazebo, campus5, 5 Dec)
@@ -314,11 +316,20 @@ class Tracker:
                     best.vx = best.vy = 0.0
                     best.seen = 0
                     best.x0, best.y0 = x, y
+                    best.path = []
                 else:
                     a = st.smooth if best.seen > 1 else 1.0
                     best.vx, best.vy = a * vx + (1 - a) * best.vx, a * vy + (1 - a) * best.vy
             best.x, best.y, best.radius, best.at = x, y, r, now
             best.seen += 1
+            best.path = [p for p in best.path if now - p[0] <= st.window_s] + [(now, x, y)]
+            if best.path[-1][0] - best.path[0][0] >= st.window_s / 2:
+                # the line through the window's places: a walker's legs swing the lidar's centroid
+                # from side to side scan by scan, and the speed from one scan to the next pointed a
+                # person walking straight along the corridor 23 degrees towards the chair, into it
+                # (Gazebo, campus5, 5 Dec)
+                ts, xs, ys = (np.array(c) for c in zip(*best.path, strict=True))
+                best.vx, best.vy = np.polyfit(ts, xs, 1)[0], np.polyfit(ts, ys, 1)[0]
         return self.tracks
 
     def moving(self) -> list[Track]:
