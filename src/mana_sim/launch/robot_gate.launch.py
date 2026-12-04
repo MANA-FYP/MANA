@@ -11,16 +11,33 @@ and drive it on cmd_in, not on the robot's own cmd_vel, for example:
 Three nodes: the core (decision and monitor, unchanged), the 3D camera's ground and obstacle reader
 (depth_node) on the robot's depth camera, and robot_gate_node, which sends the robot the driver's
 command capped by the core's drive request and turns the robot's lidar and IMU into reports. The
-robot's size, speed and sensor mounting are in the params file (one section per node).
+robot's size, speed and sensor mounting are in the params file (one section per node); a
+camera mounted otherwise than the file says: camera_pitch_rad:=<rad> (the megabot's own level
+mount: camera_pitch_rad:=0.0).
 """
 
 import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+
+
+def depth_reader(context, params, remappings):
+    """depth_node, with camera_pitch_rad from the launch argument when one is given."""
+    pitch = LaunchConfiguration("camera_pitch_rad").perform(context)
+    extra = [{"camera_pitch_rad": float(pitch)}] if pitch else []
+    return [
+        Node(
+            package="mana_perception",
+            executable="depth_node",
+            output="screen",
+            parameters=params + extra,
+            remappings=remappings,
+        )
+    ]
 
 
 def generate_launch_description():
@@ -36,6 +53,10 @@ def generate_launch_description():
         "scan": ("/scan", "the robot's 2D lidar"),
         "imu": ("/imu", "the robot's IMU (nothing on it: no motion reports)"),
         "odom": ("/odom", "the robot's odometry"),
+        "camera_pitch_rad": (
+            "",
+            "the depth camera's tilt below level, in place of the params file's",
+        ),
     }
     c = {k: LaunchConfiguration(k) for k in args}
     params = [c["params"]]
@@ -43,15 +64,15 @@ def generate_launch_description():
         [DeclareLaunchArgument(k, default_value=v, description=d) for k, (v, d) in args.items()]
         + [
             Node(package="mana_core", executable="core_node", output="screen", parameters=params),
-            Node(
-                package="mana_perception",
-                executable="depth_node",
-                output="screen",
-                parameters=params,
-                remappings=[
-                    ("depth/image", c["depth_image"]),
-                    ("depth/camera_info", c["camera_info"]),
-                    ("odom", c["odom"]),
+            OpaqueFunction(
+                function=depth_reader,
+                args=[
+                    params,
+                    [
+                        ("depth/image", c["depth_image"]),
+                        ("depth/camera_info", c["camera_info"]),
+                        ("odom", c["odom"]),
+                    ],
                 ],
             ),
             Node(

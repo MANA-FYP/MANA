@@ -3,7 +3,12 @@
 # metres ahead of its base_link, along the robot.
 #   footprint: front of the body 0.35 m ahead of base_link (collision box), 0.74 m wide over the
 #   wheels; the camera and the 2D lidar share one link 0.26 m ahead of base_link, 0.72 m above
-#   the ground, level (pitch 0).
+#   the ground. The lidar is level. The depth camera is taken as pitched 0.4 rad down (in the
+#   URDF: <pose>0 0 0 0 0.4 0</pose> in its rgbd_camera sensor; the link and the lidar stay
+#   level): mounted level, as in the robot's own URDF, it sees the floor only from about 1.7 m
+#   ahead, so the near floor reads as unknown and the core keeps the robot slow, and a step stop
+#   is never released (Gazebo, AWS warehouse). At 0.5 rad it sees the robot's own footrest. For
+#   the level mount: robot_gate.launch.py camera_pitch_rad:=0.0
 mana_core:
   ros__parameters:
     use_sim_time: true
@@ -24,7 +29,7 @@ mana_depth_ground:
   ros__parameters:
     use_sim_time: true
     camera_height_m: 0.72
-    camera_pitch_rad: 0.0
+    camera_pitch_rad: 0.4  # see the top: 0.0 for the robot's own level mount
     device_width_m: 0.74
     body_m: 0.09  # the body's front, ahead of the camera
     floor_noise_per_m2: 0.0  # Gazebo's depth camera has no noise
