@@ -97,6 +97,13 @@ class SteerGuide:
         self.repeat_s = repeat_s
         self.half_s = half_s
         self.confirm = confirm
+        # "Way clear, go ahead." waits while a stop holds. Stopped at a doorway it was not lined
+        # up with, the robot heard "move right a little" and "Way clear, go ahead." take turns
+        # every few seconds for five minutes (Gazebo, mws2, 4 Dec): under the stop the clear way
+        # is not said, and the same side again is a repeat (repeat_s), not a new line
+        self._go_held = False
+        self._held_side = 0  # the side told before a clear way that was not said
+        self._last_side = 0
         self.side = 0
         self.shift = 0.0
         self.at = -math.inf  # the last frame's time
@@ -140,12 +147,23 @@ class SteerGuide:
         queue: MessageQueue | None = None,
         what: str = "",
         shifts: tuple = (0.0, 0.0),
+        stopped: bool = False,
     ) -> Message | None:
         """What to say for this frame, if anything. left_m, ahead_m, right_m are from the device's
         front (None or inf: nothing there; NaN: not seen). A frame whose way ahead is not seen
         changes nothing. queue: lines of this guide still waiting there that are no longer true are
         dropped once the verdict changes. what: the name of what is ahead, if a sensor gave one.
-        shifts: the moves to the left and to the right that get round it (0: none found)."""
+        shifts: the moves to the left and to the right that get round it (0: none found).
+        stopped: the core holds a stop. "Way clear, go ahead." is never said then (it was said under
+        an obstacle stop with a person lying in front of the robot, Gazebo, 4 Dec): it waits until
+        the stop is let go, and is said then if the way is still clear."""
+        if self._go_held and not stopped and self._state is _CLEAR:
+            self._go_held, self._steering, self._held_side = False, False, 0
+            return self._tell(GO_AHEAD, now)
+        if self._state is not _CLEAR:
+            self._go_held = False
+        if self._go_held and self._state is _CLEAR and now - self._told_at >= self.repeat_s:
+            self._held_side = 0  # the side told is long past: told afresh if it comes back
         if ahead_m is not None and math.isnan(ahead_m):
             return None
         self.at = now
@@ -164,15 +182,22 @@ class SteerGuide:
         self._seen = (verdict, n)
         if n < self.confirm:
             return None
+        again = verdict and verdict == self._held_side and now - self._told_at < self.repeat_s
+        self._held_side = 0
         self._state, self.side, self._seen = verdict, verdict or 0, (verdict, 0)
         self.shift = _move(shifts[0 if self.side == LEFT else 1]) if self.side else 0.0
         text = None
-        if verdict:
+        if again:
+            pass  # the side told before the way read clear under the stop: not said again yet
+        elif verdict:
             if not self._steering:
                 self._first_at = now  # the first side of this way round
             text, self._steering = move_text(verdict, what), True
         elif verdict is _CLEAR and self._steering:
             text, self._steering = GO_AHEAD, False
+            if stopped:
+                text, self._go_held, self._held_side = None, True, self._last_side
+                self._steering = True  # still going round: the go ahead is owed
         if queue is not None:
             dropped = [m for m in queue.waiting if m.kind == NOTICE and _ours(m.text)]
             queue.waiting = [m for m in queue.waiting if m not in dropped or m.text == text]
@@ -182,4 +207,6 @@ class SteerGuide:
 
     def _tell(self, text: str, now: float, ahead: float = math.inf) -> Message:
         self._told_at, self._told_ahead = now, ahead
+        if self.side:
+            self._last_side = self.side
         return Message(text, Priority.WARNING, True, now, NOTICE)

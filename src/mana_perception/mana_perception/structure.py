@@ -52,6 +52,10 @@ NAN = math.nan
 class Settings:
     device_width_m: float = 0.7  # a manual wheelchair is about 0.65 m; ADA doors give 0.815 m
     margin_m: float = 0.05  # clearance each side of the device
+    # the clearance each side of a corridor a move to the side must free (lanes' shifts), when
+    # more than margin_m: going round a person on that advice, the megabot passed them with 2 cm
+    # to spare (Gazebo, AWS warehouse, 4 Dec)
+    pass_margin_m: float = 0.0
     clearance_m: float = 2.03  # headroom: nothing higher than this above the floor counts (ADA)
     min_range_m: float = 0.3
     max_range_m: float = 3.0
@@ -275,12 +279,13 @@ def lanes(
     order = np.argsort(np.floor((pts[0] - st.min_range_m) / st.bin_m).astype(int), kind="stable")
     pts = tuple(p[order] for p in pts)
     ahead, left, height = pts[0], pts[1], pts[2]
-    cells = max(1, math.ceil(width / st.cell_m - 1e-9))
 
-    def lane(offset: float) -> float:
-        near = max(st.min_range_m, st.body_m) if offset == 0.0 else st.min_range_m
-        bins = max(1, math.ceil((reach - near) / st.bin_m))
-        found = find(depth, cam, st, chair_pitch_rad, chair_roll_rad, offset, pts)
+    def lane(offset: float, s: Settings = st) -> float:
+        width = s.device_width_m + 2.0 * s.margin_m
+        cells = max(1, math.ceil(width / s.cell_m - 1e-9))
+        near = max(s.min_range_m, s.body_m) if offset == 0.0 else s.min_range_m
+        bins = max(1, math.ceil((reach - near) / s.bin_m))
+        found = find(depth, cam, s, chair_pitch_rad, chair_roll_rad, offset, pts)
         d = math.inf if found is None else found.distance_m
         if low is not None:
             a, y = low
@@ -305,18 +310,34 @@ def lanes(
         return Way(left_m, ahead_m, right_m)
     steps = max(1, round(width / SHIFT_STEP_M))
     step = width / steps
-    moves = []
-    for side, full in ((1.0, left_m), (-1.0, right_m)):
-        free = [i * step for i in range(1, math.floor(SHIFT_MAX * steps + 1e-9) + 1)]
-        free = [s for s in free if (full if abs(s - width) < 1e-9 else lane(side * s)) == math.inf]
-        least = most = free[0] if free else 0.0
-        for s in free[1:]:  # the free moves from the least on, while free one after another
-            if s - most > width / steps + 1e-9:
-                break
-            most = s
-        # the middle of the gap, but no further than one corridor over (or a step past the least
-        # move, when that is further): a chair in the middle needs no more
-        moves.append(min((least + most) / 2.0, max(width, least + step)) if free else 0.0)
+
+    def moves_with(s: Settings, wide: bool) -> list[float]:
+        moves = []
+        for side, full in ((1.0, left_m), (-1.0, right_m)):
+            free = [i * step for i in range(1, math.floor(SHIFT_MAX * steps + 1e-9) + 1)]
+            free = [
+                m
+                for m in free
+                if (full if abs(m - width) < 1e-9 and not wide else lane(side * m, s)) == math.inf
+            ]
+            least = most = free[0] if free else 0.0
+            for m in free[1:]:  # the free moves from the least on, while free one after another
+                if m - most > width / steps + 1e-9:
+                    break
+                most = m
+            # the middle of the gap, but no further than one corridor over (or a step past the
+            # least move, when that is further): a chair in the middle needs no more
+            moves.append(min((least + most) / 2.0, max(width, least + step)) if free else 0.0)
+        return moves
+
+    # a move that leaves pass_margin_m each side first; only when neither side has one, a move with
+    # the corridor's own margin (a doorway the device fits but not with the pass margin: lined up
+    # off its middle, the robot is told the small move into it)
+    moves = [0.0, 0.0]
+    if st.pass_margin_m > st.margin_m:
+        moves = moves_with(replace(st, margin_m=st.pass_margin_m), True)
+    if not any(moves):
+        moves = moves_with(st, False)
     return Way(left_m, ahead_m, right_m, moves[0], moves[1])
 
 

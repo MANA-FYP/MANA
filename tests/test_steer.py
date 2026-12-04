@@ -235,3 +235,32 @@ def test_the_side_is_heard_even_when_the_slow_down_line_was_already_being_said()
     q.push(Message(move_text(LEFT), Priority.WARNING, True, 0.1, NOTICE), 0.1)
     q.cut_short({slow}, 0.1)
     assert q.release(0.2) is None
+
+
+def play_stopped(guide, frames, stops, t0=0.0):
+    """As play, with whether the core holds a stop at each frame."""
+    said = []
+    for i, ((left, ahead, right), stopped) in enumerate(zip(frames, stops, strict=True)):
+        t = t0 + i * HZ
+        if m := guide.on_frame(left, ahead, right, t, stopped=stopped):
+            said.append((round(t, 2), m.text))
+    return said
+
+
+def test_way_clear_is_never_said_while_a_stop_holds_and_is_said_once_it_is_let_go():
+    # Gazebo, mws2, 4 Dec: "Way clear, go ahead." under an obstacle stop, a person lying in front
+    g = SteerGuide()
+    frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 30
+    stops = [False] * 10 + [True] * 20 + [False] * 10
+    said = play_stopped(g, frames, stops)
+    assert texts(said) == [move_text(LEFT), GO_AHEAD]
+    assert said[1][0] == 3.0  # the first frame after the stop is let go, not before
+
+
+def test_under_a_stop_a_flickering_way_does_not_repeat_the_side_or_say_go_ahead():
+    # stopped at a doorway it was not lined up with, the robot heard "move right a little" and
+    # "Way clear, go ahead." take turns for five minutes (Gazebo, mws2, 4 Dec)
+    g = SteerGuide()
+    flicker = ([(1.0, 1.8, inf)] * 5 + [(1.0, inf, inf)] * 5) * 6  # 6 s, the way read in turns
+    said = play_stopped(g, flicker, [True] * len(flicker))
+    assert texts(said) == [move_text(RIGHT)]

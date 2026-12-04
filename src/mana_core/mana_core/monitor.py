@@ -19,7 +19,7 @@ import math
 from dataclasses import dataclass
 
 from mana_core.decision import (
-    NARROW_PASSAGE,
+    PASSING,
     SENSOR_OF,
     Command,
     Ground,
@@ -235,7 +235,7 @@ class Monitor:
             near = self._from_front(o, body=True) <= lim.obstacle_stop_m + reach
             # a return beside the path, outside the swept width (a door jamb): the core slows for
             # it and never stops (#308), so the monitor does not stop for it either
-            beside = o.label == NARROW_PASSAGE
+            beside = o.label in PASSING
             if self._fresh(o, now) and near and not on_step and not beside:
                 return "an obstacle within the stop distance"
         return None
