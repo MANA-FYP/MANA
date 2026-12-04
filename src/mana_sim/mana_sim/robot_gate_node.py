@@ -333,7 +333,8 @@ class RobotGate(Node):
         x, y, yaw = pose
         c, s = math.cos(yaw), math.sin(yaw)
         world = np.stack([x + c * pts[:, 0] - s * pts[:, 1], y + s * pts[:, 0] + c * pts[:, 1]], 1)
-        self.tracker.update(t, world)
+        ranges = np.hypot(pts[:, 0] - self.lidar_mount.x, pts[:, 1] - self.lidar_mount.y)
+        self.tracker.update(t, world, ranges)
 
 
 def main(args=None):

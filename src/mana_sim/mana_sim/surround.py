@@ -265,24 +265,38 @@ class Tracker:
         self.st = settings or TrackSettings()
         self.tracks: list[Track] = []
 
-    def clusters(self, xy: np.ndarray) -> list[tuple[float, float, float]]:
-        """(x, y, radius) of each cluster no wider than max_width_m, from points in scan order."""
+    def clusters(
+        self, xy: np.ndarray, ranges: np.ndarray | None = None
+    ) -> list[tuple[float, float, float]]:
+        """(x, y, radius) of each cluster no wider than max_width_m, from points in scan order.
+        ranges (each point's range from the lidar, the same order): a cluster with a nearer return
+        just past either end lies in the shadow of that nearer thing and is left out. A short
+        piece of wall showing between a person's legs or beside them moves with their shadow: in
+        the campus corridor such pieces "walked" at 1.3 to 1.7 m/s along the wall and the chair
+        was stopped for them (Gazebo, 5 Dec)."""
         if not len(xy):
             return []
         cuts = np.flatnonzero(np.hypot(*np.diff(xy, axis=0).T) > self.st.gap_m) + 1
         out = []
-        for part in np.split(xy, cuts):
+        starts = np.concatenate([[0], cuts])
+        for i0, part in zip(starts, np.split(xy, cuts), strict=True):
+            i1 = i0 + len(part)  # one past its last point
+            if ranges is not None and (
+                (i0 > 0 and ranges[i0 - 1] < ranges[i0] - self.st.gap_m)
+                or (i1 < len(ranges) and ranges[i1] < ranges[i1 - 1] - self.st.gap_m)
+            ):
+                continue
             width = float(np.hypot(*(part[-1] - part[0]))) if len(part) > 1 else 0.0
             if width <= self.st.max_width_m:
                 c = part.mean(axis=0)
                 out.append((float(c[0]), float(c[1]), max(0.15, width / 2.0)))
         return out
 
-    def update(self, now: float, xy: np.ndarray) -> list[Track]:
+    def update(self, now: float, xy: np.ndarray, ranges: np.ndarray | None = None) -> list[Track]:
         st = self.st
         self.tracks = [t for t in self.tracks if 0.0 <= now - t.at <= st.keep_s]
         free = list(self.tracks)
-        for x, y, r in self.clusters(xy):
+        for x, y, r in self.clusters(xy, ranges):
             best, d_best = None, st.match_m
             for t in free:
                 dt = now - t.at
