@@ -1715,6 +1715,15 @@ def mover_pose(mv: Mover, dist: float) -> tuple:
     return x1, y1, math.atan2(y1 - y0, x1 - x0) + mv.yaw_offset
 
 
+# The floors, stairs and ground grip as the SAHARA chair's own stairs do (sahara_bringup
+# worlds/stairs.sdf, docs/sahara-chair.md): two surfaces in contact slide at the lower of their
+# coefficients, so with 2.0 here the chair's own decide (tyres 1.0, track run 1.2, track ends
+# 2.0). With Gazebo's default of 1.0 its track ends slipped on the first riser of the stairwell
+# and the chair did not climb (Gazebo, 5 Dec). A robot whose wheels have 1.0 or less drives as
+# before.
+GRIP = "<surface><friction><ode><mu>2.0</mu><mu2>2.0</mu2></ode></friction></surface>"
+
+
 def mesh_sdf(s: Site) -> str:
     """Everything that does not move as ONE static link: the ground's, the building's and the
     far terrace's meshes, and every collision (as boxes: the ground, the building, the glass
@@ -1734,7 +1743,7 @@ def mesh_sdf(s: Site) -> str:
         size = " ".join(f"{v:.3f}" for v in c.s)
         items.append(
             f'<collision name="c{i}"><pose>{pose}</pose>'
-            f"<geometry><box><size>{size}</size></box></geometry></collision>"
+            f"<geometry><box><size>{size}</size></box></geometry>{GRIP}</collision>"
         )
     for i, (_k, kind, x, y, z, yaw) in enumerate(s.furniture):
         if KINDS[kind].mapped:

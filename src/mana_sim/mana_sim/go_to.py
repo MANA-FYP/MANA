@@ -1,0 +1,667 @@
+"""go_to: take the chair to a named place, across floors. No ROS here.
+
+`GoTo` turns "room 305" into legs with mana_sim.floor_graph and carries them out one tick at a
+time through a `Robot`: the node (go_to_node) gives it the real one, the tests a simulated one.
+
+- drive: a Nav2 goal on the level's map. Nav2's command goes to MANA's gate like any driver's.
+- lift: call it, wait until its door has been seen shut and then open with the doorway clear
+  (the lift has no door sensors: its door shuts on whatever is in it), drive in, ask for the
+  level, turn round, wait for the door there, drive out. If the doorway is not cleared in time the
+  chair backs out and tries again; a lift that does not come is blocked and the stairs are taken.
+- stairs: a storey is two flights with a half landing. Up (the SAHARA chair climbs backwards):
+  rear to the flight, back to the first riser, tracks asked of MANA, up, wheels again on the
+  landing. Down: nose to the flight, the question "go down?" answered by the user (and the yes
+  passed to MANA), tracks, down, wheels. On the landings the chair finds itself from the
+  stairwell's walls.
+
+Every movement is a command to MANA's gate (`Robot.drive`, or Nav2's): nothing here reaches the
+wheels by another way, and a stop of MANA's is waited out, never driven through.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
+
+TICK_S = 0.1
+
+
+@dataclass(frozen=True)
+class Profile:
+    """The chair, as far as go_to needs to know it (defaults: the SAHARA chair)."""
+
+    climbs_backwards: bool = True
+    # from base_link, on wheels: to the footrest's front, to the tracks' rear end, and to the
+    # point the chair turns about on the spot (measured in Gazebo: 0.19 m ahead of base_link)
+    front_m: float = 0.74
+    rear_m: float = 0.46
+    pivot_m: float = 0.19
+    drive_mps: float = 0.5  # straight moves on wheels (into the lift, across a landing)
+    back_mps: float = 0.25  # backwards on wheels
+    creep_mps: float = 0.08  # against the first riser while the tracks come down
+    stair_mps: float = 0.15  # on a flight, up
+    down_mps: float = 0.12  # and down
+    turn_rps: float = 0.6
+    riser_gap_m: float = 0.44  # centre to the first riser when the tracks come down
+    park_m: float = 0.55  # centre past the top edge before the wheels come back
+    top_gap_m: float = 0.75  # centre before the top edge when the tracks come down to go down
+    foot_clear_m: float = 1.3  # centre past the foot before the wheels come back
+    level_rad: float = 0.09  # pitch under this on a landing, on wheels
+
+
+@dataclass(frozen=True)
+class Mana:
+    """MANA's last decision, as the gate got it."""
+
+    stop: bool = False
+    reason: str = ""
+    tracks: bool = False
+
+
+class Robot:
+    """What go_to needs of the chair and the building. Positions are (x, y, yaw) in the map frame
+    unless said otherwise; every method returns at once (the executor is ticked)."""
+
+    def now(self) -> float:  # seconds, the simulation's clock
+        raise NotImplementedError
+
+    def pose(self) -> tuple[float, float, float] | None:  # from the localisation; None: not known
+        raise NotImplementedError
+
+    def odom(self) -> tuple[float, float, float]:  # drifts, never jumps: for short moves
+        raise NotImplementedError
+
+    def pitch(self) -> float:  # rad, the chassis
+        raise NotImplementedError
+
+    def mana(self) -> Mana:
+        raise NotImplementedError
+
+    def drive(self, v: float, w: float) -> None:  # one command to MANA's gate; repeat each tick
+        raise NotImplementedError
+
+    def command(self, name: str) -> None:  # to MANA: tracks, wheels, automatic, yes, no
+        raise NotImplementedError
+
+    def on_tracks(self) -> bool | None:  # what the chair itself reports; None: changing over
+        raise NotImplementedError
+
+    def nav_start(self, x: float, y: float, yaw: float | None) -> None:
+        raise NotImplementedError
+
+    def nav_state(self) -> str:  # "active", "reached", "failed"
+        raise NotImplementedError
+
+    def nav_cancel(self) -> None:
+        raise NotImplementedError
+
+    def set_level(self, level: int, x: float, y: float, yaw: float) -> None:
+        """The chair is now on this level, about here: its map, and the localisation started."""
+        raise NotImplementedError
+
+    def lift_call(self, connector: dict, level: int) -> None:
+        raise NotImplementedError
+
+    def lift_level(self, connector: dict) -> int | None:
+        raise NotImplementedError
+
+    def way_clear(self, depth_m: float, half_width_m: float) -> bool | None:
+        """Nothing nearer than depth_m ahead within half_width_m of the chair's line (the
+        lidar); None: no fresh scan."""
+        raise NotImplementedError
+
+    def box_fix(self, box: list[float]) -> tuple[float, float, float] | None:
+        """Where the chair is in a room with straight walls (the stairwell), from the lidar."""
+        raise NotImplementedError
+
+    def say(self, text: str, urgent: bool = False) -> None:
+        raise NotImplementedError
+
+
+class Blocked(Exception):
+    """A leg could not be done; `edge` is what to leave out of the next route."""
+
+    def __init__(self, edge: str, why: str):
+        super().__init__(why)
+        self.edge, self.why = edge, why
+
+
+class Failed(Exception):
+    """The trip cannot go on (and no other route would help)."""
+
+
+def wrap(a: float) -> float:
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+@dataclass
+class GoTo:
+    graph: FloorGraph
+    robot: Robot
+    level: int = 0
+    profile: Profile = field(default_factory=Profile)
+    use: tuple[str, ...] = ("lift", "stairs")
+    auto_yes: bool = False  # answer the question before the stairs down by itself (test runs)
+    nav_retries: int = 2
+    wait_s: float = 90.0  # a stop of MANA's is waited out this long before the way is blocked
+    lift_wait_s: float = 120.0
+    # through the lift's door this long after it opened, or back out: it shuts after 12 s
+    door_s: float = 9.0
+    answer_wait_s: float = 120.0
+
+    state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
+    goal: str = ""
+    text: str = ""
+    legs: list[Leg] = field(default_factory=list)
+    leg: int = 0
+    reroutes: int = 0
+    blocked: set[str] = field(default_factory=set)
+    stepwise: set[int] = field(default_factory=set)  # levels driven junction by junction
+    cuts: dict[str, set[str]] = field(default_factory=dict)  # piece -> its junctions not reached
+    events: list[tuple[float, str]] = field(default_factory=list)
+    _run: object = None
+    _answer: bool | None = None
+    _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
+
+    # ---- the user's side
+    def start(self, text: str) -> bool:
+        name = self.graph.find(text)
+        if name is None:
+            self._note(f"I do not know a place called {text.strip()}", urgent=True)
+            return False
+        if self.state in ("running", "asking"):
+            self.cancel()
+        self.goal, self.state, self.reroutes, self.blocked = name, "running", 0, set()
+        self.stepwise, self.cuts = set(), {}
+        self.legs, self.leg, self._answer = [], 0, None
+        self._run = self._trip(name)
+        return True
+
+    def cancel(self) -> None:
+        if self.state in ("running", "asking"):
+            self.robot.nav_cancel()
+            self.robot.drive(0.0, 0.0)
+            self.state, self._run = "cancelled", None
+            self._note("Stopped. The trip is cancelled")
+
+    def answer(self, yes: bool) -> None:
+        if self.state == "asking":
+            self._answer = yes
+
+    def tick(self) -> None:
+        if self._run is None:
+            return
+        try:
+            next(self._run)
+        except StopIteration:
+            self._run = None
+        except Failed as e:
+            self.robot.nav_cancel()
+            self.robot.drive(0.0, 0.0)
+            self.state, self._run = "failed", None
+            self._note(str(e), urgent=True)
+
+    def status(self) -> dict:
+        return {
+            "state": self.state,
+            "goal": self.goal,
+            "level": self.level,
+            "leg": self.leg,
+            "legs": [f"{leg.kind} {leg.level}>{leg.to_level} {leg.goal.name}" for leg in self.legs],
+            "text": self.text,
+            "reroutes": self.reroutes,
+            "blocked": sorted(self.blocked),
+        }
+
+    def _note(self, text: str, urgent: bool = False) -> None:
+        self.text = text
+        self.events.append((self.robot.now(), text))
+        self.robot.say(text, urgent)
+
+    # ---- the trip
+    def _trip(self, goal: str):
+        r = self.robot
+        while True:
+            here = self._here() or r.pose()
+            if here is None:
+                yield from self._until(lambda: r.pose() is not None, 30.0)
+                here = r.pose()
+                if here is None:
+                    raise Failed("I do not know where I am")
+            try:
+                self.legs = self.graph.route(
+                    self.level,
+                    here[0],
+                    here[1],
+                    goal,
+                    self.blocked,
+                    self.use,
+                    direct=self.level not in self.stepwise,
+                    cut=self.cuts.get(self.graph.piece(self.level, here[0], here[1]), ()),
+                )
+            except NoRoute:
+                why = f" ({', '.join(sorted(self.blocked))} blocked)" if self.blocked else ""
+                raise Failed(f"There is no way to {self._name(goal)}{why}") from None
+            self._note(self._plan_words(goal))
+            try:
+                for i, leg in enumerate(self.legs):
+                    self.leg = i
+                    nxt = self.legs[i + 1] if i + 1 < len(self.legs) else None
+                    if leg.kind == "drive":
+                        yield from self._drive(leg, nxt)
+                    elif leg.kind == "lift":
+                        yield from self._lift(leg)
+                    else:
+                        yield from self._stairs(leg)
+                self.state = "arrived"
+                self._note(f"You have arrived at {self._name(goal)}")
+                return
+            except Blocked as b:
+                r.nav_cancel()
+                r.drive(0.0, 0.0)
+                if b.edge.startswith("level "):
+                    self.stepwise.add(int(b.edge.split()[1]))
+                else:
+                    self.blocked.add(b.edge)
+                self.reroutes += 1
+                self._note(f"{b.why}. Looking for another way")
+
+    def _name(self, place: str) -> str:
+        return place.replace("_", " ")
+
+    def _plan_words(self, goal: str) -> str:
+        parts = []
+        for leg in self.legs:
+            if leg.kind == "lift":
+                parts.append(f"the lift to {self.graph.levels[leg.to_level]['name']}")
+            elif leg.kind == "stairs" and (not parts or not parts[-1].startswith("the stairs")):
+                parts.append("the stairs " + ("up" if leg.to_level > leg.level else "down"))
+        by = " by " + ", then ".join(parts) if parts else ""
+        return f"Going to {self._name(goal)}{by}"
+
+    # ---- small steps, shared
+    def _until(self, done, seconds: float):
+        """Wait (commanding nothing) until done() or the time is up; the result is done()."""
+        t0 = self.robot.now()
+        while not done() and self.robot.now() - t0 < seconds:
+            yield
+        return bool(done())
+
+    def _place(self, x: float, y: float, yaw: float) -> None:
+        """The chair is at this map pose now: later moves are measured from here by odometry."""
+        self._frame = ((x, y, yaw), self.robot.odom())
+
+    def _here(self) -> tuple[float, float, float] | None:
+        """The map pose by odometry since the chair was last placed (lift, stairwell)."""
+        if self._frame is None:
+            return None
+        (mx, my, myaw), (ox, oy, oyaw) = self._frame
+        x, y, yaw = self.robot.odom()
+        d = myaw - oyaw
+        c, s = math.cos(d), math.sin(d)
+        dx, dy = x - ox, y - oy
+        return mx + c * dx - s * dy, my + s * dx + c * dy, wrap(yaw + d)
+
+    def _turn(self, yaw: float, seconds: float = 40.0):
+        """On the spot to a map heading (by odometry). MANA lets a stopped chair turn."""
+        p, t0 = self.profile, self.robot.now()
+        while self.robot.now() - t0 < seconds:
+            err = wrap(yaw - self._here()[2])
+            if abs(err) < 0.04:
+                self.robot.drive(0.0, 0.0)
+                return True
+            w = max(-p.turn_rps, min(p.turn_rps, 2.0 * err))
+            self.robot.drive(0.0, w if abs(err) > 0.15 else math.copysign(0.15, err))
+            yield
+        self.robot.drive(0.0, 0.0)
+        return False
+
+    def _line(self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None):
+        """Along the line through (x, y) with heading yaw, forwards (v > 0) or backwards, until
+        the chair has passed (x, y) along it; stop(): give up now. True: there."""
+        t0 = self.robot.now()
+        c, s = math.cos(yaw), math.sin(yaw)
+        while self.robot.now() - t0 < seconds:
+            hx, hy, hyaw = self._here()
+            ahead = ((x - hx) * c + (y - hy) * s) * math.copysign(1.0, v)
+            if ahead <= 0.0:
+                self.robot.drive(0.0, 0.0)
+                return True
+            if stop is not None and stop():
+                break
+            side = -(hx - x) * s + (hy - y) * c  # left of the line: positive
+            steer = 1.5 * wrap(yaw - hyaw) - 1.0 * side * math.copysign(1.0, v)
+            speed = v if ahead > 0.3 else math.copysign(max(0.08, abs(v) * ahead / 0.3), v)
+            self.robot.drive(speed, max(-0.3, min(0.3, steer)))
+            yield
+        self.robot.drive(0.0, 0.0)
+        return False
+
+    # ---- drive: Nav2 on this level's map
+    def _drive(self, leg: Leg, nxt: Leg | None):
+        """One goal for the leg. If that fails, the level is driven junction by junction from
+        then on, so that the piece that cannot be passed is known and left out of the route."""
+        r = self.robot
+        self._frame = None  # the localisation is in charge again
+        steps = leg.level in self.stepwise
+        points = list(leg.nodes) if steps else [leg.goal]
+        for i, node in enumerate(points):
+            yaw = node.yaw
+            if node is leg.goal and nxt is not None and nxt.kind == "stairs":
+                yaw = self._stairs_yaw(nxt)
+            here = r.pose()
+            if here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15 and yaw is None:
+                continue
+            tries = 0
+            while True:
+                r.nav_start(node.x, node.y, yaw)
+                while r.nav_state() == "active":
+                    yield
+                if r.nav_state() == "reached":
+                    break
+                # not reached: a stop of MANA's (someone in the way) is waited out and the goal
+                # given again; a way Nav2 cannot find or follow is blocked
+                tries += 1
+                gone = tries > self.nav_retries
+                if not gone and r.mana().stop:
+                    self._note(f"Waiting: {r.mana().reason}")
+                    gone = not (yield from self._until(lambda: not r.mana().stop, self.wait_s))
+                if gone:
+                    raise Blocked(self._piece(leg, i if steps else None), self._blocked_words(leg))
+                yield from self._until(lambda: False, 2.0)  # the costmaps catch up
+
+    def _piece(self, leg: Leg, step: int | None) -> str:
+        """What to leave out after a drive failed: the corridor piece being driven; from where
+        the chair stands in a piece, that piece (and its junction ahead is not tried again from
+        here); on the first failure nothing yet: the level is then driven junction by junction."""
+        if step is None:
+            return f"level {leg.level}"
+        edge, here = leg.edges[step], self.robot.pose()
+        if "here" not in edge or here is None:
+            return edge
+        piece = self.graph.piece(leg.level, here[0], here[1])
+        if piece is None:
+            return edge
+        self.cuts.setdefault(piece, set()).add(leg.nodes[step].name)
+        return piece
+
+    def _blocked_words(self, leg: Leg) -> str:
+        return f"The way to {self._name(leg.goal.name.split('@')[0])} is blocked"
+
+    # ---- the lift
+    def _lift(self, leg: Leg):
+        r = self.robot
+        c = self.graph.connectors[leg.connector]
+        stop = leg.nodes[0]
+        yaw = stop.yaw
+        name = self.graph.levels[leg.to_level]["name"]
+        for attempt in range(3):
+            here = r.pose()
+            if here is None:
+                raise Blocked(leg.connector, "I lost my place at the lift")
+            self._place(*here)
+            yield from self._to(stop.x, stop.y, yaw)
+            self._note("Calling the lift" if attempt == 0 else "Calling the lift again")
+            if (yield from self._board(leg.connector, c, stop, leg.level)):
+                break
+        else:
+            raise Blocked(leg.connector, "I could not get into the lift")
+        # the level, and round to face the door while the lift goes
+        self._note(f"In the lift. Going to {name}")
+        r.lift_call(c, leg.to_level)
+        yield from self._turn(wrap(yaw + math.pi))
+        there = lambda: r.lift_level(c) == leg.to_level  # noqa: E731
+        if not (yield from self._until(there, self.lift_wait_s)):
+            r.lift_call(c, leg.to_level)
+            if not (yield from self._until(there, self.lift_wait_s)):
+                raise Failed(f"The lift did not reach {name}. I am in the lift")
+        self.level = leg.to_level
+        r.set_level(self.level, *self._here())
+        # out to the stop in the corridor. The door that opens as the lift arrives is fresh; one
+        # found open later must be seen shut first
+        for attempt in range(4):
+            if (yield from self._alight(c, stop, leg.to_level, 6.0 if attempt == 0 else 0.0)):
+                return
+        raise Failed(f"The lift's door at {name} did not open, or the way out is not clear")
+
+    def _board(self, name: str, c: dict, stop, level: int):
+        """From the stop into the cabin, once the door has opened on a clear doorway. In before
+        the door shuts (it has no sensors): past its line in time, or out again. True: inside."""
+        r, p = self.robot, self.profile
+        yaw, door = stop.yaw, c["door_m"]
+        half = c["width_m"] / 2 - 0.1
+        if not (yield from self._door_opens(c, level, c["back_m"] - 0.5, half)):
+            raise Blocked(name, "The lift did not come, or its doorway is not clear")
+        opened = r.now()
+        self._note("The lift is here. Going in")
+        cabin = (stop.x + math.cos(yaw) * c["cabin_m"], stop.y + math.sin(yaw) * c["cabin_m"])
+        rear_in = lambda: self._along(stop, yaw) - p.rear_m > door + 0.2  # noqa: E731
+        late = lambda: r.now() - opened > self.door_s and not rear_in()  # noqa: E731
+        done = lambda: late() or (rear_in() and r.mana().stop)  # noqa: E731
+        yield from self._line(*cabin, yaw, p.drive_mps, 30.0, stop=done)
+        if rear_in():
+            return True
+        if self._along(stop, yaw) + p.front_m > door - 0.2:  # the nose is in the doorway
+            self._note("Not in the lift in time. Backing out")
+            yield from self._line(stop.x, stop.y, yaw, -p.back_mps, 15.0)
+        return False
+
+    def _alight(self, c: dict, stop, level: int, fresh_s: float):
+        """From the cabin out into the corridor, nose first, once the door is open and the way
+        out clear. Not through in time: back into the cabin. True: out."""
+        r, p = self.robot, self.profile
+        yaw, door = stop.yaw, c["door_m"]
+        out = wrap(yaw + math.pi)
+        half = c["width_m"] / 2 - 0.1
+        reach = self._along(stop, yaw) + p.front_m
+        if not (yield from self._door_opens(c, level, reach, half, fresh_s)):
+            return False
+        opened = r.now()
+        self._note(f"{self.graph.levels[level]['name'].capitalize()}. Going out")
+        # as far as its rear well clear of the door: the corridor's far wall is close ahead, and
+        # MANA would hold the chair before the stop itself
+        d = max(0.0, door - p.rear_m - 0.4)
+        to = (stop.x + math.cos(yaw) * d, stop.y + math.sin(yaw) * d)
+        clear = lambda: self._along(stop, yaw) + p.rear_m < door - 0.2  # noqa: E731
+        late = lambda: r.now() - opened > self.door_s and not clear()  # noqa: E731
+        done = lambda: late() or (clear() and r.mana().stop)  # noqa: E731
+        yield from self._line(*to, out, p.drive_mps, 30.0, stop=done)
+        if clear():
+            return True
+        if self._along(stop, yaw) - p.front_m < door + 0.2:  # the nose is in the doorway
+            self._note("Not out of the lift in time. Backing in")
+            cabin = (stop.x + math.cos(yaw) * c["cabin_m"], stop.y + math.sin(yaw) * c["cabin_m"])
+            yield from self._line(*cabin, out, -p.back_mps, 15.0)
+        return False
+
+    def _along(self, stop, yaw: float) -> float:
+        """How far the chair is on from the lift's stop, along the way in."""
+        hx, hy, _ = self._here()
+        return (hx - stop.x) * math.cos(yaw) + (hy - stop.y) * math.sin(yaw)
+
+    def _door_opens(self, c: dict, level: int, depth: float, half: float, fresh_s: float = 0.0):
+        """Call the lift and wait for its door to open with the way through clear. The door must
+        first be seen shut, since one found open may shut at any moment (no door sensors);
+        unless it is seen open within fresh_s of the call (the lift has just arrived)."""
+        r = self.robot
+        t0 = called = r.now()
+        r.lift_call(c, level)
+        seen_shut = False
+        while r.now() - t0 < self.lift_wait_s:
+            clear = r.way_clear(depth, half)
+            if clear is False:
+                seen_shut = True
+                if r.now() - called > 25.0:  # shut for long: the call was lost, or it shut again
+                    called = r.now()
+                    r.lift_call(c, level)
+            elif clear and r.lift_level(c) == level and (seen_shut or r.now() - t0 < fresh_s):
+                return True
+            yield
+        return False
+
+    def _to(self, x: float, y: float, yaw: float, near: float = 0.1):
+        """A short move on wheels to a pose (by odometry): round, straight, round."""
+        p = self.profile
+        hx, hy, _ = self._here()
+        if math.hypot(x - hx, y - hy) > near:
+            face = math.atan2(y - hy, x - hx)
+            yield from self._turn(face)
+            yield from self._line(x, y, face, p.drive_mps * 0.5, 20.0)
+        return (yield from self._turn(yaw))
+
+    # ---- the stairs
+    def _stairs_yaw(self, leg: Leg) -> float:
+        """The heading to arrive with on the landing before a stairs leg."""
+        c = self.graph.connectors[leg.connector]
+        up = leg.to_level > leg.level
+        f = c["flights"][0] if up else c["flights"][-1]
+        a, b = (f["foot"], f["top"]) if up else (f["top"], f["foot"])
+        h = math.atan2(b[1] - a[1], b[0] - a[0])
+        return wrap(h + math.pi) if up and self.profile.climbs_backwards else h
+
+    def _stairs(self, leg: Leg):
+        r = self.robot
+        c = self.graph.connectors[leg.connector]
+        up = leg.to_level > leg.level
+        flights = c["flights"] if up else c["flights"][::-1]
+        if not (yield from self._fix(c)):
+            raise Blocked(leg.connector, "I cannot find my place in the stairwell")
+        if not up:
+            yield from self._ask_down(leg)
+        self._note(f"Taking the stairs {'up' if up else 'down'} on tracks")
+        for i, f in enumerate(flights):
+            ok = yield from (self._climb(c, f) if up else self._descend(c, f))
+            if not ok:
+                if i == 0 and not r.on_tracks() and abs(r.pitch()) < self.profile.level_rad:
+                    r.command("automatic")
+                    raise Blocked(leg.connector, "I could not get onto the stairs")
+                raise Failed("I am stopped on the stairs")
+        r.command("automatic")
+        self.level = leg.to_level
+        yield from self._fix(c)
+        r.set_level(self.level, *self._here())
+        self._note(f"{self.graph.levels[self.level]['name'].capitalize()}. On wheels again")
+
+    def _ask_down(self, leg: Leg):
+        """Nothing goes down a flight before the user has said yes; the yes goes to MANA too."""
+        r = self.robot
+        self.state, self._answer = "asking", True if self.auto_yes else None
+        self._note("Stairs down ahead. Say yes to go down on tracks", urgent=True)
+        yield from self._until(lambda: self._answer is not None, self.answer_wait_s)
+        self.state = "running"
+        if not self._answer:
+            raise Blocked(leg.connector, "Not going down the stairs")
+        r.command("yes")
+
+    def _fix(self, c: dict, tries: int = 20):
+        """Place the chair from the stairwell's walls (level, on wheels)."""
+        for _ in range(tries):
+            fix = self.robot.box_fix(c["box"])
+            if fix is not None:
+                self._place(*fix)
+                return True
+            yield
+        return False
+
+    def _landing(self, c: dict, y_edge: float) -> float:
+        """The middle (along the flights) of the landing that ends at y_edge."""
+        _x0, _x1, y0, y1 = c["box"]
+        feet = [f["foot"][1] for f in c["flights"]] + [f["top"][1] for f in c["flights"]]
+        far = y1 if y_edge >= max(feet) - 1e-6 else y0
+        return (y_edge + far) / 2
+
+    def _to_line(self, c: dict, x: float, y_edge: float, yaw: float):
+        """On a landing, on wheels: onto the flight's line x at the landing's middle, facing yaw.
+        Straight to the middle first (away from a flight's edge), then across, then round."""
+        p = self.profile
+        mid = self._landing(c, y_edge)
+        yield from self._fix(c, 5)
+        hx, hy, hyaw = self._here()
+        along = math.copysign(math.pi / 2, math.sin(hyaw))  # the chair lies along the flights
+        ok = yield from self._turn(along)
+        v = p.drive_mps * 0.5 if (mid - hy) * math.sin(along) > 0 else -p.back_mps
+        ok = ok and (yield from self._line(hx, mid, along, v, 30.0))
+        yield from self._fix(c, 5)
+        hx, hy, hyaw = self._here()
+        if abs(hx - x) > 0.08:
+            across = 0.0 if x > hx else math.pi
+            ok = ok and (yield from self._turn(across))
+            # the chair turns about a point ahead of base_link: stop short by that much
+            to = x - math.cos(across) * p.pivot_m
+            ok = ok and (yield from self._line(to, mid, across, p.drive_mps * 0.5, 30.0))
+        ok = ok and (yield from self._turn(yaw))
+        yield from self._fix(c, 5)
+        return ok
+
+    def _mode(self, tracks: bool, v: float = 0.0, seconds: float = 25.0):
+        """Ask MANA for the tracks (or the wheels) and wait until the chair is on them."""
+        r = self.robot
+        r.command("tracks" if tracks else "wheels")
+        t0 = r.now()
+        while r.now() - t0 < seconds:
+            if r.on_tracks() is tracks and r.now() - t0 > 2.0:
+                return True
+            r.drive(v, 0.0)
+            yield
+        return False
+
+    def _flight(self, x: float, y: float, yaw: float, v: float, length: float):
+        """On tracks along a flight to (x, y); a stop of MANA's is waited out. False: no progress
+        for a minute."""
+        r = self.robot
+        seconds = length / abs(v) * 2.0 + 60.0
+        t0, last, at = r.now(), r.now(), self._here()
+        gen = self._line(x, y, yaw, v, seconds)
+        for _ in gen:
+            here = self._here()
+            if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
+                at, last = here, r.now()
+            if r.now() - last > 60.0 or r.now() - t0 > seconds:
+                r.drive(0.0, 0.0)
+                return False
+            yield
+        hx, hy, _ = self._here()
+        c, s = math.cos(yaw), math.sin(yaw)
+        return ((x - hx) * c + (y - hy) * s) * math.copysign(1.0, v) <= 0.02
+
+    def _climb(self, c: dict, f: dict):
+        """Up one flight: rear (or nose) to it, to the first riser, tracks, up, wheels."""
+        p = self.profile
+        (fx, fy), (tx, ty) = f["foot"], f["top"]
+        up = math.copysign(1.0, ty - fy)
+        h = math.atan2(ty - fy, tx - fx)
+        yaw = wrap(h + math.pi) if p.climbs_backwards else h
+        sign = -1.0 if p.climbs_backwards else 1.0
+        if not (yield from self._to_line(c, fx, fy, yaw)):
+            return False
+        if not (yield from self._line(fx, fy - up * p.riser_gap_m, yaw, sign * p.back_mps, 40.0)):
+            return False
+        if not (yield from self._mode(True, sign * p.creep_mps)):
+            return False
+        length = abs(ty - fy) + p.riser_gap_m + p.park_m
+        ok = yield from self._flight(tx, ty + up * p.park_m, yaw, sign * p.stair_mps, length)
+        if not ok:
+            return False
+        return (yield from self._mode(False))
+
+    def _descend(self, c: dict, f: dict):
+        """Down one flight, nose first: to its top edge, tracks, down, wheels."""
+        p = self.profile
+        (fx, fy), (tx, ty) = f["foot"], f["top"]
+        down = math.copysign(1.0, fy - ty)
+        yaw = math.atan2(fy - ty, fx - tx)
+        if not (yield from self._to_line(c, tx, ty, yaw)):
+            return False
+        hy = self._here()[1]
+        v = p.drive_mps * 0.4 if (ty - down * p.top_gap_m - hy) * down > 0 else -p.back_mps
+        if not (yield from self._line(tx, ty - down * p.top_gap_m, yaw, v, 40.0)):
+            return False
+        if not (yield from self._mode(True)):
+            return False
+        length = abs(ty - fy) + p.top_gap_m + p.foot_clear_m
+        ok = yield from self._flight(fx, fy + down * p.foot_clear_m, yaw, p.down_mps, length)
+        if not ok:
+            return False
+        return (yield from self._mode(False))

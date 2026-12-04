@@ -1,0 +1,448 @@
+"""go_to carried out on a simulated chair and building (mana_sim.go_to): drives, the lift with
+its door that shuts on whatever is in it, the stairs on tracks, and what happens when a way is
+blocked. No ROS, no Gazebo: `Sim` is a few lines of kinematics on campus5's own graph."""
+
+import math
+from pathlib import Path
+
+import pytest
+from mana_sim.floor_graph import FloorGraph
+from mana_sim.go_to import TICK_S, GoTo, Mana, Profile, Robot, wrap
+
+CONFIG = Path(__file__).parents[1] / "config" / "campus5"
+GRAPH = FloorGraph.load(CONFIG)
+LIFT, STAIRS = GRAPH.connectors["lift"], GRAPH.connectors["stairs"]
+LOBBY = (20.5, 10.0, math.pi / 2)
+DOOR_Y = LIFT["stop"]["y"] + LIFT["door_m"]  # the lift door's line
+BACK_Y = LIFT["stop"]["y"] + LIFT["back_m"]  # the cabin's back wall
+OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = 12.0, 4.0, 1.5, 3.0
+
+
+class Sim(Robot):
+    """The chair (turns about a point ahead of base_link, as the SAHARA chair), Nav2 as a straight
+    drive that a cable across the corridor stops, MANA stopping for a wall ahead, the lift as
+    Gazebo's (its door opens on arrival, stays open 12 s and shuts whatever is in it), and the
+    stairwell's two flights."""
+
+    def __init__(self, level=0, pose=LOBBY, profile=None):
+        self.p = profile or Profile()
+        self.t = 0.0
+        self.level, (self.x, self.y, self.yaw) = level, pose
+        self.height = float(level)  # in storeys
+        self.cmd = (0.0, 0.0)
+        self.tracks, self.switch_until, self.switch_to = False, None, False
+        self.commands, self.said, self.levels_set = [], [], []
+        self.goal, self.nav = None, "reached"
+        self.cables = []  # (level, x): across the corridor there
+        self.lift_floor, self.lift_queue, self.lift_dead = 0, [], False
+        self.door, self.door_state, self.door_timer = 0.0, "shut", 0.0  # 0 shut .. 1 open
+        self.in_doorway = []  # (from s, to s): somebody stands in the lift's doorway
+        self.stops = []  # (from s, to s, reason): MANA stops for something else
+        self.crushed = self.on_flight_on_wheels = self.hit_wall = False
+        self.flight_log = []  # (tracks, moving the way it faces, going up) on a flight
+        self.calls = []
+
+    # ---- the world
+    def _flight(self):
+        """The flight under the chair: (its index, how far up it, 0..1), or None."""
+        x0, x1, _y0, _y1 = STAIRS["box"]
+        if not (x0 <= self.x <= x1):
+            return None
+        for i, f in enumerate(STAIRS["flights"]):
+            (fx, fy), (_tx, ty) = f["foot"], f["top"]
+            frac = (self.y - fy) / (ty - fy)
+            if abs(self.x - fx) < 0.9 and 0.0 < frac < 1.0:
+                return i, frac
+        return None
+
+    def _in_stairwell(self):
+        x0, x1, y0, y1 = STAIRS["box"]
+        return x0 <= self.x <= x1 and y0 <= self.y <= y1
+
+    def _ahead(self):
+        """The nearest thing on the chair's line ahead, from base_link (lift and corridor)."""
+        if abs(self.x - LIFT["stop"]["x"]) > 1.0 or self._in_stairwell():
+            return math.inf
+        facing_in = math.sin(self.yaw) > 0.7
+        facing_out = math.sin(self.yaw) < -0.7
+        things = []
+        at_level = self.lift_floor == self.level and self.door > 0.95
+        blocked = any(a <= self.t < b for a, b in self.in_doorway)
+        if facing_in:
+            if self.y < DOOR_Y and (not at_level or blocked):
+                things.append(DOOR_Y - self.y)
+            things.append(BACK_Y - self.y)
+        elif facing_out:
+            if self.y > DOOR_Y and (self.door < 0.95 or blocked):
+                things.append(self.y - DOOR_Y)
+            things.append(self.y - 15.0)
+        return min(things, default=math.inf)
+
+    def step(self):
+        dt = TICK_S
+        self.t += dt
+        # the undercarriage
+        if self.switch_until is not None and self.t >= self.switch_until:
+            self.tracks, self.switch_until = self.switch_to, None
+        # the lift
+        if self.door_state == "shut" and self.lift_queue and not self.lift_dead:
+            target = self.lift_queue[0]
+            if target == self.lift_floor:
+                self.lift_queue.pop(0)
+                self.door_state = "opening"
+            else:
+                self.door_timer += dt
+                if self.door_timer >= MOVE_S:
+                    self.door_timer = 0.0
+                    step = 1 if target > self.lift_floor else -1
+                    self.lift_floor += step
+                    if self.y > DOOR_Y:  # the chair rides with the cabin
+                        self.level += step
+                        self.height += step
+        elif self.door_state == "opening":
+            self.door = min(1.0, self.door + dt / SLIDE_S)
+            if self.door >= 1.0:
+                self.door_state, self.door_timer = "open", 0.0
+        elif self.door_state == "open":
+            self.door_timer += dt
+            if self.door_timer >= OPEN_S:
+                self.door_state = "shutting"
+        elif self.door_state == "shutting":
+            self.door = max(0.0, self.door - dt / SLIDE_S)
+            if self.y - self.p.rear_m < DOOR_Y < self.y + self.p.front_m:
+                if abs(self.x - LIFT["stop"]["x"]) < 1.0 and self.lift_floor == self.level:
+                    self.crushed = True
+            if self.door <= 0.0:
+                self.door_state, self.door_timer = "shut", 0.0
+        # Nav2: straight to its goal, unless a cable lies across the corridor on the way
+        if self.nav == "active":
+            gx, gy, gyaw = self.goal
+            for level, cx in self.cables:  # seen from 1.5 m: no way on
+                if level == self.level and (self.x - cx) * (gx - cx) < 0 and abs(self.x - cx) < 1.5:
+                    y_at = self.y + (gy - self.y) * (cx - self.x) / (gx - self.x)
+                    if 15.0 < y_at < 18.0:
+                        self.nav = "failed"
+            d = math.hypot(gx - self.x, gy - self.y)
+            if self.nav == "active" and not any(a <= self.t < b for a, b, _ in self.stops):
+                if d < 0.06:
+                    self.yaw = self.yaw if gyaw is None else gyaw
+                    self.nav = "reached"
+                else:
+                    stepd = min(d, 0.5 * dt)
+                    self.yaw = math.atan2(gy - self.y, gx - self.x)
+                    self.x += (gx - self.x) / d * stepd
+                    self.y += (gy - self.y) / d * stepd
+            return
+        # the chair's own drive: MANA lets a stopped chair turn and back away, not go forward
+        v, w = self.cmd
+        self.cmd = (0.0, 0.0)  # a command lasts one tick (the gate's watchdog)
+        if self.switch_until is not None:
+            v = w = 0.0
+        if self.mana().stop and v > 0:
+            v = 0.0
+        before = self._flight()
+        px, py = (
+            self.x + math.cos(self.yaw) * self.p.pivot_m,
+            self.y + math.sin(self.yaw) * self.p.pivot_m,
+        )
+        self.yaw = wrap(self.yaw + w * dt)
+        self.x = px - math.cos(self.yaw) * self.p.pivot_m + math.cos(self.yaw) * v * dt
+        self.y = py - math.sin(self.yaw) * self.p.pivot_m + math.sin(self.yaw) * v * dt
+        after = self._flight()
+        if after is not None:
+            if not self.tracks:
+                self.on_flight_on_wheels = True
+            if before is not None and before[0] == after[0] and abs(v) > 0.01:
+                self.height += (after[1] - before[1]) * 0.5
+                self.flight_log.append((self.tracks, v > 0, after[1] > before[1]))
+        elif self._in_stairwell():
+            self.height = round(self.height * 2) / 2  # on a landing
+            self.level = int(self.height) if self.height == int(self.height) else self.level
+        x0, x1, y0, y1 = STAIRS["box"]
+        if self._in_stairwell() and min(self.x - x0, x1 - self.x, self.y - y0, y1 - self.y) < 0.3:
+            self.hit_wall = True
+
+    # ---- Robot
+    def now(self):
+        return self.t
+
+    def pose(self):
+        return self.x, self.y, self.yaw
+
+    def odom(self):  # another frame than the map's: turned 0.7 rad and shifted
+        c, s = math.cos(0.7), math.sin(0.7)
+        return c * self.x - s * self.y + 5.0, s * self.x + c * self.y - 3.0, wrap(self.yaw + 0.7)
+
+    def pitch(self):
+        if self._flight() is not None:
+            return -0.24
+        return -0.8 if self.tracks else 0.0
+
+    def mana(self):
+        for a, b, reason in self.stops:
+            if a <= self.t < b:
+                return Mana(True, reason, self.tracks)
+        if not self.tracks and self._ahead() - self.p.front_m < 0.8:
+            return Mana(True, "Obstacle ahead, stopping", False)
+        return Mana(False, "Level ground", self.tracks)
+
+    def drive(self, v, w):
+        self.cmd = (v, w)
+
+    def command(self, name):
+        self.commands.append((round(self.t, 1), name))
+        if name in ("tracks", "wheels"):
+            self.switch_to, self.switch_until = name == "tracks", self.t + SWITCH_S
+
+    def on_tracks(self):
+        return None if self.switch_until is not None else self.tracks
+
+    def nav_start(self, x, y, yaw):
+        self.goal, self.nav = (x, y, yaw), "active"
+
+    def nav_state(self):
+        return self.nav
+
+    def nav_cancel(self):
+        if self.nav == "active":
+            self.nav = "failed"
+
+    def set_level(self, level, x, y, yaw):
+        self.levels_set.append((level, x, y, yaw))
+
+    def lift_call(self, connector, level):
+        self.calls.append((round(self.t, 1), level))
+        if level not in self.lift_queue:
+            self.lift_queue.append(level)
+
+    def lift_level(self, connector):
+        return self.lift_floor
+
+    def way_clear(self, depth_m, half_width_m):
+        return self._ahead() > depth_m
+
+    def box_fix(self, box):
+        if self.tracks or self._flight() is not None or not self._in_stairwell():
+            return None
+        return self.x, self.y, self.yaw
+
+    def say(self, text, urgent=False):
+        self.said.append(text)
+
+
+def run(go: GoTo, sim: Sim, seconds=3000.0, each=None):
+    while go.state in ("running", "asking") and sim.t < seconds:
+        go.tick()
+        sim.step()
+        if each is not None:
+            each()
+    return go.state
+
+
+def trip(goal, level=0, pose=LOBBY, **kw):
+    sim = Sim(level, pose)
+    go = GoTo(GRAPH, sim, level=level, **kw)
+    assert go.start(goal)
+    return go, sim
+
+
+def at(sim: Sim, name: str, within=0.2):
+    n = GRAPH.nodes[name]
+    return sim.level == n.level and math.hypot(sim.x - n.x, sim.y - n.y) < within
+
+
+def safe(sim: Sim):
+    return not (sim.crushed or sim.on_flight_on_wheels or sim.hit_wall)
+
+
+def test_a_room_on_the_same_floor():
+    go, sim = trip("room 101")
+    assert run(go, sim) == "arrived" and at(sim, "room_101")
+    assert sim.said[0] == "Going to room 101" and sim.said[-1] == "You have arrived at room 101"
+    assert go.reroutes == 0 and not sim.calls
+
+
+def test_another_floor_by_the_lift():
+    go, sim = trip("room 305")
+    assert run(go, sim) == "arrived" and at(sim, "room_305") and safe(sim)
+    assert sim.said[0] == "Going to room 305 by the lift to floor 3"
+    for line in ("Calling the lift", "The lift is here. Going in", "In the lift. Going to floor 3"):
+        assert line in sim.said
+    assert "Floor 3. Going out" in sim.said
+    # the map is changed in the cabin, with the chair's place there, facing the door
+    ((level, x, y, yaw),) = sim.levels_set
+    assert level == 2 and abs(x - LIFT["stop"]["x"]) < 0.15 and DOOR_Y < y < BACK_Y
+    assert abs(wrap(yaw + math.pi / 2)) < 0.1
+    assert go.level == 2 and go.reroutes == 0
+
+
+def test_the_lift_is_entered_only_through_a_door_seen_to_open():
+    """A door found open is not trusted (it may shut at any moment): the chair waits for it to
+    shut, calls again and goes in when it opens."""
+    go, sim = trip("room 205", pose=(LIFT["stop"]["x"], LIFT["stop"]["y"], math.pi / 2))
+    sim.door, sim.door_state, sim.door_timer = 1.0, "open", OPEN_S - 5.0  # open for 5 s more
+    assert run(go, sim) == "arrived" and safe(sim)
+    going_in = next(t for t, text in go.events if text == "The lift is here. Going in")
+    assert going_in > 5.0 + 2 * SLIDE_S  # not through the opening it found: shut, then open
+
+
+def test_somebody_in_the_doorway_is_waited_for():
+    go, sim = trip("room 205")
+    sim.in_doorway = [(0.0, 70.0)]
+    assert run(go, sim) == "arrived" and safe(sim)
+    going_in = next(t for t, text in go.events if text == "The lift is here. Going in")
+    assert going_in > 70.0 and go.reroutes == 0
+
+
+def test_held_in_the_doorway_the_chair_backs_out_and_tries_again():
+    """MANA stops the chair with its nose in the doorway (somebody steps in front): it does not
+    stay there for the door to shut on it."""
+    go, sim = trip("room 205", pose=(LIFT["stop"]["x"], LIFT["stop"]["y"], math.pi / 2))
+    hold = {}
+
+    def each():
+        nose = sim.y + sim.p.front_m
+        if "t" not in hold and sim.level == 0 and DOOR_Y - 0.1 < nose and sim.y < DOOR_Y:
+            hold["t"] = sim.t
+            sim.stops = [(sim.t, sim.t + 14.0, "Obstacle ahead, stopping")]
+
+    assert run(go, sim, each=each) == "arrived" and safe(sim)
+    assert "Not in the lift in time. Backing out" in sim.said
+    assert "Calling the lift again" in sim.said
+    assert at(sim, "room_205")
+
+
+def test_a_lift_that_does_not_come_is_left_for_the_stairs():
+    go, sim = trip("room 205")
+    sim.lift_dead = True
+    assert run(go, sim) == "arrived" and at(sim, "room_205") and safe(sim)
+    assert go.blocked == {"lift"} and go.reroutes == 1
+    assert "The lift did not come, or its doorway is not clear. Looking for another way" in sim.said
+    assert "Taking the stairs up on tracks" in sim.said
+
+
+def test_up_the_stairs_backwards_on_tracks_and_on_wheels_on_the_landings():
+    go, sim = trip("room 205", use=("stairs",))
+    assert run(go, sim) == "arrived" and at(sim, "room_205") and safe(sim)
+    assert sim.flight_log and all(tracks for tracks, _f, _u in sim.flight_log)
+    assert all(up and not forwards for _t, forwards, up in sim.flight_log)  # rear first, upwards
+    names = [name for _t, name in sim.commands]
+    assert names == ["tracks", "wheels", "tracks", "wheels", "automatic"]  # two flights
+    assert "yes" not in names  # nothing to ask on the way up
+    assert sim.levels_set[-1][0] == 1 and go.level == 1
+    assert "Floor 2. On wheels again" in sim.said
+
+
+def test_down_the_stairs_only_after_a_yes_and_nose_first():
+    start = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, 0.0)
+    go, sim = trip("lobby", level=1, pose=start, use=("stairs",))
+    sim.lift_floor = 1
+    while go.state == "running" and sim.t < 600:
+        go.tick()
+        sim.step()
+    assert go.state == "asking" and go.text == "Stairs down ahead. Say yes to go down on tracks"
+    waited_at = (sim.x, sim.y)
+    for _ in range(300):  # 30 s with no answer: it stands still, on wheels, on the landing
+        go.tick()
+        sim.step()
+    assert (sim.x, sim.y) == waited_at and not sim.tracks and not sim.flight_log
+    go.answer(True)
+    assert run(go, sim) == "arrived" and at(sim, "lobby") and safe(sim)
+    names = [name for _t, name in sim.commands]
+    assert names == ["yes", "tracks", "wheels", "tracks", "wheels", "automatic"]
+    assert all(t and forwards and not up for t, forwards, up in sim.flight_log)  # nose first
+    assert go.level == 0
+
+
+def test_a_no_at_the_stairs_is_obeyed():
+    start = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, 0.0)
+    go, sim = trip("lobby", level=1, pose=start, use=("stairs",))
+    while go.state == "running" and sim.t < 600:
+        go.tick()
+        sim.step()
+    go.answer(False)
+    assert run(go, sim) == "failed" and safe(sim)
+    assert not sim.flight_log and sim.level == 1
+    assert "Not going down the stairs. Looking for another way" in sim.said
+    assert sim.said[-1] == "There is no way to lobby (stairs blocked)"
+
+
+def test_an_unanswered_question_is_a_no():
+    start = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, 0.0)
+    go, sim = trip("lobby", level=1, pose=start, use=("stairs",), answer_wait_s=20.0)
+    assert run(go, sim) == "failed" and not sim.flight_log and sim.level == 1
+
+
+def test_a_cable_across_the_corridor_is_passed_through_the_classrooms():
+    stop = (LIFT["stop"]["x"], LIFT["stop"]["y"], 0.0)
+    go, sim = trip("room 205", level=1, pose=stop)
+    sim.cables = [(1, 20.75)]
+    assert run(go, sim) == "arrived" and at(sim, "room_205")
+    # the straight drive fails, then junction by junction the piece with the cable is found
+    assert go.blocked == {"c13@1-c21@1"} and go.stepwise == {1} and go.reroutes == 2
+    assert "The way to room 205 is blocked. Looking for another way" in sim.said
+
+
+def test_a_cable_across_a_dead_end_is_said_not_driven_over():
+    stop = (LIFT["stop"]["x"], LIFT["stop"]["y"], 0.0)
+    go, sim = trip("corridor east 4", level=3, pose=stop)
+    sim.cables = [(3, 44.35)]
+    assert run(go, sim) == "failed"
+    assert sim.x < 44.35 and sim.level == 3
+    assert sim.said[-1] == "There is no way to corridor east 4 (c42@3-c46@3 blocked)"
+
+
+def test_a_stop_of_manas_on_the_way_is_waited_out_not_taken_for_a_blocked_way():
+    go, sim = trip("room 105")
+    sim.stops = [(5.0, 40.0, "Obstacle ahead, stopping")]
+    fails = {"n": 0}
+    real = sim.nav_state
+
+    def nav_state():  # Nav2 gives up once while MANA holds the chair (no progress)
+        if 20.0 < sim.t < 21.0 and sim.nav == "active" and fails["n"] == 0:
+            fails["n"], sim.nav = 1, "failed"
+        return real()
+
+    sim.nav_state = nav_state
+    assert run(go, sim) == "arrived" and at(sim, "room_105")
+    assert "Waiting: Obstacle ahead, stopping" in sim.said and go.reroutes == 0
+
+
+def test_a_place_nobody_knows_and_a_cancelled_trip():
+    sim = Sim()
+    go = GoTo(GRAPH, sim)
+    assert not go.start("the moon") and go.state == "idle"
+    assert sim.said == ["I do not know a place called the moon"]
+    assert go.start("room 305")
+    for _ in range(100):
+        go.tick()
+        sim.step()
+    go.cancel()
+    assert go.state == "cancelled" and sim.nav != "active"
+    before = (sim.x, sim.y)
+    for _ in range(50):
+        go.tick()
+        sim.step()
+    assert (sim.x, sim.y) == before
+
+
+def test_wheels_only_and_no_lift_is_no_way():
+    go, sim = trip("room 205", use=("lift",))
+    sim.lift_dead = True
+    assert run(go, sim) == "failed" and sim.level == 0
+    assert sim.said[-1] == "There is no way to room 205 (lift blocked)"
+
+
+def test_the_roof_and_back_down_by_the_lift():
+    go, sim = trip("roof")
+    assert run(go, sim) == "arrived" and at(sim, "roof") and go.level == 5 and safe(sim)
+    assert go.start("lobby")
+    assert run(go, sim, seconds=sim.t + 3000) == "arrived" and at(sim, "lobby") and go.level == 0
+    assert safe(sim) and [s[0] for s in sim.levels_set] == [5, 0]
+
+
+@pytest.mark.parametrize("floor", [2, 3, 4, 5])
+def test_every_floor_by_the_stairs(floor):
+    go, sim = trip(f"room {floor}01", use=("stairs",))
+    assert run(go, sim, seconds=6000) == "arrived" and at(sim, f"room_{floor}01") and safe(sim)
+    assert go.level == floor - 1

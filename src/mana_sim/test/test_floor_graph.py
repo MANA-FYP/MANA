@@ -1,0 +1,140 @@
+"""The building as a graph and the routes through it (mana_sim.floor_graph), on campus5's own
+files and on the two-floor test building. No ROS, no Gazebo."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+from mana_sim.campus_world import CORR, LANDING_Y, LIFT_DOOR, STAIR, STAIR_SPINE, occupancy
+from mana_sim.floor_graph import FloorGraph, NoRoute
+
+from mana_sim import campus_small, campus_world
+
+CONFIG = Path(__file__).parents[1] / "config" / "campus5"
+LOBBY = (0, 20.5, 10.0)
+
+
+@pytest.fixture(scope="module")
+def graph():
+    return FloorGraph.load(CONFIG)
+
+
+def kinds(legs):
+    return [(leg.kind, leg.level, leg.to_level, leg.goal.name) for leg in legs]
+
+
+def test_a_room_on_the_same_floor_is_one_drive(graph):
+    assert kinds(graph.route(*LOBBY, "room_101")) == [("drive", 0, 0, "room_101")]
+
+
+def test_another_floor_goes_by_the_lift(graph):
+    assert kinds(graph.route(*LOBBY, "room_305")) == [
+        ("drive", 0, 0, "lift@0"),
+        ("lift", 0, 2, "lift@2"),
+        ("drive", 2, 2, "room_305"),
+    ]
+
+
+def test_with_the_lift_blocked_it_takes_the_stairs_a_storey_at_a_time(graph):
+    legs = graph.route(*LOBBY, "room_305", blocked={"lift"})
+    assert kinds(legs) == [
+        ("drive", 0, 0, "stairs@0"),
+        ("stairs", 0, 1, "stairs@1"),
+        ("stairs", 1, 2, "stairs@2"),
+        ("drive", 2, 2, "room_305"),
+    ]
+    assert [leg.connector for leg in legs] == ["", "stairs", "stairs", ""]
+
+
+def test_stairs_only_when_asked_and_down_costs_more_than_up(graph):
+    up = graph.route(*LOBBY, "room_205", use=("stairs",))
+    assert [leg.kind for leg in up] == ["drive", "stairs", "drive"]
+    down = graph.route(1, 37.2, 13.4, "lobby", use=("stairs",))
+    assert down[1].kind == "stairs" and (down[1].level, down[1].to_level) == (1, 0)
+    assert down[1].cost_s > up[1].cost_s
+
+
+def test_a_robot_on_wheels_only_has_no_way_without_the_lift(graph):
+    with pytest.raises(NoRoute):
+        graph.route(*LOBBY, "room_305", blocked={"lift"}, use=("lift",))
+
+
+def test_a_blocked_corridor_piece_is_passed_through_the_two_classrooms(graph):
+    # floor 2: the cable lies across the corridor between B's door and F's (c13-c21)
+    legs = graph.route(1, 10.0, 16.3, "room_205", blocked={"c13@1-c21@1"})
+    names = [n.name for n in legs[0].nodes]
+    assert len(legs) == 1 and names[-1] == "room_205"
+    assert names.index("room_202") < names.index("room_203") < names.index("c27@1")
+    assert "c13@1-c21@1" not in legs[0].edges
+    # not blocked: straight there, no junctions named
+    assert [n.name for n in graph.route(1, 10.0, 16.3, "room_205")[0].nodes] == ["room_205"]
+
+
+def test_a_blocked_dead_end_has_no_way(graph):
+    # floor 4: the cable across the corridor east of H's door; nothing goes round it
+    with pytest.raises(NoRoute):
+        graph.route(3, 10.0, 16.3, "corridor_east_4", blocked={"c42@3-c46@3"})
+    assert graph.route(3, 10.0, 16.3, "room_410", blocked={"c42@3-c46@3"})
+
+
+def test_the_roof_and_the_street_are_reached(graph):
+    assert kinds(graph.route(2, 37.2, 13.4, "roof"))[1] == ("lift", 2, 5, "lift@5")
+    legs = graph.route(3, 37.2, 13.4, "bus_stop")
+    assert kinds(legs)[1] == ("lift", 3, 0, "lift@0") and legs[-1].goal.name == "bus_stop"
+
+
+def test_what_a_user_says_finds_the_place(graph):
+    assert graph.find("Room 305") == "room_305"
+    assert graph.find("305") == "room_305"
+    assert graph.find("the roof") == "roof"
+    assert graph.find("lift 3") == "lift_3"
+    assert graph.find("nowhere") is None
+    assert graph.find("stairs_top_3") is None  # a hazard is not a destination
+    assert len(graph.places) >= 80
+
+
+def test_every_place_can_be_reached_from_the_lobby(graph):
+    for name in graph.places:
+        assert graph.route(*LOBBY, name), name
+
+
+def test_the_connectors_match_the_world(graph):
+    """The lift's stop faces its door from the corridor, and the flights are where the generator
+    builds them; every stop is a free cell of its level's map."""
+    lift, stairs = graph.connectors["lift"], graph.connectors["stairs"]
+    assert lift["stop"]["x"] == pytest.approx(sum(LIFT_DOOR) / 2)
+    assert CORR[0] + 0.6 < lift["stop"]["y"] < CORR[1] - 0.6
+    assert lift["stop"]["y"] + lift["door_m"] == pytest.approx(CORR[1] - 0.125, abs=0.01)
+    assert lift["width_m"] == pytest.approx(LIFT_DOOR[1] - LIFT_DOOR[0])
+    assert stairs["box"] == list(STAIR)
+    a, b = stairs["flights"]
+    assert a["foot"] == [pytest.approx((STAIR[0] + STAIR_SPINE[0]) / 2), LANDING_Y]
+    assert b["top"] == [pytest.approx((STAIR_SPINE[1] + STAIR[1]) / 2, abs=0.01), LANDING_Y]
+    assert a["top"][1] == b["foot"][1] == pytest.approx(LANDING_Y - 9 * campus_world.TREAD)
+    site = campus_world.build()
+    for k in graph.levels:
+        grid = occupancy(site, k)
+        x0, _x1, _y0, y1 = campus_world.level_bounds(k)
+        for name in (f"lift@{k}", f"stairs@{k}"):
+            n = graph.nodes[name]
+            row, col = int((y1 - n.y) / campus_world.RES), int((n.x - x0) / campus_world.RES)
+            assert grid[row, col] == 254, name
+
+
+def test_the_two_floor_building_uses_the_same_graph(tmp_path):
+    campus_small.write(tmp_path)
+    assert (tmp_path / "campus2.sdf").read_text().count('<world name="campus2">') == 1
+    assert campus_world.LEVELS == 5 and campus_world.WORLD == "campus5"  # put back
+    places = yaml.safe_load((tmp_path / "maps" / "destinations.yaml").read_text())
+    assert sorted(places["levels"]) == [0, 1, 2]
+    g = FloorGraph.load(tmp_path / "maps")
+    assert kinds(g.route(*LOBBY, "room_205")) == [
+        ("drive", 0, 0, "lift@0"),
+        ("lift", 0, 1, "lift@1"),
+        ("drive", 1, 1, "room_205"),
+    ]
+    assert kinds(g.route(*LOBBY, "roof", blocked={"lift"}))[1:3] == [
+        ("stairs", 0, 1, "stairs@1"),
+        ("stairs", 1, 2, "stairs@2"),
+    ]
+    assert "<actor" not in (tmp_path / "campus2.sdf").read_text()  # no walking people
