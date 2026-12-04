@@ -1,15 +1,20 @@
 """A sound zone of the city world, through the demo's listener to the core's sound rule (#378). The
 model is a stand-in here: it hears a siren in any window that is not silent."""
 
+import sys
 from pathlib import Path
 
 import numpy as np
-from mana_sim.sound_zones import SOUND_ZONES, load
 
-from demo.sounds import CLASSES, Listener
-from mana_core import decision as d
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src" / "mana_sim"))
 
-CLIPS = Path(__file__).resolve().parents[1] / "src" / "mana_sim" / "sounds"
+from mana_sim.sound_zones import SOUND_ZONES, load  # noqa: E402
+
+from demo.sounds import CLASSES, Listener  # noqa: E402
+from mana_core import decision as d  # noqa: E402
+
+CLIPS = ROOT / "src" / "mana_sim" / "sounds"
 
 
 def score(window: np.ndarray) -> np.ndarray:
