@@ -15,6 +15,7 @@ import yaml
 from mana_core.decision import Mode
 
 DRIVE, STAIR = "drive", "stair"  # words of SAHARA's /sahara/mode
+DOWN_REASON = "Going down the stairs on tracks"  # the core's, after a yes (mana_core.decision)
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
 

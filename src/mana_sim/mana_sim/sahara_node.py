@@ -1,8 +1,10 @@
 """ROS 2 node: MANA on the SAHARA wheelchair (mana_sim.sahara).
 
 - drive_request (the core) -> sahara/mode: WHEELS is "drive", TRACKS is "stair", sent once the
-  chair is reversing against the step and the core asks for no stop. It sends nothing else to the
-  chair: it neither drives nor stops it.
+  chair is reversing against the step on a request decided for reversing (behind) that asks for
+  no stop. A request for tracks decided for forward is for SAHARA only the way down after the
+  user's yes (sahara.DOWN_REASON); any other is not passed to the mode map. It sends nothing else
+  to the chair: it neither drives nor stops it.
 - sahara/imu and joint_states -> motion, for the core: the slope the chair is on, without the lean
   of Stair mode. And front/motion and rear/motion, for the two depth nodes: the pitch of the body
   the cameras are fixed to, mirrored for the one looking back.
@@ -23,7 +25,7 @@ import os
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
-from mana_core.decision import NARROW_PASSAGE
+from mana_core.decision import NARROW_PASSAGE, Mode
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -52,7 +54,7 @@ class SaharaNode(Node):
         self.slope = 0.0
         self.speed = 0.0
         self.tilt: tuple[float, float, float] | None = None  # the body's (pitch, roll, time)
-        self.request: tuple[int, bool, float] | None = None  # mode, stop, when
+        self.request: tuple[int | None, bool, float] | None = None  # mode, stop, when
         self.command: tuple[float, float] = (0.0, 0.0)  # forward speed commanded, when
 
         self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
@@ -75,7 +77,12 @@ class SaharaNode(Node):
         return self.get_clock().now().nanoseconds / 1e9
 
     def on_request(self, m: DriveRequest) -> None:
-        self.request = (int(m.mode), bool(m.stop), self.now())
+        mode = int(m.mode)
+        # SAHARA climbs backwards: a request for tracks decided for forward is not one to change
+        # for, but for the way down after the user's yes, which is taken forward
+        if mode == Mode.TRACKS and not m.behind and m.reason != sahara.DOWN_REASON:
+            mode = None
+        self.request = (mode, bool(m.stop), self.now())
 
     def on_command(self, m: Twist) -> None:
         self.command = (float(m.linear.x), self.now())
