@@ -1,0 +1,36 @@
+# MANA on the megabot (a four-wheel diff-drive robot from another team, run in Gazebo), for
+# launch/robot_gate.launch.py. The numbers are read from its URDF (mws.urdf); distances are in
+# metres ahead of its base_link, along the robot.
+#   footprint: front of the body 0.35 m ahead of base_link (collision box), 0.74 m wide over the
+#   wheels; the camera and the 2D lidar share one link 0.26 m ahead of base_link, 0.72 m above
+#   the ground, level (pitch 0).
+mana_core:
+  ros__parameters:
+    use_sim_time: true
+    front_wheels_m: 0.35
+    front_tracks_m: 0.35  # no tracks: the same front
+    camera_m: 0.26
+    depth_camera_m: 0.26
+    lidar_m: 0.26
+    lidar_height_m: 0.72
+    # the stop allowance: the gate's top speed, then a guess at the reaction and the braking (the
+    # robot's real values are not known)
+    top_mps: 1.2
+    reaction_s: 0.5
+    decel_mps2: 3.0
+    ground_sensors: 1  # the 3D camera only (no RGB stairs classifier on this robot)
+    depth_required: true  # the 3D camera is the only sensor that sees a drop: slow without it
+mana_depth_ground:
+  ros__parameters:
+    use_sim_time: true
+    camera_height_m: 0.72
+    camera_pitch_rad: 0.0
+    device_width_m: 0.74
+    body_m: 0.09  # the body's front, ahead of the camera
+    floor_noise_per_m2: 0.0  # Gazebo's depth camera has no noise
+mana_gate:
+  ros__parameters:
+    use_sim_time: true
+    top_mps: 1.2
+    reverse_mps: 0.3
+    device_width_m: 0.74
