@@ -295,6 +295,14 @@ class SaharaGate(RobotGate):
             ahead = sr.meeting(self.tracker.moving(), (x, y, yaw), fp, *self.sent, st)
             if ahead < found.distance_m or (found.label and ahead <= st.ahead_max_m):
                 found = sr.Report(ahead, 0.0, "")
+                walkers = [
+                    (round(w.x, 2), round(w.y, 2), round(w.vx, 2), round(w.vy, 2), w.seen)
+                    for w in self.tracker.moving()
+                ]
+                self.get_logger().info(
+                    f"walker coming into the path {ahead:.2f} m on: {walkers}",
+                    throttle_duration_sec=1.0,
+                )
         r = ObstacleReport()
         r.header.stamp = self.get_clock().now().to_msg()
         r.header.frame_id = "base_link"
