@@ -2,8 +2,11 @@
 (mana_perception.detection.to_obstacles, ground)."""
 
 import math
+import sys
+from pathlib import Path
 
-from mana_perception import detection as det
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mana_perception"))
+from mana_perception import detection as det  # noqa: E402
 
 W, H = 640, 480
 FX = (W / 2) / math.tan(0.6)  # the SAHARA chair's front camera: 1.2 rad wide

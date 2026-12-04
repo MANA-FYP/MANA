@@ -229,8 +229,10 @@ class RobotGate(Node):
         self.solid = (at, xy)
         found = sr.report(xy, self.fp, self.sst)
         pose = self.pose_at(now)
-        if pose is not None:
-            ahead = sr.meeting(self.tracker.moving(), pose, self.fp, *self.sent, self.sst)
+        fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
+        motion = sr.walker_check(self.driver if fresh else (0.0, 0.0))
+        if pose is not None and motion is not None:
+            ahead = sr.meeting(self.tracker.moving(), pose, self.fp, *motion, self.sst)
             if ahead < found.distance_m or (found.label and ahead <= self.sst.ahead_max_m):
                 found = sr.Report(ahead, 0.0, "")  # a walker coming into the path
         r = ObstacleReport()

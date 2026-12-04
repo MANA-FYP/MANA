@@ -174,3 +174,11 @@ def test_litter_beside_a_front_corner_is_seen_and_not_driven_onto():
     assert sr.hold(xy, FP, -0.2, 0.0) == (-0.2, 0.0, "")  # backing away is let through
     floor = np.array([[x, y, 0.0] for x in np.linspace(-1, 2, 7) for y in np.linspace(-1, 1, 5)])
     assert len(sr.solid(floor, FP)) == 0
+
+
+def test_walkers_are_checked_against_the_move_the_driver_asks_for():
+    """The SAHARA chair, campus, 5 Dec: standing, it was stopped over and over for people walking
+    by on the corridor's other side (the check took the standing command)."""
+    assert sr.walker_check((0.0, 0.0)) is None
+    assert sr.walker_check((0.4, 0.0)) == (0.4, 0.0)
+    assert sr.walker_check((0.0, 0.3)) == (0.0, 0.3)

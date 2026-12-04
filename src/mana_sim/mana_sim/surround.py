@@ -376,3 +376,15 @@ def meeting(
             if gap(body, fp)[0] <= w.radius + st.side_m:
                 return max(0.0, forward * t)
     return math.inf
+
+
+def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:
+    """The motion walkers are checked against (meeting): the one the driver asks for, not the one
+    last sent; None when the driver asks the robot to stand. Checked against the last command
+    sent, a standing robot was stopped over and over for people walking by on a corridor's other
+    side (the SAHARA chair, Gazebo, campus, 5 Dec): a stop changes nothing for a robot that is not
+    asked to move, and one asked to move is checked for that move."""
+    fwd, turn = asked
+    if abs(fwd) < 1e-3 and abs(turn) < 1e-3:
+        return None
+    return fwd, turn
