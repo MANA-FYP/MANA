@@ -5,6 +5,8 @@
     ros2 launch mana_sim world.launch.py stub:=true       # also the scripted perception stub
     ros2 launch mana_sim world.launch.py detector:=true   # also the object detector on the camera
     ros2 launch mana_sim world.launch.py world:=/path/to/world.sdf   # another world, for a scenario
+    ros2 launch mana_sim world.launch.py world:=mana_city   # one of the package's worlds, by name
+    ros2 launch mana_sim world.launch.py world:=mana_city city_ready:=true   # and fetched buildings
     ros2 launch mana_sim world.launch.py sensors:=false   # no cameras and lidar (no GPU, as in CI)
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
@@ -26,6 +28,7 @@ ros2 run mana_core core_node --ros-args --params-file <mana_sim share>/config/co
 import os
 import shutil
 import tempfile
+from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -43,6 +46,8 @@ from launch_ros.parameter_descriptions import ParameterValue
 from mana_sim.frames import BASE, SENSORS, depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
 from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
+
+from mana_sim import city
 
 
 def bare_world(world: str) -> str:
@@ -91,12 +96,50 @@ def chair_with_3d_lidar(models: str) -> str:
     return folder
 
 
+def world_file(world: str, share: str) -> str:
+    """world:= as a path, as it is; or the name of one of the package's worlds (mana_city)."""
+    named = os.path.join(share, "worlds", f"{world}.sdf")
+    plain = os.sep not in world and not world.endswith(".sdf") and not os.path.exists(world)
+    return named if plain and os.path.isfile(named) else world
+
+
+def ready_city(world: str, assets: str) -> tuple[str, list[str]]:
+    """The city world with the ready buildings fetched by tools/fetch_city_assets.py (assets:
+    their folder, "": the default), and the folders Gazebo needs for their models. With none
+    fetched, the world as it was, and a line that says so."""
+    c = city.build()
+    extra, paths, missing = city.ready(c, Path(assets) if assets else city.default_assets())
+    for what in missing:
+        print(f"[world.launch] mana_city: {what}; {city.FETCH_HINT}")
+    if not paths:
+        print("[world.launch] mana_city: no ready building to add, the plain city is loaded")
+        return world, []
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, part = tempfile.mkstemp(dir=folder, suffix=".sdf")
+    with os.fdopen(fd, "w") as out:
+        out.write(city.to_sdf(c, extra=extra))
+    path = os.path.join(folder, "mana_city_ready.sdf")
+    os.replace(part, path)
+    return path, paths
+
+
 def gazebo(context):
     """Gazebo, with the window or headless. sensors:=false starts it on the world with no cameras
     and no lidar (a machine with no GPU), which is made only then."""
+    share = get_package_share_directory("mana_sim")
     world = LaunchConfiguration("world").perform(context) or os.path.join(
-        get_package_share_directory("mana_sim"), "worlds", "mana_route.sdf"
+        share, "worlds", "mana_route.sdf"
     )
+    world = world_file(world, share)
+    more_models = []
+    if LaunchConfiguration("city_ready").perform(context) == "true":
+        if os.path.basename(world) == "mana_city.sdf":
+            world, more_models = ready_city(
+                world, LaunchConfiguration("city_assets").perform(context)
+            )
+        else:
+            print("[world.launch] city_ready:=true is for world:=mana_city only: not used")
     payload_kg = float(LaunchConfiguration("payload_kg").perform(context))
     if payload_kg > 0:
         world = with_payload(world, payload_kg)
@@ -105,14 +148,13 @@ def gazebo(context):
     headless = LaunchConfiguration("headless").perform(context) == "true"
     server = ["-s", "--headless-rendering"] if headless else []
     env = {}
+    first = []  # folders before the package's models on Gazebo's resource path
+    models = os.path.join(share, "models")
     if LaunchConfiguration("lidar").perform(context) == "3d":
-        models = os.path.join(get_package_share_directory("mana_sim"), "models")
-        env["GZ_SIM_RESOURCE_PATH"] = (
-            chair_with_3d_lidar(models)
-            + os.pathsep
-            + models
-            + os.pathsep
-            + os.environ.get("GZ_SIM_RESOURCE_PATH", "")
+        first = [chair_with_3d_lidar(models)]
+    if first or more_models:
+        env["GZ_SIM_RESOURCE_PATH"] = os.pathsep.join(
+            [*first, models, *more_models, os.environ.get("GZ_SIM_RESOURCE_PATH", "")]
         )
     return [
         ExecuteProcess(cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env)
@@ -151,6 +193,16 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "world", default_value="", description="a world file to use instead of the route"
+            ),
+            DeclareLaunchArgument(
+                "city_ready",
+                default_value="false",
+                description="world:=mana_city with the buildings of tools/fetch_city_assets.py",
+            ),
+            DeclareLaunchArgument(
+                "city_assets",
+                default_value="",
+                description="their folder; empty: ~/.mana/city_assets (or MANA_CITY_ASSETS)",
             ),
             DeclareLaunchArgument(
                 "weights", default_value="yolo26n.pt", description="the object detector's weights"
