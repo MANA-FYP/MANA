@@ -37,6 +37,9 @@ class Profile:
     # MANA's gate takes a flight up by itself once it sees the stairs ahead (the SAHARA gate:
     # it turns the chair round, backs it to the first riser, brings the tracks down, climbs)
     gate_flights: bool = True
+    # how near the nose goes to a flight's first riser while MANA is left to take it: the gate
+    # turns the chair round where it stands, and its rear swings 0.79 m about the turning point
+    nose_gap_m: float = 0.45
     # from base_link, on wheels: to the footrest's front, to the tracks' rear end, and to the
     # point the chair turns about on the spot (measured in Gazebo: 0.19 m ahead of base_link)
     front_m: float = 0.74
@@ -174,6 +177,7 @@ class GoTo:
     _answer: bool | None = None
     _yes_at: float = -math.inf  # when MANA's question was last answered
     _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
+    _held: bool = False  # the choice of wheels or tracks is held with MANA (_hold)
 
     # ---- the user's side
     def start(self, text: str) -> bool:
@@ -195,6 +199,7 @@ class GoTo:
         if self.state in ("running", "asking"):
             self.robot.nav_cancel()
             self.robot.drive(0.0, 0.0)
+            self._release()
             self.state, self._run = "cancelled", None
             self._note("Stopped. The trip is cancelled")
 
@@ -212,6 +217,7 @@ class GoTo:
         except Failed as e:
             self.robot.nav_cancel()
             self.robot.drive(0.0, 0.0)
+            self._release()
             self.state, self._run = "failed", None
             self._note(str(e), urgent=True)
 
@@ -268,12 +274,14 @@ class GoTo:
                         yield from self._lift(leg)
                     else:
                         yield from self._stairs(leg)
+                self._release()
                 self.state, self._frame = "arrived", None
                 self._note(f"You have arrived at {self._name(goal)}")
                 return
             except Blocked as b:
                 r.nav_cancel()
                 r.drive(0.0, 0.0)
+                self._release()
                 if b.edge.startswith("level "):
                     self.stepwise.add(int(b.edge.split()[1]))
                 else:
@@ -301,6 +309,22 @@ class GoTo:
         while not done() and self.robot.now() - t0 < seconds:
             yield
         return bool(done())
+
+    def _hold(self) -> None:
+        """In a stairwell the choice of wheels or tracks is go_to's, held with MANA as the
+        user's (UserCommand WHEELS: MANA's manual mode, on wheels). MANA's stops and its
+        question before stairs down hold as ever. What it does not do then is start a flight by
+        itself while the chair is still coming through the door or being lined up on a landing:
+        its gate turns the chair round where it stands and backs it up the flight."""
+        if not self._held:
+            self._held = True
+            self.robot.command("wheels")
+
+    def _release(self) -> None:
+        """MANA's own choice of wheels or tracks again."""
+        if self._held:
+            self._held = False
+            self.robot.command("automatic")
 
     def _place(self, x: float, y: float, yaw: float) -> None:
         """The chair is at this map pose now: later moves are measured from here by odometry."""
@@ -386,6 +410,7 @@ class GoTo:
         """A Nav2 goal, given again after a stop of MANA's; Blocked when Nav2 cannot do it."""
         r = self.robot
         tries = 0
+        self._release()
         while True:
             r.nav_start(node.x, node.y, yaw)
             while r.nav_state() == "active":
@@ -414,6 +439,9 @@ class GoTo:
         if here is None:
             raise Blocked(leg.edges[i], "I lost my place at a door")
         self._place(*here)
+        last_hop = i + 1 == len(leg.nodes)
+        if last_hop and nxt is not None and nxt.kind == "stairs":
+            self._hold()  # into the stairwell: MANA sees the stairs from its door
         yaw = math.atan2(b.y - a.y, b.x - a.x)
         yield from self._to(a.x, a.y, yaw)  # onto the door's line, facing along it
         last, at = r.now(), self._here()
@@ -426,9 +454,11 @@ class GoTo:
                 raise Blocked(leg.edges[i], self._blocked_words(leg))
             yield
         end = b.yaw
-        if i + 1 == len(leg.nodes) and nxt is not None and nxt.kind == "stairs":
+        if last_hop and nxt is not None and nxt.kind == "stairs":
             end = self._stairs_yaw(nxt)
-        if end is not None and i + 1 == len(leg.nodes):
+        else:
+            self._release()  # out of the stairwell
+        if end is not None and last_hop:
             yield from self._turn(end)
 
     def _piece(self, leg: Leg, step: int | None) -> str:
@@ -590,13 +620,15 @@ class GoTo:
         f = c["flights"][0] if up else c["flights"][-1]
         a, b = (f["foot"], f["top"]) if up else (f["top"], f["foot"])
         h = math.atan2(b[1] - a[1], b[0] - a[0])
-        return wrap(h + math.pi) if up and self.profile.climbs_backwards else h
+        p = self.profile
+        return wrap(h + math.pi) if up and p.climbs_backwards and not p.gate_flights else h
 
     def _stairs(self, leg: Leg):
         r = self.robot
         c = self.graph.connectors[leg.connector]
         up = leg.to_level > leg.level
         flights = c["flights"] if up else c["flights"][::-1]
+        self._hold()
         if not (yield from self._fix(c)):
             raise Blocked(leg.connector, "I cannot find my place in the stairwell")
         if not up:
@@ -606,10 +638,8 @@ class GoTo:
             ok = yield from (self._climb(c, f) if up else self._descend(c, f))
             if not ok:
                 if i == 0 and not r.on_tracks() and abs(r.pitch()) < self.profile.level_rad:
-                    r.command("automatic")
                     raise Blocked(leg.connector, "I could not get onto the stairs")
                 raise Failed("I am stopped on the stairs")
-        r.command("automatic")
         self.level = leg.to_level
         yield from self._fix(c)
         r.set_level(self.level, *self._here())
@@ -663,8 +693,12 @@ class GoTo:
         hx, hy, hyaw = self._here()
         along = math.copysign(math.pi / 2, math.sin(hyaw))  # the chair lies along the flights
         ok = yield from self._turn(along)
-        v = p.drive_mps * 0.5 if (mid - hy) * math.sin(along) > 0 else -p.back_mps
-        ok = ok and (yield from self._line(hx, mid, along, v, 30.0))
+        # the point the chair turns about onto the landing's middle: the turns that follow
+        # then keep as far from the flights' edges as from the wall behind
+        to = mid - math.sin(along) * p.pivot_m
+        if abs(to - hy) > 0.08:
+            v = p.drive_mps * 0.5 if (to - hy) * math.sin(along) > 0 else -p.back_mps
+            ok = ok and (yield from self._line(hx, to, along, v, 30.0))
         yield from self._fix(c, 5)
         hx, hy, hyaw = self._here()
         if abs(hx - x) > 0.08:
@@ -737,11 +771,12 @@ class GoTo:
         return (yield from self._mode(False))
 
     def _climb_by_gate(self, c: dict, f: dict):
-        """Up one flight as MANA takes it: onto the flight's line, nose to it, and forward.
-        MANA sees the stairs ("Stairs ahead, changing to tracks") and its gate turns the chair
-        round, backs it to the first riser, brings the tracks down, climbs, and puts it on its
-        wheels again past the top, while the driver only says go on. True: up. False: stopped
-        on the way. None: MANA did not take the flight (the chair is still on the landing)."""
+        """Up one flight as MANA takes it: onto the flight's line, nose to it, MANA's own choice
+        of undercarriage given back, and forward. MANA sees the stairs ("Stairs ahead, changing
+        to tracks") and its gate turns the chair round, backs it to the first riser, brings the
+        tracks down, climbs, and puts it on its wheels again past the top, while the driver only
+        says go on. True: up. False: stopped on the way. None: MANA did not take the flight
+        (the chair is on the landing before it, on wheels, the choice held again)."""
         r, p = self.robot, self.profile
         (fx, fy), (tx, ty) = f["foot"], f["top"]
         up = math.copysign(1.0, ty - fy)
@@ -749,13 +784,13 @@ class GoTo:
         taking = lambda: r.flight() not in ("", "drive")  # noqa: E731
         if not (yield from self._to_line(c, fx, fy, h)):
             return None
-        # as far as the nose 0.35 m before the first riser, slowly; then a little longer on the spot
-        yield from self._line(fx, fy - up * (p.front_m + 0.35), h, 0.2, 40.0, stop=taking)
-        t0 = r.now()
-        while not taking() and r.now() - t0 < 8.0:
-            r.drive(p.creep_mps, 0.0)  # the gate starts a flight only while the driver says go on
-            yield
+        self._release()
+        yield from self._until(lambda: r.mana().reason.endswith("changing to tracks"), 3.0)
+        # forward, slowly: the gate starts a flight only while the driver says go on
+        near = fy - up * (p.front_m + p.nose_gap_m)
+        yield from self._line(fx, near, h, 0.12, 20.0, stop=taking)
         if not taking():
+            self._hold()
             return None
         last, at = r.now(), r.odom()
         while taking() or r.on_tracks() is not False or abs(r.pitch()) > p.level_rad:
@@ -770,9 +805,12 @@ class GoTo:
                 r.drive(0.0, 0.0)
                 return False
             yield
+        self._hold()  # on a landing again
         yield from self._fix(c, 10)
         hy = self._here()[1]
-        return (hy - ty) * up > 0.2  # past the top edge
+        if (hy - ty) * up > 0.2:  # past the top edge
+            return True
+        return None if (hy - fy) * up < 0.0 else False  # the gate gave it up before the flight
 
     def _descend(self, c: dict, f: dict):
         """Down one flight, nose first: to its top edge, tracks, down, wheels. Where MANA sees
