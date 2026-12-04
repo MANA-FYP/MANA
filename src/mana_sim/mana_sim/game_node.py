@@ -93,6 +93,19 @@ CABLE_SDF = """<sdf version="1.9"><model name="{name}"><static>true</static><lin
 </visual></link></model></sdf>"""
 
 
+# a person standing: the standing clip's own file as the skin. With the walking skin and the
+# standing clip added (campus_world.idle), the renderer did not find the clip ("Skeleton animation
+# name not found: stand") and the person walked on the spot.
+PERSON_SDF = """<sdf version="1.9"><actor name="{name}">
+<skin><filename>model://actor_walk/meshes/stand.dae</filename></skin>
+<animation name="stand"><filename>model://actor_walk/meshes/stand.dae</filename>
+<interpolate_x>false</interpolate_x></animation><script><loop>true</loop><auto_start>true</auto_start>
+<trajectory id="0" type="stand">
+<waypoint><time>0</time><pose>{x:.2f} {y:.2f} {z:.3f} 0 0 {yaw:.3f}</pose></waypoint>
+<waypoint><time>60</time><pose>{x:.2f} {y:.2f} {z:.3f} 0 0 {yaw:.3f}</pose></waypoint>
+</trajectory></script></actor></sdf>"""
+
+
 def load_maps(maps: Path) -> tuple:
     """The levels and destinations (destinations.yaml), each level's map as a grid (True:
     occupied, rows from the north) and its resolution and origin."""
@@ -193,6 +206,7 @@ class Game(Node):
         self.spoken_n = 0
         self.notes: list[str] = []
         self.counters = g.Counters()
+        self.score_from = 0.0  # nothing is counted before this (wall) time: just after a start
         self.orbit = g.Orbit()
         self.drops: dict[str, tuple] = {}  # name: (kind, x, y, level)
         self.drop_n = 0
@@ -364,7 +378,7 @@ class Game(Node):
         self.score()
 
     def score(self) -> None:
-        if not self.pose:
+        if not self.pose or time.time() < self.score_from:
             return
         x, y, z, h, _ = self.pose
         lvl = g.level_of(z, self.levels)
@@ -407,7 +421,8 @@ class Game(Node):
         name = f"game_{kind}_{self.drop_n}"
         req = EntityFactory()
         if kind == "person":
-            req.sdf = f'<sdf version="1.9">{cw.idle(name, "stand", px, py, fz, h + math.pi)}</sdf>'
+            req.sdf = PERSON_SDF.format(name=name, x=px, y=py, z=fz + cw.SKINS["actor_walk"][1],
+                                        yaw=h + math.pi)  # fmt: skip
         elif kind == "cable":
             req.sdf = CABLE_SDF.format(name=name)
             req.pose.CopyFrom(_pose(px, py, fz + 0.01, yaw=h))
@@ -424,12 +439,21 @@ class Game(Node):
             self.note(f"Could not drop a {kind}")
 
     def clear_drops(self) -> None:
+        """X: takes the dropped things away. Gazebo cannot take a person (an actor) away, so a
+        dropped person stays, and is still counted if the chair drives into them."""
+        people = 0
         for name, (kind, *_) in list(self.drops.items()):
+            if kind == "person":
+                people += 1
+                continue
             e = Entity()
-            e.name, e.type = name, (Entity.ACTOR if kind == "person" else Entity.MODEL)
-            self.call(f"/world/{self.world}/remove", e, 2000)
-            self.drops.pop(name, None)
-        self.note("Cleared the dropped things")
+            e.name, e.type = name, Entity.MODEL
+            if self.call(f"/world/{self.world}/remove", e, 2000):
+                self.drops.pop(name, None)
+        self.note(
+            "Cleared the dropped things"
+            + (f" (a dropped person stays: {people})" if people else "")
+        )
 
     def teleport(self, where: str) -> bool:
         if where not in g.STARTS:
@@ -560,8 +584,9 @@ class Game(Node):
             self.drop(str(m.get("what")))
         elif t == "clear":
             self.clear_drops()
-        elif t == "start":
+        elif t == "start":  # a new drive: the counters from zero, once the chair is there
             self.teleport(str(m.get("where")))
+            self.counters, self.score_from = g.Counters(), time.time() + 1.0
         elif t == "mission":
             mid = str(m.get("id"))
             if mid in g.MISSIONS and self.teleport(g.MISSIONS[mid].start):
