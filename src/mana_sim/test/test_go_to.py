@@ -505,6 +505,18 @@ def test_nav2_standing_at_a_wall_is_turned_back_along_the_way():
     assert go.reroutes == 0 and sim.t < 200 and sim.nav_wedge_x is None and not sim.wedged
 
 
+def test_the_way_on_is_towards_the_next_point_of_the_route():
+    c = [GRAPH.nodes[f"c{x}@0"] for x in (21, 13, 10)]  # westwards along the corridor
+    goal = (10.2, 16.2)
+    # between c21 and c13, off the line and facing the wall: on to c13, not back to c21
+    assert abs(wrap(GoTo._way_on((17.3, 16.25, 2.2), c, goal) - math.pi)) < 0.1
+    # before the first point: to it; past the last: to the goal
+    assert abs(wrap(GoTo._way_on((25.0, 16.5, 0.0), c, goal) - math.pi)) < 0.1
+    assert abs(GoTo._way_on((8.0, 16.2, 2.0), c, goal)) < 0.1
+    # no points between: straight to the goal
+    assert abs(GoTo._way_on((20.0, 12.0, 0.0), (), (20.0, 16.0)) - math.pi / 2) < 1e-6
+
+
 def test_another_floor_by_the_lift():
     go, sim = trip("room 305")
     assert run(go, sim) == "arrived" and at(sim, "room_305") and safe(sim)

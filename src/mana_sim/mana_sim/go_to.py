@@ -490,24 +490,22 @@ class GoTo:
     @staticmethod
     def _way_on(here: tuple, via, goal: tuple) -> float:
         """The heading along the way from where the chair is: towards the end of the piece of
-        the line through `via` (and on to the goal) that it is nearest to."""
+        the line through `via` and on to the goal that it is nearest to (the next point when
+        that end is within 0.8 m)."""
         pts = [(n.x, n.y) for n in via] + [goal]
-        best, to = math.inf, pts[-1]
-        prev = (here[0], here[1])
-        for p in pts:
-            ax, ay, bx, by = *prev, *p
+        k_best, best = 0, math.inf
+        for k in range(1, len(pts)):
+            (ax, ay), (bx, by) = pts[k - 1], pts[k]
             ex, ey = bx - ax, by - ay
             ll = ex * ex + ey * ey
-            u = (
-                0.0
-                if ll < 1e-9
-                else max(0.0, min(1.0, ((here[0] - ax) * ex + (here[1] - ay) * ey) / ll))
-            )
+            u = 0.0 if ll < 1e-9 else ((here[0] - ax) * ex + (here[1] - ay) * ey) / ll
+            u = max(0.0, min(1.0, u))
             d = math.hypot(here[0] - ax - u * ex, here[1] - ay - u * ey)
-            far = math.hypot(bx - here[0], by - here[1]) > 0.8
-            if d < best - 1e-6 and far:
-                best, to = d, p
-            prev = p
+            if d <= best + 1e-9:  # of two as near, the later piece
+                k_best, best = k, d
+        while k_best + 1 < len(pts) and math.dist(pts[k_best], here[:2]) < 0.8:
+            k_best += 1
+        to = pts[k_best]
         return math.atan2(to[1] - here[1], to[0] - here[0])
 
     def _through(self, leg: Leg, i: int, nxt: Leg | None):
