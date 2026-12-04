@@ -1,0 +1,8 @@
+# floor 5 of the campus5 world (mana_sim.campus_world), floor at z = 14.85 m
+image: level4.png
+mode: trinary
+resolution: 0.05
+origin: [-1.0, 5.0, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
