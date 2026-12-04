@@ -41,3 +41,17 @@ def test_a_piece_of_wall_in_a_persons_shadow_is_not_a_walker():
         ranges = np.hypot(xy[:, 0], xy[:, 1])
         t.update(k * 0.1, xy, ranges)
     assert all(abs(w.y - 1.0) < 0.1 for w in t.moving())  # only the person
+
+
+def test_a_walker_whose_legs_swing_is_seen_walking_straight():
+    """Gazebo, campus5, 5 Dec: a person walking straight along the corridor at 1.1 m/s, their
+    lidar centroid swinging 8 cm from side to side with their legs, was taken to head 23 degrees
+    towards the standing chair 1.4 m to the side, and the chair was stopped for them."""
+    t = sr.Tracker()
+    for k in range(20):
+        swing = 0.04 if k % 2 else -0.04
+        t.update(k * 0.1, cluster(-3.0 + 0.11 * k, -1.4 + swing, n=4))
+    (w,) = t.moving()
+    assert abs(w.vy) < 0.05 and abs(w.vx - 1.1) < 0.1
+    fp = sr.Footprint(0.8, 0.5, 0.371)
+    assert sr.meeting([w], (0.0, 0.0, 0.0), fp, 0.0, 0.0) == float("inf")
