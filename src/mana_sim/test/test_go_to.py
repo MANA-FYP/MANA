@@ -37,6 +37,7 @@ class Sim(Robot):
         self.goal, self.nav = None, "reached"
         self.nav_on_the_spot = False  # Nav2 was asked to turn the chair round where it stands
         self.nav_short = 0.0  # Nav2 stands this far short of its goals, askew (MANA holds it)
+        self.nav_into_wall = False  # a Nav2 goal faced one of the corridor's walls, close ahead
         self.cables = []  # (level, x): across the corridor there
         self.lift_floor, self.lift_queue, self.lift_dead = 0, [], False
         self.door, self.door_state, self.door_timer = 0.0, "shut", 0.0  # 0 shut .. 1 open
@@ -322,6 +323,10 @@ class Sim(Robot):
 
     def nav_start(self, x, y, yaw):
         self.goal, self.nav = (x, y, yaw), "active"
+        if yaw is not None and WALLS[0] < y < WALLS[1] and abs(math.sin(yaw)) > 0.7:
+            # from the corridor's middle the nose is 0.7 m from the wall (or door) it faces: MANA
+            # holds the chair there, and Nav2 stood short of such a goal for 25 s (Gazebo, 5 Dec)
+            self.nav_into_wall = self.level != max(GRAPH.levels)
         if (
             math.hypot(x - self.x, y - self.y) < 0.3
             and abs(wrap((yaw or self.yaw) - self.yaw)) > 0.5
@@ -410,8 +415,10 @@ def safe(sim: Sim):
 def test_a_room_on_the_same_floor():
     go, sim = trip("room 101")
     assert run(go, sim) == "arrived" and at(sim, "room_101") and safe(sim)
-    # Nav2 to the point before the door, facing it; then straight in
-    assert sim.goal[:2] == (GRAPH.nodes["door:room_101"].x, GRAPH.nodes["door:room_101"].y)
+    # Nav2 to the point before the door, along the corridor; round by itself, then straight in
+    door = GRAPH.nodes["door:room_101"]
+    assert math.hypot(sim.goal[0] - door.x, sim.goal[1] - door.y) < 0.3
+    assert abs(math.sin(sim.goal[2])) < 0.1 and not sim.nav_into_wall
     assert abs(wrap(sim.yaw + math.pi / 2)) < 0.05
     assert sim.said[0] == "Going to room 101" and sim.said[-1] == "You have arrived at room 101"
     assert go.reroutes == 0 and not sim.calls
@@ -422,8 +429,20 @@ def test_leaving_a_room_the_chair_turns_round_itself():
     it round on the spot (it never did): go_to turns it and drives out through the door."""
     room = GRAPH.nodes["room_205"]
     go, sim = trip("lift 2", level=1, pose=(room.x, room.y, -math.pi / 2))
-    assert run(go, sim) == "arrived" and at(sim, "lift_2") and safe(sim)
+    # (the lift's place is 0.4 m before its door: as near as MANA lets the chair go)
+    assert run(go, sim) == "arrived" and at(sim, "lift_2", 0.45) and safe(sim)
     assert not sim.nav_on_the_spot and go.reroutes == 0
+
+
+@pytest.mark.parametrize("goal", ["room 101", "lift 1", "room 305", "room 204 by stairs"])
+def test_nav2_is_never_asked_to_end_facing_a_wall(goal):
+    """Nav2's goals lie along the way it comes; facing a door, the lift or a wall at the end
+    is go_to's own turn (MANA lets a stopped chair turn; Nav2's controller does not)."""
+    go, sim = trip(
+        goal.replace(" by stairs", ""), use=("stairs",) if "stairs" in goal else ("lift",)
+    )
+    assert run(go, sim, seconds=6000) == "arrived" and safe(sim)
+    assert not sim.nav_into_wall and not sim.nav_on_the_spot
 
 
 @pytest.mark.parametrize("goal", ["room 101", "lift 1", "room 205"])

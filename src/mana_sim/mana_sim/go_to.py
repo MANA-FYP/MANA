@@ -385,7 +385,7 @@ class GoTo:
         """One Nav2 goal as far as the next doorway (or the leg's end); a doorway is driven
         straight through (_through). If a goal fails, the level is driven junction by junction
         from then on, so that the piece that cannot be passed is known and left out."""
-        r = self.robot
+        r, pivot = self.robot, self.profile.pivot_m
         steps = leg.level in self.stepwise
         nodes, hops = leg.nodes, leg.hops
         i = 0
@@ -405,23 +405,39 @@ class GoTo:
                 yaw = self._stairs_yaw(nxt)
             self._frame = None  # the localisation is in charge
             here = r.pose()
-            if here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15:
-                # there already: round on the spot is go_to's own move, not a Nav2 goal
-                if yaw is not None and abs(wrap(yaw - here[2])) >= 0.2:
+            if not (here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15):
+                # Nav2 ends heading the way it comes. Facing a door, the lift or a wall at the
+                # end is go_to's own turn: from the corridor's middle the nose is then within
+                # MANA's stop distance of the wall, MANA holds the chair (it lets a stopped
+                # chair turn) and Nav2's controller does not turn on the spot. The goal is
+                # set so that the turn, about a point ahead of base_link, ends on the place
+                frm = nodes[j - 1] if j > 0 else leg.start
+                far = math.hypot(node.x - frm.x, node.y - frm.y) > 0.3
+                way = math.atan2(node.y - frm.y, node.x - frm.x) if far else None
+                gx, gy = node.x, node.y
+                if way is not None and yaw is not None:
+                    gx += pivot * (math.cos(yaw) - math.cos(way))
+                    gy += pivot * (math.sin(yaw) - math.sin(way))
+                yield from self._nav(leg, (gx, gy), way, j if steps else None)
+                here = r.pose()
+            if here is not None:  # the last step and the turn: go_to's own moves
+                want = here[2] if yaw is None else yaw
+                off = math.hypot(here[0] - node.x, here[1] - node.y)
+                if off > 0.12 or abs(wrap(want - here[2])) >= 0.1:
                     self._place(*here)
-                    yield from self._turn(yaw)
-            else:
-                yield from self._nav(leg, node, yaw, j if steps else None)
+                    yield from self._to(node.x, node.y, want)
             i = j + 1
 
-    def _nav(self, leg: Leg, node, yaw: float | None, step: int | None):
-        """A Nav2 goal, given again after a stop of MANA's; Blocked when Nav2 cannot do it."""
+    def _nav(self, leg: Leg, xy: tuple, yaw: float | None, step: int | None):
+        """A Nav2 goal, given again after a stop of MANA's; Blocked when Nav2 cannot do it.
+        Standing a step short of the goal (MANA holding the chair before a wall, the controller
+        not turning on the spot) counts as there: the last step is go_to's own."""
         r = self.robot
         tries = 0
         self._release()
         while True:
-            r.nav_start(node.x, node.y, yaw)
-            at, since, near = r.odom(), r.now(), False
+            r.nav_start(xy[0], xy[1], yaw)
+            at, since = r.odom(), r.now()
             while r.nav_state() == "active":
                 here, now = r.pose(), r.odom()
                 moved = math.hypot(now[0] - at[0], now[1] - at[1]) > 0.03
@@ -429,22 +445,12 @@ class GoTo:
                     at, since = now, r.now()
                 elif (
                     r.now() - since > self.near_s
-                    and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m
+                    and math.hypot(here[0] - xy[0], here[1] - xy[1]) < self.near_m
                 ):
-                    near = True  # standing a step short of the goal
                     r.nav_cancel()
-                    break
-                yield
-            if near:
-                self._place(*r.pose())
-                yield from self._to(node.x, node.y, r.pose()[2] if yaw is None else yaw)
-                hx, hy, _ = self._here()
-                self._frame = None
-                off = math.hypot(hx - node.x, hy - node.y)
-                # there, or as near as MANA lets the chair go (a place close before a wall)
-                if off < 0.15 or (r.mana().stop and off < self.near_m):
                     return
-            elif r.nav_state() == "reached":
+                yield
+            if r.nav_state() == "reached":
                 return
             # not reached: a stop of MANA's (someone in the way) is waited out and the goal
             # given again; a way Nav2 cannot find or follow is blocked
@@ -632,13 +638,18 @@ class GoTo:
         return False
 
     def _to(self, x: float, y: float, yaw: float, near: float = 0.1):
-        """A short move on wheels to a pose (by odometry): round, straight, round."""
+        """A short move on wheels to a pose (by odometry): round, straight, round. The chair
+        turns about a point pivot_m ahead of base_link: that point is taken to where the last
+        turn leaves base_link on (x, y)."""
         p = self.profile
-        hx, hy, _ = self._here()
-        if math.hypot(x - hx, y - hy) > near:
-            face = math.atan2(y - hy, x - hx)
+        hx, hy, hyaw = self._here()
+        px, py = x + math.cos(yaw) * p.pivot_m, y + math.sin(yaw) * p.pivot_m
+        cx, cy = hx + math.cos(hyaw) * p.pivot_m, hy + math.sin(hyaw) * p.pivot_m
+        if math.hypot(px - cx, py - cy) > near:
+            face = math.atan2(py - cy, px - cx)
             yield from self._turn(face)
-            yield from self._line(x, y, face, p.drive_mps * 0.5, 20.0)
+            bx, by = px - math.cos(face) * p.pivot_m, py - math.sin(face) * p.pivot_m
+            yield from self._line(bx, by, face, p.drive_mps * 0.5, 20.0)
         return (yield from self._turn(yaw))
 
     # ---- the stairs
