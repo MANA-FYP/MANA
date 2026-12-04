@@ -577,6 +577,8 @@ def build(v: Variation | None = None) -> City:
         Walker("walker_pavement", ((-24.0, -5.2), (-4.0, -5.2)), 1.2),
         Walker("walker_corridor", ((7.0, 15.8), (19.0, 15.8)), 1.0),
         Walker("walker_hall", ((9.0, 25.2), (15.0, 25.2)), 0.8),
+        # across the way of a chair going north from the plaza start (#378)
+        Walker("walker_crossing", ((-6.0, 5.5), (2.0, 5.5)), 1.0),
     ]
     c.zones = {
         "indoors": (0, 36, 6, 26),  # GPS lost (#15)
@@ -876,7 +878,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Write the city world (#377) as SDF")
     p.add_argument("--start", default="plaza", help="where the chair starts (a name in the file)")
     p.add_argument("--walkers", action="store_true",
-                   help="people walking on the pavement, in the corridor and the hall")  # fmt: skip
+                   help="people walking: pavement, plaza, corridor and hall")  # fmt: skip
     a = p.parse_args(argv)
     c = build()
     if a.start not in c.starts:

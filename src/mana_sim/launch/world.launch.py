@@ -6,6 +6,7 @@
     ros2 launch mana_sim world.launch.py detector:=true   # also the object detector on the camera
     ros2 launch mana_sim world.launch.py world:=/path/to/world.sdf   # another world, for a scenario
     ros2 launch mana_sim world.launch.py world:=mana_city   # one of the package's worlds, by name
+    ros2 launch mana_sim world.launch.py world:=mana_city walkers:=true  # people, with boxes
     ros2 launch mana_sim world.launch.py sensors:=false   # no cameras and lidar (no GPU, as in CI)
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
@@ -26,6 +27,7 @@ ros2 run mana_core core_node --ros-args --params-file <mana_sim share>/config/co
 
 import os
 import shutil
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
@@ -44,6 +46,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from mana_sim.frames import BASE, SENSORS, depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
+from mana_sim.walker_boxes import with_walkers
 from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
 
 
@@ -58,6 +61,21 @@ def bare_world(world: str) -> str:
     with os.fdopen(fd, "w") as out:
         out.write(text)
     path = os.path.join(folder, "mana_route_no_rendering.sdf")
+    os.replace(part, path)
+    return path
+
+
+def with_people(world: str) -> str:
+    """A copy of the world with people walking and a box with each (mana_sim.walker_boxes), in a
+    folder of this user; written as bare_world's."""
+    with open(world) as f:
+        text = with_walkers(f.read())
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, part = tempfile.mkstemp(dir=folder, suffix=".sdf")
+    with os.fdopen(fd, "w") as out:
+        out.write(text)
+    path = os.path.join(folder, "mana_walkers.sdf")
     os.replace(part, path)
     return path
 
@@ -126,6 +144,11 @@ def gazebo(context):
         share, "worlds", "mana_route.sdf"
     )
     world = world_file(world, share)
+    people = []
+    if LaunchConfiguration("walkers").perform(context) == "true":
+        world = with_people(world)
+        mover = [sys.executable, "-m", "mana_sim.walker_boxes", world]
+        people = [ExecuteProcess(cmd=mover, output="screen")]
     payload_kg = float(LaunchConfiguration("payload_kg").perform(context))
     if payload_kg > 0:
         world = with_payload(world, payload_kg)
@@ -148,6 +171,7 @@ def gazebo(context):
             cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env
         ),
         unpause(world),
+        *people,
     ]
 
 
@@ -183,6 +207,12 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "world", default_value="", description="a world file to use instead of the route"
+            ),
+            DeclareLaunchArgument(
+                "walkers",
+                default_value="false",
+                description="true: people walking (world:=mana_city, or a world with actors), "
+                "each with a collision box that walks with it",
             ),
             DeclareLaunchArgument(
                 "weights", default_value="yolo26n.pt", description="the object detector's weights"
