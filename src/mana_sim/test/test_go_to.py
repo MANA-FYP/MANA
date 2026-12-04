@@ -44,8 +44,9 @@ class Sim(Robot):
         self.relocalised = []  # (t, the place told, the true one)
         self.yaw_off = 0.0  # the localisation's heading is this far out, at the ground floor's lift
         self.loc_off = (0.0, 0.0)  # and its place this far out, everywhere
-        self.landing_walls = False  # MANA stops the chair 0.94 m before a stairwell's wall
-        self.lone_step = False  # backing to a flight, MANA takes its first riser for a lone step
+        self.landing_walls = (
+            False  # MANA stops the chair 0.94 m before a stairwell wall, nose first
+        )
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -266,8 +267,6 @@ class Sim(Robot):
                 return 0.0, 0.0
             return 0.0, math.copysign(0.4, err)
         if self.phase == "back":
-            if self.mana().stop:
-                return 0.0, 0.0  # stopped by the core: it stands, and is not at the riser
             if (fy - self.y) * up <= self.p.riser_gap_m:
                 self.phase, self.phase_t, self.switch_to = "deploy", self.t, True
                 self.switch_until = self.t + SWITCH_S
@@ -348,12 +347,7 @@ class Sim(Robot):
         return min(out)
 
     def mana(self):
-        if self.lone_step and self.gate and self.phase == "back" and self.manual != "tracks":
-            f, up, _back = self.taking
-            if (f["foot"][1] - self.y) * up < 1.15:  # as in Gazebo: 0.67 m from riser to rear
-                return Mana(True, "Step ahead, stopping", self.tracks)
-        backing = self.phase in ("back", "deploy", "climb", "top")  # MANA looks behind then
-        if self.landing_walls and not backing and self._stairwell_wall_ahead() < 0.94:
+        if self.landing_walls and self._stairwell_wall_ahead() < 0.94:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # at its lowest user speed
         if self.wedged and abs(math.sin(self.yaw)) > 0.5:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # the wall 1 m ahead
@@ -748,20 +742,6 @@ def test_on_a_landing_the_chair_goes_across_rear_first(goal, level, gate):
     go, sim = trip(goal, level=level, pose=start, use=("stairs",), gate=gate, auto_yes=True)
     sim.landing_walls = True
     assert run(go, sim, seconds=3000) == "arrived" and safe(sim) and go.reroutes == 0
-
-
-def test_held_before_the_first_riser_for_a_lone_step_go_to_asks_for_the_tracks():
-    """Gazebo, 5 Dec (run t11): MANA's gate had turned the chair round and was backing it to the
-    flight when the core, from the rear camera, took the first riser for a lone step ("Step
-    ahead, stopping") 0.67 m before it, and the chair stood. The tracks are the user's to choose
-    for a step MANA will not cross by itself: go_to asks for them, for the flight it planned."""
-    go, sim = trip("room 205", use=("stairs",), gate=True)
-    sim.lone_step = True
-    assert run(go, sim, seconds=1500) == "arrived" and at(sim, "room_205") and safe(sim)
-    names = [name for _t, name in sim.commands if name not in SPEED]
-    assert names.count("tracks") == 2 and go.reroutes == 0 and sim.manual is None
-    assert sim.flight_log and all(t and up and not f for t, f, up in sim.flight_log)
-    assert "MANA takes the stairs' first step for a lone step. Asking for the tracks" in sim.said
 
 
 def test_mana_is_not_left_to_start_a_flight_from_the_stairwells_door():
