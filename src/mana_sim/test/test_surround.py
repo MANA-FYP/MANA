@@ -159,3 +159,18 @@ def test_the_robots_own_parts_outside_the_footprint_are_left_out():
     st = sr.Settings(self_boxes=((0.35, 0.63, -0.18, 0.18, 0.26, 0.35),))
     assert len(sr.solid(footrest, FP)) == len(footrest)  # without the box they are obstacles
     assert len(sr.solid(footrest, FP, st)) == 0
+
+
+def test_litter_beside_a_front_corner_is_seen_and_not_driven_onto():
+    # mws2, 5 Dec: 4 cm litter just outside the front left corner, out of the front camera's view,
+    # was below the all-round view's floor threshold; turning, the robot met it
+    cells = [(0.36 + 0.03 * i, 0.39 + 0.03 * j) for i in range(3) for j in range(4)]
+    litter = np.array([[x, y, 0.04] for x, y in cells])
+    xy = sr.solid(litter, FP)
+    assert len(xy) == len(litter)
+    r = sr.report(xy, FP)
+    assert r.label == "" and r.distance_m < 0.05  # 2 cm off the corner: in the path, a stop
+    assert sr.hold(xy, FP, 0.36, 0.3)[:2] == (0.0, 0.0)  # neither on nor turning onto it
+    assert sr.hold(xy, FP, -0.2, 0.0) == (-0.2, 0.0, "")  # backing away is let through
+    floor = np.array([[x, y, 0.0] for x in np.linspace(-1, 2, 7) for y in np.linspace(-1, 1, 5)])
+    assert len(sr.solid(floor, FP)) == 0

@@ -53,8 +53,10 @@ class Settings:
     beside_m: float = 0.3  # nearer than this to a side: slow down
     ahead_max_m: float = 2.0  # the front camera reports further on
     passage_ahead_m: float = 1.0  # just outside the path, this far ahead of the front: slow
-    min_height_m: float = 0.08  # above the ground under the robot: lower is floor (or litter,
-    # which the front camera's floor hazards report)
+    # above the ground under the robot: lower is floor. Litter 4 cm high beside the front corner,
+    # out of the front camera's view, was below the first 0.08 m and the robot turned onto it
+    # (Gazebo, mws2, 5 Dec)
+    min_height_m: float = 0.03
     climb_per_m: float = 0.12  # ahead of the front the floor may rise this much per metre (a
     # ramp's rise is not an obstacle: the course's ramps rise 0.07 to 0.08 per metre)
     top_m: float = 1.2  # higher than this passes over the robot
