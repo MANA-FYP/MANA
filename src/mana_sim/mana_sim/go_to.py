@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
 
 TICK_S = 0.1
+ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # as MANA's own question
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,7 @@ class GoTo:
     events: list[tuple[float, str]] = field(default_factory=list)
     _run: object = None
     _answer: bool | None = None
+    _yes_at: float = -math.inf  # when MANA's question was last answered
     _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
 
     # ---- the user's side
@@ -560,15 +562,25 @@ class GoTo:
         self._note(f"{self.graph.levels[self.level]['name'].capitalize()}. On wheels again")
 
     def _ask_down(self, leg: Leg):
-        """Nothing goes down a flight before the user has said yes; the yes goes to MANA too."""
-        r = self.robot
+        """Nothing goes down a flight before the user has said yes. MANA asks again itself
+        where it sees each flight's top: the user's yes is passed on to it there (_yes)."""
         self.state, self._answer = "asking", True if self.auto_yes else None
-        self._note("Stairs down ahead. Say yes to go down on tracks", urgent=True)
+        self._note(ASK_DOWN, urgent=True)
         yield from self._until(lambda: self._answer is not None, self.answer_wait_s)
         self.state = "running"
         if not self._answer:
             raise Blocked(leg.connector, "Not going down the stairs")
-        r.command("yes")
+
+    def _asked(self) -> bool:
+        m = self.robot.mana()
+        return m.stop and m.reason.startswith("Stairs down ahead")
+
+    def _yes(self) -> None:
+        """Answer MANA's question at the top of a flight with the yes the user gave for these
+        stairs (once a second while it asks)."""
+        if self._asked() and self.robot.now() - self._yes_at >= 1.0:
+            self._yes_at = self.robot.now()
+            self.robot.command("yes")
 
     def _fix(self, c: dict, tries: int = 20):
         """Place the chair from the stairwell's walls (level, on wheels)."""
@@ -631,6 +643,8 @@ class GoTo:
         t0, last, at = r.now(), r.now(), self._here()
         gen = self._line(x, y, yaw, v, seconds)
         for _ in gen:
+            if v > 0:
+                self._yes()  # going down: MANA asks at the top edge
             here = self._here()
             if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
                 at, last = here, r.now()
@@ -663,8 +677,10 @@ class GoTo:
         return (yield from self._mode(False))
 
     def _descend(self, c: dict, f: dict):
-        """Down one flight, nose first: to its top edge, tracks, down, wheels."""
-        p = self.profile
+        """Down one flight, nose first: to its top edge, tracks, down, wheels. Where MANA sees
+        the stairs it stops the chair and asks; the user's yes is passed on, and MANA puts the
+        chair on tracks itself. Where it does not, the tracks are asked for near the edge."""
+        r, p = self.robot, self.profile
         (fx, fy), (tx, ty) = f["foot"], f["top"]
         down = math.copysign(1.0, fy - ty)
         yaw = math.atan2(fy - ty, fx - tx)
@@ -672,9 +688,16 @@ class GoTo:
             return False
         hy = self._here()[1]
         v = p.drive_mps * 0.4 if (ty - down * p.top_gap_m - hy) * down > 0 else -p.back_mps
-        if not (yield from self._line(tx, ty - down * p.top_gap_m, yaw, v, 40.0)):
-            return False
-        if not (yield from self._mode(True)):
+        near = yield from self._line(tx, ty - down * p.top_gap_m, yaw, v, 40.0, stop=self._asked)
+        if self._asked():  # MANA's question: the yes, then on slowly until the tracks are down
+            t0 = r.now()
+            while r.on_tracks() is not True and r.now() - t0 < 30.0:
+                self._yes()
+                r.drive(p.creep_mps, 0.0)
+                yield
+            if r.on_tracks() is not True:
+                return False
+        elif not near or not (yield from self._mode(True)):
             return False
         length = abs(ty - fy) + p.top_gap_m + p.foot_clear_m
         ok = yield from self._flight(fx, fy + down * p.foot_clear_m, yaw, p.down_mps, length)
