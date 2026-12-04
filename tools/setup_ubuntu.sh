@@ -36,6 +36,9 @@ fi
 sudo apt-get install -y ros-jazzy-desktop ros-jazzy-ros-gz ros-dev-tools python3-venv
 # lidar mapping and localisation indoors (tools/indoor_localisation.sh, #43)
 sudo apt-get install -y ros-jazzy-slam-toolbox
+# ros2_control in Gazebo, for the SAHARA wheelchair (sahara_bringup) and the chair interface of mana_sim
+sudo apt-get install -y ros-jazzy-gz-ros2-control ros-jazzy-ros2-control ros-jazzy-ros2-controllers \
+  ros-jazzy-controller-manager ros-jazzy-xacro ros-jazzy-joint-state-publisher-gui python3-tk
 
 if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then
   sudo rosdep init

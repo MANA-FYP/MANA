@@ -59,3 +59,17 @@ def with_3d_lidar(model_sdf: str) -> str:
                 link[i] = ET.fromstring(LIDAR_3D)
                 return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
     raise ValueError("no sensor named lidar in the model")
+
+
+def without_chair(sdf: str) -> tuple[str, tuple[float, ...] | None]:
+    """The world with the chair's <include> taken out (chair_control.launch.py spawns the chair
+    from the URDF instead), and that include's pose (x y z roll pitch yaw), or None if the world
+    had no chair. Comments are kept."""
+    root = ET.fromstring(sdf, ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    world = root.find("world")
+    for item in [] if world is None else world.findall("include"):
+        if (item.findtext("uri") or "").strip() == "model://mana_chair":
+            pose = tuple(float(v) for v in (item.findtext("pose") or "0 0 0 0 0 0").split())
+            world.remove(item)
+            return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n", pose
+    return sdf, None

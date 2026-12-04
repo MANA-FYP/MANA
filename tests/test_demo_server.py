@@ -41,11 +41,19 @@ async def with_clients(test, **app_kwargs):
         await client.close()
 
 
-def jpeg(color=(200, 200, 200)):
+def jpeg(color=(200, 200, 200), flat=False):
+    """A camera frame in this colour. It has noise, as a real picture has, so the texture check
+    (demo.depth.texture) sees a frame with something in it; flat=True is a plain colour, which
+    that check takes for a covered lens."""
+    import numpy as np
     from PIL import Image
 
+    pixels = np.empty((48, 64, 3))
+    pixels[:] = color
+    if not flat:
+        pixels += np.random.default_rng(0).normal(0, 30, pixels.shape)
     buf = io.BytesIO()
-    Image.new("RGB", (64, 48), color).save(buf, "JPEG")
+    Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)).save(buf, "JPEG")
     return buf.getvalue()
 
 
@@ -634,6 +642,42 @@ def test_without_the_tilt_a_mop_has_no_distance_and_is_not_guessed():
     run(with_clients(go, detector=FloorThingsDetector()))
 
 
+def test_the_floor_models_cable_is_an_obstacle_and_said_with_its_side():
+    """--floor-weights: the floor model runs beside the detector. Its cable left of the middle,
+    over its class's confidence, is measured where its box meets the floor and said as "Cable
+    ahead, on your left."; its litter under its own confidence is dropped."""
+    from demo.vision import Detection
+    from mana_perception import floor_hazards as fh
+
+    class FloorModel:
+        def detect(self, jpeg, conf=0.3):
+            return [
+                Detection("cable", 0.9, 2.0, 34.0, 33.0, 44.0),  # crosses the middle, left of it
+                Detection("litter", 0.1, 40.0, 40.0, 46.0, 44.0),  # under its confidence
+            ], 64, 48  # fmt: skip
+
+    class Nothing:
+        def detect(self, jpeg):
+            return [], 64, 48
+
+    async def go(client, phone, dash):
+        for _ in range(3):  # the phone tilted 30 degrees down
+            await phone.send_json({"type": "motion", "ax": 0.0, "ay": 8.5, "az": 4.9})
+        for _ in range(4):  # held for 3 of 5 frames, or nearer than the stop distance
+            await phone.send_bytes(b"\x01" + jpeg())
+            await asyncio.sleep(0.1)
+        snap = await snapshot_where(
+            dash, lambda s: any(e["text"].startswith("Cable ahead") for e in s["decisions"])
+        )
+        boxes = snap["frame"]["boxes"]
+        assert [b["label"] for b in boxes] == ["floor cable"]
+        assert boxes[0]["distance_m"] is not None and 0.5 < boxes[0]["distance_m"] < 5.0
+        said = [e["text"] for e in snap["decisions"] if e["text"].startswith("Cable ahead")]
+        assert said == ["Cable ahead, on your left."]
+
+    run(with_clients(go, detector=Nothing(), floor=fh.FloorHazards(FloorModel())))
+
+
 def test_a_stairs_model_that_takes_depth_is_asked_with_the_frames_depth():
     """No depth model has run, so the segmenter is asked with depth=None; a classifier that does
     not take depth is asked as before (the other tests)."""
@@ -735,3 +779,38 @@ def test_a_stuck_dashboard_does_not_delay_the_phone(monkeypatch):
     monkeypatch.setattr(server, "DASHBOARD_SEND_TIMEOUT_S", 0.6)
     delay = run(go())
     assert delay < 0.2, delay
+
+
+def seen_frames(pattern, distance=2.0, stop=0.8):
+    """Which frames of a pattern of 1 (obstacle in the path) and 0 (none) the core is told in."""
+    from demo import server, vision
+
+    live = {"seen": server.collections.deque(maxlen=server.OBSTACLE_WINDOW)}
+    chair = vision.Obstacle("chair", 0.9, distance, 0.0)
+    person = vision.Obstacle("person", 0.9, distance, 0.0)
+    return [
+        bool(server.persistent(live, [person if i % 2 else chair] if f else [], stop))
+        for i, f in enumerate(pattern)
+    ]
+
+
+def test_an_obstacle_beyond_the_stop_distance_is_told_after_3_frames_whatever_its_label():
+    # the label flips between frames: it is the path that counts
+    assert seen_frames([1, 1, 1, 1]) == [False, False, True, True]
+
+
+def test_a_detector_that_misses_frames_on_a_real_obstacle_still_gets_told():
+    assert True in seen_frames([1, 0] * 4)  # 1 frame in 2: told by the 5th frame
+    assert True in seen_frames([1, 1, 0] * 3)  # 2 frames in 3
+    assert seen_frames([1, 1, 1, 0, 0, 0])[3:4] == [False]  # an empty frame is not told in
+    assert not any(seen_frames([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]))  # lone glimpses are not
+
+
+def test_an_obstacle_within_the_stop_distance_or_without_a_distance_is_told_at_once():
+    from demo import server, vision
+
+    live, stop = {"seen": server.collections.deque(maxlen=server.OBSTACLE_WINDOW)}, 0.8
+    close = vision.Obstacle("person", 0.9, 0.7, 0.0)
+    far = vision.Obstacle("chair", 0.9, 2.0, 0.0)
+    unknown = vision.Obstacle("something", 0.9, float("nan"), 0.0)
+    assert server.persistent(live, [close, far, unknown], stop) == [close, unknown]  # first frame

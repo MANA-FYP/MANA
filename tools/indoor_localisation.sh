@@ -17,6 +17,10 @@
 # --world campus: the campus (mana_sim.campus) from its lobby, and the loop round the building's
 # corridor and hall (mana_sim.localisation.ROUTES), all on its floor, for the autopilot's map.
 #
+# --mapping-wall: the campus world with a wall in the plaza north of the north door, at the lidar's
+# height. Without it the lidar passes over the plaza's barrier, a map made in the hall ends at the
+# door, and Nav2 cannot be sent to a goal beyond it (the assistance study's stairs_edge arms).
+#
 # --ekf: in the localisation step slam_toolbox's map pose goes through mana_position's lidar_gate
 # (jumps against the wheels' move taken out) into ekf_global (with the wheels and the IMU), and the
 # map pose measured is the EKF's. One publisher per transform: slam_toolbox's map > odom is off
@@ -35,6 +39,7 @@ EKF=0
 WORLD=indoor
 LIDAR=2d
 ROUTE=
+MAPPING_WALL=
 while [ $# -gt 0 ]; do
   case "$1" in
     --map) MAP="$2"; shift ;;
@@ -45,7 +50,8 @@ while [ $# -gt 0 ]; do
     --world) WORLD="$2"; shift ;;
     --lidar) LIDAR="$2"; shift ;;
     --route) ROUTE="$2"; shift ;;
-    *) echo "usage: $0 [--map PATH] [--out DIR] [--laps N] [--no-mapping] [--ekf] [--world indoor|campus] [--lidar 2d|3d] [--route NAME]" >&2; exit 2 ;;
+    --mapping-wall) MAPPING_WALL=--mapping-wall ;;
+    *) echo "usage: $0 [--map PATH] [--out DIR] [--laps N] [--no-mapping] [--ekf] [--world indoor|campus] [--lidar 2d|3d] [--route NAME] [--mapping-wall]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -55,7 +61,7 @@ POSITION="$(ros2 pkg prefix mana_position)/share/mana_position"
 WORLD_FILE="$SHARE/worlds/mana_indoor.sdf"
 if [ "$WORLD" = campus ]; then
   WORLD_FILE="$OUT/campus_lobby.sdf"
-  python3 -m mana_sim.campus --start lobby > "$WORLD_FILE" || exit 2
+  python3 -m mana_sim.campus --start lobby $MAPPING_WALL > "$WORLD_FILE" || exit 2
 fi
 
 PIDS=()

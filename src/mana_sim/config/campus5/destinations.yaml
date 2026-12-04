@@ -1,0 +1,112 @@
+# Named places in the campus5 world (mana_sim.campus_world). x, y in the world frame
+# (x east, y north, m); level 0..4 = floors 1..5, 5 = the roof; z the floor's height;
+# yaw the way to face on arrival. Maps: level<k>.yaml beside this file.
+levels:
+  0: {z: 0.45, map: level0.yaml, name: floor 1}
+  1: {z: 4.05, map: level1.yaml, name: floor 2}
+  2: {z: 7.65, map: level2.yaml, name: floor 3}
+  3: {z: 11.25, map: level3.yaml, name: floor 4}
+  4: {z: 14.85, map: level4.yaml, name: floor 5}
+  5: {z: 18.45, map: level5.yaml, name: roof}
+destinations:
+  bike_rack: {level: 0, x: 7.5, y: 1.0, z: 0.15, yaw: 1.571, kind: "bike rack"}
+  bus_stop: {level: 0, x: 66.0, y: -3.6, z: 0.15, yaw: 0.0, kind: "bus stop"}
+  cable_floor2_across: {level: 1, x: 20.75, y: 16.5, z: 4.05, yaw: 0.0, kind: "cable on the floor (hazard)"}
+  cable_floor3_part: {level: 2, x: 30.45, y: 17.21, z: 7.65, yaw: 0.0, kind: "cable on the floor (hazard)"}
+  cable_floor4_dead_end: {level: 3, x: 44.35, y: 16.5, z: 11.25, yaw: 0.0, kind: "cable on the floor (hazard)"}
+  car_park: {level: 0, x: -30.0, y: 5.75, z: 0.0, yaw: 0.0, kind: "car park"}
+  car_park_ramp: {level: 0, x: -10.5, y: 3.25, z: 0.15, yaw: 0.0, kind: "ramp to the car park"}
+  corridor_east_1: {level: 0, x: 46.0, y: 16.5, z: 0.45, yaw: 3.142, kind: "corridor"}
+  corridor_east_2: {level: 1, x: 46.0, y: 16.5, z: 4.05, yaw: 3.142, kind: "corridor"}
+  corridor_east_3: {level: 2, x: 46.0, y: 16.5, z: 7.65, yaw: 3.142, kind: "corridor"}
+  corridor_east_4: {level: 3, x: 46.0, y: 16.5, z: 11.25, yaw: 3.142, kind: "corridor"}
+  corridor_east_5: {level: 4, x: 46.0, y: 16.5, z: 14.85, yaw: 3.142, kind: "corridor"}
+  corridor_west_1: {level: 0, x: 6.0, y: 16.5, z: 0.45, yaw: 0.0, kind: "corridor"}
+  corridor_west_2: {level: 1, x: 6.0, y: 16.5, z: 4.05, yaw: 0.0, kind: "corridor"}
+  corridor_west_3: {level: 2, x: 6.0, y: 16.5, z: 7.65, yaw: 0.0, kind: "corridor"}
+  corridor_west_4: {level: 3, x: 6.0, y: 16.5, z: 11.25, yaw: 0.0, kind: "corridor"}
+  corridor_west_5: {level: 4, x: 6.0, y: 16.5, z: 14.85, yaw: 0.0, kind: "corridor"}
+  crossing_x12: {level: 0, x: 12.0, y: -3.5, z: 0.15, yaw: -1.571, kind: "crossing"}
+  crossing_x60: {level: 0, x: 60.0, y: -3.5, z: 0.15, yaw: -1.571, kind: "crossing"}
+  east_glass_door: {level: 0, x: 46.0, y: 16.5, z: 0.45, yaw: 0.0, kind: "closed glass door (hazard)"}
+  east_lawn: {level: 0, x: 70.0, y: 12.0, z: 0.15, yaw: 0.0, kind: "lawn"}
+  entrance_main: {level: 0, x: 20.5, y: 4.5, z: 0.45, yaw: 1.571, kind: "entrance"}
+  entrance_ramp_foot: {level: 0, x: 30.4, y: 4.5, z: 0.15, yaw: 3.142, kind: "ramp"}
+  entrance_steps_top: {level: 0, x: 22.5, y: 3.4, z: 0.45, yaw: -1.571, kind: "steps (hazard)"}
+  lift_1: {level: 0, x: 10.0, y: 16.7, z: 0.45, yaw: 1.571, kind: "lift door"}
+  lift_2: {level: 1, x: 10.0, y: 16.7, z: 4.05, yaw: 1.571, kind: "lift door"}
+  lift_3: {level: 2, x: 10.0, y: 16.7, z: 7.65, yaw: 1.571, kind: "lift door"}
+  lift_4: {level: 3, x: 10.0, y: 16.7, z: 11.25, yaw: 1.571, kind: "lift door"}
+  lift_5: {level: 4, x: 10.0, y: 16.7, z: 14.85, yaw: 1.571, kind: "lift door"}
+  lift_roof: {level: 5, x: 10.0, y: 16.7, z: 18.45, yaw: 1.571, kind: "lift door"}
+  lobby: {level: 0, x: 20.5, y: 10.0, z: 0.45, yaw: 1.571, kind: "lobby"}
+  plaza: {level: 0, x: 40.0, y: 1.5, z: 0.15, yaw: 0.0, kind: "plaza"}
+  roof: {level: 5, x: 24.0, y: 21.0, z: 18.45, yaw: 0.0, kind: "roof"}
+  room_101: {level: 0, x: 5.2, y: 13.4, z: 0.45, yaw: -1.571, kind: "classroom"}
+  room_104: {level: 0, x: 29.3, y: 13.4, z: 0.45, yaw: -1.571, kind: "lab"}
+  room_105: {level: 0, x: 37.2, y: 13.4, z: 0.45, yaw: -1.571, kind: "classroom"}
+  room_106: {level: 0, x: 13.2, y: 19.6, z: 0.45, yaw: 1.571, kind: "classroom"}
+  room_107: {level: 0, x: 21.2, y: 19.6, z: 0.45, yaw: 1.571, kind: "classroom"}
+  room_108: {level: 0, x: 29.2, y: 19.6, z: 0.45, yaw: 1.571, kind: "classroom"}
+  room_109: {level: 0, x: 36.1, y: 19.6, z: 0.45, yaw: 1.571, kind: "staff"}
+  room_110: {level: 0, x: 42.2, y: 19.6, z: 0.45, yaw: 1.571, kind: "classroom"}
+  room_201: {level: 1, x: 5.2, y: 13.4, z: 4.05, yaw: -1.571, kind: "classroom"}
+  room_202: {level: 1, x: 13.2, y: 13.4, z: 4.05, yaw: -1.571, kind: "classroom"}
+  room_203: {level: 1, x: 26.8, y: 13.4, z: 4.05, yaw: -1.571, kind: "classroom"}
+  room_204: {level: 1, x: 29.3, y: 13.4, z: 4.05, yaw: -1.571, kind: "lab"}
+  room_205: {level: 1, x: 37.2, y: 13.4, z: 4.05, yaw: -1.571, kind: "classroom"}
+  room_206: {level: 1, x: 13.2, y: 19.6, z: 4.05, yaw: 1.571, kind: "classroom"}
+  room_207: {level: 1, x: 21.2, y: 19.6, z: 4.05, yaw: 1.571, kind: "classroom"}
+  room_208: {level: 1, x: 29.2, y: 19.6, z: 4.05, yaw: 1.571, kind: "classroom"}
+  room_209: {level: 1, x: 36.1, y: 19.6, z: 4.05, yaw: 1.571, kind: "staff"}
+  room_210: {level: 1, x: 42.2, y: 19.6, z: 4.05, yaw: 1.571, kind: "classroom"}
+  room_301: {level: 2, x: 5.2, y: 13.4, z: 7.65, yaw: -1.571, kind: "classroom"}
+  room_302: {level: 2, x: 13.2, y: 13.4, z: 7.65, yaw: -1.571, kind: "classroom"}
+  room_303: {level: 2, x: 26.8, y: 13.4, z: 7.65, yaw: -1.571, kind: "classroom"}
+  room_304: {level: 2, x: 29.3, y: 13.4, z: 7.65, yaw: -1.571, kind: "lab"}
+  room_305: {level: 2, x: 37.2, y: 13.4, z: 7.65, yaw: -1.571, kind: "classroom"}
+  room_306: {level: 2, x: 13.2, y: 19.6, z: 7.65, yaw: 1.571, kind: "classroom"}
+  room_307: {level: 2, x: 21.2, y: 19.6, z: 7.65, yaw: 1.571, kind: "classroom"}
+  room_308: {level: 2, x: 29.2, y: 19.6, z: 7.65, yaw: 1.571, kind: "classroom"}
+  room_309: {level: 2, x: 36.1, y: 19.6, z: 7.65, yaw: 1.571, kind: "staff"}
+  room_310: {level: 2, x: 42.2, y: 19.6, z: 7.65, yaw: 1.571, kind: "classroom"}
+  room_401: {level: 3, x: 5.2, y: 13.4, z: 11.25, yaw: -1.571, kind: "classroom"}
+  room_402: {level: 3, x: 13.2, y: 13.4, z: 11.25, yaw: -1.571, kind: "classroom"}
+  room_403: {level: 3, x: 26.8, y: 13.4, z: 11.25, yaw: -1.571, kind: "classroom"}
+  room_404: {level: 3, x: 29.3, y: 13.4, z: 11.25, yaw: -1.571, kind: "lab"}
+  room_405: {level: 3, x: 37.2, y: 13.4, z: 11.25, yaw: -1.571, kind: "classroom"}
+  room_406: {level: 3, x: 13.2, y: 19.6, z: 11.25, yaw: 1.571, kind: "classroom"}
+  room_407: {level: 3, x: 21.2, y: 19.6, z: 11.25, yaw: 1.571, kind: "classroom"}
+  room_408: {level: 3, x: 29.2, y: 19.6, z: 11.25, yaw: 1.571, kind: "classroom"}
+  room_409: {level: 3, x: 36.1, y: 19.6, z: 11.25, yaw: 1.571, kind: "staff"}
+  room_410: {level: 3, x: 42.2, y: 19.6, z: 11.25, yaw: 1.571, kind: "classroom"}
+  room_501: {level: 4, x: 5.2, y: 13.4, z: 14.85, yaw: -1.571, kind: "classroom"}
+  room_502: {level: 4, x: 13.2, y: 13.4, z: 14.85, yaw: -1.571, kind: "classroom"}
+  room_503: {level: 4, x: 26.8, y: 13.4, z: 14.85, yaw: -1.571, kind: "classroom"}
+  room_504: {level: 4, x: 29.3, y: 13.4, z: 14.85, yaw: -1.571, kind: "lab"}
+  room_505: {level: 4, x: 37.2, y: 13.4, z: 14.85, yaw: -1.571, kind: "classroom"}
+  room_506: {level: 4, x: 13.2, y: 19.6, z: 14.85, yaw: 1.571, kind: "classroom"}
+  room_507: {level: 4, x: 21.2, y: 19.6, z: 14.85, yaw: 1.571, kind: "classroom"}
+  room_508: {level: 4, x: 29.2, y: 19.6, z: 14.85, yaw: 1.571, kind: "classroom"}
+  room_509: {level: 4, x: 36.1, y: 19.6, z: 14.85, yaw: 1.571, kind: "staff"}
+  room_510: {level: 4, x: 42.2, y: 19.6, z: 14.85, yaw: 1.571, kind: "classroom"}
+  stairs_1: {level: 0, x: 2.0, y: 15.9, z: 0.45, yaw: -1.571, kind: "stairwell door (stairs: hazard)"}
+  stairs_2: {level: 1, x: 2.0, y: 15.9, z: 4.05, yaw: -1.571, kind: "stairwell door (stairs: hazard)"}
+  stairs_3: {level: 2, x: 2.0, y: 15.9, z: 7.65, yaw: -1.571, kind: "stairwell door (stairs: hazard)"}
+  stairs_4: {level: 3, x: 2.0, y: 15.9, z: 11.25, yaw: -1.571, kind: "stairwell door (stairs: hazard)"}
+  stairs_5: {level: 4, x: 2.0, y: 15.9, z: 14.85, yaw: -1.571, kind: "stairwell door (stairs: hazard)"}
+  stairs_top_2: {level: 1, x: 3.04, y: 13.3, z: 4.05, yaw: -1.571, kind: "top of a down flight (hazard)"}
+  stairs_top_3: {level: 2, x: 3.04, y: 13.3, z: 7.65, yaw: -1.571, kind: "top of a down flight (hazard)"}
+  stairs_top_4: {level: 3, x: 3.04, y: 13.3, z: 11.25, yaw: -1.571, kind: "top of a down flight (hazard)"}
+  stairs_top_5: {level: 4, x: 3.04, y: 13.3, z: 14.85, yaw: -1.571, kind: "top of a down flight (hazard)"}
+  stairs_top_roof: {level: 5, x: 3.04, y: 13.3, z: 18.45, yaw: -1.571, kind: "top of a down flight (hazard)"}
+  toilets_m_1: {level: 0, x: 4.78, y: 19.6, z: 0.45, yaw: 1.571, kind: "toilets"}
+  toilets_m_2: {level: 1, x: 4.78, y: 19.6, z: 4.05, yaw: 1.571, kind: "toilets"}
+  toilets_m_3: {level: 2, x: 4.78, y: 19.6, z: 7.65, yaw: 1.571, kind: "toilets"}
+  toilets_m_4: {level: 3, x: 4.78, y: 19.6, z: 11.25, yaw: 1.571, kind: "toilets"}
+  toilets_m_5: {level: 4, x: 4.78, y: 19.6, z: 14.85, yaw: 1.571, kind: "toilets"}
+  toilets_w_1: {level: 0, x: 3.22, y: 19.6, z: 0.45, yaw: 1.571, kind: "toilets"}
+  toilets_w_2: {level: 1, x: 3.22, y: 19.6, z: 4.05, yaw: 1.571, kind: "toilets"}
+  toilets_w_3: {level: 2, x: 3.22, y: 19.6, z: 7.65, yaw: 1.571, kind: "toilets"}
+  toilets_w_4: {level: 3, x: 3.22, y: 19.6, z: 11.25, yaw: 1.571, kind: "toilets"}
+  toilets_w_5: {level: 4, x: 3.22, y: 19.6, z: 14.85, yaw: 1.571, kind: "toilets"}

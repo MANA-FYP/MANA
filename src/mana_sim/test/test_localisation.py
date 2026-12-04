@@ -81,3 +81,21 @@ def test_the_campus_loop_stays_clear_on_the_building_floor(route):
             x, y = x1 + (x2 - x1) * i / 100, y1 + (y2 - y1) * i / 100
             assert c.ground(x, y) == pytest.approx(c.floor), (x, y)
             assert not c.blocked(x, y, 0.35, c.floor), (x, y, c.blocked(x, y, 0.35, c.floor))
+
+
+def yaw_pitch(q):
+    x, y, z, w = q
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)), math.asin(2 * (w * y - z * x))
+
+
+def test_turned_adds_the_heading_and_keeps_the_pitch():
+    # Gazebo's IMU reads heading 0 at the spawn; a spawn facing -90 deg in the map must read -90
+    assert yaw_pitch(loc.turned((0.0, 0.0, 0.0, 1.0), -math.pi / 2)) == pytest.approx(
+        (-math.pi / 2, 0.0)
+    )
+    p = 0.2  # nose down on a ramp, heading 30 deg: the pitch stays, the heading turns
+    q = (-math.sin(0.15) * math.sin(0.1), math.cos(0.15) * math.sin(0.1))
+    q = (*q, math.sin(0.15) * math.cos(0.1), math.cos(0.15) * math.cos(0.1))  # yaw 0.3, pitch p
+    assert yaw_pitch(q) == pytest.approx((0.3, p))
+    assert yaw_pitch(loc.turned(q, -math.pi / 2)) == pytest.approx((0.3 - math.pi / 2, p))
+    assert loc.turned(q, 0.0) == pytest.approx(q)

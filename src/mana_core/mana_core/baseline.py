@@ -63,6 +63,9 @@ class BaselineController:
     def on_presence(self, report) -> None:
         """Nor is Wi-Fi presence (#194)."""
 
+    def on_sound(self, report) -> None:
+        """Nor is a siren or a horn heard."""
+
     def on_health(self, report) -> None:
         """Nor is health."""
 

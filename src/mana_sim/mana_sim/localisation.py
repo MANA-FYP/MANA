@@ -34,8 +34,10 @@ ROUTES = {
         (12.0, 9.0),
     ],  # fmt: skip
 }
-# the same, with a leg from the hall's east end to 2.5 m before the stairs' top (y 26), so that the
-# map reaches the plaza below them (the assistance study's autopilot plans to the north door's goal)
+# the same, with a leg from the hall's east end to 2.5 m before the stairs' top (y 26). The lidar's
+# plane passes over the plaza's barrier, so the map ends at the door unless it is made with
+# `indoor_localisation.sh --mapping-wall` (a wall in the plaza), which the assistance study's
+# stairs_edge goal, beyond the door, needs for Nav2 to plan to it
 ROUTES["campus_study"] = [*ROUTES["campus"][:6], (18.0, 23.5), *ROUTES["campus"][5:]]
 
 COLUMNS = ["t", "gx", "gy", "gyaw", "mx", "my", "myaw", "ox", "oy", "oyaw"]
@@ -62,6 +64,15 @@ def in_start_frame(x: float, y: float, start: tuple[float, float, float]) -> tup
     dx, dy = x - start[0], y - start[1]
     c, s = math.cos(-start[2]), math.sin(-start[2])
     return dx * c - dy * s, dx * s + dy * c
+
+
+def turned(q: tuple[float, float, float, float], yaw: float) -> tuple[float, float, float, float]:
+    """The orientation q (x, y, z, w) in a frame turned by -yaw about the vertical: the same roll
+    and pitch, the heading plus yaw. Gazebo's IMU gives its heading from the chair's spawn heading,
+    so a map frame that began elsewhere needs the spawn's heading in that map added."""
+    x, y, z, w = q
+    s, c = math.sin(yaw / 2), math.cos(yaw / 2)  # (0, 0, s, c) * q
+    return c * x - s * y, c * y + s * x, c * z + s * w, c * w - s * z
 
 
 @dataclass

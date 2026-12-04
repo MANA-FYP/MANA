@@ -25,6 +25,7 @@ import math
 import os
 import sys
 import time
+from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -98,12 +99,17 @@ def floor_in_view(cam: dp.Camera, rows: int) -> bool:
     return ahead is not None and ahead <= MAX_FLOOR_M
 
 
-def stairs_ground(box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen=None):
+def stairs_ground(
+    box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen=None, held: bool = False
+):
     """A detector's stairs box as ground: (code, distance). The distance is where the box's
     bottom edge meets the floor, from the camera's height and tilt (NaN without a tilt). Up or
     down comes from the depth when a scaled one is there: the middle of the box above the floor
     is steps up, below it steps down; without depth, steps up. A box says what is there; the
-    floor and the depth say where and which way."""
+    floor and the depth say where and which way. `held`: the depth has read a drop on enough of
+    its last images (Persist.held; the server passes it only with --depth-ground); only then does
+    a stairs box in the lower half whose middle is not clearly above the floor count as stairs
+    down."""
     distance = math.nan
     if pitch_rad is not None:
         at = floor_at(mount.camera(frame_w, frame_h, pitch_rad), box.y2)
@@ -112,6 +118,16 @@ def stairs_ground(box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen
     if seen is not None and seen.scale is not None and seen.cam is not None:
         height = box_height(seen, box, frame_w, frame_h)
         if height is not None and height < -0.1:
+            ground = dp.STAIRS_DOWN
+        elif (
+            held
+            and (height is None or height <= 0.1)  # stairs clearly going up stay up
+            and box.y2 >= frame_h / 2
+            and seen.reading is not None
+            and (seen.reading.ground in (dp.DROP, dp.STAIRS_DOWN))
+        ):
+            # stairs in the lower half of the picture with the floor falling away: standing at
+            # the top edge, the steps are in the blind zone and the box's middle is not below us
             ground = dp.STAIRS_DOWN
     return ground, distance
 
@@ -216,7 +232,11 @@ class Reader:
         self._learning: list[float] = []
         self._differs_since: int | None = None  # the step count when the frames began to differ
 
-    def read(self, depth: np.ndarray, pitch_rad: float | None, steps: int = 0) -> Seen:
+    def read(self, depth: np.ndarray, pitch_rad: float | None, steps: int = 0, glare=None) -> Seen:
+        """glare: pixels of the picture that are specular highlights (glare_mask), same shape as
+        depth: the model's depth there is not the floor's, so it is taken from beside them."""
+        if glare is not None:
+            depth = fill_glare(depth, glare)
         if pitch_rad is None:
             return Seen(depth, None, None, why="no tilt from the motion sensor")
         cam = self.mount.camera(depth.shape[1], depth.shape[0], pitch_rad)
@@ -255,6 +275,22 @@ class Reader:
                 )
         return Seen(scaled, self.held, reading, ahead, cam=cam)
 
+    def look(self, depth: np.ndarray, pitch_rad: float | None) -> Seen:
+        """What is ahead of the camera in a frame that must not teach or be read for ground (one
+        that shows nearly nothing, see texture): the nearest thing in the path, with the held scale
+        when there is one, else the model's own metres at the camera height the floor gives. No
+        ground reading, and the held scale and the learning are left as they are."""
+        why = "the camera sees little: no ground read, nothing learned"
+        if pitch_rad is None:
+            return Seen(depth, None, None, why="no tilt from the motion sensor")
+        cam = self.mount.camera(depth.shape[1], depth.shape[0], pitch_rad)
+        if self.held is not None:
+            scaled = depth * self.held
+            return Seen(scaled, self.held, None, nearest_ahead(scaled, cam), why=why, cam=cam)
+        own = floor_scale(depth, cam)
+        low = cam if own is None else replace(cam, height_m=cam.height_m / own)
+        return Seen(depth, None, None, nearest_ahead(depth, low), why=why, cam=cam)
+
     def _learn(self, depth, cam, own) -> Seen:
         # while there is no held scale, the model's own metres still measure what is ahead
         ahead = nearest_ahead(
@@ -272,6 +308,88 @@ class Reader:
             self.held = float(np.median(self._learning))
         why = "learning the scale: point at level floor"
         return Seen(depth, None, None, ahead, why=why, cam=cam)
+
+
+GLARE_V, GLARE_S = 235, 0.2  # a highlight: very bright and nearly white
+GLARE_ROW_SHARE = 0.6  # a row with more glare than this is left as it is: a blown-out floor
+# A glare pixel is filled only where the model's depth is this many times the depth beside it: a
+# mirrored light is a hole or a far surface, but a white step or tile has a depth of its own, and
+# filling it would interpolate a real edge away.
+GLARE_FAR_X = 2.0
+
+
+def glare_mask(jpeg: bytes, rows: int, cols: int) -> np.ndarray:
+    """The very bright, nearly white pixels of a frame (ceiling lights mirrored in a glossy floor),
+    at the depth image's size and grown by one pixel to take in their halo. On a mirror-like floor
+    the depth model reads them as holes or far surfaces, which look like a drop."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(jpeg)) as im:
+        rgb = np.asarray(im.convert("RGB").resize((cols, rows), Image.BILINEAR), dtype=np.int16)
+    top, low = rgb.max(axis=2), rgb.min(axis=2)
+    hot = (top >= GLARE_V) & (top - low <= GLARE_S * top)
+    grown = hot.copy()
+    grown[1:] |= hot[:-1]
+    grown[:-1] |= hot[1:]
+    grown[:, 1:] |= hot[:, :-1]
+    grown[:, :-1] |= hot[:, 1:]
+    return grown
+
+
+def fill_glare(depth: np.ndarray, glare: np.ndarray) -> np.ndarray:
+    """The depth with each glare pixel replaced by the depth interpolated along its row from the
+    pixels beside it, where it reads far (GLARE_FAR_X) there. A row that is mostly glare, or has
+    too few pixels left, is not touched, so a floor that is bright all over (sun on a drop's edge)
+    is still read as it is. Limit: a real drop whose far side is white and read over twice as far
+    as the edge is filled."""
+    if glare.shape != depth.shape or not glare.any():
+        return depth
+    out = depth.copy()
+    cols = np.arange(depth.shape[1])
+    for r in np.flatnonzero(glare.any(axis=1)):
+        ok = ~glare[r] & np.isfinite(depth[r]) & (depth[r] > 0)
+        if glare[r].mean() > GLARE_ROW_SHARE or ok.sum() < 8:
+            continue
+        g = cols[glare[r]]
+        beside = np.interp(g, cols[ok], depth[r, ok])
+        far = depth[r, g] > GLARE_FAR_X * beside
+        out[r, g[far]] = beside[far]
+    return out
+
+
+class Persist:
+    """A drop or stairs down from the depth is sent when `frames` of the last `window` depth
+    images say it (2 of 3 by default), and at once when it is within `near_m` (the core's own drop
+    stop distance, DecisionCore.drop_stop_m: the hold only delays a drop the core would slow down
+    for) or its distance is not known (NaN). One stray far image on a glossy floor then changes
+    nothing, but a real drop whose reading flickers (drop, level, drop, ...) is still sent: every
+    drop image within the stop distance, and beyond it from the second of 3 on. The count is of
+    depth images processed, so a far drop seen on every image waits one image: 80 ms at 12.5
+    images a second, 0.2 s at 5.
+    Anything else is sent at once. A gap of more than `gap_s` between images starts the count
+    over, and the drop on the image after the gap is sent: at under one image a second, a drop is
+    never held."""
+
+    def __init__(self, frames: int = 2, window: int = 3, gap_s: float = 1.0):
+        self.frames, self.gap_s = frames, gap_s
+        self.recent: deque[bool] = deque(maxlen=window)
+        self.last: float | None = None
+
+    @property
+    def held(self) -> bool:
+        return sum(self.recent) >= self.frames
+
+    def ok(
+        self, ground: int | None, now: float, distance_m: float = math.inf, near_m: float = 0.0
+    ) -> bool:
+        gap = self.last is not None and now - self.last > self.gap_s
+        if gap:
+            self.recent.clear()
+        self.last = now
+        drop = ground in (dp.DROP, dp.STAIRS_DOWN)
+        self.recent.append(drop)
+        # after a gap there is no earlier image to wait for: images that slow never hold a drop
+        return not drop or gap or self.held or not distance_m > near_m  # NaN: not known, sent
 
 
 def floor_plane(depth: np.ndarray, cam: dp.Camera, rows_share=0.15, strip=0.3,
@@ -368,6 +486,28 @@ def box_distance(seen: Seen, box, frame_w: int, frame_h: int) -> float | None:
     ahead = z * (math.cos(cam.pitch_rad) - yn * math.sin(cam.pitch_rad))
     ahead = ahead[np.isfinite(ahead) & (z > 0)]
     return float(np.median(ahead)) if ahead.size else None
+
+
+def texture(jpeg: bytes) -> float:
+    """How much the picture shows: the mean brightness change between neighbouring pixels of a
+    picture shrunk to about 240 by 320 (0 to 255). Real frames of walks, rooms and stairs, blurred
+    ones included, are 2.6 and up; a lens against a pocket, a hand or a sleeve, and a black frame,
+    are 0.0 to 0.4. The depth model still returns a smooth surface for those, and the ground
+    reader reads steps and drops in it. A picture that cannot be read counts as one that shows
+    something (infinity): only seeing nothing stops the ground being read."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(jpeg)) as im:
+            im.draft("L", (240, 320))  # the JPEG decoder shrinks it, much faster
+            gray = np.asarray(im.convert("L").resize((240, 320)), dtype=np.float32)
+    except Exception:
+        return math.inf
+    gy, gx = np.gradient(gray)
+    return float(np.abs(gx).mean() + np.abs(gy).mean())
+
+
+NO_TEXTURE = 1.0  # below this the camera sees nothing to read the ground from
 
 
 def colour(depth: np.ndarray, far_m: float | None = None) -> bytes:

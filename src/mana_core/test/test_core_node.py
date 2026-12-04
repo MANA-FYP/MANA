@@ -13,6 +13,7 @@ from mana_msgs.msg import (
     GroundReport,
     LinkReport,
     PresenceReport,
+    SoundReport,
     UserCommand,
     UserMessage,
 )
@@ -119,6 +120,37 @@ def test_a_person_sensed_by_wifi_slows_down_and_never_stops(ros):
     assert slowed and all(d.speed_limit == pytest.approx(0.3) and not d.stop for d in slowed)
 
 
+def test_a_siren_heard_slows_down_and_never_stops(ros):
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    drives, messages = [], []
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    sound = probe.create_publisher(SoundReport, "sound", 10)
+    ground = probe.create_publisher(GroundReport, "ground", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    said = "A siren on your left, slowing down"
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end and not any(m.text == said for m in messages):
+        stamp = core.get_clock().now().to_msg()
+        for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA):  # level ground ahead
+            flat = GroundReport(source=source, ground=GroundReport.FLAT, trust=0.9)
+            flat.header.stamp = stamp
+            ground.publish(flat)
+        report = SoundReport(kind=SoundReport.SIREN, confidence=0.8, bearing_rad=1.57, trust=0.9)
+        report.header.stamp = stamp
+        sound.publish(report)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+
+    warned = [m for m in messages if m.text == said]
+    assert warned and warned[0].priority == UserMessage.WARNING
+    slowed = [d for d in drives if d.reason == said]
+    assert slowed and all(d.speed_limit == pytest.approx(0.3) and not d.stop for d in slowed)
+
+
 def steps_ahead_messages(args):
     """Run the node for a while with steps 1.5 m ahead, and return what the user was told."""
     rclpy.init(args=args)
@@ -205,19 +237,22 @@ def test_an_unknown_controller_is_refused():
         rclpy.shutdown()
 
 
-def test_with_the_way_ahead_blocked_the_user_is_told_which_side_is_open(ros):
+def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     """The 3D camera's three corridors (WayReport): blocked ahead, open to the right only. The
-    user hears it once (two reports in a row, not again within 10 s); a stale one is ignored."""
-    from mana_msgs.msg import WayReport
+    user hears "move right a little" once (three reports in a row, not again within 7 s),
+    not the "Way ahead blocked" line as well, and the host gets the same side; a stale report is
+    ignored."""
+    from mana_msgs.msg import DriveRequest, WayReport
 
     core, probe = CoreNode(), rclpy.create_node("probe")
-    messages = []
+    messages, drives = [], []
     probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
     way = probe.create_publisher(WayReport, "way", 10)
     executor = SingleThreadedExecutor()
     executor.add_node(core)
     executor.add_node(probe)
-    text = "Way ahead blocked. Open to your right."
+    text = "Obstacle ahead, move right a little."
     end = time.monotonic() + 5.0
     while time.monotonic() < end and not any(m.text == text for m in messages):
         r = WayReport(trust=0.9, left_m=1.0, ahead_m=1.2, right_m=float("inf"))
@@ -230,6 +265,7 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_is_open(ros):
         r.header.stamp = core.get_clock().now().to_msg()
         way.publish(r)
         executor.spin_once(timeout_sec=0.05)
+    steer_seen = {d.steer for d in drives[-5:]}
     stale = WayReport(trust=0.9, left_m=float("inf"), ahead_m=1.0, right_m=1.0)  # stamped 0
     for _ in range(20):
         way.publish(stale)
@@ -237,9 +273,71 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_is_open(ros):
     for node in (core, probe):
         node.destroy_node()
 
-    told = [m for m in messages if m.text.startswith("Way ahead")]
+    told = [m for m in messages if "a little" in m.text or m.text.startswith("Way")]
     assert [m.text for m in told] == [text]
     assert told[0].speak and told[0].priority == UserMessage.WARNING
+    assert steer_seen == {DriveRequest.STEER_RIGHT}
+
+
+def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
+    """Both side corridors blocked, but the 3D camera found that 0.5 m to the right frees the
+    way (WayReport.right_shift_m): the side is told, the host gets it and how far over."""
+    from mana_msgs.msg import DriveRequest, WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages, drives = [], []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    text = "Obstacle ahead, move right a little."
+    end = time.monotonic() + 10.0  # the start-up line is said first
+    while time.monotonic() < end and not any(m.text == text for m in messages):
+        r = WayReport(trust=0.9, left_m=1.0, ahead_m=1.2, right_m=1.1, right_shift_m=0.5)
+        r.header.stamp = core.get_clock().now().to_msg()
+        way.publish(r)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+    assert drives[-1].steer == DriveRequest.STEER_RIGHT
+    assert drives[-1].steer_m == pytest.approx(0.5)
+    assert text in [m.text for m in messages]
+    assert not any(m.text.startswith("Way ahead blocked") for m in messages)
+
+
+def test_a_cable_across_the_whole_path_is_said_as_such_and_no_side_is_told(ros):
+    """The 3D camera's low thing across the path with no move round it: the core stops (its
+    obstacle stop, unchanged) and says what it is in place of "Way ahead blocked, ..."."""
+    from mana_core import steer
+    from mana_msgs.msg import DriveRequest, ObstacleReport, WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages, drives = [], []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    obstacle = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    end = time.monotonic() + 6.0
+    while time.monotonic() < end and not any(m.text == steer.ACROSS_TEXT for m in messages):
+        stamp = core.get_clock().now().to_msg()
+        o = ObstacleReport(
+            source=ObstacleReport.DEPTH_CAMERA, label=steer.ACROSS, distance_m=0.7, trust=0.9
+        )
+        r = WayReport(trust=0.9, left_m=0.75, ahead_m=0.7, right_m=0.75)
+        o.header.stamp = r.header.stamp = stamp
+        obstacle.publish(o)
+        way.publish(r)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+    said = [m.text for m in messages]
+    assert steer.ACROSS_TEXT in said and not any("a little" in t for t in said)
+    assert drives[-1].stop and drives[-1].steer == 0
 
 
 def test_reports_are_written_to_the_report_log(ros, tmp_path):
@@ -267,5 +365,7 @@ def test_reports_are_written_to_the_report_log(ros, tmp_path):
         node.destroy_node()
 
     header, first = path.read_text().splitlines()[:2]
-    assert header == "time,topic,source,kind,distance_m,trust"
-    assert first.split(",")[1:] == ["obstacle", "DETECTOR", "person", "2.40", "0.80"]
+    assert header == "time,topic,source,kind,distance_m,trust,step_height_m,seen_to_m,pitch_rad"
+    cols = first.split(",")[1:]
+    assert cols[:5] == ["obstacle", "DETECTOR", "person", "2.40", "0.80"]
+    assert cols[5:] == ["nan", "nan", "nan"]  # step, seen to and pitch belong to other reports

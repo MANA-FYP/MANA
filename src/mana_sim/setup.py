@@ -32,6 +32,7 @@ setup(
             "share/" + package_name + "/config",
             glob("config/*.yaml") + glob("config/*.rviz") + glob("config/*.xml"),
         ),
+        ("share/" + package_name + "/config/campus5", glob("config/campus5/*")),
         ("share/" + package_name + "/web", glob("web/*.html")),
         *tree("models", "models"),
     ],
@@ -45,10 +46,12 @@ setup(
     entry_points={
         "console_scripts": [
             "host_node = mana_sim.host_node:main",
+            "chair_control_adapter = mana_sim.chair_control_adapter:main",
             "sensors_node = mana_sim.sensors_node:main",
             "fault_node = mana_sim.fault_node:main",
             "fault_script = mana_sim.fault_script:main",
             "scenario_runner = mana_sim.scenario_runner:main",
+            "steer_runner = mana_sim.steer_runner:main",
             "driver_select = mana_sim.driver_select_node:main",
             "keyboard = mana_sim.keyboard_node:main",
             "panel_node = mana_sim.panel_node:main",
