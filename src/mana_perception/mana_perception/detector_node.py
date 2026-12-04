@@ -30,7 +30,8 @@ Parameters:
   glass_weights   the glass model (mana_perception.glass, tools/train_glass_seg.py --arch
                   pretrained); empty for none (default). Glass in the middle third for 3 frames
                   in a row is an obstacle labelled "glass", where it meets the floor
-  camera_height_m the camera's height above the floor, for that distance (default 1.0, the
+  camera_height_m the camera's height above the floor, for that distance and for where a box's
+                  bottom edge meets the floor (detection.to_obstacles ground; default 1.0, the
                   simulated chair's)
   camera_pitch_rad how far the camera looks below level (default 0.3, the simulated chair's)
   floor_weights   the cable and litter model (mana_perception.floor_hazards, from
@@ -109,8 +110,10 @@ class DetectorNode(Node):
         found = self.detector.detect_image(image, self.conf)
         fx, fy = self.info.k[0], self.info.k[4]
         hfov = detection.hfov_from(fx, m.width)
+        cy = self.info.k[5] if self.info.k[5] > 0 else m.height / 2.0
+        ground = (fy, cy, self.camera_height_m, self.camera_pitch_rad)
         obstacles = detection.to_obstacles(
-            found, m.width, m.height, fy, self.min_confidence, hfov, self.path_half_m
+            found, m.width, m.height, fy, self.min_confidence, hfov, self.path_half_m, ground
         )
         pane = self.glass_ahead(image, m.width, m.height, fy, hfov)
         if pane is not None:
