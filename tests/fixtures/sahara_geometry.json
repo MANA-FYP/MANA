@@ -1,0 +1,2339 @@
+{
+ "robot": "sahara",
+ "links": {
+  "armrest_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.0460285,
+      -0.0224587,
+      0.0149544
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 5.01013,
+    "inertia": {
+     "ixx": 0.315995,
+     "ixy": 0.0350912,
+     "ixz": -0.0051415,
+     "iyy": 0.143345,
+     "iyz": 0.00787031,
+     "izz": 0.448051
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/armrest.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       -0.0265032,
+       0.247,
+       0.017237
+      ],
+      "rpy": [
+       0.0,
+       1.27409,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.195214,
+      0.038,
+      0.534962
+     ]
+    },
+    {
+     "origin": {
+      "xyz": [
+       -0.0512574,
+       -0.2475,
+       0.0139224
+      ],
+      "rpy": [
+       0.0,
+       2.82743,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.482473,
+      0.033,
+      0.195382
+     ]
+    }
+   ]
+  },
+  "backrest_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.0984967,
+      -0.000252129,
+      0.300791
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 2.04311,
+    "inertia": {
+     "ixx": 0.10561,
+     "ixy": -2.94616e-05,
+     "ixz": 0.0106799,
+     "iyy": 0.0842009,
+     "iyz": 9.76011e-05,
+     "izz": 0.0338984
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/backrest.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       -0.061286,
+       7.45058e-09,
+       0.328068
+      ],
+      "rpy": [
+       0.0,
+       2.96706,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.122002,
+      0.450592,
+      0.718561
+     ]
+    }
+   ]
+  },
+  "base_footprint": {
+   "inertial": null,
+   "visual": [],
+   "collision": []
+  },
+  "base_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.105167,
+      -1.51085e-08,
+      0.42342
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 66.2484,
+    "inertia": {
+     "ixx": 4.07217,
+     "ixy": -1.3781e-06,
+     "ixz": 1.96975,
+     "iyy": 6.14088,
+     "iyz": 2.61922e-06,
+     "izz": 3.47653
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/base.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.227738,
+       0.0,
+       0.341582
+      ],
+      "rpy": [
+       0.0,
+       2.42601,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.203517,
+      0.302,
+      0.615716
+     ]
+    }
+   ]
+  },
+  "front_arm_left_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.100727,
+      -0.0174071,
+      0.0213045
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 2.04656,
+    "inertia": {
+     "ixx": 0.00779985,
+     "ixy": -0.000679747,
+     "ixz": -0.000265026,
+     "iyy": 0.0110264,
+     "iyz": 0.00131959,
+     "izz": 0.00785464
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_arm_left.dae"
+    }
+   ],
+   "collision": []
+  },
+  "front_arm_right_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.100727,
+      0.0174071,
+      0.0213045
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 2.04656,
+    "inertia": {
+     "ixx": 0.00779985,
+     "ixy": 0.000679747,
+     "ixz": -0.000265026,
+     "iyy": 0.0110264,
+     "iyz": -0.00131959,
+     "izz": 0.00785464
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_arm_right.dae"
+    }
+   ],
+   "collision": []
+  },
+  "front_shock_body_left_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.020538,
+      0.000294201,
+      -0.0398109
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.129449,
+    "inertia": {
+     "ixx": 4.74354e-05,
+     "ixy": 2.82474e-07,
+     "ixz": 3.36951e-05,
+     "iyy": 8.90799e-05,
+     "iyz": -5.36334e-07,
+     "izz": 6.13942e-05
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_shock_body_left.dae"
+    }
+   ],
+   "collision": []
+  },
+  "front_shock_body_right_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.020538,
+      0.000294201,
+      -0.0398109
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.129449,
+    "inertia": {
+     "ixx": 4.74354e-05,
+     "ixy": 2.82474e-07,
+     "ixz": 3.36951e-05,
+     "iyy": 8.90799e-05,
+     "iyz": -5.36334e-07,
+     "izz": 6.13942e-05
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_shock_body_right.dae"
+    }
+   ],
+   "collision": []
+  },
+  "front_shock_rod_left_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.00502666,
+      4.92871e-09,
+      -0.0123417
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.0879153,
+    "inertia": {
+     "ixx": 4.81119e-05,
+     "ixy": -2.09386e-13,
+     "ixz": 1.81791e-06,
+     "iyy": 4.88223e-05,
+     "iyz": -6.09029e-13,
+     "izz": 2.01176e-05
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_shock_rod_left.dae"
+    }
+   ],
+   "collision": []
+  },
+  "front_shock_rod_right_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.00502666,
+      4.92871e-09,
+      -0.0123417
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.0879153,
+    "inertia": {
+     "ixx": 4.81119e-05,
+     "ixy": -2.09386e-13,
+     "ixz": 1.81791e-06,
+     "iyy": 4.88223e-05,
+     "iyz": -6.09029e-13,
+     "izz": 2.01176e-05
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_shock_rod_right.dae"
+    }
+   ],
+   "collision": []
+  },
+  "front_wheel_left_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -3.21975e-17,
+      0.001398,
+      1.03938e-17
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 11.3288,
+    "inertia": {
+     "ixx": 0.0585553,
+     "ixy": 5.19767e-18,
+     "ixz": -5.30396e-18,
+     "iyy": 0.104722,
+     "iyz": -2.09226e-17,
+     "izz": 0.0585553
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_wheel_left.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       -1.38778e-17
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.0865
+     ],
+     "radius": [
+      0.136
+     ]
+    }
+   ]
+  },
+  "front_wheel_right_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -4.89895e-18,
+      -0.001398,
+      -1.07885e-17
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 11.3288,
+    "inertia": {
+     "ixx": 0.0585553,
+     "ixy": 2.73615e-17,
+     "ixz": 5.30396e-18,
+     "iyy": 0.104722,
+     "iyz": 7.19434e-18,
+     "izz": 0.0585553
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/front_wheel_right.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       -1.38778e-17
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.0865
+     ],
+     "radius": [
+      0.136
+     ]
+    }
+   ]
+  },
+  "joystick_gimbal_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      4.55196e-35,
+      -1.16655e-15,
+      -2.22045e-16
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.05,
+    "inertia": {
+     "ixx": 2e-05,
+     "ixy": -2.21518e-34,
+     "ixz": 6.73472e-20,
+     "iyy": 2e-05,
+     "iyz": -6.73472e-20,
+     "izz": 3.96333e-05
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/joystick_gimbal.dae"
+    }
+   ],
+   "collision": []
+  },
+  "joystick_handle_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.0019773,
+      0.00381604,
+      0.0182618
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.05,
+    "inertia": {
+     "ixx": 2.89353e-05,
+     "ixy": 1.91634e-07,
+     "ixz": 9.26288e-07,
+     "iyy": 2.69028e-05,
+     "iyz": -1.78752e-06,
+     "izz": 2.05695e-05
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/joystick_handle.dae"
+    }
+   ],
+   "collision": []
+  },
+  "legrest_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.163852,
+      -3.39756e-07,
+      -0.314619
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 7.67793,
+    "inertia": {
+     "ixx": 0.185316,
+     "ixy": -1.56328e-07,
+     "ixz": -0.0897202,
+     "iyy": 0.239575,
+     "iyz": 4.83301e-08,
+     "izz": 0.174252
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/legrest.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.113732,
+       2.77556e-17,
+       -0.260268
+      ],
+      "rpy": [
+       0.0,
+       0.785398,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.616597,
+      0.32,
+      0.23586
+     ]
+    }
+   ]
+  },
+  "rear_arm_left_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.234098,
+      -0.0236887,
+      -0.0496904
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 3.9651,
+    "inertia": {
+     "ixx": 0.0435349,
+     "ixy": -0.0048111,
+     "ixz": 0.0258585,
+     "iyy": 0.0959544,
+     "iyz": -0.000968182,
+     "izz": 0.0588148
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/rear_arm_left.dae"
+    }
+   ],
+   "collision": []
+  },
+  "rear_arm_right_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.234098,
+      0.0236442,
+      -0.049686
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 3.9651,
+    "inertia": {
+     "ixx": 0.0435484,
+     "ixy": 0.00480449,
+     "ixz": 0.0258585,
+     "iyy": 0.0959545,
+     "iyz": 0.000956174,
+     "izz": 0.0588283
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/rear_arm_right.dae"
+    }
+   ],
+   "collision": []
+  },
+  "rear_wheel_left_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      4.93813e-05,
+      -5.27605e-05,
+      -7.95289e-06
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 8.98902,
+    "inertia": {
+     "ixx": 0.0407672,
+     "ixy": 4.51402e-08,
+     "ixz": -4.38322e-09,
+     "iyy": 0.0754819,
+     "iyz": -5.1649e-08,
+     "izz": 0.0407714
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/rear_wheel_left.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       1.38778e-17
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.068
+     ],
+     "radius": [
+      0.129971
+     ]
+    }
+   ]
+  },
+  "rear_wheel_right_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -4.93805e-05,
+      5.27605e-05,
+      7.60936e-06
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 8.98902,
+    "inertia": {
+     "ixx": 0.0407672,
+     "ixy": 4.48442e-08,
+     "ixz": -1.97173e-08,
+     "iyy": 0.0754819,
+     "iyz": 5.19062e-08,
+     "izz": 0.0407714
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/rear_wheel_right.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       -5.55112e-17,
+       -2.77556e-17,
+       1.38778e-17
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.068
+     ],
+     "radius": [
+      0.129971
+     ]
+    }
+   ]
+  },
+  "seat_lift_lower_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.0200166,
+      9.71964e-17,
+      0.0190539
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.43185,
+    "inertia": {
+     "ixx": 0.00319299,
+     "ixy": -3.92002e-21,
+     "ixz": -0.000196134,
+     "iyy": 0.000583958,
+     "iyz": 4.53793e-20,
+     "izz": 0.00357255
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/seat_lift_lower.dae"
+    }
+   ],
+   "collision": []
+  },
+  "seat_lift_upper_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.0179067,
+      6.66343e-16,
+      -0.0170454
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.402016,
+    "inertia": {
+     "ixx": 0.00241671,
+     "ixy": 1.43684e-19,
+     "ixz": 0.000158233,
+     "iyy": 0.000477636,
+     "iyz": 2.163e-18,
+     "izz": 0.00272292
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/seat_lift_upper.dae"
+    }
+   ],
+   "collision": []
+  },
+  "seat_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.0176381,
+      -1.17808e-17,
+      -0.0165508
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 8.24602,
+    "inertia": {
+     "ixx": 0.197671,
+     "ixy": -1.42247e-16,
+     "ixz": 0.0298378,
+     "iyy": 0.203227,
+     "iyz": 6.71987e-12,
+     "izz": 0.313056
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/seat.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0508279,
+       0.0,
+       0.0314445
+      ],
+      "rpy": [
+       0.0,
+       2.54818,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.406038,
+      0.462,
+      0.47571
+     ]
+    }
+   ]
+  },
+  "track_left_front_sprocket_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.4,
+    "inertia": {
+     "ixx": 0.000729555,
+     "ixy": 0.0,
+     "ixz": 0.0,
+     "iyy": 0.00137271,
+     "iyz": 0.0,
+     "izz": 0.000729555
+    }
+   },
+   "visual": [],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.036
+     ],
+     "radius": [
+      0.0828465
+     ]
+    }
+   ]
+  },
+  "track_left_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.011412,
+      0.179997,
+      0.448572
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 9.38825,
+    "inertia": {
+     "ixx": 0.713699,
+     "ixy": 1.2074e-06,
+     "ixz": 0.261996,
+     "iyy": 1.42558,
+     "iyz": -4.14013e-07,
+     "izz": 0.716947
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/track_left.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       -0.0286945,
+       0.18,
+       0.444684
+      ],
+      "rpy": [
+       0.0,
+       0.800437,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.994916,
+      0.036,
+      0.165693
+     ]
+    }
+   ]
+  },
+  "track_left_rear_sprocket_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.4,
+    "inertia": {
+     "ixx": 0.000729555,
+     "ixy": 0.0,
+     "ixz": 0.0,
+     "iyy": 0.00137271,
+     "iyz": 0.0,
+     "izz": 0.000729555
+    }
+   },
+   "visual": [],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.036
+     ],
+     "radius": [
+      0.0828465
+     ]
+    }
+   ]
+  },
+  "track_right_front_sprocket_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.4,
+    "inertia": {
+     "ixx": 0.0007299,
+     "ixy": 0.0,
+     "ixz": 0.0,
+     "iyy": 0.0013734,
+     "iyz": 0.0,
+     "izz": 0.0007299
+    }
+   },
+   "visual": [],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.036
+     ],
+     "radius": [
+      0.0828674
+     ]
+    }
+   ]
+  },
+  "track_right_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      -0.0114121,
+      -0.180003,
+      0.448572
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 9.38825,
+    "inertia": {
+     "ixx": 0.713699,
+     "ixy": 1.20741e-06,
+     "ixz": 0.261996,
+     "iyy": 1.42558,
+     "iyz": -4.14016e-07,
+     "izz": 0.716947
+    }
+   },
+   "visual": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "mesh",
+     "filename": "package://sahara_description/meshes/visual/track_right.dae"
+    }
+   ],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       -0.0286937,
+       -0.18,
+       0.444686
+      ],
+      "rpy": [
+       0.0,
+       0.800484,
+       0.0
+      ]
+     },
+     "type": "box",
+     "size": [
+      0.994866,
+      0.036,
+      0.165735
+     ]
+    }
+   ]
+  },
+  "track_right_rear_sprocket_link": {
+   "inertial": {
+    "origin": {
+     "xyz": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rpy": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "mass": 0.4,
+    "inertia": {
+     "ixx": 0.0007299,
+     "ixy": 0.0,
+     "ixz": 0.0,
+     "iyy": 0.0013734,
+     "iyz": 0.0,
+     "izz": 0.0007299
+    }
+   },
+   "visual": [],
+   "collision": [
+    {
+     "origin": {
+      "xyz": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rpy": [
+       1.5708,
+       0.0,
+       0.0
+      ]
+     },
+     "type": "cylinder",
+     "length": [
+      0.036
+     ],
+     "radius": [
+      0.0828674
+     ]
+    }
+   ]
+  }
+ },
+ "joints": {
+  "armrest_joint": {
+   "type": "prismatic",
+   "parent": "seat_link",
+   "child": "armrest_link",
+   "origin": {
+    "xyz": [
+     0.011311,
+     0.0,
+     0.290293
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    -0.322674,
+    0.0,
+    0.94651
+   ],
+   "limit": {
+    "effort": 500.0,
+    "lower": 0.0,
+    "upper": 0.06,
+    "velocity": 0.06
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "backrest_joint": {
+   "type": "revolute",
+   "parent": "seat_link",
+   "child": "backrest_link",
+   "origin": {
+    "xyz": [
+     -0.214279,
+     0.0,
+     0.126013
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 300.0,
+    "lower": -1.39626,
+    "upper": 0.523599,
+    "velocity": 0.6
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "base_footprint_joint": {
+   "type": "fixed",
+   "parent": "base_footprint",
+   "child": "base_link",
+   "origin": {
+    "xyz": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": null,
+   "limit": null,
+   "dynamics": null,
+   "mimic": null
+  },
+  "front_arm_left_joint": {
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_arm_left_link",
+   "origin": {
+    "xyz": [
+     0.387949,
+     0.29425,
+     0.136
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 400.0,
+    "lower": 0.0,
+    "upper": 0.837758,
+    "velocity": 0.8
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "front_arm_right_joint": {
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_arm_right_link",
+   "origin": {
+    "xyz": [
+     0.387949,
+     -0.29425,
+     0.136
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 400.0,
+    "lower": 0.0,
+    "upper": 0.837758,
+    "velocity": 0.8
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "front_shock_body_left_joint": {
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_shock_body_left_link",
+   "origin": {
+    "xyz": [
+     0.228709,
+     0.228,
+     0.30586
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 200.0,
+    "lower": -0.174533,
+    "upper": 1.22173,
+    "velocity": 3.0
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "front_shock_body_right_joint": {
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_shock_body_right_link",
+   "origin": {
+    "xyz": [
+     0.228709,
+     -0.228,
+     0.30586
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 200.0,
+    "lower": -0.174533,
+    "upper": 1.22173,
+    "velocity": 3.0
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "front_shock_rod_left_joint": {
+   "type": "prismatic",
+   "parent": "front_shock_body_left_link",
+   "child": "front_shock_rod_left_link",
+   "origin": {
+    "xyz": [
+     0.0394947,
+     -5.96046e-09,
+     -0.0738438
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.458956,
+    0.0,
+    -0.888459
+   ],
+   "limit": {
+    "effort": 500.0,
+    "lower": -0.06,
+    "upper": 0.06,
+    "velocity": 0.5
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "front_shock_rod_right_joint": {
+   "type": "prismatic",
+   "parent": "front_shock_body_right_link",
+   "child": "front_shock_rod_right_link",
+   "origin": {
+    "xyz": [
+     0.0394947,
+     -5.96046e-09,
+     -0.0738438
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    -0.458956,
+    -0.0,
+    0.888459
+   ],
+   "limit": {
+    "effort": 500.0,
+    "lower": -0.06,
+    "upper": 0.06,
+    "velocity": 0.5
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "front_wheel_left_joint": {
+   "type": "continuous",
+   "parent": "front_arm_left_link",
+   "child": "front_wheel_left_link",
+   "origin": {
+    "xyz": [
+     -0.115849,
+     0.033,
+     3.35062e-08
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 120.0,
+    "velocity": 12.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "front_wheel_right_joint": {
+   "type": "continuous",
+   "parent": "front_arm_right_link",
+   "child": "front_wheel_right_link",
+   "origin": {
+    "xyz": [
+     -0.115849,
+     -0.033,
+     3.35062e-08
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 120.0,
+    "velocity": 12.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "joystick_forward_joint": {
+   "type": "revolute",
+   "parent": "joystick_gimbal_link",
+   "child": "joystick_handle_link",
+   "origin": {
+    "xyz": [
+     1.72085e-15,
+     -1.16573e-15,
+     8.88178e-16
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 5.0,
+    "lower": -0.523599,
+    "upper": 0.523599,
+    "velocity": 2.0
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "joystick_side_joint": {
+   "type": "revolute",
+   "parent": "armrest_link",
+   "child": "joystick_gimbal_link",
+   "origin": {
+    "xyz": [
+     0.14741,
+     -0.267,
+     0.0467207
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 5.0,
+    "lower": -0.523599,
+    "upper": 0.523599,
+    "velocity": 2.0
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "legrest_joint": {
+   "type": "revolute",
+   "parent": "seat_link",
+   "child": "legrest_link",
+   "origin": {
+    "xyz": [
+     0.263721,
+     0.0,
+     -0.0399866
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 300.0,
+    "lower": 0.0,
+    "upper": 1.22173,
+    "velocity": 0.6
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "rear_arm_left_joint": {
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "rear_arm_left_link",
+   "origin": {
+    "xyz": [
+     0.0582589,
+     0.2755,
+     0.345946
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 600.0,
+    "lower": 0.0,
+    "upper": 1.51844,
+    "velocity": 0.8
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "rear_arm_right_joint": {
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "rear_arm_right_link",
+   "origin": {
+    "xyz": [
+     0.0582589,
+     -0.2755,
+     0.345946
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 600.0,
+    "lower": 0.0,
+    "upper": 1.51844,
+    "velocity": 0.8
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "rear_wheel_left_joint": {
+   "type": "continuous",
+   "parent": "rear_arm_left_link",
+   "child": "rear_wheel_left_link",
+   "origin": {
+    "xyz": [
+     -0.330359,
+     0.0275,
+     -0.215942
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 120.0,
+    "velocity": 12.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "rear_wheel_right_joint": {
+   "type": "continuous",
+   "parent": "rear_arm_right_link",
+   "child": "rear_wheel_right_link",
+   "origin": {
+    "xyz": [
+     -0.330261,
+     -0.0275,
+     -0.215953
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 120.0,
+    "velocity": 12.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "seat_lift_joint": {
+   "type": "prismatic",
+   "parent": "base_link",
+   "child": "seat_link",
+   "origin": {
+    "xyz": [
+     0.0642288,
+     0.0,
+     0.730987
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    -0.0,
+    0.0,
+    1.0
+   ],
+   "limit": {
+    "effort": 2000.0,
+    "lower": 0.0,
+    "upper": 0.05,
+    "velocity": 0.05
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "seat_lift_lower_joint": {
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "seat_lift_lower_link",
+   "origin": {
+    "xyz": [
+     -0.0220506,
+     0.0,
+     0.528
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 200.0,
+    "lower": -0.0872665,
+    "upper": 0.785398,
+    "velocity": 2.0
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "seat_lift_upper_joint": {
+   "type": "revolute",
+   "parent": "seat_link",
+   "child": "seat_lift_upper_link",
+   "origin": {
+    "xyz": [
+     -0.0862794,
+     0.0,
+     -0.0719866
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 200.0,
+    "lower": -0.0872665,
+    "upper": 0.785398,
+    "velocity": 2.0
+   },
+   "dynamics": {
+    "damping": 2.0,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "track_left_front_sprocket_joint": {
+   "type": "continuous",
+   "parent": "track_left_link",
+   "child": "track_left_front_sprocket_link",
+   "origin": {
+    "xyz": [
+     0.317732,
+     0.18,
+     0.0876779
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 400.0,
+    "velocity": 10.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "track_left_joint": {
+   "type": "fixed",
+   "parent": "base_link",
+   "child": "track_left_link",
+   "origin": {
+    "xyz": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": null,
+   "limit": null,
+   "dynamics": null,
+   "mimic": null
+  },
+  "track_left_rear_sprocket_joint": {
+   "type": "continuous",
+   "parent": "track_left_link",
+   "child": "track_left_rear_sprocket_link",
+   "origin": {
+    "xyz": [
+     -0.375121,
+     0.18,
+     0.80169
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 400.0,
+    "velocity": 10.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "track_right_front_sprocket_joint": {
+   "type": "continuous",
+   "parent": "track_right_link",
+   "child": "track_right_front_sprocket_link",
+   "origin": {
+    "xyz": [
+     0.317699,
+     -0.18,
+     0.0876816
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 400.0,
+    "velocity": 10.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  },
+  "track_right_joint": {
+   "type": "fixed",
+   "parent": "base_link",
+   "child": "track_right_link",
+   "origin": {
+    "xyz": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": null,
+   "limit": null,
+   "dynamics": null,
+   "mimic": null
+  },
+  "track_right_rear_sprocket_joint": {
+   "type": "continuous",
+   "parent": "track_right_link",
+   "child": "track_right_rear_sprocket_link",
+   "origin": {
+    "xyz": [
+     -0.375086,
+     -0.18,
+     0.80169
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "limit": {
+    "effort": 400.0,
+    "velocity": 10.0
+   },
+   "dynamics": {
+    "damping": 0.05,
+    "friction": 0.0
+   },
+   "mimic": null
+  }
+ },
+ "meshes": {
+  "meshes/visual/armrest.dae": "d7a1a980ae556029fb7e5af1368e4bd5f9a21882f45856b2630dc8ed1375ba09",
+  "meshes/visual/backrest.dae": "bb4325d0af60fb12e67adae9348dd87957187a63917e943af2417a36497fef07",
+  "meshes/visual/base.dae": "aec96430e8e6962992c41fc96eee660c1d96e2b5dcb14019083047c06dfb7ad0",
+  "meshes/visual/front_arm_left.dae": "bd6e6247e46c2e0ca376a09418ef42258d4ed9614022b878f042908063eed7fe",
+  "meshes/visual/front_arm_right.dae": "590d74d7817e5d7d4b9b505ffd48921481892de21bc3b2838cebfd69f237fc2d",
+  "meshes/visual/front_shock_body_left.dae": "1c3e2d146d07552735ad0e90848ec6ab2c0c7997bf02078230e4ad7b272e1fa0",
+  "meshes/visual/front_shock_body_right.dae": "9314794747b973c786115b57bd316f05014249374afc40baab530a55c36c5b75",
+  "meshes/visual/front_shock_rod_left.dae": "10eaafe4ceb98ef5fdb9972751b0cf77474b31a2b35ad748f2d4920940646480",
+  "meshes/visual/front_shock_rod_right.dae": "cd4b63fd17bf79b8813e8f9ded373f077d38899ce719c6da5bbdc8e34f10a926",
+  "meshes/visual/front_wheel_left.dae": "614ef05fad03a8c771d5d2d05490924f8e4df1ded110a76366c7c86fe01d0c2b",
+  "meshes/visual/front_wheel_right.dae": "49087959f8cbbad4295797cce8fe27d26c2f2330e8d44ad987aa182623cac55f",
+  "meshes/visual/joystick_gimbal.dae": "38d740279a9bc20c69025d12d7fee24168e33c1d045e87d5ba98a5b1cb81a89e",
+  "meshes/visual/joystick_handle.dae": "d6f3d59b85c6be0429d1cbd55e93f42fab39435a360d57b9cf8e693d20d9a950",
+  "meshes/visual/legrest.dae": "828f303273a92616e3411202877f7e16f216620eb1ca7c0e75f26f161ae58bc0",
+  "meshes/visual/rear_arm_left.dae": "0423bbdbde3e761ffa861699788ff6b285b9ad8231f2ffec4204b3b7f3c66da0",
+  "meshes/visual/rear_arm_right.dae": "16c8b8809735fd5f3ae2c626e26a83df506f2b549f4c1558c3e2fbf9ab698766",
+  "meshes/visual/rear_wheel_left.dae": "e527f28ea4dd29c6f0065b576253324ac14d13aacf1ec3a1b04cafaea1304664",
+  "meshes/visual/rear_wheel_right.dae": "a2f5dfe8bde7adbe91ebac03b91a88dc596ed319d37be7cc6d67155561dd756c",
+  "meshes/visual/seat.dae": "5ff238ad42bb8ad09986642e4148f0287bfaf58f3736cdcf5a5dfe140725ef01",
+  "meshes/visual/seat_lift_lower.dae": "f5112b304a10a6380f0e30f662dc7fbc209ff52403505de4fc95c2d4ad437d5d",
+  "meshes/visual/seat_lift_upper.dae": "9dbede1cf0558cc28725c99c5fd5da1ff6c34a9f13e73b67655f97a37637103b",
+  "meshes/visual/track_left.dae": "eb653e073292f0f02a1eb4163fa3bf151bddb8baf77c94b1e9703b0ffe4639e0",
+  "meshes/visual/track_right.dae": "77395ebe74c7fa20c50122c4ddfe7516f7fd024818c4cc8d5bd458b4ea7b820b"
+ }
+}

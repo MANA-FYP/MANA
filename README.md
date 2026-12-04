@@ -179,7 +179,8 @@ docker run --rm -it ghcr.io/mana-fyp/mana:v0.1.0-mid ros2 run mana_core core_nod
 ├── .github/workflows/   CI and release pipelines
 ├── src/                 ROS 2 packages (colcon workspace)
 │   ├── mana_core/       decision core (M6)
-│   └── mana_msgs/       message types between modules, decision core and host
+│   ├── mana_msgs/       message types between modules, decision core and host
+│   └── sahara_*/        the SAHARA stair-climbing wheelchair in Gazebo (docs/sahara-chair.md)
 ├── demo/                phone demo: laptop server, phone page, dashboard
 ├── tests/               Python tests
 ├── tools/               set up a development machine, fetch the datasets
@@ -216,6 +217,8 @@ Each module is its own package, added by its owner in their own pull request:
 | `mana_ui` | M5 User interface | Komail |
 | `mana_core` | M6 Decision core | Mushahid |
 | `mana_sim` | Gazebo world, robot and scenarios | Komail |
+| `sahara_description` | The SAHARA stair-climbing wheelchair: URDF and meshes (Apache-2.0, [`docs/sahara-chair.md`](docs/sahara-chair.md)) | All |
+| `sahara_bringup` | The SAHARA chair in Gazebo: controllers, modes, control panel, stairs world (Apache-2.0) | All |
 
 ### Messages (`mana_msgs`)
 

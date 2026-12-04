@@ -1,0 +1,69 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- wheel: velocity command, position/velocity state -->
+  <xacro:macro name="sahara_wheel_if" params="name">
+    <joint name="${name}">
+      <command_interface name="velocity">
+        <param name="min">-12</param>
+        <param name="max">12</param>
+      </command_interface>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- actuated or passive mechanism joint: position command -->
+  <xacro:macro name="sahara_pos_if" params="name initial:=0.0">
+    <joint name="${name}">
+      <command_interface name="position"/>
+      <state_interface name="position">
+        <param name="initial_value">${initial}</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="sahara_ros2_control" params="sim_mode">
+    <ros2_control name="SaharaSystem" type="system">
+      <hardware>
+        <xacro:if value="${sim_mode == 'gazebo'}">
+          <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+        </xacro:if>
+        <xacro:if value="${sim_mode == 'mock'}">
+          <plugin>mock_components/GenericSystem</plugin>
+          <param name="calculate_dynamics">true</param>
+        </xacro:if>
+      </hardware>
+
+      <xacro:sahara_wheel_if name="front_wheel_left_joint"/>
+      <xacro:sahara_wheel_if name="front_wheel_right_joint"/>
+      <xacro:sahara_wheel_if name="rear_wheel_left_joint"/>
+      <xacro:sahara_wheel_if name="rear_wheel_right_joint"/>
+      <!-- belt-end sprockets of the tracks (turned at belt speed in stair mode) -->
+      <xacro:sahara_wheel_if name="track_left_front_sprocket_joint"/>
+      <xacro:sahara_wheel_if name="track_left_rear_sprocket_joint"/>
+      <xacro:sahara_wheel_if name="track_right_front_sprocket_joint"/>
+      <xacro:sahara_wheel_if name="track_right_rear_sprocket_joint"/>
+
+      <!-- actuated -->
+      <xacro:sahara_pos_if name="rear_arm_left_joint"/>
+      <xacro:sahara_pos_if name="rear_arm_right_joint"/>
+      <xacro:sahara_pos_if name="front_arm_left_joint"/>
+      <xacro:sahara_pos_if name="front_arm_right_joint"/>
+      <xacro:sahara_pos_if name="seat_lift_joint"/>
+      <xacro:sahara_pos_if name="backrest_joint"/>
+      <xacro:sahara_pos_if name="legrest_joint"/>
+      <xacro:sahara_pos_if name="armrest_joint"/>
+      <xacro:sahara_pos_if name="joystick_side_joint"/>
+      <xacro:sahara_pos_if name="joystick_forward_joint"/>
+      <!-- passive linkages, driven by the fitted SOLIDWORKS kinematics -->
+      <xacro:sahara_pos_if name="seat_lift_lower_joint"/>
+      <xacro:sahara_pos_if name="seat_lift_upper_joint"/>
+      <xacro:sahara_pos_if name="front_shock_body_left_joint"/>
+      <xacro:sahara_pos_if name="front_shock_body_right_joint"/>
+      <xacro:sahara_pos_if name="front_shock_rod_left_joint"/>
+      <xacro:sahara_pos_if name="front_shock_rod_right_joint"/>
+    </ros2_control>
+  </xacro:macro>
+</robot>
