@@ -524,6 +524,34 @@ def read_ground(
     return r
 
 
+# a ground change this near an obstacle's face, or past it, is the obstacle's own foot or far side
+OBSTACLE_SPILL_M = 0.2
+
+
+def ground_before(r: Reading, obstacle_m: float, settings: Settings = DEFAULTS) -> Reading:
+    """The reading with the ground at and past something standing in the path left out
+    (obstacle_m: its near face, from the camera, as structure.find gives it; inf with none).
+
+    The ground is only read up to what stands in the way: past it the camera sees the thing
+    itself. In Gazebo (4 Dec) a person lying just in front of the robot read as stairs up at 0 m,
+    then stairs down and a drop past them; and a person standing close as a step and a ramp on a
+    flat warehouse floor. A drop latched so held the robot with the reason "Drop ahead" long after.
+    So a change from OBSTACLE_SPILL_M before the face on is the obstacle, and the ground is level
+    up to there when it was read level; and a change at 0 m (an edge in the blind zone, read from
+    the nearest ground seen) with the obstacle nearer than near_max_m is the obstacle's top taken
+    for the nearest ground: not known. The obstacle itself stops the device; once it is gone the
+    ground past it is read again."""
+    if not math.isfinite(obstacle_m) or r.ground in (FLAT, UNKNOWN):
+        if r.ground == FLAT and math.isfinite(obstacle_m):
+            return replace(r, seen_to_m=min(r.seen_to_m, obstacle_m))  # NaN stays NaN
+        return r
+    if r.distance_m == 0.0 and obstacle_m < settings.near_max_m:
+        return Reading(UNKNOWN)
+    if r.distance_m >= obstacle_m - OBSTACLE_SPILL_M:
+        return Reading(FLAT, seen_to_m=min(r.distance_m, obstacle_m - OBSTACLE_SPILL_M))
+    return r
+
+
 @dataclass
 class FlightMemory:
     """read_ground with the memory the top of a flight needs; depth_node owns one.

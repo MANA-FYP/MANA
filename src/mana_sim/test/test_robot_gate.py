@@ -69,3 +69,26 @@ def test_the_megabot_params_agree_between_the_nodes():
         core["front_wheels_m"] - core["depth_camera_m"]
     )
     assert all(v["use_sim_time"] for v in p.values())
+
+
+def test_the_megabot_all_round_view_is_complete_and_the_core_knows_of_it():
+    """Each all-round camera has a mount; they look every way out from the footprint; the core
+    holds its obstacle stops for them (Mount.surround), and the footprint's front is the core's."""
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).parents[1] / "config" / "robot_gate_megabot.yaml"
+    p = {k: v["ros__parameters"] for k, v in yaml.safe_load(path.read_text()).items()}
+    gate_p, core = p["mana_gate"], p["mana_core"]
+    names = gate_p["surround_cameras"]
+    assert core["surround"] is True and names
+    yaws = []
+    for name in names:
+        x, y, z, yaw, pitch = gate_p[f"surround_{name}_pose"]
+        assert 0.0 < z < 1.0 and 0.0 < pitch < math.pi / 2  # on the body, looking down
+        yaws.append(yaw)
+    # out to the left, the right, the front corners and the back
+    for want in (0.0, math.pi / 2, -math.pi / 2, math.pi / 4, -math.pi / 4, math.pi):
+        assert any(abs(math.remainder(y - want, 2 * math.pi)) < 0.1 for y in yaws), want
+    assert gate_p["front_m"] == core["front_wheels_m"]

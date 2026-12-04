@@ -8,9 +8,12 @@ and drive it on cmd_in, not on the robot's own cmd_vel, for example:
 
     ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel_driver
 
-Three nodes: the core (decision and monitor, unchanged), the 3D camera's ground and obstacle reader
+Three nodes: the core (decision and monitor), the 3D camera's ground and obstacle reader
 (depth_node) on the robot's depth camera, and robot_gate_node, which sends the robot the driver's
-command capped by the core's drive request and turns the robot's lidar and IMU into reports. The
+command capped by the core's drive request and turns the robot's lidar and IMU into reports. With
+3D cameras all round the robot (the params file's surround_cameras, on
+<surround_prefix>/<name>/depth and camera_info), the gate also tells the core what is beside
+and close round the footprint and holds back a turn or a speed that would touch something. The
 robot's size, speed and sensor mounting are in the params file (one section per node); a
 camera mounted otherwise than the file says: camera_pitch_rad:=<rad> (the megabot's own level
 mount: camera_pitch_rad:=0.0).
@@ -85,6 +88,7 @@ def generate_launch_description():
                     ("cmd_vel_out", c["cmd_out"]),
                     ("scan", c["scan"]),
                     ("imu", c["imu"]),
+                    ("odom", c["odom"]),
                 ],
             ),
         ]

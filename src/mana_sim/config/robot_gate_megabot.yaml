@@ -25,6 +25,9 @@ mana_core:
     decel_mps2: 3.0
     ground_sensors: 1  # the 3D camera only (no RGB stairs classifier on this robot)
     depth_required: true  # the 3D camera is the only sensor that sees a drop: slow without it
+    # the 3D cameras all round (mana_gate's surround_cameras): an obstacle stop holds until they
+    # report the path clear
+    surround: true
 mana_depth_ground:
   ros__parameters:
     use_sim_time: true
@@ -33,9 +36,30 @@ mana_depth_ground:
     device_width_m: 0.74
     body_m: 0.09  # the body's front, ahead of the camera
     floor_noise_per_m2: 0.0  # Gazebo's depth camera has no noise
+    # a move round something leaves 0.25 m each side (going round people on the advice with the
+    # corridor's own 0.05 m, the robot passed them 2 cm off, Gazebo, AWS warehouse, 4 Dec)
+    pass_margin_m: 0.25
 mana_gate:
   ros__parameters:
     use_sim_time: true
     top_mps: 1.2
     reverse_mps: 0.3
     device_width_m: 0.74
+    # the footprint, from base_link (collision box and wheels): front, back of the rear wheels
+    front_m: 0.35
+    rear_m: 0.53
+    # the all-round view: 3D cameras added to the robot (in our copy of its URDF, b11s_prep), each
+    # [x, y, z, yaw, pitch] from base_footprint (pitch positive looking down), 160x120, 1.75 rad
+    # wide. The sides, the front corners and the back look out and 0.75 rad down, from 0.8 m up,
+    # and see the floor beside the wheels up to the body's height; front_low, at the front edge of
+    # the footrest (0.42 to 0.61 m ahead, 0.31 m up) and under it, 0.9 rad down: the floor just in
+    # front of the robot, under the front camera's view (mounted behind the footrest, it saw
+    # little but the footrest)
+    surround_cameras: [left, right, front_left, front_right, rear, front_low]
+    surround_left_pose: [-0.09, 0.38, 0.8, 1.5708, 0.75]
+    surround_right_pose: [-0.09, -0.38, 0.8, -1.5708, 0.75]
+    surround_front_left_pose: [0.35, 0.37, 0.8, 0.7854, 0.75]
+    surround_front_right_pose: [0.35, -0.37, 0.8, -0.7854, 0.75]
+    surround_rear_pose: [-0.53, 0.0, 0.8, 3.1416, 0.75]
+    surround_front_low_pose: [0.63, 0.0, 0.28, 0.0, 0.9]
+    lidar_pose: [0.26, 0.0, 0.72, 0.0]  # their rp_lidar_a1, on the camera link, level
