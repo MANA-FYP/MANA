@@ -195,3 +195,26 @@ def test_with_a_path_width_only_obstacles_in_it_are_kept():
     assert len(every) == 2  # without a path width, as before
     kept = dn.to_obstacles([near_beside, ahead], 640, 480, path_half_m=0.6)
     assert [o.bearing_rad for o in kept] == [every[-1].bearing_rad]  # only the one ahead
+
+
+def test_an_obstacle_is_named_only_when_the_detector_is_sure_of_its_class():
+    """A wrong name is worse than none (tools/eval_announce.py): a person boxed at 0.6 was right
+    94 to 95 percent of the time on SANPO and ADE20K, at 0.85 99; a bench never got to 98."""
+    sure = detection.Detection("person", 0.9, 300.0, 100.0, 340.0, 400.0)
+    unsure = detection.Detection("person", 0.6, 300.0, 100.0, 340.0, 400.0)
+    bench = detection.Detection("bench", 0.95, 300.0, 300.0, 400.0, 400.0)
+    assert detection.said_as(sure) == "person"
+    assert detection.said_as(unsure) == detection.said_as(bench) == detection.GENERIC
+    assert all(v >= 0.5 for v in detection.NAME_CONFIDENCE.values())  # never below min_trust
+    assert vision.said_as is detection.said_as
+
+
+def test_an_obstacle_not_named_still_stops_as_before():
+    """Only the name changes: the obstacle, its distance from its class's height and its bearing
+    are what they were, so the core slows and stops for it as before."""
+    unsure = detection.Detection("person", 0.6, 300.0, 100.0, 340.0, 400.0)
+    sure = detection.Detection("person", 0.9, 300.0, 100.0, 340.0, 400.0)
+    (a,) = detection.to_obstacles([unsure], 640, 480)
+    (b,) = detection.to_obstacles([sure], 640, 480)
+    assert (a.label, b.label) == ("obstacle", "person")
+    assert (a.distance_m, a.bearing_rad) == (b.distance_m, b.bearing_rad)

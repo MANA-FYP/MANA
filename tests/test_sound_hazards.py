@@ -53,3 +53,24 @@ def test_efficientat_gets_ten_seconds_short_clips_padded_with_silence():
     assert padded.size == 320000 and padded[:16000].all() and not padded[16000:].any()
     long = np.ones(400000, dtype=np.float32)
     assert sh.ten_seconds(long, 32000) is long
+
+
+def test_the_rule_counts_false_triggers_on_other_sounds_and_the_hazards_it_catches():
+    rows = [
+        dict(clip="a", fold="6", **{"class": "siren"}, siren="0.9", horn="0.0"),
+        dict(clip="b", fold="6", **{"class": "siren"}, siren="0.1", horn="0.0"),  # missed
+        dict(clip="c", fold="7", **{"class": "car_horn"}, siren="0.0", horn="0.2"),
+        dict(clip="d", fold="7", **{"class": "dog_bark"}, siren="0.3", horn="0.0"),  # false
+        dict(clip="e", fold="8", **{"class": "dog_bark"}, siren="0.0", horn="0.0"),
+        dict(clip="f", fold="8", **{"class": "drilling"}, siren="0.0", horn="0.09"),  # false
+    ]
+    t = sh.rule_triggers(rows, {"siren": 0.22, "horn": 0.08})
+    assert (t["negatives"], t["false"], t["positives"], t["caught"]) == (3, 2, 3, 2)
+    assert t["by_class"] == {"dog_bark": [2, 1], "drilling": [1, 1]}
+    assert sh.rule_triggers(rows, {"siren": 0.5, "horn": 0.5})["false"] == 0
+
+
+def test_the_wilson_interval_holds_the_rate_and_is_wide_for_few_clips():
+    lo, hi = sh.wilson(49, 3573)
+    assert lo < 49 / 3573 < hi and hi - lo < 0.01
+    assert sh.wilson(0, 0) == (0.0, 0.0)

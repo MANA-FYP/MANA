@@ -19,6 +19,7 @@ from mana_msgs.msg import (
     GroundReport,
     MotionReport,
     ObstacleReport,
+    SoundReport,
     UserCommand,
     UserMessage,
 )
@@ -43,6 +44,7 @@ class ScenarioNode(Node):
             GroundReport: self.create_publisher(GroundReport, "ground", 10),
             ObstacleReport: self.create_publisher(ObstacleReport, "obstacle", 10),
             MotionReport: self.create_publisher(MotionReport, "motion", 10),
+            SoundReport: self.create_publisher(SoundReport, "sound", 10),
             UserCommand: self.create_publisher(UserCommand, "user_command", 10),
         }
         self.create_subscription(DriveRequest, "drive_request", self.on_drive, 10)
@@ -72,6 +74,9 @@ class ScenarioNode(Node):
             elif isinstance(r, d.ObstacleReport):
                 m = ObstacleReport(trust=r.trust, source=int(r.source), label=r.label)
                 m.distance_m = r.distance_m
+            elif isinstance(r, d.SoundReport):
+                m = SoundReport(trust=r.trust, kind=int(r.kind), confidence=r.confidence)
+                m.bearing_rad = r.bearing_rad
             else:
                 m = MotionReport(trust=r.trust, pitch_rad=r.pitch_rad, roll_rad=r.roll_rad)
                 m.wheel_slip = r.wheel_slip

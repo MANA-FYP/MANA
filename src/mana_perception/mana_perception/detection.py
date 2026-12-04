@@ -45,6 +45,23 @@ OBSTACLE_HEIGHT_M = {
     "traffic cone": 0.7,
 }
 
+# The lowest confidence at which an obstacle is told by its name. Below it, or for a class not
+# listed, it is told as a GENERIC obstacle: it still slows and stops the device as before, but
+# the name is not said, because it was too often wrong. Chosen with tools/eval_announce.py for the
+# demo's YOLOE-26 (yoloe-26s-mana52.pt, at 640 and 416): the lowest confidence from 0.5 up at which
+# a class's boxes were right 98 percent of the time, with at least 20 right boxes, on SANPO walks,
+# ADE20K photos and DoorDetect; the other classes never got there or are not labelled in any of
+# them (docs/results.md, "Which names the detector may say").
+NAME_CONFIDENCE = {"person": 0.85, "car": 0.55, "bus": 0.7, "couch": 0.5, "chair": 0.9}
+GENERIC = "obstacle"
+
+
+def said_as(d: Detection) -> str:
+    """The name an obstacle is told by: its class when the detector is sure enough of it to be
+    believed (NAME_CONFIDENCE), else GENERIC."""
+    return d.label if d.confidence >= NAME_CONFIDENCE.get(d.label, math.inf) else GENERIC
+
+
 # Typical widths in metres, for a box cut by the top or the bottom of the frame (legs below it, or
 # a person too close to fit): the box then shows only part of the object, so its height gives a
 # distance that is too far, but its width still grows as the object comes closer. Shoulders, on
@@ -146,6 +163,7 @@ def to_obstacles(
     or the bottom of the frame shows only part of the object, so its height gives a distance too
     far, and a person filling the frame never reads closer than about 1.6 m. For such a box the
     width is used too, where the class has a typical width, and the nearer of the two is kept.
+    Each obstacle is labelled said_as(d): its class only when the detector is sure enough of it.
     """
     focal = focal_px or focal_from_fov(image_height_px)
     found = []
@@ -162,7 +180,7 @@ def to_obstacles(
         if path_half_m is not None and side_gap_m(d, dist, image_width_px, hfov_rad) > path_half_m:
             continue
         bearing = bearing_rad(d.center_x, image_width_px, hfov_rad)
-        found.append(Obstacle(d.label, d.confidence, dist, bearing))
+        found.append(Obstacle(said_as(d), d.confidence, dist, bearing))
     return sorted(found, key=lambda o: o.distance_m)
 
 

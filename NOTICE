@@ -1,7 +1,14 @@
 MANA - Multimodal Assistance for Navigation and Accessibility
 Final Year Project F26-049, FAST NUCES Islamabad: Mushahid Hussain, Muhammad Waqas, Komail Raza
 
-The MANA source code is licensed under the GNU Affero General Public License v3.0 (see LICENSE).
+The MANA source code is licensed under the GNU Affero General Public License v3.0 (see LICENSE),
+except for the two packages below.
+
+SAHARA wheelchair model (src/sahara_description, src/sahara_bringup)
+  The team's model of the SAHARA stair-climbing wheelchair and its Gazebo simulation, generated
+  from the team's SOLIDWORKS assembly (docs/sahara-chair.md).
+  Licence: Apache License 2.0, as declared in each package.xml.
+  https://www.apache.org/licenses/LICENSE-2.0
 
 The datasets below are NOT part of this repository and are never included in a release.
 tools/fetch_datasets.sh downloads them from their owners, and each stays under its own licence.

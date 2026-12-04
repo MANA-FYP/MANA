@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from mana_core.decision import ASK_DOWN, STEP_STOP, Command, Ground, Limits, Mode, Source
-from mana_core.world import Fault, Obstacle, Route, Stretch
+from mana_core.world import Fault, Obstacle, Route, Sound, Stretch
 
 SLOW = Limits().slow
 STOP_WITHIN_S = 1.0
@@ -494,6 +494,35 @@ SCENARIOS = {
             ),
             15.0,
             marks=(no_tracks(), full_speed_on(0.5, 9.5, "level ground"), reaches_end(10.0)),
+        ),
+        Scenario(
+            "siren",
+            "A siren is heard (edge case)",
+            "A siren is heard on the microphone between 4 and 6 m, from no known direction: MANA "
+            "slows down and says so, and goes back to full speed once it is no longer heard. "
+            "A sound alone never stops it.",
+            Route(12.0, sounds=(Sound(4.0, 6.0),)),
+            30.0,
+            marks=(
+                no_tracks(),
+                tells("A siren nearby, slowing down"),
+                slower_on(5.0, 6.0, "street with a siren"),
+                full_speed_on(8.0, 11.5, "street after the siren"),
+                reaches_end(12.0),
+            ),
+        ),
+        Scenario(
+            "siren_at_drop",
+            "A siren, then a drop (edge case)",
+            "A siren is heard all along the way to a drop. The drop stops MANA at the edge as "
+            "without the siren: the sound only slows it before that, and releases nothing.",
+            Route(12.0, (DROP,), sounds=(Sound(0.0, 12.0),)),
+            40.0,
+            marks=(
+                slower_on(1.0, 6.0, "street with a siren"),
+                stops_before(8.0, "drop"),
+                tells("Drop ahead, stopping"),
+            ),
         ),
         Scenario(
             "person_leaves",

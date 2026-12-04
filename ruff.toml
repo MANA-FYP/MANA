@@ -1,5 +1,7 @@
 line-length = 100
 target-version = "py312"
+# the SAHARA packages are kept as the model delivered them (tests/test_sahara_geometry.py)
+extend-exclude = ["src/sahara_description", "src/sahara_bringup"]
 
 [lint]
 select = ["E", "F", "I", "UP", "B"]

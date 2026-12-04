@@ -3,7 +3,8 @@
 # fuses, in this order: x y z, roll pitch yaw, vx vy vz, vroll vpitch vyaw, ax ay az.
 #
 # Heading: each filter has exactly one absolute yaw source, the IMU's orientation. Gazebo's IMU
-# gives it in the world (ENU) frame; a real device needs a magnetometer-backed IMU for this.
+# gives its heading from the chair's spawn heading (0 at the spawn), so a map that began at another
+# heading needs mana_sim's imu_yaw (world.launch.py); a real device needs a magnetometer-backed IMU.
 # Height: with two_d_mode off, z must be measured or its variance grows without bound, so the
 # wheels give vz = 0 in the device's own frame, which is still true on a ramp.
 

@@ -29,6 +29,8 @@ from mana_core.decision import (
     MotionReport,
     ObstacleReport,
     Priority,
+    SoundKind,
+    SoundReport,
     Source,
 )
 from mana_core.gps_trust import GpsTrust
@@ -398,8 +400,10 @@ class Edge:
 
 
 USER_STOP_TEXT = "MANA deactivated. Press GO or say go to restart."
-# a siren or a horn heard on the microphone (#47): said, not a decision of its own
+# a siren or a horn heard on the microphone (#47): the core slows down and says it (decision.py,
+# "sound"); this is only what the log shows
 SOUND_TEXT = {"siren": "A siren nearby. Take care.", "horn": "A horn nearby. Take care."}
+SOUND_KIND = {"siren": SoundKind.SIREN, "horn": SoundKind.HORN}
 # how urgent each kind of line is, when the core does not give a priority of its own
 KIND_PRIORITY = {
     "link": Priority.WARNING,
@@ -410,6 +414,7 @@ KIND_PRIORITY = {
     "sound": Priority.WARNING,
     "door": Priority.INFO,
     "way": Priority.WARNING,  # which way is open, when the way ahead is blocked
+    "floor": Priority.WARNING,  # a cable or litter on the floor (mana_perception.floor_hazards)
 }
 # which way a door ahead opens, from its sign (demo/doorsign.py): on foot, and in a chair, where
 # a door that opens towards the user is hard to open alone
@@ -436,6 +441,17 @@ SIGN_TEXT = {
     ("push", False): "A sign ahead says push: a door there would open away from you.",
     ("pull", False): "A sign ahead says pull: a door there would open towards you.",
 }
+
+# what is said after "Stop. Glass ahead" when it looks like a door (demo/glassdoor.py)
+GLASS_DOOR_TEXT = {
+    ("push", True): "It looks like a glass door. Push to open.",
+    ("pull", True): "It looks like a glass door. Pull to open.",
+    ("push", False): "It looks like a glass door. It opens away from you: push.",
+    ("pull", False): "It looks like a glass door. It opens towards you: pull. You may need help.",
+    (None, True): "It looks like a glass door.",
+    (None, False): "It looks like a glass door.",
+}
+GLASS_WALL_TEXT = "Glass wall: no way through."
 
 
 COMMAND_TEXT = {
@@ -634,7 +650,8 @@ class Middleware:
         """Write down one decision MANA took, as a sentence. The same sentence is not written
         again within 10 s, so a radio that flickers does not repeat itself. Everything but a
         detection also goes into the message queue, which says one at a time, urgent first."""
-        if kind in ("switch", "link", "position", "coverage", "sound", "door", "way"):  # no repeat
+        no_repeat = ("switch", "link", "position", "coverage", "sound", "door", "way", "floor")
+        if kind in no_repeat:
             last = self._said_at.get(text)
             if last is not None and now - last < 10.0:
                 return
@@ -1147,11 +1164,13 @@ class Middleware:
 
     def on_sounds(self, heard: dict[str, float], now: float | None = None) -> None:
         """Sirens and horns heard in the last 10 s of the microphone (demo.sounds), with their
-        scores. Each is said once, and not again within 10 s while it goes on."""
+        scores. Each goes to the decision core, which slows down and says so (never a stop, and
+        never above one: #47); the log shows it once, and not again within 10 s while it goes on."""
         now = self.clock() if now is None else now
         for hazard, score in heard.items():
             self.sounds[hazard] = (score, now)
-            self._decide(now, "sound", SOUND_TEXT[hazard])
+            self.core.on_sound(SoundReport(now, 0.9, SOUND_KIND[hazard], score))
+            self._decide(now, "sound", SOUND_TEXT[hazard], say=False)
 
     def on_word(
         self,
@@ -1226,12 +1245,28 @@ class Middleware:
         if text is not None and text == last:
             self._decide(now, "way", text)
 
+    def on_floor_hazard(self, text: str, now: float | None = None) -> None:
+        """A cable or litter on the floor in the path, as the floor model's sentence ("Cable
+        ahead, on your left."): a warning, not said again within 10 s. The core hears it as an
+        obstacle too (on_obstacle), and slows or stops by its distance as for any other."""
+        now = self.clock() if now is None else now
+        self._decide(now, "floor", text)
+
     def on_door_sign(self, side: str, now: float | None = None, door: bool = True) -> None:
         """A sign says PUSH or PULL (demo/doorsign.py): told once, not again within 10 s. door:
         a door was in view; without one, only what the sign says is told."""
         now = self.clock() if now is None else now
         self._sign_at = now
         self._decide(now, "door", (DOOR_TEXT if door else SIGN_TEXT)[(side, self.on_foot)])
+
+    def on_glass_kind(self, kind: str, side: str | None = None, now: float | None = None) -> None:
+        """What the glass in the path is, after it has stopped the user: "door" (with the sign's
+        side if read) or "wall" (demo/glassdoor.py). Unknown says nothing."""
+        now = self.clock() if now is None else now
+        if kind == "door":
+            self._decide(now, "door", GLASS_DOOR_TEXT[(side, self.on_foot)])
+        elif kind == "wall":
+            self._decide(now, "door", GLASS_WALL_TEXT)
 
     def on_door_hardware(self, side: str, now: float | None = None) -> None:
         """A door's hardware says push or pull (demo/door_hardware.py), a guess: never said within

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import contextlib
 import io
 import json
@@ -60,6 +61,7 @@ from demo import (  # noqa: E402
     csi,
     doorsign,
     floors,
+    glassdoor,
     navigation,
     places,
     recording,
@@ -73,6 +75,7 @@ from demo import depth as dz  # noqa: E402
 from demo import door_hardware as hw  # noqa: E402
 from demo.middleware import Middleware, in_sentence  # noqa: E402
 from mana_core import assistant  # noqa: E402
+from mana_perception import floor_hazards as fh  # noqa: E402  (on the path through demo.vision)
 
 warnings.filterwarnings("ignore", category=web.NotAppKeyWarning)  # plain string keys are fine here
 
@@ -126,6 +129,7 @@ def build_app(
     door_signs=None,
     glass=None,
     door_hardware=None,
+    floor=None,
 ) -> web.Application:
     """key: what a request must carry (demo.access); None for none, as in the tests."""
     checks = [no_cache] if key is None else [access.middleware(key), no_cache]
@@ -137,6 +141,7 @@ def build_app(
     app["door_hardware"] = door_hardware  # door parts (vision.Detector) or None
     app["door_signs"] = door_signs  # reads PUSH or PULL on a door seen (demo.doorsign), or None
     app["glass"] = glass  # glass in the path, pixel by pixel (vision.GlassSegmenter), or None
+    app["floor"] = floor  # cables and litter (mana_perception.floor_hazards.FloorHazards), or None
     # depth from the camera image (#131): the model, how the camera is held, the last result
     app["depth_model"], app["mount"] = depth, mount or dz.Mount()
     app["depth_reader"] = dz.Reader(app["mount"])  # holds the scale learned from level floor
@@ -158,9 +163,15 @@ def build_app(
         "phone_seen": None,
         "snapshot": None,  # the last tick's state, for /api/status
         "stairs": None,  # the detector's last stairs, measured from the camera (#159)
+        "stairs_frames": collections.deque(maxlen=STAIRS_WINDOW),  # per frame: stairs box?
         "door_read_at": None,  # when a door's sign was last read: at most once a second
         "door_reading": False,
         "glass_frames": 0,  # frames in a row with glass in the path (GLASS_FRAMES)
+        "seen": collections.deque(maxlen=OBSTACLE_WINDOW),  # per frame: anything in the path?
+        "glass_kind": (None, 0),  # what the glass looked like, and for how many frames in a row
+        "sign": (None, None),  # the last PUSH or PULL read, and when
+        "sign_box": None,  # (side, confidence, (x1, y1, x2, y2), when) of the last sign read
+        "people": [],  # the last frame's people boxes, for who moves across the glass
     }
     app["frame"] = {"seq": 0, "jpeg": b"", "boxes": [], "w": 0, "h": 0}
     app["recorder"] = recorder  # keeps what the phone sends (#89), or None
@@ -559,13 +570,20 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
     """Run the models on one frame (in a worker thread) and feed the middleware."""
     mw: Middleware = app["mw"]
     frame = app["frame"]
+    # a covered lens or a black frame: the stairs the models "see" there are not reported, as the
+    # depth's ground is not (depth_step)
+    blind = dz.texture(jpeg) < dz.NO_TEXTURE
     if app["detector"] is not None:
         started = mw.clock()
         detections, w, h = app["detector"].detect(jpeg)
+        if app.get("floor") is not None:  # beside the detector, under labels of its own
+            detections = [*detections, *app["floor"].detect(jpeg)]
         mw.latency["detector_ms"] = round((mw.clock() - started) * 1000, 1)
         frame.update(w=w, h=h)
         per_box: dict[int, float] = {}
-        found = obstacles(app, detections, w, h, now, per_box)
+        found = persistent(
+            app["live"], obstacles(app, detections, w, h, now, per_box), mw.core.obstacle_stop_m()
+        )
         glass = glass_ahead(app, jpeg, w, h)
         if glass is not None:  # among the detector's obstacles: the nearest is sent last
             found = sorted([*found, glass], key=lambda o: o.distance_m)
@@ -576,9 +594,15 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
         # obstacle must be the last one it hears
         for ob in reversed(found):  # stamped when the frame was taken (on_frame), as below
             mw.on_obstacle(ob.label, ob.distance_m, ob.confidence, ob.bearing_rad, now)
+            say = fh.say_for(ob.label) if app.get("floor") is not None else None
+            if say is not None:  # "Cable ahead, on your left."
+                mw.on_floor_hazard(fh.sentence(say, fh.side(ob.bearing_rad)), now)
         mw.on_detections([(d.label, nearest.get(d.label)) for d in detections], now)
-        stairs_seen(app, detections, w, h, now)
+        if not blind:
+            stairs_seen(app, detections, w, h, now)
         door_sign(app, jpeg, detections, now)
+        glass_kind(app, jpeg, detections, glass, w, h, now)
+
         door_hardware_cue(app, jpeg, detections, now)
         frame["boxes"] = [
             {"label": d.label, "confidence": round(d.confidence, 2), "x1": d.x1, "y1": d.y1,
@@ -593,7 +617,9 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
                  "y1": box.y1, "x2": box.x2, "y2": box.y2,
                  "distance_m": round(glass.distance_m, 1)}
             )  # fmt: skip
-    if app["classifier"] is not None:
+        if (sign := sign_box(app["live"], now)) is not None:
+            frame["boxes"].append(sign)
+    if app["classifier"] is not None and not blind:
         extra = {}
         if getattr(app["classifier"], "wants_depth", False):
             # the model's own depth for this frame, raw as it was trained on, if it is that recent
@@ -719,6 +745,21 @@ DOOR_READ_S = 1.0  # OCR takes longer than the detector: a door's sign is read t
 FRAME_READ_S = 2.0
 
 
+SIGN_BOX_S = 2.0  # a sign read is drawn on the camera view this long (it is read once a second)
+
+
+def sign_box(live: dict, now: float) -> dict | None:
+    """The last PUSH or PULL sign read, as a box for the camera view ("door: PULL"), while it is
+    fresh; the detector seldom boxes a door, so the sign's own place is drawn."""
+    if live.get("sign_box") is None:
+        return None
+    side, score, (x1, y1, x2, y2), at = live["sign_box"]
+    if not 0.0 <= now - at <= SIGN_BOX_S:
+        return None
+    return {"label": f"door: {side.upper()}", "confidence": round(score, 2), "x1": x1, "y1": y1,
+            "x2": x2, "y2": y2, "distance_m": None}  # fmt: skip
+
+
 def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None:
     """Read the sign of the largest door in view, or the whole frame when none is boxed, in its
     own thread so that the next frame does not wait for it; the middleware says which way the
@@ -740,15 +781,20 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
 
     def read():
         try:
-            side, _ = reader.read(jpeg, box)
+            side, score = reader.read(jpeg, box)
             if side is None and box is not None:
                 # the detector may box another door than the one with the sign, or the sign may
                 # be on the wall beside it: on a door photo with PULL drawn on, the detector boxed
                 # the door next to it, and only the whole frame read the sign. Not turned: turning
                 # is only inside the door's box, so a cycle is at most 3 + 1 OCR passes, not 6
-                side, _ = reader.read(jpeg, turn=False)
+                side, score = reader.read(jpeg, turn=False)
             # with a door boxed it is a door's sign, even when found beside its box; with none,
             # the text may be on anything, so only what it says is told
+            if side is not None:
+                live["sign"] = (side, now)  # glass_kind: a sign read lately, near glass
+                where = getattr(reader, "box", None)
+                if where is not None:  # drawn on the camera view for SIGN_BOX_S (analyse)
+                    live["sign_box"] = (side, score, where, now)
             if side is not None and loop is not None:
                 loop.call_soon_threadsafe(app["mw"].on_door_sign, side, None, box is not None)
             elif side is not None:
@@ -759,6 +805,42 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
             live["door_reading"] = False
 
     threading.Thread(target=read, daemon=True).start()
+
+
+GLASS_KIND_FRAMES = 3  # frames in a row with the same verdict before it is said
+SIGN_FRESH_S = 5.0  # a PUSH or PULL read this lately counts for the glass in view
+
+
+def glass_kind(app: web.Application, jpeg: bytes, detections, glass, w: int, h: int, now: float):
+    """After glass in the path stops the user, say a glass door or a glass wall when the cues
+    agree (demo/glassdoor.py); unknown says nothing. The stop itself is not touched."""
+    live = app["live"]
+    people = [(d.x1, d.y1, d.x2, d.y2) for d in detections if d.label == "person"]
+    moved = glassdoor.moving_people(live["people"], people, w)
+    live["people"] = people
+    mask = app["glass"].mask if glass is not None else None
+    if mask is None:
+        live["glass_kind"] = (None, 0)
+        return
+    from PIL import Image
+
+    with Image.open(io.BytesIO(jpeg)) as im:
+        gray = np.asarray(im.convert("L").resize(mask.shape[::-1]))
+    sx = w / mask.shape[1]
+    box = glassdoor.panel(mask)
+    edges = []
+    if box is not None:
+        edges = [x * sx for x in glassdoor.vertical_edges(gray, box[1], box[3])]
+    side, seen = live["sign"]
+    fresh = side if seen is not None and now - seen <= SIGN_FRESH_S else None
+    doors = [(d.x1, d.y1, d.x2, d.y2, d.confidence) for d in detections if d.label in DOORS]
+    v = glassdoor.classify(
+        mask, w, h, glass.distance_m, app["mount"].camera(w, h, 0.0).fx, doors, fresh, edges, moved
+    )
+    kind, n = live["glass_kind"]
+    live["glass_kind"] = (v.kind, n + 1 if v.kind == kind else 1)
+    if v.kind is not None and live["glass_kind"][1] >= GLASS_KIND_FRAMES:
+        app["mw"].on_glass_kind(v.kind, v.side, now)
 
 
 HARDWARE_S = 1.0  # the hardware model runs this often, not on every frame
@@ -793,21 +875,37 @@ DEPTH_FOR_STAIRS_S = (
 # the depth sees stairs up as something in the path from the second or third riser: on real frames
 # 0.2 to 1.3 m past where they start (#159)
 STAIRS_RISE_M = 1.5
+# A single stairs box does not make the depth's something the stairs: at STAIRS_CONFIDENCE the
+# detector's stairs were 0.92 precise on held-out ADE20K frames at 640 (1 wrong box, #360), and one
+# wrong box would hide a real obstacle for up to a second. The box must be in STAIRS_FRAMES of
+# the last STAIRS_WINDOW detector frames (as OBSTACLE_FRAMES), or the depth must read stairs up.
+STAIRS_FRAMES = 3
+STAIRS_WINDOW = 5
 
 
-def the_stairs(report, ahead_m: float, now: float) -> bool:
+def the_stairs(report, ahead_m: float, now: float, confirmed: bool) -> bool:
     """The depth's something in the path is the stairs up that the detector saw in the last second:
     from where they start to STAIRS_RISE_M past it. Not an obstacle, so the stairs rule handles
     them; something nearer than the stairs, or further past them, still is. Stairs without a
     distance (no tilt) cannot be placed, and the obstacle stays. Both distances are from the
     camera: the report is the one the server made (app["live"]["stairs"]), not the core's copy,
-    which counts from the device's front (Waqas, #160)."""
+    which counts from the device's front (Waqas, #160). Only when confirmed (stairs_confirmed): a
+    single box is not enough to hide an obstacle."""
     return (
-        report is not None
+        confirmed
+        and report is not None
         and report.ground == Ground.STAIRS_UP
         and 0.0 <= now - report.stamp <= 1.0
         and math.isfinite(report.distance_m)
         and report.distance_m - 0.2 <= ahead_m <= report.distance_m + STAIRS_RISE_M
+    )
+
+
+def stairs_confirmed(live: dict, reading) -> bool:
+    """The detector's stairs are more than one box: seen in STAIRS_FRAMES of the last
+    STAIRS_WINDOW detector frames, or the depth's own ground reading is stairs up."""
+    return sum(live["stairs_frames"]) >= STAIRS_FRAMES or (
+        reading is not None and reading.ground == Ground.STAIRS_UP
     )
 
 
@@ -816,6 +914,7 @@ def stairs_seen(app: web.Application, detections, w: int, h: int, now: float) ->
     box, where from the floor under its bottom edge (the camera's height and tilt), and up or
     down from the depth when it is there."""
     stairs = [d for d in detections if d.label == "stairs" and d.confidence >= STAIRS_CONFIDENCE]
+    app["live"]["stairs_frames"].append(bool(stairs))
     if not stairs:
         return
     mw: Middleware = app["mw"]
@@ -846,7 +945,9 @@ def on_the_floor(app: web.Application, det, w: int, h: int, seen):
     """An obstacle for a detection in ON_THE_FLOOR: how far from the depth scaled to the floor,
     else from where the box's bottom edge meets the floor (the camera's height and tilt). None
     without either, or below the detector's confidence for obstacles."""
-    if det.label not in ON_THE_FLOOR or det.confidence < MIN_OBSTACLE_CONFIDENCE:
+    floor = app.get("floor")
+    own = floor is not None and det.label in floor.labels  # over its own class's confidence
+    if not own and (det.label not in ON_THE_FLOOR or det.confidence < MIN_OBSTACLE_CONFIDENCE):
         return None
     distance = None if seen is None else dz.box_distance(seen, det, w, h)
     if distance is None:
@@ -857,7 +958,9 @@ def on_the_floor(app: web.Application, det, w: int, h: int, seen):
     if distance is None:
         return None
     bearing = vision.bearing_rad((det.x1 + det.x2) / 2.0, w)
-    return vision.Obstacle(det.label, det.confidence, distance, bearing)
+    # the floor model's names keep their own thresholds (mana_perception.floor_hazards)
+    label = det.label if own else vision.said_as(det)
+    return vision.Obstacle(label, det.confidence, distance, bearing)
 
 
 # an obstacle is in the walker's path when its nearer side is within this of the line straight
@@ -900,6 +1003,27 @@ def obstacles(
     return sorted(found, key=lambda o: o.distance_m)
 
 
+# An obstacle still beyond the core's stop distance is told once something was in the path in at
+# least OBSTACLE_FRAMES of the last OBSTACLE_WINDOW frames (the detector runs about 5 times a
+# second here: 3 frames is 0.4 s at best). One or two frames of a railing named chair or desk, or
+# of a far person's box, set off "Obstacle ahead" on the route walk; anything really there stays,
+# and a detector that misses every other frame on a real person still gets there. Frames count
+# with any obstacle in the path, whatever its label, so a box flipping between person and chair
+# does not start over. One within the stop distance, or without a distance, is told at once: a
+# person stepping out in front must not wait.
+OBSTACLE_FRAMES = 3
+OBSTACLE_WINDOW = 5
+
+
+def persistent(live: dict, found: list, stop_m: float) -> list:
+    """The obstacles the core is to hear of: those within stop_m (DecisionCore.obstacle_stop_m) or
+    without a distance, at once, and the rest once something was in the path in OBSTACLE_FRAMES of
+    the last OBSTACLE_WINDOW frames. live["seen"] is updated."""
+    live["seen"].append(bool(found))
+    held = sum(live["seen"]) >= OBSTACLE_FRAMES
+    return [o for o in found if held or not o.distance_m > stop_m]  # NaN: told
+
+
 async def depth_task(app: web.Application, jpeg: bytes, taken: float | None = None) -> None:
     try:
         await asyncio.get_running_loop().run_in_executor(None, depth_step, app, jpeg, taken)
@@ -917,11 +1041,17 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     started = mw.clock()
     image = app["depth_model"].estimate(jpeg)
     pitch = None if mw.gravity is None else dz.camera_pitch(*mw.gravity)
-    try:  # glare is left out of the reading; a picture that will not decode is read as it is
-        glare = dz.glare_mask(jpeg, *image.shape)
-    except Exception:
-        glare = None
-    seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps, glare)
+    if dz.texture(jpeg) < dz.NO_TEXTURE:
+        # a covered lens, a black frame or a plain wall close up: the ground is not read and no
+        # scale is learned from it, but what stands ahead is still measured and reported (a plain
+        # wall or a closed door 0.5 m away must still stop the walker)
+        seen = app["depth_reader"].look(image, pitch)
+    else:
+        try:  # glare is left out of the reading; a picture that will not decode is read as it is
+            glare = dz.glare_mask(jpeg, *image.shape)
+        except Exception:
+            glare = None
+        seen = app["depth_reader"].read(image, pitch, mw.nav.track.steps, glare)
     mw.latency["depth_ms"] = round((mw.clock() - started) * 1000, 1)
     now = mw.clock() if taken is None else taken
     r = seen.reading
@@ -936,7 +1066,10 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
     )
     if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN and held:
         mw.on_ground(Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m)
-    stairs = seen.ahead_m is not None and the_stairs(app["live"]["stairs"], seen.ahead_m, now)
+    live = app["live"]
+    stairs = seen.ahead_m is not None and the_stairs(
+        live["stairs"], seen.ahead_m, now, stairs_confirmed(live, r)
+    )
     if seen.ahead_m is not None and not stairs:
         mw.on_obstacle("something", seen.ahead_m, 0.8, 0.0, now, source=Source.CAMERA)
     if seen.cam is not None and not stairs:  # which way is open, when the way ahead is blocked
@@ -1272,6 +1405,11 @@ def main(argv=None) -> None:
     )
     p.add_argument("--door-signs", action="store_true",
                    help="read PUSH or PULL on doors seen (needs rapidocr_onnxruntime)")  # fmt: skip
+    p.add_argument("--floor-weights", metavar="WEIGHTS",
+                   help="cables and litter on the floor (tools/floor_hazards.py): a second "
+                        "detector, said as 'Cable ahead' or 'Something on the floor' and its "
+                        "side; its classes and thresholds are mana_perception.floor_hazards"
+                        ".FLOOR_CLASSES")  # fmt: skip
     p.add_argument("--door-hardware", metavar="WEIGHTS",
                    help="guess a door's way from its plate or handle")  # fmt: skip
     p.add_argument("--sounds", metavar="EFFICIENTAT",
@@ -1352,6 +1490,7 @@ def main(argv=None) -> None:
         door_signs=doorsign.DoorSign.load() if a.door_signs else None,
         door_hardware=vision.Detector.load(a.door_hardware, a.imgsz) if a.door_hardware else None,
         glass=vision.GlassSegmenter.load(a.glass_seg) if a.glass_seg else None,
+        floor=fh.FloorHazards.load(a.floor_weights) if a.floor_weights else None,
     )
     if a.record:
         print(f"recording the phone into {a.record}")

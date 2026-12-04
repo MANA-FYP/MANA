@@ -11,6 +11,7 @@ pixels with no reading.
 import math
 import re
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -325,3 +326,151 @@ def test_a_side_whose_far_floor_gives_no_reading_is_not_called_open(from_m):
     assert ahead_m == pytest.approx(1.2, abs=0.1)
     assert math.isnan(right_m), right_m
     assert left_m == math.inf
+
+
+def test_a_gap_that_needs_less_than_a_corridor_of_move_is_found_with_its_move():
+    """Two chairs 1.5 to 1.8 m ahead, one from 0.65 m right to 0.05 m right of the middle, the
+    other from 1.15 m left: the left corridor (0.45 to 1.35 m) is blocked, but a move of 0.4 m to
+    the left frees a corridor as wide as the chair (0.9 m), with up to 0.2 m more where there is
+    room. To the right only a move of more than a corridor, past the near chair, gets round."""
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    for image in frames(boxes, seeds=2):
+        w = st.lanes(image, syn.CAMERA, CHAIR)
+        assert w.left_m < 2.5 and w.ahead_m == pytest.approx(1.5, abs=0.1), w
+        assert 0.4 <= w.left_shift_m <= 0.7, w
+        assert w.right_shift_m == 0.0 or w.right_shift_m > 1.1, w  # right: past the near chair
+    # the old three corridors are unchanged, and a clear way has no move
+    w = st.lanes(syn.render_boxes(boxes), syn.CAMERA, CHAIR)
+    assert st.way(syn.render_boxes(boxes), syn.CAMERA, CHAIR) == (w.left_m, w.ahead_m, w.right_m)
+    assert st.lanes(syn.render_boxes([]), syn.CAMERA, CHAIR).left_shift_m == 0.0
+
+
+def test_a_gap_too_narrow_has_no_move_and_low_things_block_the_moves_too():
+    """Chairs with 0.55 m gaps: no move frees a corridor 0.9 m wide. A cable lying across the
+    whole path (low, given as floor_hazard.hits points) blocks every move; one lying only to the
+    right leaves a move to the left."""
+    narrow = [(1.5, 1.8, x - 0.3, x + 0.3, 0.0, 0.9) for x in (-1.15, 0.0, 1.15)]
+    w = st.lanes(syn.render_boxes(narrow), syn.CAMERA, CHAIR)
+    assert (w.left_shift_m, w.right_shift_m) == (0.0, 0.0)
+    clear = syn.render_boxes([])
+    ys = np.linspace(-1.4, 1.4, 141)
+    across = (np.full_like(ys, 1.6), ys)  # from the camera: 0.85 m from the chair's front
+    w = st.lanes(clear, syn.CAMERA, CHAIR, low=across)
+    assert w.ahead_m == pytest.approx(1.6) and (w.left_shift_m, w.right_shift_m) == (0.0, 0.0)
+    right = (np.full(60, 1.6), np.linspace(-0.65, 0.05, 60))
+    w = st.lanes(clear, syn.CAMERA, CHAIR, low=right)
+    assert w.left_shift_m >= 0.5 and (w.right_shift_m == 0.0 or w.right_shift_m > 1.05), w
+
+
+def test_going_round_the_way_is_read_along_the_heading_the_device_had():
+    """Turned 0.3 rad towards the gap of less than a corridor, the corridors read along the
+    device's own heading swing onto the gap's far side; read along the way it was going
+    (yaw_rad, RouteHeading) they give the same as before it turned: blocked ahead, a move left."""
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    straight = st.lanes(syn.render_boxes(boxes), syn.CAMERA, CHAIR)
+    turned = syn.render_boxes(boxes, yaw_rad=0.3)
+    along = st.lanes(turned, syn.CAMERA, CHAIR, yaw_rad=0.3)
+    assert along.ahead_m == pytest.approx(straight.ahead_m, abs=0.15), (along, straight)
+    assert along.left_shift_m > 0.0 and along.right_shift_m == 0.0, along
+    # and the heading: latched at the first side told, let go once straight again
+    r = st.RouteHeading(settle_rad=0.1, max_s=15.0)
+    assert r.turned(False, 0.2, 0.0) == 0.0  # no side told: none
+    assert r.turned(True, 0.2, 1.0) == 0.0  # the route is the heading now
+    assert r.turned(True, 0.5, 2.0) == pytest.approx(0.3)
+    assert r.turned(False, 0.4, 3.0) == pytest.approx(0.2)  # the way clear, still turned
+    assert r.turned(False, 0.25, 4.0) == 0.0 and r.route is None  # straight again
+    assert r.turned(True, 0.2, 5.0) == 0.0 and r.turned(True, 0.6, 21.0) == 0.0  # max_s
+    assert st.RouteHeading().turned(True, None, 0.0) == 0.0  # no heading known
+
+
+def test_held_by_a_stop_the_route_is_kept_and_so_is_the_side():
+    """Stopped 1.4 m before a 1.2 m gap, 0.15 m left of the route and turned 0.22 rad towards it,
+    as every manual run of steer_gap_tight stood (Gazebo, 2 Dec): read along the route, the move is
+    still to the left. The route used to be let go 15 s after the side was told, stopped or not;
+    read along the turned heading the gap's far side is ahead, no move to the left is found and one
+    to the right is, and the stopped device was told "move right a little" (in every gap run that
+    stood that long, 15.3 to 16.2 s after the side). Time held by a stop does not count now; once
+    moving again, max_s of going round still lets it go."""
+    a, dy = 0.75 + 1.4, 0.15  # from the camera: the front is 0.75 m ahead of it
+    boxes = [
+        (a, a + 0.6, -0.65 - dy, -0.05 - dy, 0.0, 0.9),
+        (a, a + 0.6, 1.15 - dy, 1.75 - dy, 0, 0.9),
+    ]
+    image = syn.render_boxes(boxes, yaw_rad=0.22)
+    r = st.RouteHeading(max_s=15.0)
+    assert r.turned(True, 0.0, 0.0) == 0.0  # the side told: the route is the heading then
+    assert r.turned(True, 0.22, 4.6) == pytest.approx(0.22)  # turned towards the gap, then stopped
+    for i in range(1, 201):  # 20 s held by the stop, a frame each 0.1 s
+        turned = r.turned(True, 0.22, 4.6 + 0.1 * i, stopped=True)
+    assert turned == pytest.approx(0.22)
+    along = st.lanes(image, syn.CAMERA, CHAIR, yaw_rad=turned)
+    assert along.left_shift_m > 0.0 and along.right_shift_m == 0.0, along  # still the left
+    own = st.lanes(image, syn.CAMERA, CHAIR)  # as it read once the route was let go
+    assert own.left_shift_m == 0.0 and own.right_shift_m > 0.0, own
+    assert r.turned(True, 0.22, 30.0) == pytest.approx(0.22)  # 10 s of going round, moving again
+    assert r.turned(True, 0.22, 36.0) == 0.0 and r.route is None  # past max_s of going round
+
+
+def test_moves_never_go_past_the_furthest_corridor_looked_at():
+    """At most SHIFT_MAX corridors over (1.35 m for the 0.9 m corridor): a step that rounds past it
+    looked at a corridor the low things were not looked for in (Gazebo, 2 Dec, a move of 1.4 m by
+    a cable across the path)."""
+    w = st.lanes(syn.render_boxes([(1.5, 1.8, -0.3, 0.3, 0.0, 0.9)]), syn.CAMERA, CHAIR)
+    width = CHAIR.device_width_m + 2 * CHAIR.margin_m
+    assert 0.0 < w.left_shift_m <= st.SHIFT_MAX * width + 1e-9
+    assert 0.0 < w.right_shift_m <= st.SHIFT_MAX * width + 1e-9
+
+
+def _nanmedian3(depth):
+    """median3 as it was: np.nanmedian of each pixel's 3 x 3 neighbours."""
+    z = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan).astype(np.float64)
+    pad = np.pad(z, 1, constant_values=np.nan)
+    rows, cols = z.shape
+    stack = [pad[i : i + rows, j : j + cols] for i in range(3) for j in range(3)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN neighbourhoods
+        return np.nanmedian(np.stack(stack), axis=0)
+
+
+def test_the_cheaper_depth_frame_gives_the_same_answers_to_the_last_bit(monkeypatch):
+    """lanes() ran find() for up to 29 corridors a frame and the depth node took about 90 ms a
+    frame with something ahead (Gazebo, lab, 2 Dec): find's percentiles, the 3 x 3 median and the
+    points worked out once for lanes and find are now cheaper, and give the same answers as
+    np.percentile, np.nanmedian and the points worked out again, to the last bit."""
+    rng = np.random.default_rng(3)
+    for n in [1, 2, 3, 4, 5, 9, 10, 37, 200]:
+        a = rng.normal(0.0, 1.0, n)
+        a[: n // 3] = a[0]  # ties
+        for q in (0.0, 5.0, 100 * st.DEFAULTS.floor_share, 50.0, 95.0, 100.0):
+            assert st._pct(a, q) == np.percentile(a, q), (n, q)
+    boxes = [(1.5, 1.8, -0.65, -0.05, 0.0, 0.9), (1.5, 1.8, 1.15, 1.75, 0.0, 0.9)]
+    images = frames(boxes, seeds=3) + frames([(1.2, 2.0, -0.6, 0.6, 0.72, 0.75)], seeds=1)
+    images[1][20:30, 40:60] = np.nan  # a patch with no readings at all
+    for image in images:
+        assert np.array_equal(st.median3(image), _nanmedian3(image), equal_nan=True)
+    cheap = [
+        st.lanes(
+            image,
+            syn.CAMERA,
+            CHAIR,
+            0.05,
+            0.02,
+            yaw_rad=yaw,
+            pts=st.way_points(image, syn.CAMERA, 0.05, 0.02),
+        )
+        for image in images
+        for yaw in (0.0, 0.2)
+    ]
+    found = [st.find(image, syn.CAMERA, CHAIR, 0.05, 0.02) for image in images]
+    monkeypatch.setattr(st, "_pct", lambda a, q: float(np.percentile(a, q)))
+    monkeypatch.setattr(st, "median3", _nanmedian3)
+    again = [
+        st.lanes(image, syn.CAMERA, CHAIR, 0.05, 0.02, yaw_rad=yaw)
+        for image in images
+        for yaw in (0.0, 0.2)
+    ]
+    assert [repr(w) for w in cheap] == [repr(w) for w in again]
+    assert any(w.left_shift_m > 0.0 for w in cheap)  # the moves were worked out
+    assert [repr(f) for f in found] == [
+        repr(st.find(image, syn.CAMERA, CHAIR, 0.05, 0.02)) for image in images
+    ]

@@ -33,6 +33,10 @@ Parameters:
   camera_height_m the camera's height above the floor, for that distance (default 1.0, the
                   simulated chair's)
   camera_pitch_rad how far the camera looks below level (default 0.3, the simulated chair's)
+  floor_weights   the cable and litter model (mana_perception.floor_hazards, from
+                  tools/floor_hazards.py); empty for none (default). Its detections over their
+                  class's confidence in the path become obstacles labelled "floor cable" or
+                  "litter", where their box meets the floor
 """
 
 import rclpy
@@ -42,11 +46,11 @@ from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 
 from mana_msgs.msg import ObstacleReport
-from mana_perception import detection, glass
+from mana_perception import detection, floor_hazards, glass
 
 
 class DetectorNode(Node):
-    def __init__(self, detector=None, glass_model=None):
+    def __init__(self, detector=None, glass_model=None, floor_model=None):
         super().__init__("mana_detector")
         weights = self.declare_parameter("weights", "yolo26n.pt").value
         imgsz = self.declare_parameter("imgsz", 416).value
@@ -57,6 +61,12 @@ class DetectorNode(Node):
         glass_weights = self.declare_parameter("glass_weights", "").value
         self.camera_height_m = self.declare_parameter("camera_height_m", 1.0).value
         self.camera_pitch_rad = self.declare_parameter("camera_pitch_rad", 0.3).value
+        floor_weights = self.declare_parameter("floor_weights", "").value
+        self.floor = floor_model or (
+            floor_hazards.FloorHazards.load(floor_weights) if floor_weights else None
+        )
+        if floor_weights and self.floor is None:
+            self.get_logger().error(f"no floor model: check ultralytics and {floor_weights!r}")
         self.glass = glass_model or (glass.load(glass_weights) if glass_weights else None)
         if glass_weights and self.glass is None:
             self.get_logger().error(f"no glass model: check torchvision and {glass_weights!r}")
@@ -104,7 +114,9 @@ class DetectorNode(Node):
         )
         pane = self.glass_ahead(image, m.width, m.height, fy, hfov)
         if pane is not None:
-            obstacles = sorted([*obstacles, pane], key=lambda o: o.distance_m)
+            obstacles = [*obstacles, pane]
+        floor = self.on_floor(image, m.width, m.height, fy, hfov)
+        obstacles = sorted([*obstacles, *floor], key=lambda o: o.distance_m)
         if not obstacles:
             return
         nearest = obstacles[0]
@@ -136,6 +148,20 @@ class DetectorNode(Node):
             return None
         bearing = detection.bearing_rad(ahead.centre * width, width, hfov)
         return detection.Obstacle("glass", ahead.confidence, distance, bearing)
+
+    def on_floor(self, image, width, height, fy, hfov) -> list[detection.Obstacle]:
+        """The floor model's cables and litter in the path, where their box meets the floor."""
+        if self.floor is None:
+            return []
+        cy = self.info.k[5] if self.info.k[5] > 0 else height / 2.0
+        found = []
+        for d in self.floor.detect_image(image):
+            dist = glass.floor_distance(d.y2, fy, cy, self.camera_height_m, self.camera_pitch_rad)
+            if dist is None or detection.side_gap_m(d, dist, width, hfov) > self.path_half_m:
+                continue
+            bearing = detection.bearing_rad(d.center_x, width, hfov)
+            found.append(detection.Obstacle(d.label, d.confidence, dist, bearing))
+        return found
 
 
 def main(args=None):

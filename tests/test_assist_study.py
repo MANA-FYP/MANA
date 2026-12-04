@@ -1,6 +1,8 @@
 """The metrics of the assistance study (tools/assist_study.py) on trajectories made up here, the
 scripted user, the scenarios on the campus world and the table. No ROS, no Gazebo."""
 
+import csv
+import json
 import math
 import sys
 from pathlib import Path
@@ -91,6 +93,64 @@ def test_people_are_placed_at_the_simulation_time_the_chair_was_there():
 def test_a_person_moves_again_and_again():
     p = st.Person("p", ((0.0, 0.0, 0.0), (4.0, 4.0, 0.0), (5.0, 4.0, 0.0), (9.0, 0.0, 0.0)))
     assert p.at(2.0) == pytest.approx((2.0, 0.0)) and p.at(2.0 + 9.0) == pytest.approx((2.0, 0.0))
+
+
+def split(s):
+    return s["collisions"], s["chair_hits"], s["walked_into"]
+
+
+def who(s):
+    return s["chair_hits"], s["walked_into"], s["grazed"]
+
+
+@pytest.mark.parametrize("speed", [0.05, 0.08, 0.12, 0.30])
+def test_a_chair_creeping_into_someone_standing_is_the_chairs_at_any_speed(speed):
+    # the review of #337: at 0.05 and 0.08 m/s this was scored "walked into"
+    standing = st.Person("s", ((0.0, 3.0, 0.0), (100.0, 3.0, 0.0)))  # stands at x = 3
+    s = st.score_run(drive(0, 0, 3, 0, speed=speed), [standing], None, (99, 99))
+    assert s["collisions"] == 1 and who(s) == (1, 0, 0)
+
+
+def test_a_walker_walking_into_a_stopped_chair_walked_into_it():
+    walker = st.Person("w", ((0.0, 5.0, 0.0), (10.0, -5.0, 0.0)))  # from x = 5 at 1 m/s
+    still = [(i / 20, 0.0, 0.0, 0.0, 0.0) for i in range(200)]
+    assert who(st.score_run(still, [walker], None, (99, 99))) == (0, 1, 0)
+
+
+def test_side_by_side_with_neither_closing_is_a_graze():
+    # the chair at 0.3 m/s along y = 0, a person beside it at the same speed drifting in from
+    # 0.72 to 0.62 m off its centre line (0.4 half width, 0.25 radius): they touch after 4 s
+    beside = st.Person("b", ((0.0, 0.0, 0.72), (20.0, 6.0, 0.62)))
+    s = st.score_run(drive(0, 0, 6, 0, speed=0.3), [beside], None, (99, 99))
+    assert s["collisions"] == 1 and who(s) == (0, 0, 1)
+
+
+def test_a_chair_driving_at_someone_is_told_from_someone_walking_into_it():
+    standing = st.Person("s", ((0.0, 3.0, 0.0), (100.0, 3.0, 0.0)))  # stands at x = 3
+    assert split(st.score_run(drive(0, 0, 3, 0), [standing], None, (99, 99))) == (1, 1, 0)
+    # the chair stands at x = 0 and someone walks at it from x = 5 at 1 m/s
+    walker = st.Person("w", ((0.0, 5.0, 0.0), (10.0, -5.0, 0.0)))
+    still = [(i / 20, 0.0, 0.0, 0.0, 0.0) for i in range(200)]
+    assert split(st.score_run(still, [walker], None, (99, 99))) == (1, 0, 1)
+    # overtaken from behind: the chair goes on at 0.37 m/s, the walker at 1 m/s
+    behind = st.Person("b", ((0.0, -4.0, 0.0), (20.0, 16.0, 0.0)))
+    assert split(st.score_run(drive(0, 0, 6, 0, speed=0.37), [behind], None, (99, 99))) == (1, 0, 1)
+    # a wall or glass does not move: a contact with it is always the chair's
+    assert split(st.score_run(drive(0, 0, 8, 0), [WALL], None, (8, 0))) == (1, 1, 0)
+
+
+def test_the_recorded_corridor_contacts_are_told_apart():
+    # 30 Nov, corridor_walker: the corridor's walker comes west along y 15.8 at 1 m/s
+    contact, _, _, _ = st.hazards("corridor_walker")
+    # assisted 1007: the chair on at the core's slow cap, 0.36 m/s, the walker dead ahead
+    drove = drive(9.066, 15.879, 10.107, 15.905, speed=0.36, t0=23.508)
+    assert split(st.score_run(drove, contact, None, (16.0, 15.5))) == (1, 1, 0)
+    # nav2_mana 1000: stopped for the walker at x 6.18 from 129.9 s, Nav2 turning it on the spot
+    # (heading -0.13 to -0.32 rad over 2 s); the walker reached it at 131.5 s
+    still = [
+        (129.85 + i / 20, 6.18, 15.498, -0.13 - 0.19 * min(i, 43) / 43, 0.965) for i in range(80)
+    ]
+    assert split(st.score_run(still, contact, None, (16.0, 15.5))) == (1, 0, 1)
 
 
 def test_crossing_the_edge_of_the_stairs_and_falling():
@@ -184,6 +244,22 @@ def test_the_user_stops_at_the_goal():
     assert d.step((0.9, 0.0, 0.0), 0.05, 9.0) == (0.0, 0.0)
 
 
+def test_the_user_looks_ahead_not_at_the_walls_beside():
+    contact, _, start, _ = st.hazards("corridor_walker")
+    goal = st.SCENARIOS["corridor_walker"].goal
+    # at 16 s the walker is at the far end (x 20); the corridor's walls are 1.1 m from the chair
+    assert min(h.clearance(st.footprint(*start), 16.0) for h in contact) < 2.0
+    assert st.ahead_m(start, contact, None, 16.0) == math.inf
+    user = st.ManualDriver(1003, goal)  # 30 Nov: one of the users who stop, path 0 in every arm
+    assert user.notices and user.step(start, 0.05, st.ahead_m(start, contact, None, 16.0))[0] > 0
+    # at 0 s the walker is at x 4, 1.3 m in front of the wheels
+    assert st.ahead_m(start, contact, None, 0.0) == pytest.approx(1.3)
+    glass, _, _, _ = st.hazards("glass_door")
+    assert st.ahead_m((19.0, 15.5, 0.0), glass, None, 0.0) == pytest.approx(1.5)
+    edge = st.SCENARIOS["stairs_edge"].edge  # the stairs' top edge at y 26
+    assert st.ahead_m((18.0, 23.0, math.pi / 2), [], edge, 0.0) == pytest.approx(2.6)
+
+
 # -- the campus -----------------------------------------------------------------------------------
 
 
@@ -226,6 +302,54 @@ def test_a_chair_at_the_maps_origin_is_not_localised_away_from_it():
     world = (17.0, 15.5, 0.0)  # before the glass door: (6.5, -5.0) in the map
     assert st.lock_error_m((0.0, 0.0), world, origin) == pytest.approx(math.hypot(6.5, 5.0))
     assert st.lock_error_m((6.4, -5.1), world, origin) < st.LOCK_M
+
+
+def test_a_heading_from_the_spawn_is_not_localised_in_the_lobbys_map():
+    # RERUN13: before the glass door, map -> base_link at the right place but heading 0 (the IMU
+    # from its spawn), where the map frame needs -90 deg: the lidar, 0.4 m ahead of base_link,
+    # was at (6.91, 9.97) for a chair at (6.5, 10.0) in the corridor, and every plan failed
+    origin = (12.0, 9.0, math.pi / 2)
+    for scn, heading in (("glass_door", -math.pi / 2), ("corridor_walker", -math.pi / 2)):
+        world = campus_start(scn)
+        assert st.to_map(world, origin)[2] == pytest.approx(heading)
+        assert st.lock_error_rad(0.0, world, origin) >= st.LOCK_RAD
+        assert st.lock_error_rad(heading + 0.1, world, origin) < st.LOCK_RAD
+    # the hall faces north as the lobby does: heading 0 there was right (its goal is off the map)
+    assert st.lock_error_rad(0.0, campus_start("stairs_edge"), origin) < st.LOCK_RAD
+
+
+def glass_run():
+    # RERUN13b glass_door nav2 1000: to x 19.898 in 9 s, then pressed on the glass for 230 s
+    return drive(17.0, 15.5, 19.898, 15.425, speed=0.32, t0=116.7) + [
+        (126.0 + i, 19.898, 15.425, 0.0, 0.964) for i in range(230)
+    ]
+
+
+def test_the_tracks_against_the_glass_are_a_collision():
+    contact, edge, _, _ = st.hazards("glass_door")
+    row = st.score_run(glass_run(), contact, edge, (22.5, 15.5))
+    assert row["collisions"] == 1 and not row["reached"]
+    # the wheels' footprint alone is 0.63 m short of the glass: scored as no contact before
+    wheels = st.footprint(19.898, 15.425, 0.0)
+    assert min(h.clearance(wheels, 0.0) for h in contact) > st.NEAR_MISS_M
+
+
+def test_rescore_scores_the_saved_runs_again(tmp_path):
+    traj = glass_run()
+    old = {"scenario": "glass_door", "arm": "nav2", "seed": 1000, "collisions": 0}
+    old["end"] = "timed out"
+    (tmp_path / "glass_door_nav2_1000.json").write_text(json.dumps(old))
+    with open(tmp_path / "glass_door_nav2_1000.csv", "w", newline="") as f:
+        csv.writer(f).writerows([["t", "x", "y", "yaw", "z"], *traj])
+    assert st.rescore(tmp_path) == 1
+    row = json.loads((tmp_path / "glass_door_nav2_1000.json").read_text())
+    assert row["collisions"] == 1 and row["end"] == "timed out"
+
+
+def campus_start(scn: str) -> tuple[float, float, float]:
+    from mana_sim import campus
+
+    return campus.build().starts[st.SCENARIOS[scn].start][:3]
 
 
 def test_only_the_arms_without_a_core_send_the_full_speed_request():
@@ -274,6 +398,26 @@ def test_the_table_has_a_line_for_each_scenario_and_arm_in_order():
     text = st.format_table(lines)
     assert "glass_door" in text and "manual" in text and "nav2_mana" in text
     assert len(text.splitlines()) > 5
+
+
+def test_the_table_tells_the_chairs_contacts_from_people_walking_into_it():
+    rows = [
+        run_row("assisted", 0, collisions=2) | {"chair_hits": 1, "walked_into": 1},
+        run_row("assisted", 1, collisions=1) | {"chair_hits": 0, "walked_into": 1},
+        run_row("manual", 0, collisions=1),  # scored before the split: counted as the chair's
+    ]
+    manual, assisted = st.aggregate(rows)
+    assert (assisted["runs_collided"], assisted["runs_chair_hit"]) == (2, 1)
+    assert assisted["runs_walked_into"] == 2
+    assert (manual["runs_chair_hit"], manual["runs_walked_into"]) == (1, 0)
+    text = st.format_table([manual, assisted])
+    assert "chair hit" in text and "grazed" in text and "30 Nov" in text
+
+
+def test_the_table_counts_grazes_apart():
+    rows = [run_row("assisted", 0, collisions=1) | {"chair_hits": 0, "walked_into": 0, "grazed": 1}]
+    (line,) = st.aggregate(rows)
+    assert (line["runs_chair_hit"], line["runs_walked_into"], line["runs_grazed"]) == (0, 0, 1)
 
 
 def test_focus_report_reads_decisions_and_reports():

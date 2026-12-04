@@ -194,6 +194,61 @@ def report(name: str, rows: list[dict]) -> list[str]:
     return lines
 
 
+def rule_triggers(rows: list[dict], floors: dict[str, float]) -> dict:
+    """What the decision core's sound rule (it slows down for a siren or a horn at or above its
+    floor, decision.py) would do on these clips. A clip that is neither a siren nor a car horn and
+    still gets a score at or above a floor is a false trigger: the chair would slow down for
+    nothing. `by_class` counts them per UrbanSound8K class. A siren or car_horn clip that does not
+    reach its floor is a miss (the rule stays silent, as it is built to when unsure)."""
+    positives = set(POSITIVE.values())
+    neg = [r for r in rows if r["class"] not in positives]
+    hit = [r for r in neg if any(float(r[h]) >= floors[h] for h in POSITIVE)]
+    by_class: dict[str, list[int]] = {}
+    for r in neg:
+        n = by_class.setdefault(r["class"], [0, 0])
+        n[0] += 1
+        n[1] += any(float(r[h]) >= floors[h] for h in POSITIVE)
+    pos = [r for r in rows if r["class"] in positives]
+    kind_of = {k: h for h, k in POSITIVE.items()}
+    caught = [r for r in pos if float(r[kind_of[r["class"]]]) >= floors[kind_of[r["class"]]]]
+    return {
+        "negatives": len(neg),
+        "false": len(hit),
+        "positives": len(pos),
+        "caught": len(caught),
+        "by_class": by_class,
+    }
+
+
+def rule_report(rows: list[dict], floors: dict[str, float], label: str) -> list[str]:
+    out = []
+    for name, subset in (
+        ("folds 6-10", [r for r in rows if int(r["fold"]) in TEST_FOLDS]),
+        ("all 10 folds", rows),
+    ):
+        t = rule_triggers(subset, floors)
+        lo, hi = wilson(t["false"], t["negatives"])
+        worst = sorted(t["by_class"].items(), key=lambda kv: -kv[1][1])[:3]
+        w = ", ".join(f"{k} {n[1]}/{n[0]}" for k, n in worst)
+        out.append(
+            f"| {label} | {name} | {t['false']} of {t['negatives']} "
+            f"({t['false'] / t['negatives']:.1%}, 95% {lo:.1%} to {hi:.1%}) | {w} "
+            f"| {t['caught']} of {t['positives']} ({t['caught'] / t['positives']:.0%}) |"
+        )
+    return out
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """The Wilson 95% interval of k in n."""
+    if n == 0:
+        return 0.0, 0.0
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return max(0.0, c - h), min(1.0, c + h)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--us8k", type=Path, default=Path("datasets/UrbanSound8K"))
@@ -201,8 +256,25 @@ def main(argv=None) -> int:
     p.add_argument("--yamnet", type=Path, help="the folder with YAMNet's code and weights")
     p.add_argument("--out", type=Path, default=None, help="where the scores go (default: --us8k)")
     p.add_argument("--again", action="store_true", help="score the clips again")
+    p.add_argument(
+        "--rule",
+        action="store_true",
+        help="the false-trigger rate of the core's sound rule on EfficientAT's saved scores",
+    )
     a = p.parse_args(argv)
     out = a.out or a.us8k
+    if a.rule:
+        print("| Floors (siren / horn) | Clips | False triggers on other sounds | Worst classes "
+              "| Siren or horn clips caught |")  # fmt: skip
+        print("|---|---|---|---|---|")
+        rows = load(out / "scores_efficientat.csv")
+        for label, floors in (
+            ("0.22 / 0.08 (the rule's)", {"siren": 0.22, "horn": 0.08}),
+            ("0.50 / 0.50", {"siren": 0.5, "horn": 0.5}),
+            ("0.22 / 0.22", {"siren": 0.22, "horn": 0.22}),
+        ):
+            print("\n".join(rule_report(rows, floors, label)))
+        return 0
     print("| Model | Hazard | Positives (folds 6-10) | Threshold (folds 1-5) | Precision | Recall "
           "| F1 | TP / FP / FN | At 0.5: precision / recall | Average precision |")  # fmt: skip
     print("|---|---|---|---|---|---|---|---|---|---|")
