@@ -323,12 +323,11 @@ class SaharaGate(RobotGate):
             fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
         at, low, rev = self.drops
         if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
-            # an edge beside or behind: no move that brings the wheels or the tracks nearer it.
-            # Going down a flight the chair goes over the top edge on purpose: forward is left
-            # to the core (its yes) and only the turn is checked
-            down = plan.phase in (fl.DEPLOY_DOWN, fl.DESCEND, fl.FOOT)
+            # an edge beside or behind: no move that brings the wheels or the tracks nearer it
+            # (going down a flight and on one, only the turn: Flight.edge_holds_forward)
+            pitched = self.flight.pitched(self.pitch, stair)
             f2, t2, why2 = sr.hold(low, sv.contact(self.arm, self.reversed), fwd, turn, self.sst)
-            if down:
+            if not self.flight.edge_holds_forward(plan.phase, pitched):
                 f2 = fwd
             if (f2, t2) != (fwd, turn):
                 fwd, turn, why = f2, t2, why or why2.replace("touch something", "go over an edge")

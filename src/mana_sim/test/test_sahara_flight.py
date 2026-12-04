@@ -199,3 +199,12 @@ def test_tracks_the_user_chose_follow_the_driver_both_ways():
     assert (p.reversed, p.forward, p.turn) == (False, 0.12, 0.1)
     p = c.step(driver=(0.2, 0.0), request=(fl.WHEELS, False, fl.MANUAL_REASON))
     assert (p.phase, p.mode) == (fl.DRIVE, "drive")
+
+
+def test_an_edge_holds_the_forward_speed_except_on_a_flight_or_going_down():
+    """Gazebo, stairs.sdf, 5 Dec: 0.4 m below the top the climb stood for good: in the frame of
+    the nosings the level landing lay below the line, an edge ahead to the gate's edge check."""
+    hold = fl.Flight.edge_holds_forward
+    assert hold(fl.DRIVE, False) and hold(fl.FACE, False) and hold(fl.CLIMB, False)
+    assert not hold(fl.CLIMB, True)  # pitched on the flight
+    assert not hold(fl.DESCEND, False) and not hold(fl.DEPLOY_DOWN, False)

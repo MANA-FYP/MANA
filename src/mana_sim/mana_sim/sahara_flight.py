@@ -139,6 +139,16 @@ class Flight:
         """The chassis is pitched on a flight: in stair mode and away from its level pitch."""
         return stair and abs(pitch - self.st.flat_pitch_rad) > self.st.level_rad
 
+    @staticmethod
+    def edge_holds_forward(phase: str, pitched: bool) -> bool:
+        """Whether an edge near the wheels holds the forward speed (the gate's edge check; a turn
+        it always holds). Not going down a flight, which goes over the top edge on purpose after
+        the user's yes, and not while pitched on a flight: there the ground under the tracks is
+        the line of the nosings, and the level landing at the top lies below that line, an
+        "edge" ahead (Gazebo, stairs.sdf, 5 Dec: the climb stood 0.4 m below the top for good).
+        The core's own drop stop still holds there."""
+        return not pitched and phase not in (DEPLOY_DOWN, DESCEND, FOOT)
+
     def _turned(self, s: Sensed) -> tuple[bool, float]:
         """(done, the turn to ask for) turning round to self.target."""
         err = _wrap(self.target - s.yaw)
