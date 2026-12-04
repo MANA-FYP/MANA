@@ -7,7 +7,8 @@ says whether to stop and how fast the device may go. `gate` gives what the robot
 - a stop: no forward speed; turning on the spot and reversing slowly are still allowed, so the
   driver can move away from what stopped it (as on the chair, docs/decisions.md D3);
 - a request for tracks (a step or stairs the chair would climb on its tracks): a stop, since a
-  robot on wheels alone cannot climb it;
+  robot on wheels alone cannot climb it; a robot with tracks (tracks_mps, the SAHARA chair) goes
+  on at no more than its tracks' speed;
 - otherwise the forward speed is capped at speed_limit x top_mps.
 
 The request's steer hint (DriveRequest.steer) is advice for the driver only: the gate never turns
@@ -25,6 +26,7 @@ class GateLimits:
     top_mps: float = 1.2  # the forward speed allowed at speed_limit 1.0
     reverse_mps: float = 0.3  # nothing looks behind the robot, so it reverses slowly
     watchdog_s: float = 0.5  # a request or a driver command older than this is gone
+    tracks_mps: float = 0.0  # the forward speed allowed on tracks: 0 for a robot on wheels alone
 
 
 DEFAULT = GateLimits()
@@ -53,5 +55,7 @@ def gate(
     forward, turn = (_finite(float(v)) for v in driver)
     mode, stop, limit = request
     limit = max(0.0, min(_finite(float(limit)), 1.0))
-    top = 0.0 if stop or int(mode) != WHEELS else limit * lim.top_mps
+    top = 0.0 if stop else limit * lim.top_mps
+    if int(mode) != WHEELS:
+        top = min(top, lim.tracks_mps)
     return max(-lim.reverse_mps, min(forward, top)), turn

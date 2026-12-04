@@ -1,0 +1,115 @@
+<?xml version="1.0"?>
+<!--
+  The SAHARA chair (sahara_description, unchanged) with the sensors MANA reads, each a Gazebo sensor
+  on the chassis (base_link): launch/sahara_campus.launch.py.
+
+    camera        RGB-D, 0.50 m ahead of the base origin, 0.95 m up, pitched 0.4 rad down:
+                  /camera/image, /camera/depth_image, /camera/camera_info (bridged to MANA's names)
+    camera_rear   the same at the back, on the backrest's top (0.36 m behind, 1.40 m up, 0.5 rad
+                  down): the chair climbs backwards, and MANA looks the way it goes
+    surround      eight 3D cameras all round (sides, corners, low at the front and the back),
+                  160x120, 1.75 rad wide: /surround/<name>/depth and camera_info
+    lidar         a 2D lidar low at the front of the footrest, 240 degrees: /scan (the body
+                  then reaches 0.79 m ahead of the base origin, with the lidar)
+    the chassis IMU (/sahara/imu) is the delivered one.
+
+  Mounts are from the collision shapes (tools: the footprint in docs): the body reaches 0.743 m
+  ahead of the base origin (the footrest), 0.456 m behind it, 0.371 m each side. There is no rider
+  in the model, so nothing stands for the rider's legs in front of the front camera.
+
+  Arguments: controllers (the ros2_control file, as sahara.urdf.xacro), rate (camera frame rate).
+-->
+<robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="controllers" default=""/>
+  <xacro:arg name="rate" default="15"/>
+  <xacro:property name="rate" value="$(arg rate)"/>
+
+  <xacro:include filename="$(find sahara_description)/urdf/sahara_body.xacro"/>
+  <xacro:include filename="$(find sahara_description)/urdf/sahara_ros2_control.xacro"/>
+  <xacro:include filename="$(find sahara_description)/urdf/sahara_gazebo.xacro"/>
+  <xacro:sahara_body/>
+  <xacro:sahara_ros2_control sim_mode="gazebo"/>
+  <xacro:sahara_gazebo controllers="$(arg controllers)"/>
+
+  <xacro:macro name="mount" params="name xyz rpy">
+    <link name="${name}">
+      <inertial>
+        <mass value="0.05"/>
+        <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+      </inertial>
+      <visual>
+        <geometry><box size="0.03 0.06 0.03"/></geometry>
+        <material name="mana_sensor"><color rgba="0.1 0.1 0.12 1"/></material>
+      </visual>
+    </link>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="rgbd" params="name xyz rpy">
+    <xacro:mount name="${name}_link" xyz="${xyz}" rpy="${rpy}"/>
+    <gazebo reference="${name}_link">
+      <sensor name="${name}" type="rgbd_camera">
+        <topic>${name}</topic>
+        <gz_frame_id>${name}_link</gz_frame_id>
+        <update_rate>${rate}</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+          <clip><near>0.1</near><far>12.0</far></clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="ring" params="name xyz rpy">
+    <xacro:mount name="sur_${name}" xyz="${xyz}" rpy="${rpy}"/>
+    <gazebo reference="sur_${name}">
+      <sensor name="sur_${name}" type="depth_camera">
+        <topic>surround/${name}/depth</topic>
+        <gz_frame_id>sur_${name}</gz_frame_id>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.75</horizontal_fov>
+          <image><width>160</width><height>120</height><format>R_FLOAT32</format></image>
+          <clip><near>0.05</near><far>4.0</far></clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:rgbd name="camera" xyz="0.50 0 0.95" rpy="0 0.4 0"/>
+  <xacro:rgbd name="camera_rear" xyz="-0.36 0 1.40" rpy="0 0.5 ${pi}"/>
+
+  <!-- [x y z] and [0 pitch yaw]: config/sahara_mana.yaml surround_<name>_pose has the same -->
+  <xacro:ring name="left" xyz="0.0 0.35 0.85" rpy="0 0.75 ${pi/2}"/>
+  <xacro:ring name="right" xyz="0.0 -0.35 0.85" rpy="0 0.75 ${-pi/2}"/>
+  <xacro:ring name="front_left" xyz="0.40 0.34 0.85" rpy="0 0.75 ${pi/4}"/>
+  <xacro:ring name="front_right" xyz="0.40 -0.34 0.85" rpy="0 0.75 ${-pi/4}"/>
+  <xacro:ring name="rear_left" xyz="-0.44 0.33 0.85" rpy="0 0.75 ${3*pi/4}"/>
+  <xacro:ring name="rear_right" xyz="-0.44 -0.33 0.85" rpy="0 0.75 ${-3*pi/4}"/>
+  <xacro:ring name="front_low" xyz="0.765 0 0.30" rpy="0 0.9 0"/>
+  <xacro:ring name="rear_low" xyz="-0.475 0 0.30" rpy="0 0.9 ${pi}"/>
+
+  <xacro:mount name="lidar_link" xyz="0.775 0 0.22" rpy="0 0 0"/>
+  <gazebo reference="lidar_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <topic>scan</topic>
+      <gz_frame_id>lidar_link</gz_frame_id>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <lidar>
+        <scan>
+          <horizontal><samples>480</samples><resolution>1</resolution>
+            <min_angle>-2.0944</min_angle><max_angle>2.0944</max_angle></horizontal>
+        </scan>
+        <range><min>0.1</min><max>12.0</max><resolution>0.01</resolution></range>
+      </lidar>
+    </sensor>
+  </gazebo>
+</robot>

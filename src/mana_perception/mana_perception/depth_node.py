@@ -24,6 +24,8 @@ Topics (remap them to the camera's):
 Parameters:
   camera_height_m   optical centre above the ground (default 1.0)
   camera_pitch_rad  tilt below level, positive looking down (default 0.6)
+                    Both may be set while the node runs (a host whose posture moves the camera,
+                    the SAHARA chair in stair mode); they hold from the next camera info
   max_range_m       farthest ground read, in metres (default 3.0)
   rate_hz           most reports per second; extra frames are skipped (default 10.0)
   trust             trust given to a reading (default 0.9); UNKNOWN is always sent with trust 0
@@ -57,6 +59,7 @@ from dataclasses import replace
 
 import rclpy
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -72,6 +75,7 @@ class DepthNode(Node):
         super().__init__("mana_depth_ground", **kwargs)
         self.height_m = self.declare_parameter("camera_height_m", 1.0).value
         self.pitch_rad = self.declare_parameter("camera_pitch_rad", 0.6).value
+        self.add_on_set_parameters_callback(self.on_params)
         self.settings = dp.Settings(max_range_m=self.declare_parameter("max_range_m", 3.0).value)
         self.period_s = 1.0 / self.declare_parameter("rate_hz", 10.0).value
         self.trust = self.declare_parameter("trust", 0.9).value
@@ -142,6 +146,15 @@ class DepthNode(Node):
         m.point_step, m.row_step = 12, 12 * len(pts)
         m.data = pts.astype("<f4").tobytes()
         self.cloud.publish(m)
+
+    def on_params(self, params) -> SetParametersResult:
+        """The camera's height and tilt, set while running: used from the next camera info."""
+        for prm in params:
+            if prm.name == "camera_height_m":
+                self.height_m = float(prm.value)
+            elif prm.name == "camera_pitch_rad":
+                self.pitch_rad = float(prm.value)
+        return SetParametersResult(successful=True)
 
     def on_info(self, m: CameraInfo) -> None:
         fx, fy, cx, cy = m.k[0], m.k[4], m.k[2], m.k[5]

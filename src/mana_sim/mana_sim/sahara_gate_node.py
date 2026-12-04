@@ -1,0 +1,301 @@
+"""ROS 2 node: MANA between a driver and the SAHARA chair (sahara_bringup), robot_gate_node's gate
+with the chair's two undercarriages and its way of taking stairs (sahara_flight).
+
+The gate of robot_gate_node (the core's drive request, the all-round view, the lidar, the walkers)
+with, for the SAHARA chair:
+
+- the core's TRACKS is the chair's stair mode, taken as sahara_flight.Flight decides: turned
+  round at the foot of a flight and up it backwards, down it front first after the user's yes;
+  on tracks the forward speed is capped at tracks_mps (the chair's own cap, 0.15 m/s);
+- the travel frame: while the chair goes backwards up a flight, the core is told what the rear
+  3D camera sees (the front one's reports while going forwards), the all-round view is turned
+  round with it, the lidar (at the front) reports nothing in the path, and the driver's forward
+  is the chair's backwards;
+- the posture: in stair mode the chassis leans back about 46 degrees on level ground, so the
+  core is told the slope the chair stands on (the chassis' pitch less its lean in that mode),
+  the 3D camera readers the chassis' own pitch and their height above the ground, and the
+  all-round points are put in the ground's frame before they are read;
+- no turning on the tracks while the chassis is pitched (on a flight).
+
+Topics, beyond robot_gate_node's (remapped in launch/sahara_campus.launch.py):
+  cmd_vel_out (/sahara/cmd_vel)   the chair's command (its own frame)
+  sahara_mode (/sahara/mode)      std_msgs/String "drive" or "stair", on each change and each 1 s
+  sahara_status (/sahara/status)  the chair's mode ("DRIVE", "STAIR", "MOVING ...")
+  joint_states                    the rear arm's angle: how far the chair is into stair mode
+  front/ground, front/obstacle, front/way, rear/...   the two 3D camera readers' reports, passed
+                                  on as ground, obstacle and way for the way the chair travels
+  front/motion, rear/motion       to the readers: the chassis' pitch and roll as each camera sees
+  flight                          std_msgs/String: the flight's phase ("drive" when none)
+"""
+
+import math
+
+import numpy as np
+import rclpy
+from geometry_msgs.msg import Twist, Vector3
+from nav_msgs.msg import Odometry
+from rclpy.executors import ExternalShutdownException
+from rclpy.parameter import Parameter
+from rclpy.parameter_client import AsyncParameterClient
+from sensor_msgs.msg import Imu, JointState, LaserScan
+from std_msgs.msg import String
+
+from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleReport, WayReport
+from mana_sim import converters as conv
+from mana_sim import sahara_flight as fl
+from mana_sim import sahara_view as sv
+from mana_sim import surround as sr
+from mana_sim.robot_gate import GateLimits, gate
+from mana_sim.robot_gate_node import RobotGate
+
+ARM_JOINT = "rear_arm_left_joint"
+
+
+class SaharaGate(RobotGate):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        p = self.declare_parameter
+        self.lim = GateLimits(
+            self.lim.top_mps,
+            self.lim.reverse_mps,
+            self.lim.watchdog_s,
+            p("tracks_mps", 0.15).value,
+        )
+        d = fl.FlightSettings()
+        self.flight = fl.Flight(
+            fl.FlightSettings(
+                flat_pitch_rad=p("stair_pitch_rad", d.flat_pitch_rad).value,
+                park_m=p("park_m", d.park_m).value,
+                back_max_m=p("back_max_m", d.back_max_m).value,
+            )
+        )
+        self.stair_h0 = p("stair_origin_m", -0.206).value  # base origin above the ground
+        self.arm_max = p("stair_arm_rad", math.radians(87.0)).value
+        self.rgbd = {
+            "front": list(p("front_camera_xz", [0.45, 0.95]).value),
+            "rear": list(p("rear_camera_xz", [-0.36, 1.40]).value),
+        }
+        # in stair mode the chair leans back: on the ground it reaches 0.38 m ahead of the base
+        # origin (the lidar) and 1.33 m behind it (the backrest's top), from the collision shapes
+        front, rear = p("stair_footprint", [0.40, 1.34]).value
+        self.fp_stair = sr.Footprint(front, rear, self.fp.half_m)
+        st = self.sst
+        top = p("top_m", 1.6).value  # the chair is 1.55 m high: higher than this passes over it
+        self.sst = sr.Settings(
+            side_m=st.side_m,
+            beside_m=st.beside_m,
+            margin_m=st.margin_m,
+            horizon_s=st.horizon_s,
+            top_m=top,
+        )
+        # on tracks (a flight ahead, or on it) the floor may rise a riser at once and the
+        # flight's slope on from there: the steps are not obstacles, a person on them is
+        self.sst_tracks = sr.Settings(
+            side_m=st.side_m,
+            beside_m=st.beside_m,
+            margin_m=st.margin_m,
+            horizon_s=st.horizon_s,
+            top_m=top,
+            min_height_m=p("tracks_rise_m", 0.28).value,
+            climb_per_m=p("tracks_climb_per_m", 0.7).value,
+        )
+        self.step = None  # (time, x where a step up begins in the travel frame)
+        self.status = ""
+        self.arm = 0.0  # 0 on the wheels, 1 with the tracks down
+        self.reason = ""
+        self.pitch = self.roll = 0.0
+        self.imu_at = -math.inf
+        self.yaw, self.xy, self.speed = 0.0, (0.0, 0.0), 0.0
+        self.reversed = False
+        self.held = False
+        self.mode_sent, self.mode_at = "", -math.inf
+        self.heights: dict[str, float] = {}
+        self.solid = (-math.inf, np.zeros((0, 2)), False)  # (time, travel-frame points, reversed)
+        pub = self.create_publisher
+        self.mode_pub = pub(String, "sahara_mode", 10)
+        self.flight_pub = pub(String, "flight", 10)
+        self.ground_pub = pub(GroundReport, "ground", 10)
+        self.way_pub = pub(WayReport, "way", 10)
+        self.cam_motion = {n: pub(MotionReport, f"{n}/motion", 10) for n in self.rgbd}
+        self.readers = {
+            n: AsyncParameterClient(self, p(f"{n}_reader", f"mana_depth_ground_{n}").value)
+            for n in self.rgbd
+        }
+        sub = self.create_subscription
+        sub(String, "sahara_status", lambda m: setattr(self, "status", m.data), 10)
+        sub(JointState, "joint_states", self.on_joints, 10)
+        if not self.surround:  # robot_gate_node subscribes to odometry only for the view
+            sub(Odometry, "odom", self.on_odom, 20)
+        for n in self.rgbd:
+            sub(GroundReport, f"{n}/ground", lambda m, n=n: self.relay(n, self.ground_pub, m), 10)
+            sub(ObstacleReport, f"{n}/obstacle", lambda m, n=n: self.relay(n, self.obstacle, m), 10)
+            sub(WayReport, f"{n}/way", lambda m, n=n: self.relay(n, self.way_pub, m), 10)
+        self.create_timer(0.5, self.set_heights)
+
+    # ---- what the chair is doing
+
+    def facing(self) -> str:
+        return "rear" if self.reversed else "front"
+
+    def relay(self, name: str, pub, m) -> None:
+        if name != self.facing():
+            return
+        pub.publish(m)
+        if isinstance(m, GroundReport):
+            x = self.rgbd[name][0] * (-1.0 if name == "rear" else 1.0)  # in the travel frame
+            at = sv.step_ahead(m.ground, m.distance_m, m.step_height_m, x)
+            self.step = None if at is None else (self.now(), at)
+
+    def on_joints(self, m: JointState) -> None:
+        if ARM_JOINT in m.name and self.arm_max > 0.0:
+            a = m.position[m.name.index(ARM_JOINT)]
+            self.arm = max(0.0, min(1.0, a / self.arm_max))
+
+    def on_request(self, m: DriveRequest) -> None:
+        super().on_request(m)
+        self.reason = m.reason
+
+    def on_odom(self, m: Odometry) -> None:
+        super().on_odom(m)
+        q = m.pose.pose.orientation
+        self.yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self.xy = (m.pose.pose.position.x, m.pose.pose.position.y)
+        self.speed = m.twist.twist.linear.x
+
+    def lean(self) -> tuple[float, float]:
+        """(pitch to the ground, origin height above it) of the chassis in its posture now."""
+        return self.arm * self.flight.st.flat_pitch_rad, self.arm * self.stair_h0
+
+    def set_heights(self) -> None:
+        """Each 3D camera reader's camera_height_m for the posture (stair mode lowers the front
+        camera and the rear one: the chassis leans back)."""
+        phi, h0 = self.lean()
+        for n, (x, z) in self.rgbd.items():
+            h = round(float(sv.posture(np.array([[x, 0.0, z]]), phi, h0)[0, 2]), 2)
+            ready = self.readers[n].services_are_ready()
+            if ready and abs(h - self.heights.get(n, math.inf)) >= 0.02:
+                self.readers[n].set_parameters([Parameter("camera_height_m", value=h)])
+                self.heights[n] = h
+
+    def on_imu(self, m: Imu) -> None:
+        q = m.orientation
+        pitch, roll = conv.tilt(q.x, q.y, q.z, q.w)
+        self.pitch, self.roll, self.imu_at = pitch, roll, self.now()
+        self.tilt = (pitch, roll, self.imu_at)
+        for n, sign in (("front", 1.0), ("rear", -1.0)):  # the chassis as each camera sees it
+            self.cam_motion[n].publish(self._motion(m, sign * pitch, sign * roll))
+        slope = pitch - self.lean()[0]  # the ground's slope under the chair
+        sign = -1.0 if self.reversed else 1.0
+        self.motion.publish(self._motion(m, sign * slope, sign * roll))
+
+    @staticmethod
+    def _motion(m: Imu, pitch: float, roll: float) -> MotionReport:
+        r = MotionReport()
+        r.header = m.header
+        r.trust, r.pitch_rad, r.roll_rad, r.wheel_slip = 1.0, pitch, roll, False
+        return r
+
+    def on_scan(self, m: LaserScan) -> None:
+        if self.reversed:  # the lidar looks the other way: its points only
+            if self.surround:
+                self.track(m)
+            return
+        super().on_scan(m)
+
+    # ---- the all-round view in the travel frame
+
+    def settings(self) -> sr.Settings:
+        on_tracks = self.request is not None and self.request[0] == fl.TRACKS
+        return self.sst_tracks if on_tracks or self.arm > 0.05 else self.sst
+
+    def footprint(self) -> sr.Footprint:
+        """The footprint in the travel frame, for the posture: on the wheels, in stair mode, or
+        both while the arms move."""
+        a, b = self.fp, self.fp_stair
+        if self.arm > 0.95:
+            a = b
+        elif self.arm > 0.05:
+            a = sr.Footprint(max(a.front_m, b.front_m), max(a.rear_m, b.rear_m), a.half_m)
+        return sr.Footprint(a.rear_m, a.front_m, a.half_m) if self.reversed else a
+
+    def report(self) -> None:
+        """The SURROUND report in the travel frame: the points in the ground's frame, turned
+        round while the chair goes backwards, so that solid() reads the flight's rise ahead."""
+        now = self.now()
+        fresh = [c for t, c in self.clouds.values() if 0.0 <= now - t <= self.max_age_s]
+        if not fresh:
+            return
+        pts = sv.posture(np.concatenate(fresh), *self.lean())
+        if self.reversed:
+            pts = sv.flip(pts)
+        fp, st = self.footprint(), self.settings()
+        step = self.step if self.step is not None and now - self.step[0] <= 0.5 else None
+        xy = sv.solid(pts, fp, st, self.sst_tracks, None if step is None else step[1])
+        self.solid = (now, xy, self.reversed)
+        found = sr.report(xy, fp, st)
+        pose = self.pose_at(now)
+        if pose is not None:
+            x, y, yaw = pose
+            yaw += math.pi if self.reversed else 0.0
+            ahead = sr.meeting(self.tracker.moving(), (x, y, yaw), fp, *self.sent, st)
+            if ahead < found.distance_m or (found.label and ahead <= st.ahead_max_m):
+                found = sr.Report(ahead, 0.0, "")
+        r = ObstacleReport()
+        r.header.stamp = self.get_clock().now().to_msg()
+        r.header.frame_id = "base_link"
+        r.trust, r.source = self.obstacle_trust, ObstacleReport.SURROUND
+        r.distance_m, r.bearing_rad, r.label = found.distance_m, found.bearing_rad, found.label
+        self.obstacle.publish(r)
+
+    # ---- the gate
+
+    def tick(self) -> None:
+        now = self.now()
+        fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
+        req = self.request
+        req_fresh = req is not None and 0.0 <= now - self.request_at <= self.lim.watchdog_s
+        plan = self.flight.step(
+            fl.Sensed(
+                now=now,
+                driver=self.driver if fresh else None,
+                request=(req[0], req[1], self.reason) if req_fresh else None,
+                status=self.status,
+                pitch=self.pitch,
+                yaw=self.yaw,
+                xy=self.xy,
+                speed=self.speed,
+                held=self.held,
+            )
+        )
+        self.reversed = plan.reversed
+        stair = self.status.upper().startswith("STAIR")
+        # the plan as the driver's command for the gate: fresh while the plan is
+        fwd, turn = gate((plan.forward, plan.turn), now, req, self.request_at, now, self.lim)
+        why = ""
+        at, xy, rev = self.solid
+        if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
+            fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
+        self.held = why == sr.HELD_TURN
+        if turn and self.flight.pitched(self.pitch, stair):
+            turn, why = 0.0, why or "turn held: on the tracks"
+        self.sent = (fwd, turn)
+        out = -fwd if self.reversed else fwd
+        self.out.publish(Twist(linear=Vector3(x=out), angular=Vector3(z=turn)))
+        self.note.publish(String(data=why))
+        if plan.mode != self.mode_sent or now - self.mode_at >= 1.0:
+            self.mode_pub.publish(String(data=plan.mode))
+            self.mode_sent, self.mode_at = plan.mode, now
+        self.flight_pub.publish(String(data=plan.phase))
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = SaharaGate()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()

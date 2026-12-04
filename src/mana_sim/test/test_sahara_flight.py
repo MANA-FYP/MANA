@@ -1,0 +1,160 @@
+"""The SAHARA chair's flights as MANA decides them (mana_sim.sahara_flight), step by step."""
+
+import math
+
+from mana_sim.robot_gate import GateLimits, gate
+
+from mana_sim import sahara_flight as fl
+
+UP = fl.UP_REASONS[0]
+ST = fl.FlightSettings()
+
+
+class Chair:
+    """Feeds a Flight with a chair that does what it is asked, in one plane."""
+
+    def __init__(self, flight=None):
+        self.f = flight or fl.Flight()
+        self.t, self.x, self.yaw, self.pitch, self.status = 0.0, 0.0, 0.0, 0.0, "DRIVE"
+        self.speed = 0.0
+        self.plan = None
+
+    def step(self, driver=(0.3, 0.0), request=(fl.WHEELS, False, "Level"), held=False, dt=0.1):
+        s = fl.Sensed(
+            now=self.t,
+            driver=driver,
+            request=request,
+            status=self.status,
+            pitch=self.pitch,
+            yaw=self.yaw,
+            xy=(self.x, 0.0),
+            speed=self.speed,
+            held=held,
+        )
+        p = self.f.step(s)
+        self.plan = p
+        v = -p.forward if p.reversed else p.forward
+        self.speed = v
+        self.x += v * math.cos(self.yaw) * dt
+        self.yaw = math.atan2(math.sin(self.yaw + p.turn * dt), math.cos(self.yaw + p.turn * dt))
+        self.t += dt
+        return p
+
+
+def run_until(c, phase, n=2000, **kw):
+    for _ in range(n):
+        if c.step(**kw).phase == phase:
+            return c.plan
+    raise AssertionError(f"never reached {phase}, at {c.f.phase}")
+
+
+def test_driving_passes_the_driver_through():
+    p = Chair().step(driver=(0.5, 0.2))
+    assert (p.forward, p.turn, p.mode, p.reversed, p.phase) == (0.5, 0.2, "drive", False, "drive")
+
+
+def test_stairs_up_turns_round_backs_to_the_riser_and_climbs_backwards():
+    c = Chair()
+    tracks = (fl.TRACKS, False, UP)
+    p = c.step(request=tracks)
+    assert p.phase == fl.TURN and p.forward == 0.0 and p.turn != 0.0 and p.mode == "drive"
+    p = run_until(c, fl.BACK, request=tracks)
+    assert abs(abs(c.yaw) - math.pi) < 0.1  # turned round
+    assert p.reversed and p.forward > 0.0 and p.mode == "drive"
+    # the rear wheels meet the riser: the chair stops moving although asked
+    for _ in range(20):
+        c.step(request=tracks)
+    c.speed = 0.0
+    c.x_lock = c.x
+    for _ in range(40):
+        p = c.step(request=tracks)
+        c.speed, c.x = 0.0, c.x_lock
+        if p.phase == fl.DEPLOY_UP:
+            break
+    assert p.phase == fl.DEPLOY_UP and p.mode == "stair" and p.reversed
+    c.status = "STAIR"
+    p = run_until(c, fl.CLIMB, request=tracks)
+    assert p.mode == "stair" and p.reversed and p.turn == 0.0
+    # on the flight (14 degrees back), then level on the landing (46 back) for park_m
+    c.pitch = math.radians(-14.0)
+    for _ in range(30):
+        p = c.step(request=tracks)
+        assert p.phase == fl.CLIMB and p.forward == 0.3
+    c.pitch = ST.flat_pitch_rad
+    p = run_until(c, fl.TOP, request=tracks)
+    assert p.mode == "drive" and p.forward == 0.0
+    c.status, c.pitch = "DRIVE", 0.0
+    p = run_until(c, fl.FACE)
+    yaw0 = c.yaw
+    p = run_until(c, fl.DRIVE)
+    assert abs(abs(c.yaw - yaw0) - math.pi) < 0.15  # faces the way it was going again
+    assert not p.reversed
+
+
+def test_stairs_down_front_first_after_the_yes():
+    c = Chair()
+    down = (fl.TRACKS, False, fl.DOWN_REASON)
+    p = c.step(request=down)
+    assert p.phase == fl.DEPLOY_DOWN and p.mode == "stair" and p.forward == 0.0
+    c.status = "STAIR"
+    p = run_until(c, fl.DESCEND, request=down)
+    assert not p.reversed and p.forward == 0.3 and p.turn == 0.0
+    c.pitch = math.radians(-14.0)
+    c.step(request=down)
+    c.pitch = ST.flat_pitch_rad
+    p = run_until(c, fl.FOOT, request=down)
+    assert p.mode == "drive"
+    c.status, c.pitch = "DRIVE", 0.0
+    p = run_until(c, fl.DRIVE)
+    assert p.mode == "drive" and not p.reversed
+
+
+def test_no_flight_without_the_driver_going_on_or_with_a_stop():
+    assert Chair().step(driver=(0.0, 0.0), request=(fl.TRACKS, False, UP)).phase == fl.DRIVE
+    assert Chair().step(request=(fl.TRACKS, True, UP)).phase == fl.DRIVE
+    assert Chair().step(driver=None, request=(fl.TRACKS, False, UP)).phase == fl.DRIVE
+    # wheel slip asks for tracks too, but is not a flight
+    slip = (fl.TRACKS, False, "Wheel slip, changing to tracks")
+    assert Chair().step(request=slip).phase == fl.DRIVE
+
+
+def test_the_driver_letting_go_pauses_and_backing_away_ends_the_turn():
+    c = Chair()
+    c.step(request=(fl.TRACKS, False, UP))
+    p = c.step(driver=(0.0, 0.0))
+    assert p.phase == fl.TURN and (p.forward, p.turn) == (0.0, 0.0)
+    p = c.step(driver=(-0.2, 0.0))
+    assert p.phase == fl.DRIVE and p.forward == -0.2
+
+
+def test_a_held_turn_goes_round_the_other_way():
+    c = Chair()
+    p = c.step(request=(fl.TRACKS, False, UP))
+    first = math.copysign(1.0, p.turn)
+    for _ in range(int(ST.held_s / 0.1) + 2):
+        p = c.step(request=(fl.TRACKS, False, UP), held=True)
+    assert math.copysign(1.0, p.turn) == -first
+
+
+def test_no_riser_within_back_max_turns_back_round():
+    c = Chair()
+    run_until(c, fl.BACK, request=(fl.TRACKS, False, UP))
+    p = run_until(c, fl.FACE, request=(fl.TRACKS, False, UP))
+    assert not p.reversed
+
+
+def test_pitched_only_in_stair_mode_off_the_level():
+    f = fl.Flight()
+    assert f.pitched(math.radians(-14.0), True)
+    assert not f.pitched(ST.flat_pitch_rad, True)
+    assert not f.pitched(math.radians(-14.0), False)
+
+
+def test_the_gate_lets_tracks_go_at_their_speed_only_with_tracks_mps():
+    req = (fl.TRACKS, False, 1.0)
+    assert gate((0.3, 0.0), 0.0, req, 0.0, 0.1, GateLimits()) == (0.0, 0.0)  # wheels only: stop
+    lim = GateLimits(tracks_mps=0.15)
+    assert gate((0.3, 0.1), 0.0, req, 0.0, 0.1, lim) == (0.15, 0.1)
+    assert gate((0.3, 0.0), 0.0, (fl.TRACKS, True, 1.0), 0.0, 0.1, lim) == (0.0, 0.0)
+    slow = (fl.TRACKS, False, 0.05)  # 5% of 1.2 m/s
+    assert gate((0.1, 0.0), 0.0, slow, 0.0, 0.1, lim) == (0.06, 0.0)

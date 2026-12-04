@@ -1,0 +1,92 @@
+# MANA on the SAHARA chair (Gazebo)
+
+`launch/sahara_campus.launch.py` starts the SAHARA stair-climbing wheelchair (`src/sahara_description`,
+`src/sahara_bringup`, unchanged) in a Gazebo world with MANA between its driver and the chair: MANA's
+core and monitor, two 3D camera readers (front and rear) and the SAHARA gate
+(`mana_sim/sahara_gate_node.py`). The chair's model gets MANA's sensors in a wrapper,
+`urdf/sahara_mana.urdf.xacro`; MANA's settings for it are in `config/sahara_mana.yaml`.
+
+```bash
+colcon build --packages-up-to mana_sim && source install/setup.bash
+ros2 launch mana_sim sahara_campus.launch.py                          # stairs.sdf, MANA on
+ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=lobby models:=$HOME/sim/campus5_models
+ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=room_305 with_mana:=false
+```
+
+## Arguments
+
+| Argument | Default | |
+|---|---|---|
+| `world` | `stairs` | `stairs` (sahara_bringup's 8 steps and landing), `campus5` (written by `mana_sim.campus_world` into `/tmp/mana_campus5_<uid>`), or a path to an SDF world |
+| `start` | | campus5: a name in `config/campus5/destinations.yaml` (`lobby`, `room_305`, `lift_2`, `stairs_1` ...) |
+| `x`, `y`, `z`, `yaw` | | spawn pose, over `start` |
+| `models` | `$CAMPUS5_MODELS` | the campus models (`python3 -m mana_sim.campus_fetch <dir>`); without them plain boxes |
+| `with_mana` | `true` | `false`: the driver drives the chair directly |
+| `shadow` | `false` | with `with_mana:=false`: MANA still runs, its gate writing to `/mana_shadow/sahara/cmd_vel` and `/mana_shadow/sahara/mode`, not followed |
+| `headless` | `true` | Gazebo server only |
+| `traffic` | `true` | campus5: the moving cars and cyclist |
+| `rate` | `15` | the RGB-D cameras' frame rate |
+
+## Topics
+
+The chair's own topics are under `/sahara` (its controller's `/cmd_vel` is remapped), so they do
+not meet the names MANA's own simulated chair uses.
+
+| Topic | Type | |
+|---|---|---|
+| `/cmd_vel_driver` | `geometry_msgs/Twist` | the driver (keyboard, Nav2, a script). Forward is the way the chair faces when it drives |
+| `/user_command` | `mana_msgs/UserCommand` | the user: `YES` when MANA asks before stairs down |
+| `/user_message` | `mana_msgs/UserMessage` | what MANA says |
+| `/drive_request` | `mana_msgs/DriveRequest` | the core's decision (mode WHEELS or TRACKS, stop, speed limit, reason, steer advice) |
+| `/sahara/flight` | `std_msgs/String` | the flight phase (below); `drive` when there is none |
+| `/sahara/cmd_vel`, `/sahara/mode` | | what the chair is sent (by the gate; by the driver with `with_mana:=false`) |
+| `/sahara/status`, `/sahara/odom`, `/sahara/imu`, `/joint_states`, `/tf` | | the chair's (odometry is Gazebo's pose in the world frame) |
+| `/camera/color/image_raw`, `/camera/depth/image_rect_raw`, `/camera/color/camera_info` | | front RGB-D |
+| `/camera_rear/...` | | rear RGB-D (same names under `/camera_rear`) |
+| `/surround/<name>/depth`, `.../camera_info` | | the eight all-round 3D cameras |
+| `/scan` | `sensor_msgs/LaserScan` | front 2D lidar, 240 degrees |
+| `/gate_note` | `std_msgs/String` | what the gate held back this tick |
+
+## Stairs
+
+MANA decides as for its own chair: tracks for stairs or a curb up, a stop and a question before
+stairs down ("Stairs down ahead. Say yes to go down on tracks"), tracks after the yes, wheels on
+level ground. The SAHARA chair climbs backwards on its tracks and goes down front first, so the
+gate (`mana_sim/sahara_flight.py`) takes a flight in phases, while the driver keeps asking to go
+forward (letting go pauses it; backing away before the climb ends it):
+
+| Phase | |
+|---|---|
+| `turn` | at the foot: stop, turn round on the wheels so that the back faces the flight |
+| `back` | reverse slowly until the rear wheels touch the first riser |
+| `deploy` | stair mode, creeping back against the riser while the arms move |
+| `climb` | up the flight backwards at up to 0.15 m/s; no turning while the chassis is pitched |
+| `top` | the tracks lie flat on the landing and the chair has gone 0.4 m on: drive mode |
+| `face` | turn round again, the front the way the driver was going |
+| `deploy down` | after the yes, at the top: stair mode |
+| `descend` | down the flight front first at up to 0.15 m/s, no turning while pitched |
+| `foot` | level again and 0.4 m on: drive mode |
+
+While the chair goes backwards (`back` to `top`) MANA looks the way it goes: the core is told what
+the rear 3D camera sees and the all-round view is turned round. A navigator that drives the chair
+up a flight brings it to the foot facing the flight and then sends forward on `/cmd_vel_driver`
+until `/sahara/flight` is back to `drive` on the landing; down, to the top edge facing down, answers
+the question with `YES` on `/user_command` (the user's answer in a real chair) and sends forward
+until `drive` at the foot.
+
+## Sensors added to the chair
+
+All on the chassis (`base_link`), in `urdf/sahara_mana.urdf.xacro`, measured from the collision
+shapes in drive mode: the body reaches 0.743 m ahead of the base origin (the footrest), 0.456 m
+behind it, 0.371 m each side.
+
+| Sensor | Where | |
+|---|---|---|
+| RGB-D `camera` | 0.50 m ahead, 0.95 m up, 0.4 rad down | 640x480, 1.2 rad wide |
+| RGB-D `camera_rear` | 0.36 m behind (on the backrest's top), 1.40 m up, 0.5 rad down, looking back | 640x480 |
+| 3D cameras `left`, `right`, `front_left`, `front_right`, `rear_left`, `rear_right` | 0.85 m up, 0.75 rad down, at the sides and corners | 160x120, 1.75 rad wide |
+| 3D cameras `front_low`, `rear_low` | 0.30 m up at the front of the footrest and behind the rear wheels, 0.9 rad down | the floor just ahead and behind |
+| 2D lidar | 0.78 m ahead, 0.22 m up | 240 degrees |
+| IMU | the delivered one (`/sahara/imu`) | |
+
+There is no rider in the model: nothing stands for the rider's legs in front of the front camera.
