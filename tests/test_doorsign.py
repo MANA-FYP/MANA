@@ -1,5 +1,6 @@
 """demo/doorsign.py: push or pull from the words read, and reading only around the door."""
 
+import importlib.util
 import io
 
 import pytest
@@ -421,6 +422,12 @@ def _door_frame():
     return image
 
 
+needs_cv2 = pytest.mark.skipif(
+    importlib.util.find_spec("cv2") is None, reason="the sticker finder needs OpenCV"
+)
+
+
+@needs_cv2
 def test_a_tall_light_sticker_on_a_dark_frame_is_found():
     from demo.doorsign import stickers
 
@@ -444,6 +451,7 @@ class Stacked(Engine):
         ], 0.01
 
 
+@needs_cv2
 def test_a_stacked_sign_on_a_sticker_is_read_and_boxed_round_the_sticker():
     sign = DoorSign(Stacked())
     sign.turn = False

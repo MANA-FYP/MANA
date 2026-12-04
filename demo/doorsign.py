@@ -35,8 +35,12 @@ STICKER_WIDTH = 150  # px: a sticker's crop is enlarged to about this wide befor
 
 def stickers(image) -> list[tuple[int, int, int, int]]:
     """Tall, narrow, light shapes (x, y, w, h) in an image (H x W x 3) where a stacked sign may
-    be: at least 2.5 times as tall as wide, 2 to 12% of the width, 6% of the height or more."""
-    import cv2
+    be: at least 2.5 times as tall as wide, 2 to 12% of the width, 6% of the height or more.
+    None found without OpenCV (the reader's RapidOCR brings it, so the live demo has it)."""
+    try:
+        import cv2
+    except ImportError:
+        return []
     import numpy as np
 
     grey = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_RGB2GRAY)
