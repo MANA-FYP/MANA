@@ -1,0 +1,108 @@
+<?xml version="1.0"?>
+<!--
+  The SAHARA wheelchair with MANA's sensors: the team's model, included unchanged, and sensors added
+  on fixed joints to base_link (issue #374). SAHARA climbs stairs backwards, so there is a second
+  camera and 3D camera looking behind it.
+
+  The sensor definitions are the simulated chair's (mana_chair.urdf.xacro; a test compares them),
+  with the same topics; the rear ones are under rear/. The chassis IMU is SAHARA's own.
+
+  Arguments, besides SAHARA's own sim_mode and controllers:
+    mounts    where each sensor sits (config/sahara_mounts.yaml; assumed, not measured)
+    sensors   false leaves out the cameras and the lidar
+-->
+<robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="mounts" default="$(find mana_sim)/config/sahara_mounts.yaml" />
+  <xacro:arg name="sensors" default="true" />
+
+  <xacro:include filename="$(find sahara_description)/urdf/sahara.urdf.xacro" />
+
+  <xacro:property name="mounts" value="${xacro.load_yaml('$(arg mounts)')['sensors']}" />
+  <!-- all but glass (mana_sim/campus.py GLASS_FLAG): the 3D camera and the lidar look through it -->
+  <xacro:property name="no_glass_mask" value="4294967293" />
+
+  <xacro:macro name="mana_frame" params="name">
+    <link name="${name}" />
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link" />
+      <child link="${name}" />
+      <origin xyz="${' '.join(str(v) for v in mounts[name]['xyz'])}"
+              rpy="0 ${mounts[name]['pitch']} ${mounts[name]['yaw']}" />
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="mana_camera" params="frame sensor topic">
+    <gazebo reference="${frame}">
+      <sensor name="${sensor}" type="camera">
+        <gz_frame_id>${frame}</gz_frame_id>
+        <topic>${topic}</topic>
+        <update_rate>15</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+          <clip><near>0.1</near><far>30</far></clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="mana_depth" params="frame sensor topic">
+    <gazebo reference="${frame}">
+      <sensor name="${sensor}" type="depth_camera">
+        <gz_frame_id>${frame}</gz_frame_id>
+        <topic>${topic}</topic>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image><width>320</width><height>240</height><format>R_FLOAT32</format></image>
+          <clip><near>0.3</near><far>6</far></clip>
+          <visibility_mask>${no_glass_mask}</visibility_mask>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:mana_frame name="camera_link" />
+  <xacro:mana_frame name="depth_link" />
+  <xacro:mana_frame name="lidar_link" />
+  <xacro:mana_frame name="gps_link" />
+  <xacro:mana_frame name="rear_camera_link" />
+  <xacro:mana_frame name="rear_depth_link" />
+
+  <xacro:if value="$(arg sensors)">
+    <xacro:mana_camera frame="camera_link" sensor="camera" topic="camera/image_raw" />
+    <xacro:mana_depth frame="depth_link" sensor="depth_camera" topic="depth/image_raw" />
+    <xacro:mana_camera frame="rear_camera_link" sensor="rear_camera" topic="rear/camera/image_raw" />
+    <xacro:mana_depth frame="rear_depth_link" sensor="rear_depth_camera"
+                      topic="rear/depth/image_raw" />
+    <gazebo reference="lidar_link">
+      <sensor name="lidar" type="gpu_lidar">
+        <gz_frame_id>lidar_link</gz_frame_id>
+        <topic>scan_raw</topic>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>180</samples><resolution>1</resolution>
+              <min_angle>-1.5708</min_angle><max_angle>1.5708</max_angle>
+            </horizontal>
+          </scan>
+          <range><min>0.3</min><max>12</max><resolution>0.01</resolution></range>
+          <visibility_mask>${no_glass_mask}</visibility_mask>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:if>
+
+  <gazebo reference="gps_link">
+    <sensor name="gps" type="navsat">
+      <gz_frame_id>gps_link</gz_frame_id>
+      <topic>gps/fix_raw</topic>
+      <update_rate>5</update_rate>
+      <always_on>true</always_on>
+    </sensor>
+  </gazebo>
+</robot>
