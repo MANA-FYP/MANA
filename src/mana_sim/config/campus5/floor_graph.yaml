@@ -34,6 +34,10 @@ edges:
   - {between: [entrance, ramp_foot]}
   - {between: [ramp_foot, plaza]}
   - {between: [ramp_foot, plaza_west]}
+# rooms off the corridor: entered straight through their door, from the point before it on
+# the corridor's middle (the place's x, facing as the place does), never at an angle: MANA
+# stops the chair for a door post that is in its lane
+rooms: [classroom, lab, staff, toilets]
 links:
   # the inner door between classrooms B and C (x 20, y 9 to 10.2): the way round c13-c21
   - {between: ["room_{f}02", "room_{f}03"], levels: upper}
@@ -53,7 +57,8 @@ connectors:
   stairs:
     kind: stairs
     levels: all
-    stop: {x: 1.9, y: 13.9, junction: c02}   # on the landing, inside the stairwell's door
+    # on the landing, straight in through the stairwell's 1.1 m door from its junction
+    stop: {x: 2.0, y: 13.9, junction: c02, door: true}
     box: [0.3, 3.925, 6.3, 14.925]           # the stairwell's walls: x0, x1, y0, y1
     # up from a level's landing: to the half landing, then on to the next level. foot and top
     # are the middle of the first and of the last riser

@@ -44,8 +44,8 @@ class Edge:
     a: str
     b: str
     cost_s: float
-    kind: str  # "drive", "lift", "stairs"
-    name: str  # what `blocked` names: "c13-c21@1", "lift", "stairs"
+    kind: str  # "drive", "door" (a drive straight through a doorway), "lift", "stairs"
+    name: str  # what `blocked` names: "c13@1-c21@1", "lift", "stairs"
 
 
 @dataclass(frozen=True)
@@ -53,10 +53,12 @@ class Leg:
     kind: str  # "drive", "lift", "stairs"
     level: int  # where it starts
     to_level: int
-    nodes: tuple[Node, ...]  # drive: the junctions passed, the last one the goal
+    nodes: tuple[Node, ...]  # drive: the points passed, the last one the goal
     edges: tuple[str, ...]  # the edge names used, for blocking one of them
     connector: str = ""  # lift, stairs: its name in the graph's `connectors`
     cost_s: float = 0.0
+    start: Node | None = None  # drive: where it begins
+    hops: tuple[str, ...] = ()  # drive: each hop's kind, "drive" or "door"
 
     @property
     def goal(self) -> Node:
@@ -70,6 +72,7 @@ class FloorGraph:
     connectors: dict[str, dict] = field(default_factory=dict)
     levels: dict[int, dict] = field(default_factory=dict)
     places: tuple[str, ...] = ()  # what a user may ask for
+    inner: set[str] = field(default_factory=set)  # nodes reached only through their doorway
 
     # ---- building it
     def add(self, node: Node) -> None:
@@ -100,11 +103,11 @@ class FloorGraph:
                     return e.name
         return None
 
-    def _to_junction(self, name: str, junction: str | None = None) -> None:
+    def _to_junction(self, name: str, junction: str | None = None, kind: str = "drive") -> None:
         n = self.nodes[name]
         near = self.nodes.get(f"{junction}@{n.level}") or self.nearest(n.level, n.x, n.y)
         if near is not None:
-            self.join(name, near.name)
+            self.join(name, near.name, kind)
 
     @classmethod
     def from_dicts(cls, destinations: dict, graph: dict) -> FloorGraph:
@@ -130,14 +133,29 @@ class FloorGraph:
             for level in levels(e.get("levels", "all")):
                 if f"{a}@{level}" in g.nodes and f"{b}@{level}" in g.nodes:
                     g.join(f"{a}@{level}", f"{b}@{level}")
-        # the named places, each joined to the nearest junction of its level
+        # the named places, each joined to the nearest junction of its level; a room off the
+        # corridor through a point before its door, on the line its place faces along
         skip = set(graph.get("not_destinations", []))
+        rooms = set(graph.get("rooms", []))
         places = []
         for name, p in destinations["destinations"].items():
-            g.add(Node(name, p["level"], p["x"], p["y"], p.get("yaw"), p.get("kind", "place")))
+            node = Node(name, p["level"], p["x"], p["y"], p.get("yaw"), p.get("kind", "place"))
+            g.add(node)
             if name not in skip and "hazard" not in p.get("kind", ""):
                 places.append(name)
-            g._to_junction(name)
+            near = g.nearest(node.level, node.x, node.y)
+            if node.kind in rooms and node.yaw is not None and near is not None:
+                dx, dy = math.cos(node.yaw), math.sin(node.yaw)
+                t = (near.x - node.x) * dx + (near.y - node.y) * dy
+                door = Node(
+                    f"door:{name}", node.level, node.x + t * dx, node.y + t * dy, None, "door"
+                )
+                g.add(door)
+                g.join(door.name, name, "door")
+                g.inner.add(name)
+                g.join(door.name, g.nearest(node.level, door.x, door.y).name)
+            else:
+                g._to_junction(name)
         for link in graph.get("links", []):  # a door between two rooms: a way round a corridor
             for level in levels(link.get("levels", "all")):
                 a, b = (s.format(f=level + 1) for s in link["between"])
@@ -151,7 +169,11 @@ class FloorGraph:
                 at = c["stop"]
                 stop = Node(f"{cname}@{level}", level, at["x"], at["y"], at.get("yaw"), c["kind"])
                 g.add(stop)
-                g._to_junction(stop.name, at.get("junction"))
+                # door: the stop lies behind a doorway, straight on from its junction
+                behind = at.get("door") and f"{at.get('junction')}@{level}" in g.nodes
+                g._to_junction(stop.name, at.get("junction"), "door" if behind else "drive")
+                if behind:
+                    g.inner.add(stop.name)
                 stops.append(stop)
             for i, a in enumerate(stops):
                 for b in stops[i + 1 :]:
@@ -203,7 +225,7 @@ class FloorGraph:
             if cost > best.get(at, math.inf):
                 continue
             for e in self.adj[at]:
-                if e.name in blocked or (e.kind != "drive" and e.kind not in use):
+                if e.name in blocked or (e.kind in ("lift", "stairs") and e.kind not in use):
                     continue
                 c = cost + e.cost_s
                 if c < best.get(e.b, math.inf):
@@ -228,16 +250,23 @@ class FloorGraph:
         g = FloorGraph(dict(self.nodes), {k: list(v) for k, v in self.adj.items()})
         g.add(here)
         on = [n for n in self.nodes.values() if n.level == level]
+        at = [n for n in on if n.name in self.inner and math.hypot(n.x - x, n.y - y) < 0.6]
         near = [n for n in self.nearest(level, x, y, 2) if n.name not in cut]
-        # onto the corridor at the two junctions the chair is between, or straight to this
-        # level's lift and stairs, or (no junctions: an open space) to anything on the level
-        for n in on:
-            if n in near or n.kind in ("lift", "stairs") or self.nearest(level, x, y) is None:
-                g.join("here", n.name)
-        if direct and near and self.nodes[goal].level == level:
-            # the same level: straight there is one Nav2 goal, unless a blocked piece is between
-            if not self._crosses_blocked(here, self.nodes[goal], blocked):
-                g.join("here", goal)
+        if at:
+            # in a room or on the stairwell's landing: the way on is out through its door
+            g.join("here", min(at, key=lambda n: math.hypot(n.x - x, n.y - y)).name)
+        else:
+            # onto the corridor at the two junctions the chair is between, or straight to this
+            # level's lift, or (no junctions: an open space) to anything on the level
+            for n in on:
+                stop = n.kind in ("lift", "stairs") and n.name not in self.inner
+                if n in near or stop or self.nearest(level, x, y) is None:
+                    g.join("here", n.name)
+            if direct and near and self.nodes[goal].level == level and goal not in self.inner:
+                # the same level: straight there is one Nav2 goal, unless a blocked piece is
+                # between; a room is entered through its door's point, never straight
+                if not self._crosses_blocked(here, self.nodes[goal], blocked):
+                    g.join("here", goal)
         return g._legs(g.path("here", goal, blocked, use))
 
     def _crosses_blocked(self, a: Node, b: Node, blocked) -> bool:
@@ -258,13 +287,15 @@ class FloorGraph:
         def flush():
             if run:
                 nodes = tuple(self.nodes[e.b] for e in run)
-                level = self.nodes[run[0].a].level
+                start = self.nodes[run[0].a]
                 names, cost = tuple(e.name for e in run), sum(e.cost_s for e in run)
-                legs.append(Leg("drive", level, level, nodes, names, "", cost))
+                hops = tuple(e.kind for e in run)
+                level = start.level
+                legs.append(Leg("drive", level, level, nodes, names, "", cost, start, hops))
                 run.clear()
 
         for e in edges:
-            if e.kind == "drive":
+            if e.kind in ("drive", "door"):
                 run.append(e)
                 continue
             flush()

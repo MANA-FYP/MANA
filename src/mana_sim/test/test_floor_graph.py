@@ -66,8 +66,26 @@ def test_a_blocked_corridor_piece_is_passed_through_the_two_classrooms(graph):
     assert len(legs) == 1 and names[-1] == "room_205"
     assert names.index("room_202") < names.index("room_203") < names.index("c27@1")
     assert "c13@1-c21@1" not in legs[0].edges
-    # not blocked: straight there, no junctions named
-    assert [n.name for n in graph.route(1, 10.0, 16.3, "room_205")[0].nodes] == ["room_205"]
+    # a place in the corridor is one straight drive when nothing is blocked
+    assert [n.name for n in graph.route(1, 10.0, 16.3, "corridor_east_2")[0].nodes] == [
+        "corridor_east_2"
+    ]
+
+
+def test_a_room_is_entered_and_left_through_the_point_before_its_door(graph):
+    leg = graph.route(1, 10.0, 16.3, "room_205")[0]
+    door, room = leg.nodes[-2], leg.nodes[-1]
+    assert (door.name, room.name) == ("door:room_205", "room_205")
+    assert (door.x, door.y) == pytest.approx((room.x, 16.5), abs=0.01)  # before the door
+    assert leg.hops[-1] == "door" and set(leg.hops[:-1]) == {"drive"}
+    # from the room: out through the same point, whatever comes next
+    out = graph.route(1, room.x, room.y, "lift_2")[0]
+    assert [n.name for n in out.nodes[:2]] == ["room_205", "door:room_205"]
+    assert out.hops[1] == "door" and out.start.name == "here"
+    # the stairwell's landing lies behind its door too, straight on from its junction
+    up = graph.route(0, 10.0, 16.3, "room_205", use=("stairs",))[0]
+    assert [n.name for n in up.nodes[-2:]] == ["c02@0", "stairs@0"] and up.hops[-1] == "door"
+    assert graph.nodes["stairs@0"].x == graph.nodes["c02@0"].x
 
 
 def test_a_blocked_dead_end_has_no_way(graph):

@@ -262,7 +262,7 @@ class GoTo:
                         yield from self._lift(leg)
                     else:
                         yield from self._stairs(leg)
-                self.state = "arrived"
+                self.state, self._frame = "arrived", None
                 self._note(f"You have arrived at {self._name(goal)}")
                 return
             except Blocked as b:
@@ -348,36 +348,82 @@ class GoTo:
 
     # ---- drive: Nav2 on this level's map
     def _drive(self, leg: Leg, nxt: Leg | None):
-        """One goal for the leg. If that fails, the level is driven junction by junction from
-        then on, so that the piece that cannot be passed is known and left out of the route."""
+        """One Nav2 goal as far as the next doorway (or the leg's end); a doorway is driven
+        straight through (_through). If a goal fails, the level is driven junction by junction
+        from then on, so that the piece that cannot be passed is known and left out."""
         r = self.robot
-        self._frame = None  # the localisation is in charge again
         steps = leg.level in self.stepwise
-        points = list(leg.nodes) if steps else [leg.goal]
-        for i, node in enumerate(points):
-            yaw = node.yaw
-            if node is leg.goal and nxt is not None and nxt.kind == "stairs":
-                yaw = self._stairs_yaw(nxt)
-            here = r.pose()
-            if here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15 and yaw is None:
+        nodes, hops = leg.nodes, leg.hops
+        i = 0
+        while i < len(nodes):
+            if hops[i] == "door":
+                yield from self._through(leg, i, nxt)
+                i += 1
                 continue
-            tries = 0
-            while True:
-                r.nav_start(node.x, node.y, yaw)
-                while r.nav_state() == "active":
-                    yield
-                if r.nav_state() == "reached":
-                    break
-                # not reached: a stop of MANA's (someone in the way) is waited out and the goal
-                # given again; a way Nav2 cannot find or follow is blocked
-                tries += 1
-                gone = tries > self.nav_retries
-                if not gone and r.mana().stop:
-                    self._note(f"Waiting: {r.mana().reason}")
-                    gone = not (yield from self._until(lambda: not r.mana().stop, self.wait_s))
-                if gone:
-                    raise Blocked(self._piece(leg, i if steps else None), self._blocked_words(leg))
-                yield from self._until(lambda: False, 2.0)  # the costmaps catch up
+            j = i  # the Nav2 goal: the last point before a doorway, or one point at a time
+            while not steps and j + 1 < len(nodes) and hops[j + 1] != "door":
+                j += 1
+            node = nodes[j]
+            yaw = node.yaw
+            if j + 1 < len(nodes):  # a doorway next: face it
+                yaw = math.atan2(nodes[j + 1].y - node.y, nodes[j + 1].x - node.x)
+            elif nxt is not None and nxt.kind == "stairs":
+                yaw = self._stairs_yaw(nxt)
+            self._frame = None  # the localisation is in charge
+            here = r.pose()
+            close = here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15
+            if not (close and (yaw is None or abs(wrap(yaw - here[2])) < 0.2)):
+                yield from self._nav(leg, node, yaw, j if steps else None)
+            i = j + 1
+
+    def _nav(self, leg: Leg, node, yaw: float | None, step: int | None):
+        """A Nav2 goal, given again after a stop of MANA's; Blocked when Nav2 cannot do it."""
+        r = self.robot
+        tries = 0
+        while True:
+            r.nav_start(node.x, node.y, yaw)
+            while r.nav_state() == "active":
+                yield
+            if r.nav_state() == "reached":
+                return
+            # not reached: a stop of MANA's (someone in the way) is waited out and the goal
+            # given again; a way Nav2 cannot find or follow is blocked
+            tries += 1
+            gone = tries > self.nav_retries
+            if not gone and r.mana().stop:
+                self._note(f"Waiting: {r.mana().reason}")
+                gone = not (yield from self._until(lambda: not r.mana().stop, self.wait_s))
+            if gone:
+                raise Blocked(self._piece(leg, step), self._blocked_words(leg))
+            yield from self._until(lambda: False, 2.0)  # the costmaps catch up
+
+    def _through(self, leg: Leg, i: int, nxt: Leg | None):
+        """Straight through a doorway, from the point on its line where the chair stands to
+        the one on the other side: square to the door, so that no door post is in MANA's lane.
+        A stop of MANA's is waited out; a doorway that stays shut to the chair is blocked."""
+        r = self.robot
+        a = leg.start if i == 0 else leg.nodes[i - 1]
+        b = leg.nodes[i]
+        here = self._here() or r.pose()
+        if here is None:
+            raise Blocked(leg.edges[i], "I lost my place at a door")
+        self._place(*here)
+        yaw = math.atan2(b.y - a.y, b.x - a.x)
+        yield from self._to(a.x, a.y, yaw)  # onto the door's line, facing along it
+        last, at = r.now(), self._here()
+        for _ in self._line(b.x, b.y, yaw, self.profile.drive_mps * 0.6, 600.0):
+            here = self._here()
+            if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
+                at, last = here, r.now()
+            if r.now() - last > self.wait_s:
+                r.drive(0.0, 0.0)
+                raise Blocked(leg.edges[i], self._blocked_words(leg))
+            yield
+        end = b.yaw
+        if i + 1 == len(leg.nodes) and nxt is not None and nxt.kind == "stairs":
+            end = self._stairs_yaw(nxt)
+        if end is not None and i + 1 == len(leg.nodes):
+            yield from self._turn(end)
 
     def _piece(self, leg: Leg, step: int | None) -> str:
         """What to leave out after a drive failed: the corridor piece being driven; from where
@@ -386,6 +432,8 @@ class GoTo:
         if step is None:
             return f"level {leg.level}"
         edge, here = leg.edges[step], self.robot.pose()
+        if leg.hops[step] == "door":
+            return edge
         if "here" not in edge or here is None:
             return edge
         piece = self.graph.piece(leg.level, here[0], here[1])

@@ -16,6 +16,8 @@ LOBBY = (20.5, 10.0, math.pi / 2)
 DOOR_Y = LIFT["stop"]["y"] + LIFT["door_m"]  # the lift door's line
 BACK_Y = LIFT["stop"]["y"] + LIFT["back_m"]  # the cabin's back wall
 OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = 12.0, 4.0, 1.5, 3.0
+WALLS = (15.0, 18.0)  # the corridor's two walls: a room or the stairwell is behind a door in one
+DOORS = {n.x for n in GRAPH.nodes.values() if n.kind == "door"} | {STAIRS["stop"]["x"]}
 
 
 class Sim(Robot):
@@ -39,6 +41,7 @@ class Sim(Robot):
         self.in_doorway = []  # (from s, to s): somebody stands in the lift's doorway
         self.stops = []  # (from s, to s, reason): MANA stops for something else
         self.crushed = self.on_flight_on_wheels = self.hit_wall = False
+        self.door_post = self.nav_through_door = False  # a door taken askew, or left to Nav2
         self.flight_log = []  # (tracks, moving the way it faces, going up) on a flight
         self.sees_down = True  # MANA sees the stairs down from the top of a flight, and asks
         self.down_ok = False  # the user's yes for the flight in sight
@@ -143,6 +146,7 @@ class Sim(Robot):
         if self.mana().stop and v > 0:
             v = 0.0
         before = self._flight()
+        y_was = self.y
         px, py = (
             self.x + math.cos(self.yaw) * self.p.pivot_m,
             self.y + math.sin(self.yaw) * self.p.pivot_m,
@@ -163,8 +167,17 @@ class Sim(Robot):
             self.height = round(self.height * 2) / 2  # on a landing
             self.level = int(self.height) if self.height == int(self.height) else self.level
         x0, x1, y0, y1 = STAIRS["box"]
-        if self._in_stairwell() and min(self.x - x0, x1 - self.x, self.y - y0, y1 - self.y) < 0.3:
+        in_door = abs(self.x - STAIRS["stop"]["x"]) < 0.25 and self.y > y1 - 0.8
+        gaps = (self.x - x0, x1 - self.x, self.y - y0, y1 - self.y)
+        if self._in_stairwell() and min(gaps) < 0.3 and not in_door:
             self.hit_wall = True
+        # through a wall of the corridor only at a door, in its middle and square to it
+        if any((y_was - w) * (self.y - w) < 0 for w in WALLS) and self._behind_a_door(
+            self.x, self.y
+        ):
+            square = abs(math.sin(self.yaw)) > 0.985
+            if not square or min(abs(self.x - d) for d in DOORS) > 0.2:
+                self.door_post = True
 
     # ---- Robot
     def now(self):
@@ -220,6 +233,20 @@ class Sim(Robot):
 
     def nav_start(self, x, y, yaw):
         self.goal, self.nav = (x, y, yaw), "active"
+        if any((self.y - w) * (y - w) < 0 for w in WALLS) and self._behind_a_door(x, y):
+            self.nav_through_door = True  # a room's door is go_to's to take, square on
+
+    def _behind_a_door(self, x, y):
+        """(x, y), or where the chair is, lies in a room or the stairwell (not the lobby)."""
+
+        def inside(px, py):
+            if self.level == max(GRAPH.levels):
+                return False  # the roof: no corridor, no rooms
+            lobby = self.level == 0 and 12.0 < px < 28.0 and py < WALLS[0]
+            lift = abs(px - LIFT["stop"]["x"]) < 1.0 and py > WALLS[1]
+            return not (WALLS[0] < py < WALLS[1]) and not lobby and not lift
+
+        return inside(x, y) or inside(self.x, self.y)
 
     def nav_state(self):
         return self.nav
@@ -278,12 +305,16 @@ def at(sim: Sim, name: str, within=0.2):
 
 
 def safe(sim: Sim):
-    return not (sim.crushed or sim.on_flight_on_wheels or sim.hit_wall)
+    doors = sim.door_post or sim.nav_through_door
+    return not (sim.crushed or sim.on_flight_on_wheels or sim.hit_wall or doors)
 
 
 def test_a_room_on_the_same_floor():
     go, sim = trip("room 101")
-    assert run(go, sim) == "arrived" and at(sim, "room_101")
+    assert run(go, sim) == "arrived" and at(sim, "room_101") and safe(sim)
+    # Nav2 to the point before the door, facing it; then straight in
+    assert sim.goal[:2] == (GRAPH.nodes["door:room_101"].x, GRAPH.nodes["door:room_101"].y)
+    assert abs(wrap(sim.yaw + math.pi / 2)) < 0.05
     assert sim.said[0] == "Going to room 101" and sim.said[-1] == "You have arrived at room 101"
     assert go.reroutes == 0 and not sim.calls
 
