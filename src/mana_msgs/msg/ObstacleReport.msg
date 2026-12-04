@@ -11,4 +11,5 @@ uint8 source
 
 string label            # detector class, for example "person"; empty when the type is unknown
 float32 distance_m
+bool behind             # true: behind the device, as in GroundReport
 float32 bearing_rad     # angle from straight ahead, positive to the left (REP 103)
