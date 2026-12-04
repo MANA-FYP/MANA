@@ -97,12 +97,19 @@ The world, `worlds/sahara_sensors.sdf`, is SAHARA's stairs world with a GPS and 
 
 `GroundReport` and `ObstacleReport` have a field `behind`. With the core's parameter `rear_sensors` true (set in `config/sahara_core.yaml`; false by default, and then reports from behind are not used), the core reads the reports from behind while the chair is asked to reverse, and the others while it is asked forward (`mana_core/two_way.py`). The way is the sign of `linear.x` on `cmd_vel`, or on the topic given as `asked_topic:=`: it must be what the user asks, not what is left of it after a stop. A report gives its distance from the sensor, ahead or behind; the core takes it from the rear of the chair while looking back. Each way keeps its own held stops, so a drop ahead lets the chair back away and is still held when it turns forward again.
 
+- The way changes at the first request for it and is decided at once, so a stop for that way is not late. `DriveRequest` has a field `behind` that says which way it was decided for: do not apply one to a command for the other way.
+- A yes to stairs down stays with the way it was given while the chair is pitched on that flight, so one request the other way and back does not stop it half-way down. A no or a stop takes it back either way, and so does a landing. Off a flight a change of way drops it and MANA asks again.
+- Looking behind, the reasons and what is said use "behind" for "ahead". If the 3D camera behind goes quiet while the core would only say it is on tracks, the reason is "Nothing watching behind, slowing down".
+- The core warns once if nothing has been asked 5 seconds after the start.
+
+`GroundReport`, `ObstacleReport` and `DriveRequest` each have a new field: rebuild everything that uses them.
+
 ### MANA's modes
 
 `mana_sim/sahara_node.py` turns the core's `drive_request` into `/sahara/mode`:
 
 - **WHEELS is `drive`**, sent only when the chair is not on a slope.
-- **TRACKS is `stair`**, sent only while reversing, once the chair is commanded back and does not move: its rear wheels are against the step. Deployed further away, the tracks lie flat and cannot climb the riser. Driving forward, TRACKS changes nothing: SAHARA does not climb forwards.
+- **TRACKS is `stair`**, sent only while reversing, once the chair is commanded back and does not move, and the core asks for no stop: its rear wheels are against the step. Deployed further away, the tracks lie flat and cannot climb the riser. Driving forward, TRACKS changes nothing: SAHARA does not climb forwards.
 
 It also gives the core the slope without the lean of Stair mode (about 46 degrees), and not as a slope to trust while the arms move.
 
