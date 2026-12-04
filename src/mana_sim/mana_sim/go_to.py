@@ -1009,8 +1009,24 @@ class GoTo:
             self._hold()
             return None
         last, at = r.now(), r.odom()
+        step_since, asked = None, False
         while taking() or r.on_tracks() is not False or abs(r.pitch()) > p.level_rad:
             r.drive(p.stair_mps, 0.0)
+            # held before the flight for "a step": MANA has taken its first riser for a lone
+            # step, which it does not cross by itself. The tracks are the user's to choose for
+            # that; go_to asks for them, for the flight it planned (and the wheels at the top)
+            m = r.mana()
+            lone = m.stop and m.reason.startswith("Step ahead")
+            step_since = (step_since or r.now()) if lone else None
+            if step_since is not None and r.now() - step_since > 5.0 and not asked:
+                asked = True
+                self._note(
+                    "MANA takes the stairs' first step for a lone step. Asking for the tracks"
+                )
+                r.command("tracks")
+            if asked and r.flight() in ("top", "face"):
+                asked = False
+                r.command("wheels")
             now = r.odom()
             if (
                 math.hypot(now[0] - at[0], now[1] - at[1]) > 0.05
