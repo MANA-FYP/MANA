@@ -1055,7 +1055,10 @@ def corridor(s: Site, k: int) -> None:
         (k, "extinguisher", 40.0, y0 + 0.18, z + 1.0, math.pi),
         (k, "trash_bin", 23.0, y1 - 0.35, z, 0.0),
     ]
-    s.meshes.box(g, 15.0, 17.2, y0 + 0.075, y0 + 0.1, z + 1.0, z + 2.0, "cork")
+    # the notice board, on the south wall: east of the lobby on the ground floor, where that
+    # wall is open to the lobby from x 12 to 28 (the board hung in the opening, in mid-air)
+    bx = 30.6 if k == 0 else 15.0
+    s.meshes.box(g, bx, bx + 2.2, y0 + 0.075, y0 + 0.1, z + 1.0, z + 2.0, "cork")
     for x in range(4, 48, 8):
         s.meshes.box(
             g,

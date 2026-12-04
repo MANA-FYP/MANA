@@ -59,3 +59,31 @@ def test_no_floor_anywhere_is_a_thin_box(site):
         top = c.c[2] + c.s[2] / 2
         if any(abs(top - z) < 1e-6 for z in tops) and min(c.s[0], c.s[1]) > 1.0:
             assert c.s[2] >= 0.15, (c.c, c.s)
+
+
+def test_the_notice_board_hangs_on_a_wall_on_every_floor(site):
+    """On the ground floor the corridor's south side is open to the lobby from x 12 to 28, and
+    the notice board (x 15 to 17.2, a metre above the floor, drawn only) hung in that opening,
+    in mid-air. MANA's 3D camera read it as an overhang 1.2 m ahead and held the chair there;
+    Nav2 does not see it (not in the map, above the lidar) and stood for good (Gazebo, 5 Dec,
+    run t9)."""
+    for k in range(LEVELS):
+        cork = site.meshes.groups[f"level{k}"]["cork"]  # the board: 2.5 cm off the corridor's wall
+        quads = [q for q in cork if all(15.05 < p[1] < 15.12 for p in q)]
+        assert quads
+        xs = [p[0] for q in quads for p in q]
+        ys = [p[1] for q in quads for p in q]
+        zs = [p[2] for q in quads for p in q]
+        behind = [
+            c
+            for c in site.cols["building"]
+            if c.c[0] - c.s[0] / 2 <= min(xs) + 1e-6
+            and c.c[0] + c.s[0] / 2 >= max(xs) - 1e-6
+            and c.c[2] - c.s[2] / 2 <= min(zs) + 1e-6
+            and c.c[2] + c.s[2] / 2 >= max(zs) - 1e-6
+            and (
+                abs(c.c[1] + c.s[1] / 2 - min(ys)) < 0.03
+                or abs(c.c[1] - c.s[1] / 2 - max(ys)) < 0.03
+            )
+        ]
+        assert behind, f"level {k}: no wall behind the notice board at x {min(xs)}..{max(xs)}"
