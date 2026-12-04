@@ -101,7 +101,9 @@ class CoreNode(Node):
         # which way is open when the way ahead is blocked, from the 3D camera's three corridors
         self.way = WayTeller()
         # and which side to move to when something is in the way and a side is open (steer.py)
-        self.steer = steer.SteerGuide()
+        self.steer = steer.SteerGuide(
+            quiet_under_stop=self.declare_parameter("steer_quiet_under_stop", False).value
+        )
         self.create_subscription(WayReport, "way", self.on_way, 10)
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)

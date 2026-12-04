@@ -25,7 +25,11 @@ obstacle_trust (0.9), scan_max_tilt_rad (0.17). The all-round view: surround_cam
 off), surround_<name>_pose ([x, y, z, yaw, pitch] in the base frame, pitch positive looking
 down), surround_<name>_hfov (used until camera info comes), surround_prefix ("/surround"),
 lidar_pose ([x, y, z, yaw]), front_m (0.35), rear_m (0.53), surround_hz (10), surround_max_age_s
-(0.3), and surround.Settings' side_m, beside_m, margin_m, horizon_s.
+(0.3), surround_min_valid (0.2: the share of a camera's pixels with a reading), self_boxes (the
+robot's parts outside the footprint, 6 numbers a box), and surround.Settings' side_m, beside_m,
+margin_m, horizon_s. With cameras named, a SURROUND report goes out only while every one of them
+has a fresh frame with readings, and the gate holds the robot still while the view is not full
+and fresh (gate_note says why).
 """
 
 import bisect
@@ -35,6 +39,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist, Vector3
 from mana_core.decision import NARROW_PASSAGE
+from mana_perception.depth import to_metres
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -50,6 +55,19 @@ from mana_sim.robot_gate import GateLimits, gate
 
 def _stamp(m) -> float:
     return m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+
+
+def _to_msg(t: float):
+    from builtin_interfaces.msg import Time
+
+    sec = int(math.floor(t))
+    return Time(sec=sec, nanosec=int((t - sec) * 1e9))
+
+
+def _boxes(flat) -> tuple:
+    """self_boxes: a flat list of 6 numbers a box (x0, x1, y0, y1, z0, z1); [0.0]: none."""
+    flat = [float(v) for v in flat]
+    return tuple(tuple(flat[i : i + 6]) for i in range(0, len(flat) - len(flat) % 6, 6))
 
 
 class RobotGate(Node):
@@ -97,12 +115,18 @@ class RobotGate(Node):
             beside_m=p("beside_m", d.beside_m).value,
             margin_m=p("margin_m", d.margin_m).value,
             horizon_s=p("horizon_s", d.horizon_s).value,
+            self_boxes=_boxes(p("self_boxes", [0.0]).value),
         )
         self.max_age_s = p("surround_max_age_s", 0.3).value
         lidar = list(p("lidar_pose", [0.0, 0.0, 0.0, 0.0]).value)
         self.lidar_mount = sr.Mount(lidar[0], lidar[1], lidar[2], lidar[3])
         self.cams: dict[str, dict] = {}
-        self.clouds: dict[str, tuple[float, np.ndarray]] = {}  # name: (time, base-frame points)
+        # name: (its own stamp, base-frame points, enough readings to count as a view)
+        self.clouds: dict[str, tuple[float, np.ndarray, bool]] = {}
+        self.min_valid = p("surround_min_valid", 0.2).value  # share of pixels with a reading
+        self.warned: set[str] = set()
+        self.view_why = "all-round view: waiting for every camera"
+
         self.tracker = sr.Tracker()
         self.odom: list[tuple[float, float, float, float]] = []  # (t, x, y, yaw), by time
         self.solid = (-math.inf, np.zeros((0, 2)))  # (time, ground-plane points of solid things)
@@ -131,17 +155,25 @@ class RobotGate(Node):
 
     def on_depth(self, name: str, m: Image) -> None:
         cam = self.cams[name]
-        if m.encoding == "32FC1":
-            depth = np.frombuffer(m.data, np.float32).reshape(m.height, m.width)
-        elif m.encoding == "16UC1":
-            depth = np.frombuffer(m.data, np.uint16).reshape(m.height, m.width) / 1000.0
-        else:
+        # the depth reader's own conversion: row padding, byte order and the encodings it knows
+        # (reshaped here, a padded row raised in the callback and ended the node that sends
+        # cmd_vel: komail0's review of #371)
+        try:
+            depth = to_metres(m.encoding, m.height, m.width, m.step, m.data, bool(m.is_bigendian))
+        except ValueError:  # data shorter than height x step: a broken frame
+            depth = None
+        if depth is None:
+            if name not in self.warned:
+                self.warned.add(name)
+                self.get_logger().warning(f"surround {name}: encoding {m.encoding!r} not read")
             return
         k = cam["k"]
         if k is None:  # from the field of view until the camera info comes
             f = (m.width / 2.0) / math.tan(cam["hfov"] / 2.0)
             k = (f, f, (m.width - 1) / 2.0, (m.height - 1) / 2.0)
-        self.clouds[name] = (self.now(), sr.points(depth, *k, cam["mount"]))
+        ok = np.isfinite(depth) & (depth > 0.0)
+        usable = depth.size > 0 and np.count_nonzero(ok) >= self.min_valid * depth.size
+        self.clouds[name] = (_stamp(m) or self.now(), sr.points(depth, *k, cam["mount"]), usable)
 
     def on_odom(self, m: Odometry) -> None:
         q = m.pose.pose.orientation
@@ -164,14 +196,37 @@ class RobotGate(Node):
         da = math.atan2(math.sin(a1 - a0), math.cos(a1 - a0))
         return x0 + w * (x1 - x0), y0 + w * (y1 - y0), a0 + w * da
 
+    def view(self, now: float) -> tuple[float, list[np.ndarray], str]:
+        """(time of the oldest input, the clouds, "") when every all-round camera has a fresh
+        frame with readings enough; else (-inf, [], why). The lidar is added when fresh, but never
+        stands in for a camera: alone it reported a clear path under a person lying in front
+        (komail0's review of #371)."""
+        missing = []
+        for name in self.cams:
+            c = self.clouds.get(name)
+            if c is None or not 0.0 <= now - c[0] <= self.max_age_s:
+                missing.append(f"{name} not fresh")
+            elif not c[2]:
+                missing.append(f"{name} has no readings")
+        if missing:
+            return -math.inf, [], "all-round view: " + ", ".join(missing)
+        parts = [self.clouds[n] for n in self.cams]
+        lidar = self.clouds.get("lidar")
+        if lidar is not None and 0.0 <= now - lidar[0] <= self.max_age_s:
+            parts.append(lidar)
+        return min(c[0] for c in parts), [c[1] for c in parts], ""
+
     def report(self) -> None:
-        """The SURROUND report for the core, from the fresh clouds and the lidar's walkers."""
+        """The SURROUND report for the core, from the full view and the lidar's walkers; none
+        without a full view, so that the core holds an obstacle stop."""
         now = self.now()
-        fresh = [c for t, c in self.clouds.values() if 0.0 <= now - t <= self.max_age_s]
-        if not fresh:
-            return  # nothing fresh: no report, and the core's surround latch keeps a stop held
-        xy = sr.solid(np.concatenate(fresh), self.fp, self.sst)
-        self.solid = (now, xy)
+        at, clouds, why = self.view(now)
+        self.view_why = why
+        if why:
+            self.solid = (-math.inf, np.zeros((0, 2)))
+            return
+        xy = sr.solid(np.concatenate(clouds), self.fp, self.sst)
+        self.solid = (at, xy)
         found = sr.report(xy, self.fp, self.sst)
         pose = self.pose_at(now)
         if pose is not None:
@@ -179,7 +234,7 @@ class RobotGate(Node):
             if ahead < found.distance_m or (found.label and ahead <= self.sst.ahead_max_m):
                 found = sr.Report(ahead, 0.0, "")  # a walker coming into the path
         r = ObstacleReport()
-        r.header.stamp = self.get_clock().now().to_msg()
+        r.header.stamp = _to_msg(at)  # as old as the oldest input
         r.header.frame_id = "base_link"
         r.trust, r.source = self.obstacle_trust, ObstacleReport.SURROUND
         r.distance_m, r.bearing_rad, r.label = found.distance_m, found.bearing_rad, found.label
@@ -200,12 +255,30 @@ class RobotGate(Node):
         now = self.now()
         fwd, turn = gate(self.driver, self.driver_at, self.request, self.request_at, now, self.lim)
         why = ""
-        at, xy = self.solid
-        if self.surround and 0.0 <= now - at <= self.max_age_s:
-            fwd, turn, why = sr.hold(xy, self.fp, fwd, turn, self.sst)
+        if self.surround:
+            at, xy = self.solid
+            if 0.0 <= now - at <= self.max_age_s:
+                fwd, turn, why = sr.hold(self.moved(xy, at, now), self.fp, fwd, turn, self.sst)
+            elif fwd or turn:
+                # no full, fresh view: stand still and say why (it was let through unchecked, and
+                # a frozen camera took the side protection away unseen: komail0's review of #371)
+                fwd, turn, why = 0.0, 0.0, f"held: {self.view_why or 'all-round view not fresh'}"
+
         self.sent = (fwd, turn)
         self.out.publish(Twist(linear=Vector3(x=fwd), angular=Vector3(z=turn)))
         self.note.publish(String(data=why))
+
+    def moved(self, xy: np.ndarray, at: float, now: float) -> np.ndarray:
+        """The view's points as seen from where the robot is now (odometry since the view's
+        time); as they are when the odometry does not tell."""
+        a, b = self.pose_at(at), self.pose_at(now)
+        if a is None or b is None or not len(xy):
+            return xy
+        c0, s0 = math.cos(a[2]), math.sin(a[2])
+        wx, wy = a[0] + c0 * xy[:, 0] - s0 * xy[:, 1], a[1] + s0 * xy[:, 0] + c0 * xy[:, 1]
+        c1, s1 = math.cos(b[2]), math.sin(b[2])
+        dx, dy = wx - b[0], wy - b[1]
+        return np.stack([c1 * dx + s1 * dy, -s1 * dx + c1 * dy], 1)
 
     def on_imu(self, m: Imu) -> None:
         q = m.orientation
@@ -252,7 +325,7 @@ class RobotGate(Node):
             m.range_min,
             min(m.range_max, self.obstacle_max_m),
         )
-        self.clouds["lidar"] = (self.now(), pts)
+        self.clouds["lidar"] = (_stamp(m) or self.now(), pts, True)
         t = _stamp(m) or self.now()
         pose = self.pose_at(t)
         if pose is None:

@@ -91,7 +91,15 @@ class SteerGuide:
     (LEFT, RIGHT) or 0 (the way clear, or no side open); shift how far over to it, in metres, from
     the latest frame (0: not known)."""
 
-    def __init__(self, repeat_s: float = 7.0, confirm: int = 3, half_s: float = 3.0):
+    def __init__(
+        self,
+        repeat_s: float = 7.0,
+        confirm: int = 3,
+        half_s: float = 3.0,
+        quiet_under_stop: bool = False,
+    ):
+        # quiet_under_stop: on_frame's stopped is heeded (the megabot's params,
+        # steer_quiet_under_stop); off, the guide speaks as it always has
         # repeat_s: above the queue's max_age_s (6 s), which drops the same notice again sooner;
         # the "still ahead" line is another text, and half_s keeps it from crowding the first
         self.repeat_s = repeat_s
@@ -101,6 +109,7 @@ class SteerGuide:
         # up with, the robot heard "move right a little" and "Way clear, go ahead." take turns
         # every few seconds for five minutes (Gazebo, mws2, 4 Dec): under the stop the clear way
         # is not said, and the same side again is a repeat (repeat_s), not a new line
+        self.quiet_under_stop = quiet_under_stop
         self._go_held = False
         self._held_side = 0  # the side told before a clear way that was not said
         self._last_side = 0
@@ -156,10 +165,9 @@ class SteerGuide:
         shifts: the moves to the left and to the right that get round it (0: none found).
         stopped: the core holds a stop. "Way clear, go ahead." is never said then (it was said under
         an obstacle stop with a person lying in front of the robot, Gazebo, 4 Dec): it waits until
-        the stop is let go, and is said then if the way is still clear."""
-        if self._go_held and not stopped and self._state is _CLEAR:
-            self._go_held, self._steering, self._held_side = False, False, 0
-            return self._tell(GO_AHEAD, now)
+        the stop is let go, and is said then if the way is still clear. Only with
+        quiet_under_stop."""
+        stopped = stopped and self.quiet_under_stop
         if self._state is not _CLEAR:
             self._go_held = False
         if self._go_held and self._state is _CLEAR and now - self._told_at >= self.repeat_s:
@@ -169,6 +177,13 @@ class SteerGuide:
         self.at = now
         ahead = math.inf if ahead_m is None else ahead_m
         verdict = self._verdict(left_m, ahead, right_m, shifts)
+        if self._go_held and not stopped and verdict is _CLEAR and self._state is _CLEAR:
+            # the go ahead owed from under the stop, on a frame that itself reads the way clear
+            # (said before the frame was read, it went out on one that read something 0.2 m
+            # ahead: komail0's review of #371)
+            self._go_held, self._steering, self._held_side = False, False, 0
+            self._seen = (verdict, 0)
+            return self._tell(GO_AHEAD, now)
         if verdict == self._state:
             self._seen = (verdict, 0)
             if self.side:

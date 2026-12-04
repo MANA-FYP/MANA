@@ -142,7 +142,7 @@ TIP_SLOW = "Tilting, slowing down"
 NARROW_PASSAGE = "narrow passage"
 # a return alongside the device, between its back and its front, within a hand of its side (a
 # person the device is passing): only SURROUND sees there. It slows the device and never stops it,
-# as a narrow passage does; what would be touched is the adapter's to hold (robot_gate.swept)
+# as a narrow passage does; what would be touched is the adapter's to hold (mana_sim surround.hold)
 BESIDE = "close beside"
 PASSING = (NARROW_PASSAGE, BESIDE)  # beside the path: slow for, never stop
 DROP_REASONS = (
@@ -1178,9 +1178,9 @@ class DecisionCore:
         """Stairs down that stop the device are called stairs, not a drop, when no sensor sees a
         drop: in Gazebo, the 3D camera alone read the campus flight as stairs down, step 0.17 m,
         and the user heard "Drop ahead" at the top of a staircase they could see.
-        Kept while the stop holds: at a 0.2 m ledge, turning on the spot, the 3D camera's reading
-        went from a drop to stairs down and back several times a second, and so did the reason
-        (Gazebo, mws2, 4 Dec)."""
+        A drop is kept while the stop holds: at a 0.2 m ledge, turning on the spot, the 3D camera's
+        reading went from a drop to stairs down and back several times a second, and so did the
+        reason (Gazebo, mws2, 4 Dec). Stairs down are never kept against a drop."""
         kinds = {r.ground for r in self.ground.values() if self._ok(r)}  # as the sensors said
         if Ground.STAIRS_DOWN in kinds and Ground.DROP not in kinds:
             fresh = DROP_REASONS[0]
@@ -1188,9 +1188,10 @@ class DecisionCore:
             return DROP_REASONS[1]  # the sensors that saw it are gone: said as it happens
         else:
             fresh = DROP_REASONS[2]
-        last = self.decision.reason
-        if self._was_stop and last in (DROP_REASONS[0], DROP_REASONS[2]):
-            return last  # not flipped between stairs down and a drop while the stop holds
+        if self._was_stop and self.decision.reason == DROP_REASONS[2]:
+            # a drop is not taken back for stairs down while the stop holds; stairs down always
+            # give way to a drop (komail0's review of #371: a drop must not be called stairs)
+            return DROP_REASONS[2]
         return fresh
 
     def _lone_step_at_edge(self, edge_m: float | None = None) -> bool:

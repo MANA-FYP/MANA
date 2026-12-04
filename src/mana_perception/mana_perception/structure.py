@@ -234,6 +234,14 @@ class RouteHeading:
         return d
 
 
+def side_reach_m(settings: Settings = DEFAULTS) -> float:
+    """How far to the side the furthest corridor lanes() looks at reaches, with the wider of the
+    corridor's margin and the pass margin (komail0's review of #371: with the megabot's 0.25 m
+    pass margin the points were cut at 1.78 m while its widest corridor reached 1.88 m)."""
+    margin = max(settings.margin_m, settings.pass_margin_m)
+    return (SHIFT_MAX + 0.5) * (settings.device_width_m + 2.0 * margin)
+
+
 def lanes(
     depth: np.ndarray,
     cam: Camera,
@@ -271,7 +279,7 @@ def lanes(
         if low is not None:
             la, ly = low
             low = (la * c - ly * s, la * s + ly * c)
-    near_way = np.abs(pts[1]) <= (SHIFT_MAX + 0.5) * width + st.cell_m  # all the corridors hold
+    near_way = np.abs(pts[1]) <= side_reach_m(st) + st.cell_m  # all the corridors hold
     near_way &= (pts[0] >= st.min_range_m) & (pts[0] < st.max_range_m)  # and find() reads
     pts = tuple(p[near_way] for p in pts)
     # in the order of the bins find() reads them in: its stable sort then has nothing to move for

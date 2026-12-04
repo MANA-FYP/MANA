@@ -58,7 +58,11 @@ class Settings:
     climb_per_m: float = 0.12  # ahead of the front the floor may rise this much per metre (a
     # ramp's rise is not an obstacle: the course's ramps rise 0.07 to 0.08 per metre)
     top_m: float = 1.2  # higher than this passes over the robot
-    self_m: float = 0.03  # nearer the footprint than this is the robot itself (or already touching)
+    # inside the footprint is the robot itself; so are its parts that stick out of it, given as
+    # boxes (x0, x1, y0, y1, z0, z1) in the base frame (the megabot's footrest). Not a margin round
+    # the footprint: a thin face 2 cm in front left no point and read as a clear path (komail0's
+    # review of #371)
+    self_boxes: tuple = ()
     min_points: int = 3  # fewer points than this is noise
     margin_m: float = 0.05  # hold(): how near the footprint may come to something
     horizon_s: float = 0.6  # hold(): how far ahead the command is followed
@@ -138,8 +142,11 @@ def solid(pts: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> np.ndarray
     x, z = pts[:, 0], pts[:, 2]
     floor = st.min_height_m + st.climb_per_m * np.maximum(x - fp.front_m, 0.0)
     keep = (z > floor) & (z < st.top_m)
+    for x0, x1, y0, y1, z0, z1 in st.self_boxes:
+        y = pts[:, 1]
+        keep &= ~((x >= x0) & (x <= x1) & (y >= y0) & (y <= y1) & (z >= z0) & (z <= z1))
     xy = pts[keep, :2]
-    return xy[gap(xy, fp) > st.self_m]
+    return xy[gap(xy, fp) > 0.0]
 
 
 def report(xy: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> Report:

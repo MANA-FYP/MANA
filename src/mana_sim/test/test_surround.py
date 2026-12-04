@@ -141,3 +141,21 @@ def test_a_walker_going_away_or_passing_well_beside_is_not_met():
     tr = sr.Tracker()
     t = walk(tr, (3.0, 1.5), (-0.5, 0.0))  # coming the other way 1.5 m to the side
     assert sr.meeting(tr.moving(), (0.5 * t, 0.0, 0.0), FP, 0.5, 0.0) == math.inf
+
+
+def test_a_thin_face_just_in_front_is_in_the_path_not_the_robot():
+    # komail0's review of #371: points within 3 cm of the footprint were dropped as the robot
+    # itself, so a thin face 2 cm in front read as a clear path and hold() let the robot on
+    face = np.array([[0.35 + 0.02, y, z] for y in np.linspace(-0.2, 0.2, 9) for z in (0.3, 0.6)])
+    xy = sr.solid(face, FP)
+    assert len(xy) == len(face)
+    r = sr.report(xy, FP)
+    assert r.label == "" and r.distance_m == pytest.approx(0.02)
+    assert sr.hold(xy, FP, 0.3, 0.0) == (0.0, 0.0, sr.HELD_FORWARD)
+
+
+def test_the_robots_own_parts_outside_the_footprint_are_left_out():
+    footrest = np.array([[x, y, 0.31] for x in (0.45, 0.55, 0.6) for y in (-0.1, 0.0, 0.1)])
+    st = sr.Settings(self_boxes=((0.35, 0.63, -0.18, 0.18, 0.26, 0.35),))
+    assert len(sr.solid(footrest, FP)) == len(footrest)  # without the box they are obstacles
+    assert len(sr.solid(footrest, FP, st)) == 0

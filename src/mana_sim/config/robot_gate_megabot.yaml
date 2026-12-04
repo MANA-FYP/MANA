@@ -28,6 +28,9 @@ mana_core:
     # the 3D cameras all round (mana_gate's surround_cameras): an obstacle stop holds until they
     # report the path clear
     surround: true
+    # "Way clear, go ahead." not while a stop holds, and a way read in turns under a stop does
+    # not repeat the side (steer.SteerGuide quiet_under_stop)
+    steer_quiet_under_stop: true
 mana_depth_ground:
   ros__parameters:
     use_sim_time: true
@@ -39,15 +42,25 @@ mana_depth_ground:
     # a move round something leaves 0.25 m each side (going round people on the advice with the
     # corridor's own 0.05 m, the robot passed them 2 cm off, Gazebo, AWS warehouse, 4 Dec)
     pass_margin_m: 0.25
+    # the ground read only up to what stands in the path (a person lying close in front read as
+    # stairs up at 0 m); a drop or stairs down are kept as read
+    ground_before_obstacle: true
 mana_gate:
   ros__parameters:
     use_sim_time: true
     top_mps: 1.2
     reverse_mps: 0.3
     device_width_m: 0.74
-    # the footprint, from base_link (collision box and wheels): front, back of the rear wheels
+    # the footprint, from base_link (collision box and wheels): front, back of the rear wheels.
+    # The footrest, 0.42 to 0.61 m ahead and 0.31 m up, is a visual part only in their URDF (the
+    # base link's one collision box ends at 0.35 m), so in Gazebo nothing meets it and the front
+    # is 0.35 m, as for the core. On the real robot, if the footrest is solid, front_m and the
+    # core's front_wheels_m should be 0.61 (asked of the Sahara team)
     front_m: 0.35
     rear_m: 0.53
+    # the robot's own parts outside the footprint, not obstacles: the footrest
+    # (x0, x1, y0, y1, z0, z1 from base_footprint)
+    self_boxes: [0.35, 0.63, -0.18, 0.18, 0.26, 0.35]
     # the all-round view: 3D cameras added to the robot (in our copy of its URDF, b11s_prep), each
     # [x, y, z, yaw, pitch] from base_footprint (pitch positive looking down), 160x120, 1.75 rad
     # wide. The sides, the front corners and the back look out and 0.75 rad down, from 0.8 m up,

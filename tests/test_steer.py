@@ -249,7 +249,7 @@ def play_stopped(guide, frames, stops, t0=0.0):
 
 def test_way_clear_is_never_said_while_a_stop_holds_and_is_said_once_it_is_let_go():
     # Gazebo, mws2, 4 Dec: "Way clear, go ahead." under an obstacle stop, a person lying in front
-    g = SteerGuide()
+    g = SteerGuide(quiet_under_stop=True)
     frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 30
     stops = [False] * 10 + [True] * 20 + [False] * 10
     said = play_stopped(g, frames, stops)
@@ -260,7 +260,26 @@ def test_way_clear_is_never_said_while_a_stop_holds_and_is_said_once_it_is_let_g
 def test_under_a_stop_a_flickering_way_does_not_repeat_the_side_or_say_go_ahead():
     # stopped at a doorway it was not lined up with, the robot heard "move right a little" and
     # "Way clear, go ahead." take turns for five minutes (Gazebo, mws2, 4 Dec)
-    g = SteerGuide()
+    g = SteerGuide(quiet_under_stop=True)
     flicker = ([(1.0, 1.8, inf)] * 5 + [(1.0, inf, inf)] * 5) * 6  # 6 s, the way read in turns
     said = play_stopped(g, flicker, [True] * len(flicker))
     assert texts(said) == [move_text(RIGHT)]
+
+
+def test_the_go_ahead_owed_from_under_a_stop_waits_for_a_frame_that_reads_the_way_clear():
+    # komail0's review of #371: the first frame after the stop was let go read something 0.2 m
+    # ahead, and the go ahead owed went out on it; nor on a frame whose way ahead is not seen
+    g = SteerGuide(quiet_under_stop=True)
+    frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 20 + [(inf, 0.2, 1.0), (inf, nan, 1.0)]
+    stops = [False] * 10 + [True] * 20 + [False, False]
+    said = play_stopped(g, frames, stops)
+    assert texts(said) == [move_text(LEFT)]
+    t = 3.2
+    assert g.on_frame(inf, inf, 1.0, t, stopped=False).text == GO_AHEAD
+
+
+def test_by_default_the_guide_speaks_as_before_whatever_the_stop():
+    """quiet_under_stop is the megabot's (steer_quiet_under_stop); without it the lines are those
+    of main (komail0's review of #371: no behaviour change for other hosts)."""
+    frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 30
+    assert play_stopped(SteerGuide(), frames, [True] * 40) == play(SteerGuide(), frames)

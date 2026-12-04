@@ -536,11 +536,16 @@ def ground_before(r: Reading, obstacle_m: float, settings: Settings = DEFAULTS) 
     itself. In Gazebo (4 Dec) a person lying just in front of the robot read as stairs up at 0 m,
     then stairs down and a drop past them; and a person standing close as a step and a ramp on a
     flat warehouse floor. A drop latched so held the robot with the reason "Drop ahead" long after.
-    So a change from OBSTACLE_SPILL_M before the face on is the obstacle, and the ground is level
-    up to there when it was read level; and a change at 0 m (an edge in the blind zone, read from
-    the nearest ground seen) with the obstacle nearer than near_max_m is the obstacle's top taken
-    for the nearest ground: not known. The obstacle itself stops the device; once it is gone the
-    ground past it is read again."""
+    So a step up, a curb or a ramp from OBSTACLE_SPILL_M before the face on is the obstacle, and the
+    ground is level up to there; and one at 0 m (an edge in the blind zone, read from the nearest
+    ground seen) with the obstacle nearer than near_max_m is the obstacle's top taken for the
+    nearest ground: not known. A drop and stairs down are never changed: they stop the device.
+    depth_node does this only with ground_before_obstacle (the megabot's params)."""
+    if r.ground in (DROP, STAIRS_DOWN):
+        # never taken away: a ledge in front with a post on the floor below read as a drop, and
+        # left out it was no stop at all (komail0's review of #371). A drop read past a person
+        # lying in front stops the device as the person does
+        return r
     if not math.isfinite(obstacle_m) or r.ground in (FLAT, UNKNOWN):
         if r.ground == FLAT and math.isfinite(obstacle_m):
             return replace(r, seen_to_m=min(r.seen_to_m, obstacle_m))  # NaN stays NaN

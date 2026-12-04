@@ -12,11 +12,21 @@ from mana_perception import depth as dp  # noqa: E402
 INF = math.inf
 
 
-def test_a_change_at_or_past_an_obstacle_is_the_obstacle_not_the_ground():
-    # Gazebo, mws2, 4 Dec: a person lying 0.4 m in front read as stairs down and a drop past them
-    for kind in (dp.STAIRS_DOWN, dp.DROP, dp.STAIRS_UP, dp.CURB, dp.RAMP):
+def test_a_rise_at_or_past_an_obstacle_is_the_obstacle_not_the_ground():
+    # Gazebo, mws2, 4 Dec: a person standing close in front read as a step and a ramp
+    for kind in (dp.STAIRS_UP, dp.CURB, dp.RAMP):
         r = dp.ground_before(dp.Reading(kind, 0.9, 0.25, seen_to_m=0.9), 0.6)
         assert r.ground == dp.FLAT and r.seen_to_m == pytest.approx(0.4)
+
+
+def test_a_drop_or_stairs_down_is_never_taken_away():
+    # komail0's review of #371: a ledge 0.2 m ahead, the floor 0.6 m lower and a post on it 0.9 to
+    # 1.05 m ahead; with the drop left out the device did not stop at the edge
+    for post in (0.9, 1.0, 1.05, 1.12):
+        for r in (dp.Reading(dp.DROP, 0.0, 0.6), dp.Reading(dp.DROP, 0.2, 0.6, seen_to_m=0.2)):
+            assert dp.ground_before(r, post) == r
+        r = dp.Reading(dp.STAIRS_DOWN, 0.9, 0.17, seen_to_m=0.9)
+        assert dp.ground_before(r, post) == r
 
 
 def test_an_edge_in_the_blind_zone_with_an_obstacle_close_in_view_is_not_known():
@@ -28,6 +38,18 @@ def test_an_edge_in_the_blind_zone_with_an_obstacle_close_in_view_is_not_known()
 def test_a_change_well_before_the_obstacle_stands():
     r = dp.Reading(dp.DROP, 0.8, 0.4, seen_to_m=0.8)
     assert dp.ground_before(r, 2.0) == r
+
+
+def test_the_depth_node_reads_the_ground_as_before_unless_asked():
+    """ground_before is the megabot's (ground_before_obstacle: true in its params), off for every
+    other host (komail0's review of #371)."""
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    node = (root / "src/mana_perception/mana_perception/depth_node.py").read_text()
+    assert re.search(r'declare_parameter\("ground_before_obstacle", False\)', node)
+    megabot = (root / "src/mana_sim/config/robot_gate_megabot.yaml").read_text()
+    assert re.search(r"ground_before_obstacle: true", megabot)
 
 
 def test_with_no_obstacle_nothing_changes():
