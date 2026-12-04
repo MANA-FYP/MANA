@@ -134,6 +134,9 @@ def test_the_connectors_match_the_world(graph):
         grid = occupancy(site, k)
         x0, _x1, _y0, y1 = campus_world.level_bounds(k)
         for name in (f"lift@{k}", f"stairs@{k}"):
+            if name not in graph.nodes:
+                assert name == "stairs@5"  # the roof: by the lift only
+                continue
             n = graph.nodes[name]
             row, col = int((y1 - n.y) / campus_world.RES), int((n.x - x0) / campus_world.RES)
             assert grid[row, col] == 254, name
