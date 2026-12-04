@@ -57,4 +57,96 @@ def test_without_rear_sensors_reports_from_behind_are_not_used(ros):
 def test_with_rear_sensors_what_is_behind_stops_it_only_while_reversing(ros):
     assert not drive(True, 0.2).stop
     request = drive(True, -0.2)
-    assert request.stop and request.reason == "Obstacle ahead, stopping"
+    assert request.stop and request.reason == "Obstacle behind, stopping"
+
+
+class Bench:
+    """core_node's callbacks called directly, and what it publishes kept: no timers, no spinning."""
+
+    def __init__(self, **parameters):
+        parameters = [Parameter(k, value=v) for k, v in parameters.items()]
+        self.node = CoreNode(parameter_overrides=parameters)
+        self.requests, self.said, self.warnings = [], [], []
+        self.node.drive.publish = self.requests.append
+        self.node.message.publish = self.said.append
+
+    def ground(self, kind=GroundReport.FLAT, distance_m=float("nan"), behind=False, source=None):
+        m = GroundReport(trust=0.9, ground=kind, distance_m=distance_m, behind=behind)
+        m.source = GroundReport.DEPTH_CAMERA if source is None else source
+        m.header.stamp = self.node.get_clock().now().to_msg()
+        self.node.on_ground(m)
+
+    def ask(self, speed):
+        self.node.on_way_asked(Twist(linear=Vector3(x=speed)))
+
+
+def test_a_change_of_way_is_decided_at_once_and_the_request_says_which_way(ros):
+    bench = Bench(rear_sensors=True)
+    bench.ground(GroundReport.DROP, 0.3)
+    bench.ground(behind=True)
+    bench.node.tick()
+    assert bench.requests[-1].stop and not bench.requests[-1].behind
+    bench.ask(-0.2)
+    assert len(bench.requests) == 2 and bench.requests[-1].behind and not bench.requests[-1].stop
+    bench.ask(-0.2)  # the same way: no extra request
+    assert len(bench.requests) == 2
+    bench.ask(0.2)
+    assert len(bench.requests) == 3 and not bench.requests[-1].behind and bench.requests[-1].stop
+    bench.node.destroy_node()
+
+
+def test_the_reason_and_what_is_said_name_the_way_behind(ros):
+    bench = Bench(rear_sensors=True)
+    m = ObstacleReport(trust=0.9, source=ObstacleReport.DEPTH_CAMERA, distance_m=0.3, behind=True)
+    m.header.stamp = bench.node.get_clock().now().to_msg()
+    bench.node.on_obstacle(m)
+    bench.ground(behind=True)
+    bench.ask(-0.2)
+    assert bench.requests[-1].reason == "Obstacle behind, stopping"
+    assert [s.text for s in bench.said] == ["Obstacle behind, stopping"]
+    bench.node.destroy_node()
+
+
+def test_without_rear_sensors_what_is_said_is_as_before(ros):
+    bench = Bench()
+    bench.ground(GroundReport.DROP, 0.3)
+    bench.node.tick()
+    assert bench.requests[-1].reason == "Drop ahead, stopping" and not bench.requests[-1].behind
+    assert [s.text for s in bench.said] == ["Drop ahead, stopping"]
+    bench.node.destroy_node()
+
+
+def test_the_question_at_stairs_down_behind_still_reaches_the_monitor(ros):
+    bench = Bench(rear_sensors=True)
+    bench.ask(-0.2)
+    for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA):
+        bench.ground(GroundReport.STAIRS_DOWN, 0.8, behind=True, source=source)
+    bench.node.tick()
+    assert bench.requests[-1].reason == "Stairs down behind. Say yes to go down on tracks"
+    assert bench.node.monitor.asking
+    bench.node.destroy_node()
+
+
+def test_a_3d_camera_that_goes_quiet_behind_is_named(ros):
+    bench = Bench(rear_sensors=True, depth_required=True)
+    bench.ground(behind=True)
+    bench.ask(-0.2)
+    time.sleep(0.6)  # past max_age_s
+    bench.ground(behind=True, source=GroundReport.CAMERA)
+    bench.node.tick()
+    assert bench.requests[-1].reason == "Nothing watching behind, slowing down"
+    assert not bench.requests[-1].stop
+    bench.node.destroy_node()
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_warning_when_nothing_has_said_which_way(ros, asked):
+    bench = Bench(rear_sensors=True)
+    logger = bench.node.get_logger()
+    logger.warning = lambda text, **_: bench.warnings.append(text)
+    if asked:
+        bench.ask(0.2)
+    bench.node.check_way_asked()
+    assert bool(bench.warnings) is not asked
+    assert asked or "cmd_vel" in bench.warnings[0]
+    bench.node.destroy_node()

@@ -9,18 +9,34 @@ decide nothing until the device turns that way. The mode, the user's commands, m
 position and link are the device's own and are shared. Used by core_node with rear_sensors true;
 without it DecisionCore and Monitor are as they were.
 
+The way changes at the first request for it, so a stop for that way is never decided late. A yes
+to stairs down stays with the way it was given while the device is pitched on that flight: one
+request the other way and back must not stop it half-way down. Off a flight a change of way drops
+it, and the user is asked again.
+
 Pure Python, no ROS.
 """
 
 import math
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import replace
 
-from mana_core.decision import DecisionCore, MotionReport, Mount
+from mana_core.decision import (
+    SOMEONE_NEAR,
+    SOUND_NAMES,
+    Command,
+    DecisionCore,
+    MotionReport,
+    Mount,
+)
 from mana_core.monitor import Monitor
+from mana_core.proprio import ProprioDetector
 
 # slower than this either way is standing still: the way last driven stays
 MOVING_MPS = 0.01
+# the drive faults' times in the core's _seen_at: the device's own, taken along at a change of way
+DRIVE_FAULTS = ("actuator_fault", "overcurrent")
 
 
 def way(speed_mps: float, behind: bool) -> bool:
@@ -32,6 +48,14 @@ def way(speed_mps: float, behind: bool) -> bool:
     return behind
 
 
+def said_behind(text: str) -> str:
+    """What the core says, for the way behind. Where a sound comes from and where someone is
+    sensed are told from the device, not from the way it drives, and stay as they are."""
+    if text.startswith((SOMEONE_NEAR, *(f"A {name} " for name in SOUND_NAMES.values()))):
+        return text
+    return text.replace("ahead", "behind")
+
+
 def mirrored(m: MotionReport) -> MotionReport:
     """The device's tilt as seen going backwards: its nose down is the way it goes up."""
     return replace(m, pitch_rad=-m.pitch_rad, roll_rad=-m.roll_rad)
@@ -39,10 +63,11 @@ def mirrored(m: MotionReport) -> MotionReport:
 
 class _TwoWay:
     VIEW: tuple[str, ...] = ()  # the attributes each way has its own of
+    SHARED: tuple[str, ...] = ()  # and the device's. Every attribute is in one of the two (a test)
 
     def _start(self, rear_mount: Mount) -> None:
         self.behind = False
-        self._other = {name: {} for name in self.VIEW}
+        self._other = {name: deepcopy(getattr(self, name)) for name in self.VIEW}
         self._other["mount"] = rear_mount
 
     def _swap(self) -> None:
@@ -64,12 +89,71 @@ class _TwoWay:
 
 
 class TwoWayCore(_TwoWay, DecisionCore):
-    VIEW = ("ground", "ground_own", "obstacles", "tracks", "_latch", "_edge", "_seen_at")
+    VIEW = (
+        "mount",
+        # what the sensors report, and the stops held for it
+        "ground",
+        "ground_own",
+        "obstacles",
+        "tracks",
+        "_latch",
+        "_edge",
+        "_seen_at",
+        "_depth_step",
+        "_slow_last",
+        # stairs down: the question, the yes and where they are
+        "asking_down",
+        "down_ok",
+        "down_went",
+        "down_seen_at",
+        "asked_at",
+        "down_riser_at",
+        "down_really_at",
+        "down_start_m",
+        "down_flight_m",
+        "down_yes_m",
+    )
+    SHARED = (
+        "limits",
+        "now",
+        "tree",
+        "decision",
+        "mode",
+        "mode_changed_at",
+        "step_seen_at",
+        "slip_seen_at",
+        "moving_speed",
+        "travelled_m",
+        "stopped_at",
+        "sent_stop",
+        "sent_speed",
+        "_was_stop",
+        "motion",  # mirrored at a change of way
+        "proprio",  # started afresh at a change of way: its pitches were for the other front
+        "tilted",
+        "level_since",
+        "positions",
+        "links",
+        "presence",
+        "sounds",
+        "health",
+        "_fault_open",
+        "automatic",
+        "stopped_by_user",
+        "user_mode",
+        "user_speed",
+    )
 
     def __init__(self, limits=None, mount=None, rear_mount=None):
         super().__init__(limits, mount)
-        self._start(rear_mount or self.mount)
-        self._other["_depth_step"] = None
+        # the centre of mass as seen going backwards, as the tilt is (mirrored): without this the
+        # tip-over margin is taken at the wrong edge (review of #388)
+        rear = replace(
+            rear_mount or self.mount,
+            com_fore_m=-self.mount.com_fore_m,
+            com_left_m=-self.mount.com_left_m,
+        )
+        self._start(rear)
         self._left_at = 0.0  # travelled_m when the way not driven was left
 
     def on_ground(self, report, behind: bool = False) -> None:
@@ -83,25 +167,53 @@ class TwoWayCore(_TwoWay, DecisionCore):
     def on_motion(self, report) -> None:
         super().on_motion(mirrored(report) if self.behind else report)
 
+    def on_command(self, command, trust: float) -> None:
+        super().on_command(command, trust)
+        if command in (Command.STOP, Command.NO):  # takes back a yes kept for the other way too
+            self._other["down_ok"] = False
+
+    def tick(self, now: float):
+        if now < self.now:  # the clock went back: what was kept for the other way is gone
+            self._other["down_ok"] = False
+        decision = super().tick(now)
+        if self._level_held():  # a landing or the bottom: the next flight is asked again
+            self._other["down_ok"] = False
+        return decision
+
     def look(self, behind: bool) -> None:
         if behind == self.behind:
             return
+        if not self._descending():  # not on a flight: taking the yes back is safe, ask again
+            self.down_ok = self.down_went = self.asking_down = False
+            self.down_seen_at = self.asked_at = -math.inf
+        faults = {name: at for name, at in self._seen_at.items() if name in DRIVE_FAULTS}
         left, self._left_at = self._left_at, self.travelled_m
         self._swap()
         self.behind = behind
+        self._seen_at.update(faults)
         # a held edge stays as far off as it was when left: the device has only gone away from it
         gone = self.travelled_m - left
         self._edge = {name: at + gone for name, at in self._edge.items()}
         self.tracks.clear()  # an obstacle's approach is told from reports made while looking at it
+        if self.proprio is not None:
+            self.proprio = ProprioDetector()
         if self.motion is not None:
             self.motion = mirrored(self.motion)
-        # a yes to stairs down was for the stairs the way it was going: taking it back is safe
-        self.down_ok = self.down_went = self.asking_down = False
-        self.down_seen_at = self.asked_at = -math.inf
 
 
 class TwoWayMonitor(_TwoWay, Monitor):
-    VIEW = ("ground", "obstacles")
+    VIEW = (
+        "mount",
+        "ground",
+        "obstacles",
+        "said_yes",
+        "foot_ok",
+        "stairs_seen",
+        "yes_seen",
+        "asking",
+        "asked_at",
+    )
+    SHARED = ("lim", "links", "user_stop", "manual", "motion", "now", "overrides")
 
     def __init__(self, limits=None, mount=None, rear_mount=None):
         super().__init__(limits, mount)
@@ -118,12 +230,31 @@ class TwoWayMonitor(_TwoWay, Monitor):
     def on_motion(self, report) -> None:
         super().on_motion(mirrored(report) if self.behind else report)
 
+    def on_command(self, command, trust: float) -> None:
+        super().on_command(command, trust)
+        if command in (Command.STOP, Command.NO):
+            self._other.update(said_yes=False, foot_ok=False)
+
+    def check(self, now: float, stop: bool, speed_limit: float, asking: bool = False):
+        if now < self.now:  # the clock went back, for the way not driven too
+            self._other.update(said_yes=False, foot_ok=False)
+        return super().check(now, stop, speed_limit, asking)
+
     def look(self, behind: bool) -> None:
         if behind == self.behind:
             return
+        m = self.motion
+        on_flight = (  # as the core: the yes is kept while pitched on its flight
+            self.said_yes
+            and m is not None
+            and self._fresh(m, self.now)
+            and m.pitch_rad > self.lim.level_rad
+        )
+        if not on_flight:
+            self.said_yes = self.foot_ok = False
+            self.stairs_seen = self.yes_seen = self.asked_at = -math.inf
+            self.asking = False
         self._swap()
         self.behind = behind
         if self.motion is not None:
             self.motion = mirrored(self.motion)
-        self.said_yes = self.foot_ok = False
-        self.stairs_seen = self.yes_seen = self.asked_at = -math.inf

@@ -5,24 +5,29 @@ import math
 
 import pytest
 from mana_core.decision import (
+    ASK_DOWN,
+    DRIVE_FAULT,
+    Command,
     DecisionCore,
     Ground,
     GroundReport,
+    HealthReport,
     Mode,
     MotionReport,
     Mount,
     ObstacleReport,
     Source,
 )
-from mana_core.two_way import TwoWayCore, TwoWayMonitor, mirrored, way
+from mana_core.monitor import Monitor
+from mana_core.two_way import TwoWayCore, TwoWayMonitor, mirrored, said_behind, way
 
 # a chair 0.74 m long ahead of its centre and 0.46 m behind, sensors 0.45 m either way
 AHEAD = Mount(front_wheels_m=0.74, front_tracks_m=0.74, camera_m=0.45, depth_camera_m=0.45)
 BEHIND = Mount(front_wheels_m=0.46, front_tracks_m=0.92, camera_m=0.45, depth_camera_m=0.45)
 
 
-def ground(t, kind=Ground.FLAT, d=math.nan, source=Source.DEPTH_CAMERA, seen=math.nan):
-    return GroundReport(t, 0.9, source, kind, d, math.nan, seen)
+def ground(t, kind=Ground.FLAT, d=math.nan, source=Source.DEPTH_CAMERA, step=math.nan):
+    return GroundReport(t, 0.9, source, kind, d, step)
 
 
 class Drive:
@@ -30,15 +35,19 @@ class Drive:
 
     def __init__(self, core):
         self.core, self.t = core, 0.0
+        self.pitch = None  # the device's nose down, when it reports its motion
         self.ahead = {Source.CAMERA: (Ground.FLAT,), Source.DEPTH_CAMERA: (Ground.FLAT,)}
         self.behind = dict(self.ahead)
 
     def run(self, seconds=0.5):
         for _ in range(round(seconds * 10)):
             self.t += 0.1
+            if self.pitch is not None:
+                self.core.on_motion(MotionReport(self.t, 1.0, self.pitch, 0.0))
             for back, seen in ((False, self.ahead), (True, self.behind)):
                 for source, reading in seen.items():
-                    report = ground(self.t, *reading[:2], source=source)
+                    kind, d, step = (*reading, math.nan, math.nan)[:3]
+                    report = ground(self.t, kind, d, source, step)
                     if isinstance(self.core, TwoWayCore):
                         self.core.on_ground(report, back)
                     elif not back:
@@ -150,3 +159,170 @@ def test_the_monitor_looks_the_same_way_as_the_core():
     assert not monitor.check(1.0, False, 0.3).stop
     monitor.look(True)
     assert monitor.check(1.1, False, 0.3).stop
+
+
+# ---- review of #388
+
+TIPPY = Mount(
+    com_height_m=1.0, com_fore_m=0.2, com_left_m=0.05, wheel_base_m=0.6, wheel_track_m=0.6
+)
+
+
+@pytest.mark.parametrize("pitch_deg, roll_deg", [(3, 1), (-3, -1), (5, -2), (0, 0)])
+def test_the_tip_over_margin_is_the_same_whichever_way_it_looks(pitch_deg, roll_deg):
+    pose = MotionReport(0.1, 1.0, math.radians(pitch_deg), math.radians(roll_deg))
+    cores = DecisionCore(None, TIPPY), TwoWayCore(None, TIPPY, TIPPY), TwoWayCore(None, TIPPY)
+    cores[2].look(True)
+    decisions = []
+    for core in cores:
+        core.on_motion(pose)
+        decisions.append(core.tick(0.1))
+    plain, ahead, behind = (core._tip_margin_deg() for core in cores)
+    assert ahead == pytest.approx(plain) and behind == pytest.approx(plain)
+    assert decisions[2].stop == decisions[0].stop
+    cores[2].look(False)
+    assert cores[2]._tip_margin_deg() == pytest.approx(plain)
+
+
+def down_a_flight():
+    """Stairs down 0.8 m ahead seen by both sensors, a yes, then pitched on the flight."""
+    drive = Drive(TwoWayCore(None, AHEAD, BEHIND))
+    stairs = (Ground.STAIRS_DOWN, 0.8, 0.17)
+    drive.ahead = {Source.CAMERA: stairs, Source.DEPTH_CAMERA: stairs}
+    drive.pitch = 0.0
+    assert drive.run(1.0).reason == ASK_DOWN
+    drive.core.on_command(Command.YES, 1.0)
+    drive.pitch = 0.4
+    assert drive.run(1.0).reason == "Going down the stairs on tracks"
+    return drive
+
+
+@pytest.mark.parametrize("behind_s", [0.1, 3.0])
+def test_a_look_behind_on_a_flight_keeps_the_yes_to_stairs_down(behind_s):
+    drive = down_a_flight()
+    drive.core.look(True)
+    assert not drive.core.down_ok  # no yes for what is behind
+    assert not drive.run(behind_s).stop
+    drive.core.look(False)
+    d = drive.run(0.1)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+
+
+@pytest.mark.parametrize("command", [Command.NO, Command.STOP])
+def test_a_no_or_a_stop_while_looking_behind_takes_the_kept_yes_back(command):
+    drive = down_a_flight()
+    drive.core.look(True)
+    drive.core.on_command(command, 1.0)
+    drive.core.look(False)
+    assert not drive.core.down_ok
+
+
+def test_a_landing_reached_while_looking_behind_ends_the_kept_yes():
+    drive = down_a_flight()
+    drive.core.look(True)
+    drive.pitch = 0.0
+    drive.run(drive.core.limits.level_hold_s + 0.5)
+    drive.pitch = 0.4  # another slope: not the flight the yes was for
+    drive.core.look(False)
+    assert not drive.core.down_ok
+
+
+def test_a_clock_that_went_back_ends_the_kept_yes():
+    drive = down_a_flight()
+    drive.core.look(True)
+    drive.t = 0.0
+    drive.run(0.5)
+    drive.core.look(False)
+    assert not drive.core.down_ok
+
+
+def monitor_down_a_flight():
+    monitor = TwoWayMonitor(None, AHEAD, BEHIND)
+    monitor.check(1.0, True, 0.0, asking=True)
+    monitor.on_command(Command.YES, 1.0)
+    monitor.on_motion(MotionReport(1.0, 1.0, 0.4, 0.0))
+    monitor.on_ground(ground(1.0, Ground.STAIRS_DOWN, 0.1, step=0.17))
+    assert not monitor.check(1.0, False, 0.3).stop
+    return monitor
+
+
+def test_the_monitor_keeps_the_yes_on_a_flight_too():
+    monitor = monitor_down_a_flight()
+    monitor.look(True)
+    assert not monitor.said_yes
+    monitor.check(1.1, False, 0.3)
+    monitor.look(False)
+    assert monitor.said_yes and not monitor.check(1.2, False, 0.3).stop
+
+
+@pytest.mark.parametrize("command", [Command.NO, Command.STOP])
+def test_a_no_or_a_stop_takes_the_monitor_s_kept_yes_back(command):
+    monitor = monitor_down_a_flight()
+    monitor.look(True)
+    monitor.on_command(command, 1.0)
+    monitor.look(False)
+    assert not monitor.said_yes and not monitor.foot_ok
+
+
+def test_a_monitor_yes_given_level_does_not_outlive_a_change_of_way():
+    monitor = TwoWayMonitor(None, AHEAD, BEHIND)
+    monitor.check(1.0, True, 0.0, asking=True)
+    monitor.on_command(Command.YES, 1.0)
+    monitor.look(True)
+    monitor.look(False)
+    assert not monitor.said_yes
+
+
+def test_a_stop_behind_is_decided_at_the_first_tick_after_a_change_of_way():
+    drive = Drive(TwoWayCore(None, AHEAD, BEHIND))
+    drive.behind[Source.DEPTH_CAMERA] = (Ground.DROP, 0.3)
+    assert not drive.run(1.0).stop
+    drive.core.look(True)
+    assert drive.core.tick(drive.t).stop
+
+
+def test_a_drive_fault_is_held_as_long_whichever_way_the_device_turns():
+    core = TwoWayCore(None, AHEAD, BEHIND)
+    core.on_health(HealthReport(0.1, 1.0, actuator_fault=True))
+    assert core.tick(0.1).reason == DRIVE_FAULT
+    core.look(True)
+    core.on_health(HealthReport(0.3, 1.0))  # reported clear, well within fault_hold_s
+    assert core.tick(0.3).reason == DRIVE_FAULT
+
+
+def test_the_bump_detector_does_not_carry_one_way_s_pitch_into_the_other():
+    mount = Mount(proprio_vote=True, top_mps=1.0)
+    core = TwoWayCore(None, mount, mount)
+    core.on_motion(MotionReport(0.1, 1.0, 0.2, 0.0))
+    before = core.proprio
+    core.look(True)
+    assert core.proprio is not before and core.proprio.vote is None
+
+
+@pytest.mark.parametrize(
+    "mount", [Mount(), Mount(proprio_vote=True, top_mps=1.0)], ids=["plain", "proprio"]
+)
+def test_every_attribute_of_the_core_and_the_monitor_is_named_per_way_or_shared(mount):
+    """A new attribute of DecisionCore or Monitor must be put in two_way.py's VIEW (each way has
+    its own) or SHARED (the device's): left out, it would be shared without anyone choosing so."""
+    for plain, two in ((DecisionCore, TwoWayCore), (Monitor, TwoWayMonitor)):
+        assert not set(two.VIEW) & set(two.SHARED)
+        assert set(vars(plain(None, mount))) == set(two.VIEW) | set(two.SHARED), plain.__name__
+
+
+@pytest.mark.parametrize(
+    "ahead, behind",
+    [
+        ("Obstacle ahead, stopping", "Obstacle behind, stopping"),
+        ("Drop ahead, stopping", "Drop behind, stopping"),
+        ("Stairs ahead, changing to tracks", "Stairs behind, changing to tracks"),
+        (ASK_DOWN, "Stairs down behind. Say yes to go down on tracks"),
+        ("Cannot see the ground ahead, slowing down", "Cannot see the ground behind, slowing down"),
+        # a sound's place and a sensed person's zone are told from the device, not the way driven
+        ("A siren ahead, slowing down", "A siren ahead, slowing down"),
+        ("Someone may be near (room ahead), slowing down",) * 2,
+        ("Level ground", "Level ground"),
+    ],
+)
+def test_what_is_said_of_the_way_behind(ahead, behind):
+    assert said_behind(ahead) == behind
