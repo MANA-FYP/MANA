@@ -61,3 +61,12 @@ Gazebo simulation models (campus5 world)
   (https://creativecommons.org/licenses/by/4.0/), as its Fuel page states. The owner, name,
   licence and link of every model, and the changes made to them, are listed in
   src/mana_sim/docs/campus5_world.md (Models and licences).
+
+Simulation assets (src/mana_sim). The textures, signs and meshes of the city world
+(models/mana_city) are drawn by our own code (mana_sim/city_art.py). Without --walkers the city
+world needs no download. The asset below is not in this repository.
+
+Gazebo Fuel: actor (the walking person of the campus and city worlds, --walkers only)
+  Its address is WALK_MESH in src/mana_sim/mana_sim/campus.py. Gazebo downloads it on first use.
+  Licence: Creative Commons Attribution 4.0 (CC BY 4.0), as stated in Fuel's record
+  https://creativecommons.org/licenses/by/4.0/

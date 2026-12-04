@@ -1,0 +1,35 @@
+"""sahara_node: the core's request, as SAHARA's mode."""
+
+from pathlib import Path
+
+import pytest
+import rclpy
+from geometry_msgs.msg import Twist, Vector3
+from mana_sim.sahara_node import SaharaNode
+from rclpy.parameter import Parameter
+
+from mana_msgs.msg import DriveRequest
+
+MOUNTS = str(Path(__file__).resolve().parents[1] / "config" / "sahara_mounts.yaml")
+
+
+@pytest.fixture
+def node():
+    rclpy.init()
+    node = SaharaNode(parameter_overrides=[Parameter("mounts", value=MOUNTS)])
+    yield node
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+@pytest.mark.parametrize("stop, sent", [(True, []), (False, ["stair"])])
+def test_a_chair_pushed_back_goes_to_stair_mode_only_if_the_core_asks_for_no_stop(node, stop, sent):
+    modes, clock = [], [0.0]
+    node.mode_pub.publish = lambda m: modes.append(m.data)
+    node.now = lambda: clock[0]
+    for i in range(40):
+        clock[0] = 1.0 + i / 20
+        node.on_request(DriveRequest(mode=DriveRequest.TRACKS, stop=stop))
+        node.on_command(Twist(linear=Vector3(x=-0.15)))
+        node.tick()
+    assert modes == sent

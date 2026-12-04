@@ -1,0 +1,15 @@
+# core_node's parameters on the SAHARA wheelchair (launch/sahara.launch.py). Where its ends and
+# sensors are comes from sahara_mounts.yaml, put on top of these by the launch file.
+mana_core:
+  ros__parameters:
+    use_sim_time: true
+    # ground and obstacle reports from behind are read while it reverses (mana_core/two_way.py)
+    rear_sensors: true
+    # SAHARA's top speed on wheels (sahara_controller max_linear_speed); the reaction is the
+    # simulated chair's, the deceleration the tracks' plugin limit. Neither is measured on SAHARA
+    top_mps: 1.0
+    reaction_s: 0.5
+    decel_mps2: 1.0
+    switch_s: 4.0  # the arms take about 3.5 s to change mode: keep equal to depth_node's
+    ground_sensors: 2  # a camera and a 3D camera, each way
+    depth_required: true
