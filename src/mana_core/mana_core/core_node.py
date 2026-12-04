@@ -191,7 +191,10 @@ class CoreNode(Node):
         before = self.steer.side
         shifts = (m.left_shift_m, m.right_shift_m)  # sideways: the same from the front
         what = self.ahead_name(now)
-        if said := self.steer.on_frame(left, ahead, right, now, self.queue, what, shifts):
+        stopped = self.core.decision.stop
+        if said := self.steer.on_frame(
+            left, ahead, right, now, self.queue, what, shifts, stopped=stopped
+        ):
             self.queue.push(said, now)
             if self.steer.side:  # "Obstacle ahead, move left a little." says the slow-down too
                 self.queue.waiting = [w for w in self.queue.waiting if w.text not in STEER_SAYS]
@@ -224,7 +227,7 @@ class CoreNode(Node):
             r
             for r in self.core.obstacles.values()
             if r.label
-            and r.label != d.NARROW_PASSAGE
+            and r.label not in d.PASSING
             and r.trust >= lim.min_trust
             and 0.0 <= now - r.stamp <= lim.max_age_s
         ]

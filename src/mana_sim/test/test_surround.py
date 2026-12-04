@@ -1,0 +1,143 @@
+"""The all-round view of a robot (surround.py): points from its side 3D cameras and lidar, what the
+core is told, what the gate holds back, and walkers followed by the lidar. No ROS, no Gazebo.
+
+The cases are the megabot's misses in Gazebo (4 Dec): people passed with 2 cm to spare while it
+went round them, a person met at a front corner while it turned, and a person who walked into
+its path 0.1 m ahead of the moving robot."""
+
+import math
+
+import numpy as np
+import pytest
+
+from mana_sim import surround as sr
+
+FP = sr.Footprint(front_m=0.35, rear_m=0.53, half_m=0.37)
+ST = sr.DEFAULTS
+
+
+def person(x, y, r=0.2, n=40):
+    """The ground-plane points of a person's outline (a circle) at (x, y)."""
+    a = np.linspace(0.0, 2.0 * math.pi, n, endpoint=False)
+    return np.stack([x + r * np.cos(a), y + r * np.sin(a)], 1)
+
+
+# ---- points
+
+
+def test_a_camera_looking_straight_down_sees_the_floor_at_ground_level():
+    mount = sr.Mount(0.0, 0.5, 1.0, 0.0, math.pi / 2)
+    pts = sr.points(np.ones((60, 80)), 50.0, 50.0, 39.5, 29.5, mount)
+    assert np.allclose(pts[:, 2], 0.0, atol=1e-9)
+    assert sr.solid(pts, FP).shape == (0, 2)  # the floor is not an obstacle
+
+
+def test_a_camera_turned_left_puts_what_it_sees_on_the_left():
+    mount = sr.Mount(0.0, 0.4, 0.5, math.pi / 2, 0.0)
+    depth = np.full((3, 3), np.nan)
+    depth[1, 1] = 1.0  # the middle pixel, straight out of the camera
+    pts = sr.points(depth, 10.0, 10.0, 1.0, 1.0, mount, stride=1)
+    assert pts == pytest.approx(np.array([[0.0, 1.4, 0.5]]))
+
+
+def test_a_level_lidar_scan_becomes_points_at_its_height():
+    pts = sr.scan_points([1.0, math.inf, 2.0], -0.1, 0.1, sr.Mount(0.26, 0.0, 0.72), 0.1, 4.0)
+    assert len(pts) == 2 and np.allclose(pts[:, 2], 0.72)
+    assert pts[1] == pytest.approx([0.26 + 2.0 * math.cos(0.1), 2.0 * math.sin(0.1), 0.72])
+
+
+def test_the_robot_itself_and_a_ramp_ahead_are_not_solid_but_a_box_is():
+    own = np.array([[0.2, 0.3, 0.4], [-0.4, -0.3, 0.2]])  # wheels and body, inside the footprint
+    ramp = np.array([[0.35 + d, 0.0, 0.08 * d] for d in np.linspace(0.1, 1.5, 15)])
+    box = np.array([[0.9, 0.0, 0.3]] * 3)
+    xy = sr.solid(np.concatenate([own, ramp, box]), FP)
+    assert xy == pytest.approx(np.array([[0.9, 0.0]] * 3))
+
+
+# ---- what the core is told
+
+
+def test_something_in_the_path_is_told_from_the_front():
+    r = sr.report(person(1.2, 0.3), FP)
+    assert r.label == "" and r.distance_m == pytest.approx(1.2 - 0.2 - 0.35, abs=0.02)
+
+
+def test_a_person_alongside_is_close_beside_and_one_further_out_is_nothing():
+    # the warehouse: people passed 2 cm from the robot's side were out of the front camera's view
+    r = sr.report(person(-0.1, 0.37 + 0.02 + 0.2), FP)
+    assert (r.distance_m, r.label) == (0.0, sr.BESIDE) and r.bearing_rad > 0
+    assert sr.report(person(-0.1, -(0.37 + 0.5 + 0.2)), FP) == sr.NOTHING
+
+
+def test_something_just_outside_the_path_ahead_is_a_narrow_passage():
+    r = sr.report(person(0.9, 0.37 + 0.2 + 0.2), FP)
+    assert r.label == sr.NARROW_PASSAGE and 0.3 < r.distance_m < 0.5
+
+
+def test_nothing_near_is_told_as_a_clear_path():
+    assert sr.report(np.zeros((0, 2)), FP) == sr.NOTHING
+
+
+# ---- what the gate holds back
+
+
+def test_a_turn_that_swings_a_front_corner_into_a_person_is_held_and_the_forward_speed_kept():
+    # the warehouse: p3 met at a front corner as the robot turned; turning right swings the front
+    # left corner forward
+    near = person(0.35 + 0.05 + 0.2, 0.37 - 0.1)
+    fwd, turn, why = sr.hold(near, FP, 0.0, -0.3)
+    assert (fwd, turn, why) == (0.0, 0.0, sr.HELD_TURN)
+    beside = person(0.25, -(0.37 + 0.06 + 0.2))  # by the right side's front, 6 cm off
+    fwd, turn, why = sr.hold(beside, FP, 0.36, -0.3)
+    assert (fwd, turn, why) == (0.36, 0.0, sr.HELD_TURN)
+
+
+def test_driving_into_something_is_held_and_turning_away_is_not():
+    wall = np.array([[0.35 + 0.15, y] for y in np.linspace(-1.0, 1.0, 41)])
+    assert sr.hold(wall, FP, 0.5, 0.0) == (0.0, 0.0, sr.HELD_FORWARD)
+    assert sr.hold(wall, FP, -0.2, 0.0) == (-0.2, 0.0, "")  # reversing away
+
+
+def test_a_clear_way_and_a_parallel_pass_are_left_alone():
+    assert sr.hold(np.zeros((0, 2)), FP, 0.5, 0.2) == (0.5, 0.2, "")
+    wall = np.array([[x, 0.37 + 0.08] for x in np.linspace(-1.0, 2.0, 61)])  # 8 cm off the side
+    assert sr.hold(wall, FP, 0.5, 0.0) == (0.5, 0.0, "")  # driving along it brings it no nearer
+
+
+# ---- walkers
+
+
+def walk(tracker, start, v, steps=6, dt=0.1, t0=0.0):
+    for k in range(steps):
+        t = t0 + k * dt
+        tracker.update(t, person(start[0] + v[0] * t, start[1] + v[1] * t, n=12))
+    return t
+
+
+def test_a_walker_is_followed_with_their_speed_and_a_wall_is_not_a_walker():
+    tr = sr.Tracker()
+    walk(tr, (2.0, 2.0), (0.0, -0.4))
+    (w,) = tr.moving()
+    assert (w.vx, w.vy) == pytest.approx((0.0, -0.4), abs=0.02)
+    wall = np.array([[3.0, y] for y in np.linspace(-2.0, 2.0, 80)])
+    assert tr.clusters(wall) == []
+
+
+def test_a_person_walking_into_the_path_is_met_before_they_come_in():
+    # mws2: p2 walked from 2.2 m left towards the path for 3.4 s while MANA said "Level ground"
+    tr = sr.Tracker()
+    t = walk(tr, (1.5, 2.2), (0.0, -0.4))
+    ahead = sr.meeting(tr.moving(), (0.5 * t, 0.0, 0.0), FP, 0.5, 0.0)
+    assert 0.5 < ahead < 2.0  # met within the slow-down distance, before they step in
+    standing = sr.meeting(tr.moving(), (1.5, 0.0, 0.0), FP, 0.0, 0.0)
+    assert standing == 0.0  # and walking into a standing robot: hold it stopped
+    assert sr.meeting(tr.moving(), (0.0, 0.0, 0.0), FP, 0.0, 0.0) == math.inf  # passing ahead
+
+
+def test_a_walker_going_away_or_passing_well_beside_is_not_met():
+    tr = sr.Tracker()
+    t = walk(tr, (1.5, 0.8), (0.0, 0.5))  # walking away to the left
+    assert sr.meeting(tr.moving(), (0.0, 0.0, 0.0), FP, 0.5, 0.0) == math.inf
+    tr = sr.Tracker()
+    t = walk(tr, (3.0, 1.5), (-0.5, 0.0))  # coming the other way 1.5 m to the side
+    assert sr.meeting(tr.moving(), (0.5 * t, 0.0, 0.0), FP, 0.5, 0.0) == math.inf
