@@ -151,3 +151,15 @@ def detector_confirmed(label: str, distance_m: float, seen: list[tuple[float, st
         and lab not in (sr.BESIDE, sr.NARROW_PASSAGE)
         for d, lab in seen
     )
+
+
+def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:
+    """The motion the walkers are checked against (surround.meeting): the motion the driver asks
+    for, not the one last sent; None when the driver asks the chair to stand. Checked against
+    the last command sent, a standing chair was stopped over and over while it stood, for people
+    walking by on the corridor's other side (Gazebo, campus5, 5 Dec): a stop changes nothing for
+    a chair that is not asked to move, and one asked to move is checked for that move."""
+    fwd, turn = asked
+    if abs(fwd) < 1e-3 and abs(turn) < 1e-3:
+        return None
+    return fwd, turn

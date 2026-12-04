@@ -129,3 +129,11 @@ def test_the_detector_only_names_what_the_3d_sensors_find_except_glass():
     assert sv.detector_confirmed("person", 2.4, [(2.0, "obstacle")])  # the 3D camera's person
     assert not sv.detector_confirmed("person", 2.4, [(4.0, "")])  # something else, further on
     assert sv.detector_confirmed("glass", 1.2, [])  # the 3D sensors see through glass
+
+
+def test_walkers_are_checked_against_the_move_the_driver_asks_for():
+    """Gazebo, campus5, 5 Dec: standing, waiting, the chair was stopped over and over for people
+    walking by on the corridor's other side (the check took the standing command)."""
+    assert sv.walker_check((0.0, 0.0)) is None
+    assert sv.walker_check((0.4, 0.0)) == (0.4, 0.0)
+    assert sv.walker_check((0.0, 0.3)) == (0.0, 0.3)

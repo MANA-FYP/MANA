@@ -116,6 +116,7 @@ class SaharaGate(RobotGate):
         self.mode_sent, self.mode_at = "", -math.inf
         self.heights: dict[str, float] = {}
         self.solid = (-math.inf, np.zeros((0, 2)), False)  # (time, travel-frame points, reversed)
+        self.asked = (0.0, 0.0)
         self.seen3d: dict[str, tuple[float, float, str]] = {}  # 3D reports: (time, m, label)
         self.drops = (-math.inf, np.zeros((0, 2)), False)  # the same for edges (sahara_view.drops)
         pub = self.create_publisher
@@ -289,10 +290,11 @@ class SaharaGate(RobotGate):
         self.drops = (now, sv.drops(pts, sv.contact(self.arm, self.reversed)), self.reversed)
         found = sr.report(xy, fp, st)
         pose = self.pose_at(now)
-        if pose is not None:
+        motion = sv.walker_check(self.asked)
+        if pose is not None and motion is not None:
             x, y, yaw = pose
             yaw += math.pi if self.reversed else 0.0
-            ahead = sr.meeting(self.tracker.moving(), (x, y, yaw), fp, *self.sent, st)
+            ahead = sr.meeting(self.tracker.moving(), (x, y, yaw), fp, *motion, st)
             if ahead < found.distance_m or (found.label and ahead <= st.ahead_max_m):
                 found = sr.Report(ahead, 0.0, "")
                 walkers = [
@@ -333,6 +335,7 @@ class SaharaGate(RobotGate):
             )
         )
         self.reversed = plan.reversed
+        self.asked = (plan.forward, plan.turn)  # what the driver (or the flight) asks for
         stair = self.status.upper().startswith("STAIR")
         # the plan as the driver's command for the gate: fresh while the plan is
         fwd, turn = gate((plan.forward, plan.turn), now, req, self.request_at, now, self.lim)
