@@ -46,6 +46,14 @@ Dropping objects, clearing them, start points, missions, posture changes and "go
 time, in order, off the websocket loop, so a slow Gazebo call or path plan does not hold up the
 keys or the MANA switch.
 
+X takes the dropped objects away; a dropped person stays (Gazebo refuses to remove an actor:
+"is not a model or a light") and is still counted if the chair drives into them. A dropped person
+uses the standing clip's file as its skin: with the walking skin and the standing clip added to it,
+the renderer did not find the clip and the person walked on the spot. A start point begins a new
+drive: the counters start from zero, and nothing is counted in the first second (the odometry can
+still give the pose from before the move). For recordings, `chase_width:=`, `chase_height:=`,
+`chase_hz:=` and `jpeg_quality:=` set the chase view (defaults 800, 450, 30, 60).
+
 ## Measured (in simulation, lab PC, 5 Dec 2026)
 
 Gazebo rendered on the lab's GPU (RTX 4000 Ada, EGL) in a container. Page in Chrome on a laptop
