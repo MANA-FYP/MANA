@@ -1,0 +1,158 @@
+"""The browser game's rules (mana_sim.game): no ROS, no Gazebo."""
+
+import math
+
+import numpy as np
+import pytest
+
+from mana_sim import game as g
+
+
+def test_keys_give_bounded_speeds():
+    assert g.drive_command(1, 0) == (g.WALK_MPS, 0.0)
+    assert g.drive_command(1, 0, fast=True) == (g.FAST_MPS, 0.0)
+    assert g.drive_command(-1, 1) == (-g.REVERSE_MPS, g.TURN_RPS)
+    assert g.drive_command(5, -5) == (g.WALK_MPS, -g.TURN_RPS)
+    assert g.drive_command(float("nan"), float("inf")) == (0.0, 0.0)
+
+
+def test_mana_on_sends_the_gate_output_and_off_the_driver():
+    driver, gate = (0.6, 0.2), (0.0, 0.2)
+    assert g.chair_command(True, driver, gate) == gate
+    assert g.chair_command(True, driver, None) == (0.0, 0.0)  # the gate silent: stand still
+    assert g.chair_command(False, driver, gate) == driver
+
+
+@pytest.mark.parametrize(
+    "request_, state, pct",
+    [
+        (None, "WAIT", 0),
+        ((True, 0.0, "Person ahead", 0), "STOP", 0),
+        ((False, 0.3, "Narrow passage", 0), "SLOW", 30),
+        ((False, 1.0, "Level ground", 0), "GO", 100),
+        ((False, 1.0, "Stairs up", 1), "STOP", 0),  # tracks asked for: the gate holds
+    ],
+)
+def test_the_hud_reads_the_drive_request(request_, state, pct):
+    d = g.decision(request_)
+    assert (d.state, d.percent) == (state, pct)
+
+
+def test_posture_changes_only_where_mana_allows():
+    level = (False, 1.0, "Level ground", 0)
+    assert g.mode_allowed("drive", 0.8, 0.3, None) == (True, "")
+    assert g.mode_allowed("stand", 0.5, 0.0, level) == (False, "stop first")
+    assert g.mode_allowed("recline", 0.0, math.radians(8), level) == (False, "not on a slope")
+    assert g.mode_allowed("stand", 0.0, 0.0, level)[0]
+    assert g.mode_allowed("stair", 0.0, 0.0, level) == (False, "no stairs or step in front")
+    assert g.mode_allowed("stair", 0.0, 0.0, (True, 0.0, "Drop ahead, stop", 0))[0]
+    assert g.mode_allowed("stair", 0.0, 0.0, (False, 0.3, "Stairs up", 1))[0]
+    assert not g.mode_allowed("fly", 0.0, 0.0, level)[0]
+
+
+def test_the_chase_camera_sits_behind_and_above_looking_at_the_chair():
+    o = g.Orbit(yaw=0.0, pitch=0.5, dist=4.0)
+    x, y, z, pitch, yaw = g.chase_pose(10.0, 5.0, 0.0, math.pi / 2, o)
+    assert x == pytest.approx(10.0) and y == pytest.approx(5.0 - 4.0 * math.cos(0.5))
+    assert z == pytest.approx(g.TARGET_UP + 4.0 * math.sin(0.5))
+    assert (pitch, yaw) == (pytest.approx(0.5), math.pi / 2)
+    # a wall 0.8 m behind and a ceiling 2 m up: it goes up and looks down more steeply
+    x, y, z, pitch, _ = g.chase_pose(0.0, 0.0, 0.0, 0.0, o, back_max=0.8, up_max=2.0)
+    assert x == pytest.approx(-0.8) and z - g.TARGET_UP <= 2.0
+    assert math.hypot(0.8, z - g.TARGET_UP) >= g.MIN_VIEW_M - 1e-9 and pitch > 0.5
+    o.pitch, o.dist = 3.0, 100.0
+    assert o.clamp().pitch == 1.4 and o.dist == 12.0
+
+
+def test_the_camera_comes_in_front_of_a_wall():
+    grid = np.zeros((100, 100), bool)  # 5 cm cells, origin (0, 0); rows run from the north
+    grid[:, 20] = True  # a wall along x = 1.0 m
+    info = {"resolution": 0.05, "origin": (0.0, 0.0)}
+    d = g.clear_dist(grid, info, 3.0, 2.5, 0.0, 4.0)  # chair at x 3 facing east, camera behind
+    assert d == pytest.approx(1.7, abs=0.06)  # 2 m to the wall, less 0.3
+    assert g.clear_dist(grid, info, 3.0, 2.5, math.pi, 1.5) == 1.5  # open behind
+
+
+def test_contacts_and_the_path_ahead():
+    fp = g.Footprint(front=0.3, rear=0.8, half_width=0.4)
+    pose = (0.0, 0.0, 0.0)
+    assert g.touches(pose, fp, 0.5, 0.0, 0.25)  # 0.2 m from the front
+    assert not g.touches(pose, fp, 0.6, 0.0, 0.25)
+    assert g.touches(pose, fp, -0.9, 0.0, 0.25)  # behind
+    assert not g.touches(pose, fp, 0.0, 0.7, 0.25)
+    assert g.in_path(pose, 2.0, 0.3) and not g.in_path(pose, -1.0, 0.0)
+    assert not g.in_path(pose, 2.0, 1.5)
+
+
+def test_counters():
+    c = g.Counters()
+    c.update(False, False, False, {})
+    c.update(True, False, True, {})  # MANA stops for a person
+    c.update(True, False, True, {})
+    c.update(False, False, False, {})  # gone round: avoided
+    assert c.as_dict() == {"stops": 1, "people_avoided": 1, "people_hit": 0, "things_hit": 0}
+    c.update(True, False, True, {})
+    c.update(False, False, True, {"p1": "person"})  # driven into anyway (MANA off)
+    c.update(False, False, False, {"p1": "person"})  # still touching: counted once
+    c.update(False, False, False, {"b1": "box"})
+    c.update(False, False, False, {"w1": "walked into"})
+    c.update(False, False, False, {})
+    assert c.as_dict() == {"stops": 2, "people_avoided": 1, "people_hit": 1, "things_hit": 1}
+
+
+def test_levels_missions_and_names():
+    levels = {0: {"z": 0.45}, 1: {"z": 4.05}, 2: {"z": 7.65}}
+    assert g.level_of(0.15, levels) == 0 and g.level_of(4.1, levels) == 1
+    assert g.level_of(3.8, levels) == 1  # on the last steps up
+    m = g.MISSIONS["room305"]
+    assert g.mission_done(m, 2, 37.0, 13.6) and not g.mission_done(m, 1, 37.0, 13.6)
+    assert all(m.start in g.STARTS for m in g.MISSIONS.values())
+    st = g.MISSIONS["stairs"]
+    assert not g.mission_done(st, 1, 3.0, 13.6)  # at the top, but not stopped there
+    assert not g.mission_done(st, 1, 3.0, 13.6, "Drop ahead, stopping")  # not driving on
+    assert g.mission_done(st, 1, 3.0, 13.6, "Stairs down ahead, stopping", pushing=True)
+    names = {"room_305": 1, "room_306": 1, "lobby": 1, "lift_3": 1}
+    assert g.destination_key("Room 305", names) == "room_305"
+    assert g.destination_key("305", names) == "room_305"
+    assert g.destination_key("lob", names) == "lobby"
+    assert g.destination_key("room 30", names) is None  # two rooms start so
+    assert g.destination_key("lift-3", names) == "lift_3"
+
+
+def test_a_path_round_a_wall_and_following_it():
+    occ = np.zeros((40, 40), bool)
+    occ[0:30, 20] = True  # a wall with a gap at the bottom (rows 30 to 39)
+    blocked = g.blocked_grid(occ, 1)
+    assert blocked[10, 19] and blocked[10, 21] and not blocked[35, 20]
+    path = g.astar(blocked, (5, 5), (5, 35))
+    assert path and path[0] == (5, 5) and path[-1] == (5, 35)
+    assert max(r for r, _ in path) >= 31  # through the gap
+    assert all(not blocked[c] for c in path)
+    assert g.astar(blocked, (5, 5), (10, 20)) is None  # in the wall
+    pts = [(1.0, 0.0), (2.0, 0.0), (3.0, 0.0)]
+    v, w, rest = g.pursue(pts, (0.0, 0.0, 0.0))
+    assert v > 0 and w == pytest.approx(0.0) and rest
+    v, w, _ = g.pursue(pts, (0.0, 0.0, math.pi / 2))  # facing away: turn on the spot
+    assert v == 0.0 and w < 0
+    assert g.pursue([(0.1, 0.0)], (0.0, 0.0, 0.0))[2] == []  # arrived
+
+
+def test_the_access_key():
+    assert g.key_ok("abc", given="abc")
+    assert g.key_ok("abc", cookie="abc")
+    assert not g.key_ok("abc", given="abd", cookie="")
+    assert not g.key_ok(None, given="", cookie="")
+    assert not g.key_ok("", given="", cookie="")
+
+
+def test_a_path_through_a_door_on_a_map():
+    occ = np.zeros((100, 200), bool)  # 5 cm cells: 10 m x 5 m, origin (0, 0)
+    occ[:, 100] = True  # a wall along x = 5 m
+    occ[45:63, 100] = False  # a 0.9 m door, y 1.85 to 2.75 m
+    info = {"resolution": 0.05, "origin": (0.0, 0.0)}
+    pts = g.plan_path(occ, info, (2.0, 4.0), (8.0, 4.0))
+    assert pts and math.dist(pts[0], (2.0, 4.0)) < 0.2 and math.dist(pts[-1], (8.0, 4.0)) < 0.2
+    through = [y for x, y in pts if abs(x - 5.0) < 0.06]
+    assert through and all(1.85 + 0.2 <= y <= 2.75 - 0.2 for y in through)
+    occ[45:63, 100] = True  # the door shut
+    assert g.plan_path(occ, info, (2.0, 4.0), (8.0, 4.0)) == []

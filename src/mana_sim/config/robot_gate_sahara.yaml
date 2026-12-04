@@ -1,0 +1,37 @@
+# MANA on the SAHARA wheelchair (sahara_description) with the sensors of urdf/sahara_mana.urdf.xacro,
+# for launch/robot_gate.launch.py (used by launch/game.launch.py). Distances are in metres ahead of
+# its base_link. The sensors sit on a bracket at the front of the footrest, 0.70 m ahead of
+# base_link (from there the colour camera no longer sees the footrest, Gazebo, 5 Dec), which is
+# taken as the chair's front; the rear wheels end 0.79 m behind base_link; 0.75 m wide.
+mana_core:
+  ros__parameters:
+    use_sim_time: true
+    front_wheels_m: 0.70
+    front_tracks_m: 0.70
+    camera_m: 0.70
+    depth_camera_m: 0.70
+    lidar_m: 0.70
+    lidar_height_m: 0.30
+    # the stop allowance: the gate's top speed, then a guess at the reaction and the braking
+    top_mps: 1.0
+    reaction_s: 0.5
+    decel_mps2: 3.0
+    ground_sensors: 1  # the 3D camera only (no RGB stairs classifier here)
+    depth_required: true
+mana_depth_ground:
+  ros__parameters:
+    use_sim_time: true
+    camera_height_m: 0.55
+    camera_pitch_rad: 0.45
+    device_width_m: 0.75
+    body_m: 0.0  # the camera is at the front
+    floor_noise_per_m2: 0.0  # Gazebo's depth camera has no noise
+    pass_margin_m: 0.25
+mana_gate:
+  ros__parameters:
+    use_sim_time: true
+    top_mps: 1.0  # sahara_controller's max_linear_speed
+    reverse_mps: 0.3
+    device_width_m: 0.75
+    front_m: 0.70
+    rear_m: 0.79
