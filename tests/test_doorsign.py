@@ -1,5 +1,6 @@
 """demo/doorsign.py: push or pull from the words read, and reading only around the door."""
 
+import importlib.util
 import io
 
 import pytest
@@ -330,3 +331,132 @@ def test_the_detector_size_is_set_where_each_rapidocr_keeps_it():
     old = NS(text_detector=NS(preprocess_op=[NS(limit_side_len=736)]))
     assert _set_det_side(old, 864) and old.text_detector.preprocess_op[0].limit_side_len == 864
     assert not _set_det_side(NS(), 864)  # neither: left as it was, signs still read
+
+
+class At(Engine):
+    """Says PULL in a box at (x1, y1, x2, y2) of whatever picture it is given, EXIT elsewhere."""
+
+    def __init__(self, box, only_shape=None):
+        super().__init__()
+        self.at, self.only_shape = box, only_shape
+
+    def __call__(self, image):
+        self.shapes.append(image.shape)
+        x1, y1, x2, y2 = self.at
+        word = "PULL" if self.only_shape in (None, image.shape[:2]) else "EXIT"
+        return [[[[x1, y1], [x2, y1], [x2, y2], [x1, y2]], word, 0.9]], 0.01
+
+
+def test_where_the_sign_was_is_kept_in_the_frames_pixels():
+    """For the camera view: the word's box, moved back by the crop round the door."""
+    sign = DoorSign(At((10, 20, 50, 40)))
+    assert sign.read(jpeg()) == ("pull", 0.9)
+    assert sign.box == (10, 20, 50, 40)
+    sign.read(jpeg(), box=(100, 50, 200, 250))  # read from x 75, y 0 (grown 25%, clipped)
+    assert sign.box == (85, 20, 125, 40)
+
+
+def test_a_sign_read_turned_is_boxed_where_it_is_upright():
+    import numpy as np
+
+    image = np.zeros((300, 400, 3), np.uint8)
+    # turned clockwise (k=3) the picture is 400 x 300; a word at x 10-50, y 20-40 there is,
+    # upright, at x 20-40 (its y), y 250-290 (300 minus its x)
+    sign = DoorSign(At((10, 20, 50, 40), only_shape=(400, 300)))
+    assert sign.read_array(image) == ("pull", 0.9)
+    assert sign.box == (20, 250, 40, 290)
+    # anticlockwise (k=1): upright x = 400 - its y, y = its x
+    from demo.doorsign import _unturn
+
+    assert _unturn((10, 20, 50, 40), 1, 300, 400) == (360, 10, 380, 50)
+
+
+def test_a_sign_read_in_a_quarter_is_boxed_where_that_quarter_is():
+    import numpy as np
+
+    sign = DoorSign(At((5, 5, 15, 15), only_shape=(180, 240)))  # quarters of 300 x 400
+    sign.turn, sign.tiles = False, True
+    assert sign.read_array(np.zeros((300, 400, 3), np.uint8)) == ("pull", 0.9)
+    # every quarter says it: the box covers all four, from the top-left one's word to the
+    # bottom-right one's (which starts at x 160, y 120)
+    assert sign.box == (5, 5, 175, 135)
+
+
+def test_no_sign_leaves_no_box():
+    sign = DoorSign(At((10, 20, 50, 40)))
+    sign.read(jpeg())
+    sign.engine = Sideways()
+    sign.turn = False
+    assert sign.read(jpeg()) == (None, 0.0) and sign.box is None
+
+
+def test_a_sign_read_is_drawn_on_the_camera_view_while_fresh():
+    from demo.server import SIGN_BOX_S, sign_box
+
+    live = {"sign_box": ("pull", 0.91, (10, 20, 50, 40), 100.0)}
+    b = sign_box(live, 100.5)
+    assert b["label"] == "door: PULL" and (b["x1"], b["y2"]) == (10, 40) and b["confidence"] == 0.91
+    assert sign_box(live, 100.0 + SIGN_BOX_S + 0.1) is None
+    assert sign_box({"sign_box": None}, 1.0) is None
+
+
+def test_letters_read_one_under_another_say_which_way():
+    from demo.doorsign import column_says
+
+    assert column_says([(10, "P"), (40, "U"), (70, "S"), (100, "H")]) == "push"
+    assert column_says([(70, "S"), (10, "P"), (40, "U")]) == "push"  # read top to bottom
+    assert column_says([(10, "P"), (30, "U"), (45, "I"), (60, "S")]) == "push"  # a stray I
+    assert column_says([(10, "P"), (40, "U"), (70, "L"), (100, "L")]) == "pull"
+    assert column_says([(10, "P"), (40, "U")]) is None  # not enough to tell
+    assert column_says([(10, "B"), (40, "U"), (70, "S")]) is None
+    assert column_says([]) is None
+
+
+def _door_frame():
+    """A dark door frame with a light sticker 20 x 70 px on it, in a light corridor."""
+    import numpy as np
+
+    image = np.full((480, 360, 3), 200, np.uint8)
+    image[:, 150:230] = 25  # the frame
+    image[200:270, 170:190] = 150  # the sticker
+    return image
+
+
+needs_cv2 = pytest.mark.skipif(
+    importlib.util.find_spec("cv2") is None, reason="the sticker finder needs OpenCV"
+)
+
+
+@needs_cv2
+def test_a_tall_light_sticker_on_a_dark_frame_is_found():
+    from demo.doorsign import stickers
+
+    assert stickers(_door_frame()) == [(170, 200, 20, 70)]
+    import numpy as np
+
+    assert stickers(np.full((480, 360, 3), 200, np.uint8)) == []  # a plain wall: none
+
+
+class Stacked(Engine):
+    """Reads P, U, S one under another in a small picture (a sticker's crop), nothing in a big
+    one."""
+
+    def __call__(self, image):
+        self.shapes.append(image.shape)
+        if image.shape[0] > 400 and image.shape[1] > 300:
+            return None, 0.01
+        return [
+            [[[0, top], [9, top], [9, top + 9], [0, top + 9]], letter, 0.8]
+            for top, letter in ((10, "P"), (40, "U"), (70, "S"))
+        ], 0.01
+
+
+@needs_cv2
+def test_a_stacked_sign_on_a_sticker_is_read_and_boxed_round_the_sticker():
+    sign = DoorSign(Stacked())
+    sign.turn = False
+    assert sign.read_array(_door_frame()) == ("push", 0.8)
+    x1, y1, x2, y2 = sign.box
+    assert x1 < 170 and y1 < 200 and x2 > 190 and y2 > 270  # round the sticker
+    sign.stacked = False
+    assert sign.read_array(_door_frame()) == (None, 0.0) and sign.box is None
