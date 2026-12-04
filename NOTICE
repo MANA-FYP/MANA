@@ -1,7 +1,14 @@
 MANA - Multimodal Assistance for Navigation and Accessibility
 Final Year Project F26-049, FAST NUCES Islamabad: Mushahid Hussain, Muhammad Waqas, Komail Raza
 
-The MANA source code is licensed under the GNU Affero General Public License v3.0 (see LICENSE).
+The MANA source code is licensed under the GNU Affero General Public License v3.0 (see LICENSE),
+except for the two packages below.
+
+SAHARA wheelchair model (src/sahara_description, src/sahara_bringup)
+  The team's model of the SAHARA stair-climbing wheelchair and its Gazebo simulation, generated
+  from the team's SOLIDWORKS assembly (docs/sahara-chair.md).
+  Licence: Apache License 2.0, as declared in each package.xml.
+  https://www.apache.org/licenses/LICENSE-2.0
 
 The datasets below are NOT part of this repository and are never included in a release.
 tools/fetch_datasets.sh downloads them from their owners, and each stays under its own licence.
@@ -47,6 +54,13 @@ Office Localization (Wi-Fi CSI)
   Licence: Creative Commons Attribution 4.0 (CC BY 4.0)
   https://creativecommons.org/licenses/by/4.0/
   The model fitted on it (demo/csi_model/, a few kilobytes) is in this repository, with this credit.
+
+Gazebo simulation models (campus5 world)
+  mana_sim/campus_fetch.py downloads 51 models from Gazebo Fuel (https://fuel.gazebosim.org);
+  they are not in this repository. Each is under CC0 1.0 or CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/), as its Fuel page states. The owner, name,
+  licence and link of every model, and the changes made to them, are listed in
+  src/mana_sim/docs/campus5_world.md (Models and licences).
 
 Simulation assets from outside (src/mana_sim). The textures, signs and meshes of the city world
 (models/mana_city) are drawn by our own code (mana_sim/city_art.py). None of the assets below is

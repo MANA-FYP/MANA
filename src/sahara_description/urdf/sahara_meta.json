@@ -1,0 +1,1050 @@
+{
+ "joints": [
+  {
+   "name": "rear_arm_left_joint",
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "rear_arm_left_link",
+   "origin": [
+    -0.3296904752984495,
+    0.2755000069737373,
+    0.3459456310533629
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": 0.0,
+   "upper": 1.5184364492350666,
+   "effort": 600,
+   "velocity": 0.8
+  },
+  {
+   "name": "rear_arm_right_joint",
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "rear_arm_right_link",
+   "origin": [
+    -0.32969047529844964,
+    -0.27550000697374427,
+    0.34594563105336307
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": 0.0,
+   "upper": 1.5184364492350666,
+   "effort": 600,
+   "velocity": 0.8
+  },
+  {
+   "name": "front_arm_left_joint",
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_arm_left_link",
+   "origin": [
+    1.7911108629557592e-09,
+    0.2942499994039157,
+    0.13599997960038301
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": 0.0,
+   "upper": 0.8377580409572782,
+   "effort": 400,
+   "velocity": 0.8
+  },
+  {
+   "name": "front_arm_right_joint",
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_arm_right_link",
+   "origin": [
+    2.1127037933393723e-08,
+    -0.2942499994040014,
+    0.1359999795939527
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": 0.0,
+   "upper": 0.8377580409572782,
+   "effort": 400,
+   "velocity": 0.8
+  },
+  {
+   "name": "front_wheel_left_joint",
+   "type": "continuous",
+   "parent": "front_arm_left_link",
+   "child": "front_wheel_left_link",
+   "origin": [
+    -0.11584903791142116,
+    0.32725000034268875,
+    0.13600001310658932
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 120,
+   "velocity": 12
+  },
+  {
+   "name": "rear_wheel_left_joint",
+   "type": "continuous",
+   "parent": "rear_arm_left_link",
+   "child": "rear_wheel_left_link",
+   "origin": [
+    -0.6600497069722435,
+    0.3030000001639128,
+    0.1300034126958084
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 120,
+   "velocity": 12
+  },
+  {
+   "name": "front_wheel_right_joint",
+   "type": "continuous",
+   "parent": "front_arm_right_link",
+   "child": "front_wheel_right_link",
+   "origin": [
+    -0.1158490185754939,
+    -0.3272500003427741,
+    0.13600001310015902
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 120,
+   "velocity": 12
+  },
+  {
+   "name": "rear_wheel_right_joint",
+   "type": "continuous",
+   "parent": "rear_arm_right_link",
+   "child": "rear_wheel_right_link",
+   "origin": [
+    -0.6599511191737666,
+    -0.3030000001639127,
+    0.12999227671352387
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 120,
+   "velocity": 12
+  },
+  {
+   "name": "track_left_joint",
+   "type": "fixed",
+   "parent": "base_link",
+   "child": "track_left_link",
+   "origin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 100.0,
+   "velocity": 1.0
+  },
+  {
+   "name": "track_right_joint",
+   "type": "fixed",
+   "parent": "base_link",
+   "child": "track_right_link",
+   "origin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 100.0,
+   "velocity": 1.0
+  },
+  {
+   "name": "seat_lift_joint",
+   "type": "prismatic",
+   "parent": "base_link",
+   "child": "seat_link",
+   "origin": [
+    -0.3237205669283871,
+    0.0,
+    0.7309866261482247
+   ],
+   "axis": [
+    -7.726201536136672e-16,
+    0.0,
+    1.0
+   ],
+   "lower": 0.0,
+   "upper": 0.05,
+   "effort": 2000,
+   "velocity": 0.05
+  },
+  {
+   "name": "backrest_joint",
+   "type": "revolute",
+   "parent": "seat_link",
+   "child": "backrest_link",
+   "origin": [
+    -0.5380000000000034,
+    0.0,
+    0.857000000000012
+   ],
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "lower": -1.3962634015954636,
+   "upper": 0.5235987755982988,
+   "effort": 300,
+   "velocity": 0.6
+  },
+  {
+   "name": "legrest_joint",
+   "type": "revolute",
+   "parent": "seat_link",
+   "child": "legrest_link",
+   "origin": [
+    -0.05999999999994942,
+    0.0,
+    0.6910000000000127
+   ],
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "lower": 0.0,
+   "upper": 1.2217304763960306,
+   "effort": 300,
+   "velocity": 0.6
+  },
+  {
+   "name": "armrest_joint",
+   "type": "prismatic",
+   "parent": "seat_link",
+   "child": "armrest_link",
+   "origin": [
+    -0.3124095904640863,
+    0.0,
+    1.0212793402671814
+   ],
+   "axis": [
+    -0.3226739277881399,
+    0.0,
+    0.9465101881785396
+   ],
+   "lower": 0.0,
+   "upper": 0.06,
+   "effort": 500,
+   "velocity": 0.06
+  },
+  {
+   "name": "joystick_side_joint",
+   "type": "revolute",
+   "parent": "armrest_link",
+   "child": "joystick_gimbal_link",
+   "origin": [
+    -0.16499999999990905,
+    -0.26699999999999696,
+    1.0680000000000391
+   ],
+   "axis": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "lower": -0.5235987755982988,
+   "upper": 0.5235987755982988,
+   "effort": 5,
+   "velocity": 2.0
+  },
+  {
+   "name": "joystick_forward_joint",
+   "type": "revolute",
+   "parent": "joystick_gimbal_link",
+   "child": "joystick_handle_link",
+   "origin": [
+    -0.16499999999990733,
+    -0.2669999999999981,
+    1.06800000000004
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": -0.5235987755982988,
+   "upper": 0.5235987755982988,
+   "effort": 5,
+   "velocity": 2.0
+  },
+  {
+   "name": "seat_lift_lower_joint",
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "seat_lift_lower_link",
+   "origin": [
+    -0.40999999999999426,
+    0.0,
+    0.5279999999999963
+   ],
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "lower": -0.08726646259971647,
+   "upper": 0.7853981633974483,
+   "effort": 200,
+   "velocity": 2.0,
+   "passive": true
+  },
+  {
+   "name": "seat_lift_upper_joint",
+   "type": "revolute",
+   "parent": "seat_link",
+   "child": "seat_lift_upper_link",
+   "origin": [
+    -0.409999999999997,
+    0.0,
+    0.6590000000000011
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": -0.08726646259971647,
+   "upper": 0.7853981633974483,
+   "effort": 200,
+   "velocity": 2.0,
+   "passive": true
+  },
+  {
+   "name": "front_shock_body_left_joint",
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_shock_body_left_link",
+   "origin": [
+    -0.15923999820888746,
+    0.2280000029801943,
+    0.3058599796003805
+   ],
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "lower": -0.17453292519943295,
+   "upper": 1.2217304763960306,
+   "effort": 200,
+   "velocity": 3.0,
+   "passive": true
+  },
+  {
+   "name": "front_shock_rod_left_joint",
+   "type": "prismatic",
+   "parent": "front_shock_body_left_link",
+   "child": "front_shock_rod_left_link",
+   "origin": [
+    -0.11974531145588113,
+    0.22799999701972978,
+    0.23201616881100012
+   ],
+   "axis": [
+    0.45895618160241985,
+    4.440892098500626e-16,
+    -0.8884589035903274
+   ],
+   "lower": -0.06,
+   "upper": 0.06,
+   "effort": 500,
+   "velocity": 0.5,
+   "passive": true
+  },
+  {
+   "name": "front_shock_body_right_joint",
+   "type": "revolute",
+   "parent": "base_link",
+   "child": "front_shock_body_right_link",
+   "origin": [
+    -0.15923997887296032,
+    -0.22799999701981516,
+    0.3058599795939497
+   ],
+   "axis": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "lower": -0.17453292519943295,
+   "upper": 1.2217304763960306,
+   "effort": 200,
+   "velocity": 3.0,
+   "passive": true
+  },
+  {
+   "name": "front_shock_rod_right_joint",
+   "type": "prismatic",
+   "parent": "front_shock_body_right_link",
+   "child": "front_shock_rod_right_link",
+   "origin": [
+    -0.11974529211995373,
+    -0.22800000298027967,
+    0.2320161688045698
+   ],
+   "axis": [
+    -0.458956181602416,
+    -1.7763568394002505e-15,
+    0.8884589035903293
+   ],
+   "lower": -0.06,
+   "upper": 0.06,
+   "effort": 500,
+   "velocity": 0.5,
+   "passive": true
+  },
+  {
+   "name": "track_left_front_sprocket_joint",
+   "type": "continuous",
+   "parent": "track_left_link",
+   "child": "track_left_front_sprocket_link",
+   "origin": [
+    -0.07021767105138477,
+    0.17999999999996205,
+    0.08767792191451555
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 400,
+   "velocity": 10
+  },
+  {
+   "name": "track_left_rear_sprocket_joint",
+   "type": "continuous",
+   "parent": "track_left_link",
+   "child": "track_left_rear_sprocket_link",
+   "origin": [
+    -0.7630701027545858,
+    0.17999999999996205,
+    0.8016900235957923
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 400,
+   "velocity": 10
+  },
+  {
+   "name": "track_right_front_sprocket_joint",
+   "type": "continuous",
+   "parent": "track_right_link",
+   "child": "track_right_front_sprocket_link",
+   "origin": [
+    -0.07025073222333134,
+    -0.1800000000000474,
+    0.0876815683754181
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 400,
+   "velocity": 10
+  },
+  {
+   "name": "track_right_rear_sprocket_joint",
+   "type": "continuous",
+   "parent": "track_right_link",
+   "child": "track_right_rear_sprocket_link",
+   "origin": [
+    -0.7630353173128214,
+    -0.1800000000000474,
+    0.8016902325605522
+   ],
+   "axis": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lower": null,
+   "upper": null,
+   "effort": 400,
+   "velocity": 10
+  }
+ ],
+ "fits": {
+  "seat_lift_lower_joint": [
+   "seat_lift_joint",
+   [
+    18160955.746889986,
+    -2001272.6775397435,
+    92835.21515932376,
+    -1638.0057246560455,
+    42.66109601738037,
+    7.210313395053395,
+    3.26462049513418e-07
+   ]
+  ],
+  "seat_lift_upper_joint": [
+   "seat_lift_joint",
+   [
+    18160955.74686735,
+    -2001272.6775352845,
+    92835.21515901138,
+    -1638.0057246466083,
+    42.661096017267305,
+    7.210313395053674,
+    3.264620495239086e-07
+   ]
+  ],
+  "front_shock_body_left_joint": [
+   "front_arm_left_joint",
+   [
+    -1.6991522521108322,
+    4.7794098898477175,
+    -4.1420886999689746,
+    0.14212744136015512,
+    0.7647044437498821,
+    0.9853863741433831,
+    2.000544426560125e-08
+   ]
+  ],
+  "front_shock_rod_left_joint": [
+   "front_arm_left_joint",
+   [
+    0.02000256002036351,
+    0.011635126648922585,
+    -0.13272827894499223,
+    0.11307887063999986,
+    0.10376480953293511,
+    -0.06319165084554285,
+    -2.6044871691985748e-08
+   ]
+  ],
+  "front_shock_body_right_joint": [
+   "front_arm_right_joint",
+   [
+    -1.699152252110375,
+    4.77940988984672,
+    -4.142088699968313,
+    0.14212744136008906,
+    0.7647044437498166,
+    0.9853863741433978,
+    2.0005444234129385e-08
+   ]
+  ],
+  "front_shock_rod_right_joint": [
+   "front_arm_right_joint",
+   [
+    -0.0200025600205737,
+    -0.011635126648380626,
+    0.13272827894445016,
+    -0.11307887063974072,
+    -0.10376480953299189,
+    0.06319165084554675,
+    2.6044871704115528e-08
+   ]
+  ]
+ },
+ "wheel_radius": {
+  "front": 0.136000007390973,
+  "rear": 0.12997095840003192
+ },
+ "wheel_separation": {
+  "front": 0.6545000006854629,
+  "rear": 0.6060000003278255
+ },
+ "sprockets": [
+  "track_left_front_sprocket_joint",
+  "track_left_rear_sprocket_joint",
+  "track_right_front_sprocket_joint",
+  "track_right_rear_sprocket_joint"
+ ],
+ "track": {
+  "length": 0.9948662492360751,
+  "radius": 0.08286737791513901,
+  "pitch": 0.8004838691569843,
+  "width": 0.03599999845027954,
+  "y": -0.1800000000000474,
+  "front": [
+   -0.07025073222333134,
+   -0.1800000000000474,
+   0.0876815683754181
+  ],
+  "rear": [
+   -0.7630353173128214,
+   -0.1800000000000474,
+   0.8016902325605522
+  ]
+ },
+ "total_mass": 162.0295480286351,
+ "frames": {
+  "armrest_link": [
+   -0.3124095904640863,
+   0.0,
+   1.0212793402671814
+  ],
+  "backrest_link": [
+   -0.5380000000000034,
+   0.0,
+   0.857000000000012
+  ],
+  "base_link": [
+   -0.38794937244183236,
+   0.0,
+   0.0
+  ],
+  "front_arm_left_link": [
+   1.7911108629557592e-09,
+   0.2942499994039157,
+   0.13599997960038301
+  ],
+  "front_arm_right_link": [
+   2.1127037933393723e-08,
+   -0.2942499994040014,
+   0.1359999795939527
+  ],
+  "front_shock_body_left_link": [
+   -0.15923999820888746,
+   0.2280000029801943,
+   0.3058599796003805
+  ],
+  "front_shock_body_right_link": [
+   -0.15923997887296032,
+   -0.22799999701981516,
+   0.3058599795939497
+  ],
+  "front_shock_rod_left_link": [
+   -0.11974531145588113,
+   0.22799999701972978,
+   0.23201616881100012
+  ],
+  "front_shock_rod_right_link": [
+   -0.11974529211995373,
+   -0.22800000298027967,
+   0.2320161688045698
+  ],
+  "front_wheel_left_link": [
+   -0.11584903791142116,
+   0.32725000034268875,
+   0.13600001310658932
+  ],
+  "front_wheel_right_link": [
+   -0.1158490185754939,
+   -0.3272500003427741,
+   0.13600001310015902
+  ],
+  "joystick_gimbal_link": [
+   -0.16499999999990905,
+   -0.26699999999999696,
+   1.0680000000000391
+  ],
+  "joystick_handle_link": [
+   -0.16499999999990733,
+   -0.2669999999999981,
+   1.06800000000004
+  ],
+  "legrest_link": [
+   -0.05999999999994942,
+   0.0,
+   0.6910000000000127
+  ],
+  "rear_arm_left_link": [
+   -0.3296904752984495,
+   0.2755000069737373,
+   0.3459456310533629
+  ],
+  "rear_arm_right_link": [
+   -0.32969047529844964,
+   -0.27550000697374427,
+   0.34594563105336307
+  ],
+  "rear_wheel_left_link": [
+   -0.6600497069722435,
+   0.3030000001639128,
+   0.1300034126958084
+  ],
+  "rear_wheel_right_link": [
+   -0.6599511191737666,
+   -0.3030000001639127,
+   0.12999227671352387
+  ],
+  "seat_lift_lower_link": [
+   -0.40999999999999426,
+   0.0,
+   0.5279999999999963
+  ],
+  "seat_lift_upper_link": [
+   -0.409999999999997,
+   0.0,
+   0.6590000000000011
+  ],
+  "seat_link": [
+   -0.3237205669283871,
+   0.0,
+   0.7309866261482247
+  ],
+  "track_left_link": [
+   -0.38794937244183236,
+   0.0,
+   0.0
+  ],
+  "track_right_link": [
+   -0.38794937244183236,
+   0.0,
+   0.0
+  ],
+  "track_left_front_sprocket_link": [
+   -0.07021767105138477,
+   0.17999999999996205,
+   0.08767792191451555
+  ],
+  "track_left_rear_sprocket_link": [
+   -0.7630701027545858,
+   0.17999999999996205,
+   0.8016900235957923
+  ],
+  "track_right_front_sprocket_link": [
+   -0.07025073222333134,
+   -0.1800000000000474,
+   0.0876815683754181
+  ],
+  "track_right_rear_sprocket_link": [
+   -0.7630353173128214,
+   -0.1800000000000474,
+   0.8016902325605522
+  ]
+ },
+ "link_of": {
+  "Track Chain Link-656": "track_right_link",
+  "Track Chain Link-652": "track_right_link",
+  "Track Chain Link-651": "track_right_link",
+  "Track Chain Link-653": "track_right_link",
+  "Track Chain Link-654": "track_right_link",
+  "Track Chain Link-655": "track_right_link",
+  "Track Chain Link-649": "track_right_link",
+  "Track Chain Link-647": "track_right_link",
+  "Track Chain Link-648": "track_right_link",
+  "Track Chain Link-650": "track_right_link",
+  "Track Chain Link-632": "track_right_link",
+  "Track Chain Link-629": "track_right_link",
+  "Track Chain Link-630": "track_right_link",
+  "Track Chain Link-628": "track_right_link",
+  "Track Chain Link-631": "track_right_link",
+  "Track Chain Link-635": "track_right_link",
+  "Track Chain Link-642": "track_right_link",
+  "Track Chain Link-633": "track_right_link",
+  "Track Chain Link-634": "track_right_link",
+  "Track Chain Link-637": "track_right_link",
+  "Track Chain Link-640": "track_right_link",
+  "Track Chain Link-639": "track_right_link",
+  "Track Chain Link-641": "track_right_link",
+  "Track Chain Link-643": "track_right_link",
+  "Track Chain Link-638": "track_right_link",
+  "Track Chain Link-644": "track_right_link",
+  "Track Chain Link-636": "track_right_link",
+  "Track Chain Link-645": "track_right_link",
+  "Track Chain Link-646": "track_right_link",
+  "Track Drive Gear-4": "track_left_link",
+  "Chassis Mount Spacer 16x11-2": "base_link",
+  "Washer M8 16x1.6-3": "base_link",
+  "Track Drive Gear-1": "track_right_link",
+  "Washer M8 16x1.6-4": "base_link",
+  "Chassis Mount Stud M8x44-1": "base_link",
+  "Chassis Mount Stud M8x44-2": "base_link",
+  "Washer M8 16x1.6-1": "base_link",
+  "Chassis Mount Stud M8x44-3": "base_link",
+  "Shock Mount Pin-1": "base_link",
+  "Hex Nut M8-3": "base_link",
+  "Headrest Post-1": "backrest_link",
+  "Washer M8 16x1.6-2": "base_link",
+  "Battery-1": "base_link",
+  "Track Drive Gear-3": "track_right_link",
+  "Track Drive Gear-2": "track_left_link",
+  "Shock Mount Pin-2": "base_link",
+  "Chassis Mount Spacer 16x11-3": "base_link",
+  "Hex Nut M8-1": "base_link",
+  "Battery Drawer-1": "base_link",
+  "Chassis Mount Spacer 16x11-1": "base_link",
+  "Hex Nut M8-2": "base_link",
+  "Chassis Mount Stud M8x44-4": "base_link",
+  "Chassis Mount Spacer 16x11-4": "base_link",
+  "Hex Nut M8-4": "base_link",
+  "Headrest Mount Bracket-1": "backrest_link",
+  "Headrest Pad-1": "backrest_link",
+  "Headrest Height Knob-1": "backrest_link",
+  "Headrest Tilt Knob-1": "backrest_link",
+  "Legrest-1": "legrest_link",
+  "Front Wheel-1": "front_wheel_left_link",
+  "Rear Wheel-1": "rear_wheel_right_link",
+  "Armrest Right-1": "armrest_link",
+  "Track Module Shell-1": "base_link",
+  "Side Knob-3": "base_link",
+  "Side Knob-2": "base_link",
+  "Side Knob-1": "base_link",
+  "Side Knob-4": "base_link",
+  "Seat-1": "seat_link",
+  "Rear Arm Right-1": "rear_arm_right_link",
+  "Chassis-1": "base_link",
+  "Backrest-1": "backrest_link",
+  "Track Chain Link-1": "track_right_link",
+  "Track Frame-1": "track_right_link",
+  "Track Chain Link-97": "track_left_link",
+  "Key Seat Lift-1": "armrest_link",
+  "Joystick Controller-1": "armrest_link",
+  "Joystick Handle-1": "joystick_handle_link",
+  "Track Frame-2": "track_left_link",
+  "Key Backrest-1": "armrest_link",
+  "Rear Arm Left-1": "rear_arm_left_link",
+  "Armrest Left-1": "armrest_link",
+  "Rear Wheel-2": "rear_wheel_left_link",
+  "Seat Lift Base-1": "base_link",
+  "Legrest Hinge Pin-2": "seat_link",
+  "Key Legrest-1": "armrest_link",
+  "Track Rollers-2": "track_left_link",
+  "Rear Axle-1": "rear_arm_left_link",
+  "Backrest Hinge Bolt-1": "seat_link",
+  "Armrest Post-1": "seat_link",
+  "Backrest Recline Arm-1": "backrest_link",
+  "Rear Arm Pivot Bolt-1": "base_link",
+  "Front Shock Body-1": "front_shock_body_right_link",
+  "Front Swing Arm Right-1": "front_arm_right_link",
+  "Front Axle-1": "base_link",
+  "Track Rollers-1": "track_right_link",
+  "Joystick Gimbal-1": "joystick_gimbal_link",
+  "Front Wheel-2": "front_wheel_right_link",
+  "Seat Lift Lower Arms-1": "seat_lift_lower_link",
+  "Legrest Hinge Pin-1": "seat_link",
+  "Rear Arm Pivot Bolt-2": "base_link",
+  "Rear Axle-2": "rear_arm_right_link",
+  "Front Axle-2": "base_link",
+  "Front Swing Arm Left-1": "front_arm_left_link",
+  "Backrest Hinge Bolt-2": "seat_link",
+  "Front Shock Body-2": "front_shock_body_left_link",
+  "Front Shock Rod-2": "front_shock_rod_right_link",
+  "Front Shock Rod-1": "front_shock_rod_left_link",
+  "Seat Lift Upper Arms-1": "seat_lift_upper_link",
+  "Joystick Base-1": "armrest_link",
+  "Joystick Pivot Shaft-1": "joystick_handle_link",
+  "Armrest Post-2": "seat_link",
+  "Backrest Recline Arm-2": "backrest_link",
+  "Recline Lock Knob-2": "backrest_link",
+  "Recline Lock Knob-1": "backrest_link",
+  "Track Chain Link-583": "track_right_link",
+  "Track Chain Link-578": "track_right_link",
+  "Track Chain Link-579": "track_right_link",
+  "Track Chain Link-592": "track_right_link",
+  "Track Chain Link-575": "track_right_link",
+  "Track Chain Link-582": "track_right_link",
+  "Track Chain Link-577": "track_right_link",
+  "Track Chain Link-585": "track_right_link",
+  "Track Chain Link-600": "track_right_link",
+  "Track Chain Link-573": "track_right_link",
+  "Track Chain Link-580": "track_right_link",
+  "Track Chain Link-584": "track_right_link",
+  "Track Chain Link-586": "track_right_link",
+  "Track Chain Link-591": "track_right_link",
+  "Track Chain Link-574": "track_right_link",
+  "Track Chain Link-581": "track_right_link",
+  "Track Chain Link-576": "track_right_link",
+  "Track Chain Link-588": "track_right_link",
+  "Track Chain Link-590": "track_right_link",
+  "Track Chain Link-587": "track_right_link",
+  "Track Chain Link-593": "track_right_link",
+  "Track Chain Link-589": "track_right_link",
+  "Track Chain Link-594": "track_right_link",
+  "Track Chain Link-595": "track_right_link",
+  "Track Chain Link-596": "track_right_link",
+  "Track Chain Link-597": "track_right_link",
+  "Track Chain Link-598": "track_right_link",
+  "Track Chain Link-599": "track_right_link",
+  "Track Chain Link-601": "track_right_link",
+  "Track Chain Link-602": "track_right_link",
+  "Track Chain Link-603": "track_right_link",
+  "Track Chain Link-624": "track_right_link",
+  "Track Chain Link-626": "track_right_link",
+  "Track Chain Link-617": "track_right_link",
+  "Track Chain Link-606": "track_right_link",
+  "Track Chain Link-610": "track_right_link",
+  "Track Chain Link-618": "track_right_link",
+  "Track Chain Link-622": "track_right_link",
+  "Track Chain Link-623": "track_right_link",
+  "Track Chain Link-611": "track_right_link",
+  "Track Chain Link-619": "track_right_link",
+  "Track Chain Link-607": "track_right_link",
+  "Track Chain Link-608": "track_right_link",
+  "Track Chain Link-604": "track_right_link",
+  "Track Chain Link-613": "track_right_link",
+  "Track Chain Link-605": "track_right_link",
+  "Track Chain Link-609": "track_right_link",
+  "Track Chain Link-614": "track_right_link",
+  "Track Chain Link-612": "track_right_link",
+  "Track Chain Link-615": "track_right_link",
+  "Track Chain Link-616": "track_right_link",
+  "Track Chain Link-620": "track_right_link",
+  "Track Chain Link-621": "track_right_link",
+  "Track Chain Link-625": "track_right_link",
+  "Track Chain Link-627": "track_right_link",
+  "Track Chain Link-666": "track_right_link",
+  "Track Chain Link-677": "track_left_link",
+  "Track Chain Link-680": "track_left_link",
+  "Track Chain Link-664": "track_right_link",
+  "Track Chain Link-661": "track_right_link",
+  "Track Chain Link-669": "track_left_link",
+  "Track Chain Link-671": "track_left_link",
+  "Track Chain Link-662": "track_right_link",
+  "Track Chain Link-657": "track_right_link",
+  "Track Chain Link-668": "track_left_link",
+  "Track Chain Link-659": "track_right_link",
+  "Track Chain Link-670": "track_left_link",
+  "Track Chain Link-679": "track_left_link",
+  "Track Chain Link-660": "track_right_link",
+  "Track Chain Link-658": "track_right_link",
+  "Track Chain Link-663": "track_right_link",
+  "Track Chain Link-665": "track_right_link",
+  "Track Chain Link-667": "track_right_link",
+  "Track Chain Link-672": "track_left_link",
+  "Track Chain Link-674": "track_left_link",
+  "Track Chain Link-675": "track_left_link",
+  "Track Chain Link-676": "track_left_link",
+  "Track Chain Link-673": "track_left_link",
+  "Track Chain Link-678": "track_left_link",
+  "Track Chain Link-692": "track_left_link",
+  "Track Chain Link-699": "track_left_link",
+  "Track Chain Link-703": "track_left_link",
+  "Track Chain Link-704": "track_left_link",
+  "Track Chain Link-685": "track_left_link",
+  "Track Chain Link-688": "track_left_link",
+  "Track Chain Link-691": "track_left_link",
+  "Track Chain Link-687": "track_left_link",
+  "Track Chain Link-682": "track_left_link",
+  "Track Chain Link-683": "track_left_link",
+  "Track Chain Link-689": "track_left_link",
+  "Track Chain Link-700": "track_left_link",
+  "Track Chain Link-686": "track_left_link",
+  "Track Chain Link-684": "track_left_link",
+  "Track Chain Link-701": "track_left_link",
+  "Track Chain Link-681": "track_left_link",
+  "Track Chain Link-690": "track_left_link",
+  "Track Chain Link-693": "track_left_link",
+  "Track Chain Link-694": "track_left_link",
+  "Track Chain Link-695": "track_left_link",
+  "Track Chain Link-696": "track_left_link",
+  "Track Chain Link-697": "track_left_link",
+  "Track Chain Link-698": "track_left_link",
+  "Track Chain Link-702": "track_left_link",
+  "Track Chain Link-707": "track_left_link",
+  "Track Chain Link-709": "track_left_link",
+  "Track Chain Link-705": "track_left_link",
+  "Track Chain Link-711": "track_left_link",
+  "Track Chain Link-713": "track_left_link",
+  "Track Chain Link-706": "track_left_link",
+  "Track Chain Link-708": "track_left_link",
+  "Track Chain Link-714": "track_left_link",
+  "Track Chain Link-715": "track_left_link",
+  "Track Chain Link-710": "track_left_link",
+  "Track Chain Link-712": "track_left_link",
+  "Track Chain Link-716": "track_left_link",
+  "Track Chain Link-717": "track_left_link",
+  "Track Chain Link-718": "track_left_link",
+  "Track Chain Link-719": "track_left_link",
+  "Track Chain Link-720": "track_left_link",
+  "Track Chain Link-735": "track_left_link",
+  "Track Chain Link-728": "track_left_link",
+  "Track Chain Link-743": "track_left_link",
+  "Track Chain Link-744": "track_left_link",
+  "Track Chain Link-742": "track_left_link",
+  "Track Chain Link-722": "track_left_link",
+  "Track Chain Link-740": "track_left_link",
+  "Track Chain Link-741": "track_left_link",
+  "Track Chain Link-730": "track_left_link",
+  "Track Chain Link-721": "track_left_link",
+  "Track Chain Link-732": "track_left_link",
+  "Track Chain Link-739": "track_left_link",
+  "Track Chain Link-727": "track_left_link",
+  "Track Chain Link-733": "track_left_link",
+  "Track Chain Link-731": "track_left_link",
+  "Track Chain Link-725": "track_left_link",
+  "Track Chain Link-723": "track_left_link",
+  "Track Chain Link-736": "track_left_link",
+  "Track Chain Link-724": "track_left_link",
+  "Track Chain Link-734": "track_left_link",
+  "Track Chain Link-726": "track_left_link",
+  "Track Chain Link-729": "track_left_link",
+  "Track Chain Link-737": "track_left_link",
+  "Track Chain Link-738": "track_left_link",
+  "Track Chain Link-754": "track_left_link",
+  "Track Chain Link-762": "track_left_link",
+  "Track Chain Link-758": "track_left_link",
+  "Track Chain Link-746": "track_left_link",
+  "Track Chain Link-756": "track_left_link",
+  "Track Chain Link-757": "track_left_link",
+  "Track Chain Link-761": "track_left_link",
+  "Track Chain Link-749": "track_left_link",
+  "Track Chain Link-745": "track_left_link",
+  "Track Chain Link-750": "track_left_link",
+  "Track Chain Link-755": "track_left_link",
+  "Track Chain Link-759": "track_left_link",
+  "Track Chain Link-752": "track_left_link",
+  "Track Chain Link-747": "track_left_link",
+  "Track Chain Link-748": "track_left_link",
+  "Track Chain Link-751": "track_left_link",
+  "Track Chain Link-753": "track_left_link",
+  "Track Chain Link-760": "track_left_link"
+ }
+}
