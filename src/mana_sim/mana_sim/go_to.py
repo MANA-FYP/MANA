@@ -161,6 +161,10 @@ class GoTo:
     # through the lift's door this long after it opened, or back out: it shuts after 12 s
     door_s: float = 9.0
     answer_wait_s: float = 120.0
+    # Nav2 standing this near its goal for near_s (MANA holding it before a wall, the controller
+    # not turning on the spot): go_to takes the last step itself
+    near_m: float = 0.45
+    near_s: float = 3.0
 
     state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
     trips: int = 0  # how many were asked for
@@ -401,8 +405,12 @@ class GoTo:
                 yaw = self._stairs_yaw(nxt)
             self._frame = None  # the localisation is in charge
             here = r.pose()
-            close = here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15
-            if not (close and (yaw is None or abs(wrap(yaw - here[2])) < 0.2)):
+            if here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15:
+                # there already: round on the spot is go_to's own move, not a Nav2 goal
+                if yaw is not None and abs(wrap(yaw - here[2])) >= 0.2:
+                    self._place(*here)
+                    yield from self._turn(yaw)
+            else:
                 yield from self._nav(leg, node, yaw, j if steps else None)
             i = j + 1
 
@@ -413,9 +421,30 @@ class GoTo:
         self._release()
         while True:
             r.nav_start(node.x, node.y, yaw)
+            at, since, near = r.odom(), r.now(), False
             while r.nav_state() == "active":
+                here, now = r.pose(), r.odom()
+                moved = math.hypot(now[0] - at[0], now[1] - at[1]) > 0.03
+                if moved or abs(wrap(now[2] - at[2])) > 0.05 or here is None:
+                    at, since = now, r.now()
+                elif (
+                    r.now() - since > self.near_s
+                    and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m
+                ):
+                    near = True  # standing a step short of the goal
+                    r.nav_cancel()
+                    break
                 yield
-            if r.nav_state() == "reached":
+            if near:
+                self._place(*r.pose())
+                yield from self._to(node.x, node.y, r.pose()[2] if yaw is None else yaw)
+                hx, hy, _ = self._here()
+                self._frame = None
+                off = math.hypot(hx - node.x, hy - node.y)
+                # there, or as near as MANA lets the chair go (a place close before a wall)
+                if off < 0.15 or (r.mana().stop and off < self.near_m):
+                    return
+            elif r.nav_state() == "reached":
                 return
             # not reached: a stop of MANA's (someone in the way) is waited out and the goal
             # given again; a way Nav2 cannot find or follow is blocked

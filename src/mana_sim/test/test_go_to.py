@@ -35,6 +35,8 @@ class Sim(Robot):
         self.tracks, self.switch_until, self.switch_to = False, None, False
         self.commands, self.said, self.levels_set = [], [], []
         self.goal, self.nav = None, "reached"
+        self.nav_on_the_spot = False  # Nav2 was asked to turn the chair round where it stands
+        self.nav_short = 0.0  # Nav2 stands this far short of its goals, askew (MANA holds it)
         self.cables = []  # (level, x): across the corridor there
         self.lift_floor, self.lift_queue, self.lift_dead = 0, [], False
         self.door, self.door_state, self.door_timer = 0.0, "shut", 0.0  # 0 shut .. 1 open
@@ -134,7 +136,9 @@ class Sim(Robot):
                         self.nav = "failed"
             d = math.hypot(gx - self.x, gy - self.y)
             if self.nav == "active" and not any(a <= self.t < b for a, b, _ in self.stops):
-                if d < 0.06:
+                if self.nav_short and d <= self.nav_short:
+                    pass  # held near its goal: neither there nor given up
+                elif d < 0.06:
                     self.yaw = self.yaw if gyaw is None else gyaw
                     self.nav = "reached"
                 else:
@@ -318,6 +322,13 @@ class Sim(Robot):
 
     def nav_start(self, x, y, yaw):
         self.goal, self.nav = (x, y, yaw), "active"
+        if (
+            math.hypot(x - self.x, y - self.y) < 0.3
+            and abs(wrap((yaw or self.yaw) - self.yaw)) > 0.5
+        ):
+            # round on the spot is not Nav2's to do with this chair: in a room MANA holds it
+            # before the furniture and the controller never gets it round (Gazebo, 5 Dec)
+            self.nav_on_the_spot, self.nav = True, "failed"
         if any((self.y - w) * (y - w) < 0 for w in WALLS) and self._behind_a_door(x, y):
             self.nav_through_door = True  # a room's door is go_to's to take, square on
 
@@ -404,6 +415,27 @@ def test_a_room_on_the_same_floor():
     assert abs(wrap(sim.yaw + math.pi / 2)) < 0.05
     assert sim.said[0] == "Going to room 101" and sim.said[-1] == "You have arrived at room 101"
     assert go.reroutes == 0 and not sim.calls
+
+
+def test_leaving_a_room_the_chair_turns_round_itself():
+    """In a room the chair faces the furniture, MANA holding it there; Nav2 is not asked to turn
+    it round on the spot (it never did): go_to turns it and drives out through the door."""
+    room = GRAPH.nodes["room_205"]
+    go, sim = trip("lift 2", level=1, pose=(room.x, room.y, -math.pi / 2))
+    assert run(go, sim) == "arrived" and at(sim, "lift_2") and safe(sim)
+    assert not sim.nav_on_the_spot and go.reroutes == 0
+
+
+@pytest.mark.parametrize("goal", ["room 101", "lift 1", "room 205"])
+def test_a_goal_nav2_stands_short_of_is_finished_by_go_to(goal):
+    """Near its goal Nav2 can stand for good, a little short and askew, MANA holding the chair
+    before a wall: go_to takes the last step itself (round, straight, round)."""
+    go, sim = trip(goal)
+    sim.nav_short = 0.3
+    name = GRAPH.find(goal)
+    # the lift's place is 0.4 m before its door: as near as MANA lets the chair go
+    within = 0.45 if name == "lift_1" else 0.2
+    assert run(go, sim) == "arrived" and at(sim, name, within) and safe(sim) and go.reroutes == 0
 
 
 def test_another_floor_by_the_lift():
