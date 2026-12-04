@@ -398,7 +398,10 @@ All the start poses are listed at the top of the world file.
   without a stop. Started at 10.1 s, the person had crossed while the chair was still 2 m off: it
   slowed and did not stop (that run had an earlier version of the boxes). The stop is measured from the front wheels, but the model's raised
   tracks reach 1.1 m ahead of the chair's centre: in the second run their ends were 0.15 m into the
-  person's line.
+  person's line. Only a person ahead is tested: the lidar sees the half in front. In a run on the
+  lab PC (core started at 16 s, stop at 21.4 s as above), the chair later drove across the line as
+  the person came back; their box waited 1.1 s, the drawn person walked through the chair's side,
+  and the core did not slow or stop.
 - **Sirens and horns** (`mana_sim/sound_zones.py`, `tools/sim_sounds.py`, #378): Gazebo has no
   sound, so while the chair is in a zone the zone's clip (`sounds/`, CC0, NOTICE) is what its
   microphone would hear: the samples go, in simulation time, to the demo's listener and sound model
