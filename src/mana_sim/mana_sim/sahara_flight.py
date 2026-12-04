@@ -22,6 +22,9 @@ down  deploy  stair mode, standing at the top
       descend down the flight, front first
       foot    level again and park_m further: stop, drive mode
 
+The user may also choose the tracks (UserCommand TRACKS: the core's manual mode, "Manual mode"
+on TRACKS): stair mode, the driver's command as it is, MANA looking the way the chair goes.
+
 Commands are in the travel frame: forward is the way the chair travels, which is backwards for
 the chair while `reversed` (back, deploy, climb, top). The gate checks them in that frame, with
 the sensors that look that way (the rear 3D camera for the core while reversed), and turns them
@@ -33,6 +36,7 @@ import math
 from dataclasses import dataclass
 
 WHEELS, TRACKS = 0, 1  # DriveRequest.mode
+MANUAL_REASON = "Manual mode"
 UP_REASONS = ("Stairs ahead, changing to tracks", "Curb ahead, changing to tracks")
 DOWN_REASON = "Going down the stairs on tracks"
 
@@ -46,6 +50,7 @@ DRIVE, TURN, BACK, DEPLOY_UP, CLIMB, TOP, FACE = (
     "face",
 )
 DEPLOY_DOWN, DESCEND, FOOT = "deploy down", "descend", "foot"
+MANUAL = "manual tracks"  # the user chose the tracks (UserCommand TRACKS, the core's manual mode)
 REVERSED = (BACK, DEPLOY_UP, CLIMB, TOP)
 STAIR_PHASES = (DEPLOY_UP, CLIMB, DEPLOY_DOWN, DESCEND)  # the chair in stair mode
 
@@ -63,7 +68,9 @@ class FlightSettings:
     flat_pitch_rad: float = -0.80  # the chassis on level ground in stair mode (-45.9 degrees)
     level_rad: float = 0.05  # within this of flat_pitch_rad: the tracks lie flat
     flight_rad: float = 0.12  # further than this from it: on the flight
-    park_m: float = 0.6  # on from where the tracks lay flat again, before the wheels come down
+    park_m: float = 0.8  # on from where the tracks lay flat again, before the wheels come down
+    # (turning round the chair swings its wheels 0.55 m about a point 0.19 m ahead of the base
+    # origin: 0.8 m keeps them off the flight just climbed)
     park_still_s: float = 1.5  # or, flat, the chair has not moved for this long (a stop)
     held_s: float = 1.5  # a turn held this long by the gate (a corner would touch): the other way
     backoff_s: float = 3.0  # held both ways: back away this long at back_mps, then try again
@@ -116,6 +123,7 @@ class Flight:
         self.flips = 0  # turns held one way, then the other
         self.backoff_until = -math.inf
         self.last = ""  # the last thing done, for the log
+        self.back = False  # in manual tracks: going backwards
 
     def _go(self, phase: str, s: Sensed) -> None:
         self.phase, self.since = phase, s.now
@@ -179,9 +187,24 @@ class Flight:
                     self._go(DEPLOY_DOWN, s)
                 elif reason in UP_REASONS:
                     self._go(TURN, s)
+            if mode == TRACKS and reason == MANUAL_REASON:
+                self._go(MANUAL, s)
+                self.back = False
             if self.phase == DRIVE:
                 return Plan(fwd, turn, "drive", False, DRIVE)
             p = self.phase
+
+        if p == MANUAL:
+            # the user drives on the tracks: the way the driver asks (backwards up a flight as
+            # the chair climbs), MANA looking that way; wheels again when the core says so
+            if mode != TRACKS:
+                self._go(DRIVE, s)
+                return Plan(fwd, turn, "drive", False, DRIVE)
+            if fwd < -0.02:
+                self.back = True
+            elif fwd > 0.02:
+                self.back = False
+            return Plan(abs(fwd), turn, "stair", self.back, MANUAL)
 
         if p in (TURN, FACE):
             if not on:

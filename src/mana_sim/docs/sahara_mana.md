@@ -26,6 +26,8 @@ ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=room_305 with
 | `headless` | `true` | Gazebo server only |
 | `traffic` | `true` | campus5: the moving cars and cyclist |
 | `rate` | `15` | the RGB-D cameras' frame rate |
+| `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself |
+| `torch_path` | | a folder of Python packages with torch, for the classifiers only |
 
 ## Topics
 
@@ -46,6 +48,11 @@ not meet the names MANA's own simulated chair uses.
 | `/surround/<name>/depth`, `.../camera_info` | | the eight all-round 3D cameras |
 | `/scan` | `sensor_msgs/LaserScan` | front 2D lidar, 240 degrees |
 | `/gate_note` | `std_msgs/String` | what the gate held back this tick |
+| `/floor_cloud` | `sensor_msgs/PointCloud2` | low things on the floor from the front 3D camera, in `base_link`, while something subscribes (Nav2 floor_layer) |
+
+Frames: `odom` -> `base_footprint` from Gazebo (`/tf`, the chair's world pose: odometry starts at
+the world's origin, not at the spawn point), then the chair's links from `robot_state_publisher`;
+the lidar is `lidar_link`, the cameras `camera_link` and `camera_rear_link`.
 
 ## Stairs
 
@@ -66,6 +73,11 @@ forward (letting go pauses it; backing away before the climb ends it):
 | `deploy down` | after the yes, at the top: stair mode |
 | `descend` | down the flight front first at up to 0.15 m/s, no turning while pitched |
 | `foot` | level again and 0.4 m on: drive mode |
+
+The user may also choose the tracks: `UserCommand` `TRACKS` on `/user_command` (the core's manual
+mode: "Manual mode" on TRACKS) puts the chair in stair mode (phase `manual tracks`) and passes the
+driver's command, capped at 0.15 m/s, both ways: going backwards MANA looks backwards. `WHEELS`
+brings the wheels back, `AUTOMATIC` MANA's own decisions.
 
 While the chair goes backwards (`back` to `top`) MANA looks the way it goes: the core is told what
 the rear 3D camera sees and the all-round view is turned round. A navigator that drives the chair

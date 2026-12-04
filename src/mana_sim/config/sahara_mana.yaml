@@ -31,6 +31,10 @@ mana_depth_ground_front:
     body_m: 0.29  # the footrest and the lidar, ahead of the camera
     floor_noise_per_m2: 0.0  # Gazebo's depth camera has no noise
     pass_margin_m: 0.25
+    # the low things on the floor for a planner's costmap (Nav2 floor_layer), while one listens
+    cloud_frame: base_link
+    cloud_x_m: 0.50
+    cloud_z_m: 0.95
 mana_depth_ground_rear:
   ros__parameters:
     use_sim_time: true

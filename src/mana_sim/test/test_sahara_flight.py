@@ -184,3 +184,18 @@ def test_a_turn_held_both_ways_backs_away_and_tries_again():
     plans = [c.step(request=(fl.TRACKS, False, UP), held=True) for _ in range(60)]
     assert any(p.forward < 0.0 and p.turn == 0.0 for p in plans)  # backed away
     assert plans[-1].phase == fl.TURN
+
+
+def test_tracks_the_user_chose_follow_the_driver_both_ways():
+    """The user's TRACKS (the core's manual mode): stair mode, the driver's command, MANA looking
+    the way the chair goes (backwards: reversed); wheels when the core says wheels again."""
+    c = Chair()
+    manual = (fl.TRACKS, False, fl.MANUAL_REASON)
+    p = c.step(driver=(-0.1, 0.0), request=manual)
+    assert (p.phase, p.mode, p.reversed, p.forward) == (fl.MANUAL, "stair", True, 0.1)
+    p = c.step(driver=(0.0, 0.0), request=manual)
+    assert p.reversed and p.forward == 0.0  # standing: still looking back
+    p = c.step(driver=(0.12, 0.1), request=manual)
+    assert (p.reversed, p.forward, p.turn) == (False, 0.12, 0.1)
+    p = c.step(driver=(0.2, 0.0), request=(fl.WHEELS, False, fl.MANUAL_REASON))
+    assert (p.phase, p.mode) == (fl.DRIVE, "drive")

@@ -749,8 +749,8 @@ def building(s: Site) -> None:
     B = "building"
     # the plinth under the ground floor, with the lift's pit
     pit = (LIFT[0] + 0.075, LIFT[1] - 0.075, LIFT[2] + 0.13, LIFT[3] - 0.075)
-    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):
-        s.solid(B, "level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
+    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):  # drawn; the floor is what collides
+        s.meshes.box("level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
     s.solid(B, "level0", *pit, -0.2, Z0 - 0.6, "concrete", skip="b")
     for k in range(LEVELS + 1):
         floor_slab(s, k)
@@ -778,8 +778,12 @@ def floor_slab(s: Site, k: int) -> None:
         top = "roof" if k == LEVELS else mat
         for r in subtract((x0, x1, y0, y1), holes):
             if k == 0:
+                # the ground floor collides as one thick box down through the plinth. As a 1 cm
+                # box lying on the plinth's own box (2 mm lower), the SAHARA chair's wheels sank
+                # through it and jammed: it stood still in the lobby and before the lift with
+                # its wheels commanded (Gazebo, Bullet, 5 Dec; found by the multi-floor work)
                 s.meshes.box(g, *r, z0, z, "concrete", top=top, skip="bNSEW")
-                s.col(B, *r, z0, z)
+                s.col(B, *r, -0.2, z)
             else:
                 s.solid(B, g, *r, z0, z, "render", top=top, bottom="ceiling", skip="NSEW")
     if k:  # the slab's edge round the outside
@@ -1719,6 +1723,15 @@ def mover_pose(mv: Mover, dist: float) -> tuple:
     return x1, y1, math.atan2(y1 - y0, x1 - x0) + mv.yaw_offset
 
 
+# The floors, stairs and ground grip as the SAHARA chair's own stairs do (sahara_bringup
+# worlds/stairs.sdf, docs/sahara-chair.md): two surfaces in contact slide at the lower of their
+# coefficients, so with 2.0 here the chair's own decide (tyres 1.0, track run 1.2, track ends
+# 2.0). With Gazebo's default of 1.0 its track ends slipped on the first riser of the stairwell
+# and the chair did not climb (Gazebo, 5 Dec). A robot whose wheels have 1.0 or less drives as
+# before.
+GRIP = "<surface><friction><ode><mu>2.0</mu><mu2>2.0</mu2></ode></friction></surface>"
+
+
 def mesh_sdf(s: Site) -> str:
     """Everything that does not move as ONE static link: the ground's, the building's and the
     far terrace's meshes, and every collision (as boxes: the ground, the building, the glass
@@ -1738,7 +1751,7 @@ def mesh_sdf(s: Site) -> str:
         size = " ".join(f"{v:.3f}" for v in c.s)
         items.append(
             f'<collision name="c{i}"><pose>{pose}</pose>'
-            f"<geometry><box><size>{size}</size></box></geometry></collision>"
+            f"<geometry><box><size>{size}</size></box></geometry>{GRIP}</collision>"
         )
     for i, (_k, kind, x, y, z, yaw) in enumerate(s.furniture):
         if KINDS[kind].mapped:
