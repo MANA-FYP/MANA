@@ -205,8 +205,12 @@ local_costmap:
           obstacle_max_range: 4.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.9  # the footprint's circumscribed radius is 0.89 m
-        cost_scaling_factor: 4.0
+        # MANA slows the chair for anything within 0.67 m of its centre line (its width and
+        # 0.25 m a side) and Nav2 cut corners that near (the reception counter's, Gazebo, 5 Dec):
+        # the cost there is half the lethal one, and nothing only past 1.2 m (a 3 m corridor's
+        # middle is free)
+        inflation_radius: 1.2
+        cost_scaling_factor: 2.0
 
 global_costmap:
   global_costmap:
@@ -248,8 +252,8 @@ global_costmap:
           obstacle_max_range: 4.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.9
-        cost_scaling_factor: 4.0
+        inflation_radius: 1.2  # as the local costmap's
+        cost_scaling_factor: 2.0
 
 planner_server:
   ros__parameters:
