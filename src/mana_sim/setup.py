@@ -32,6 +32,7 @@ setup(
             "share/" + package_name + "/config",
             glob("config/*.yaml") + glob("config/*.rviz") + glob("config/*.xml"),
         ),
+        ("share/" + package_name + "/config/campus5", glob("config/campus5/*")),
         ("share/" + package_name + "/web", glob("web/*.html")),
         *tree("models", "models"),
     ],
