@@ -244,6 +244,8 @@ def test_x_takes_the_dropped_things_away_but_not_a_person_and_a_start_point_begi
     assert calls == ["game_box_2"] and list(game.drops) == ["game_person_1"]
     assert "a dropped person stays" in game.notes[-1]
     game.counters = g.Counters(people_hit=2, stops=3)
-    game.teleport = lambda where: True
+    game.teleport = lambda where: False  # also when the chair is there already
     game.on_page({"t": "start", "where": "plaza"})
     assert game.counters == g.Counters()
+    # nothing is counted for a second: the odometry may still give the pose from before the move
+    assert game.score_from > time.time() + 0.5
