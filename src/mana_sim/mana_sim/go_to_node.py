@@ -61,6 +61,8 @@ COMMANDS = {
     "automatic": UserCommand.AUTOMATIC,
     "yes": UserCommand.YES,
     "no": UserCommand.NO,
+    "slower": UserCommand.SLOW_DOWN,
+    "faster": UserCommand.SPEED_UP,
 }
 FRESH_S = 1.0  # a scan, a drive request or an odometry older than this is not used
 MAX_BODY = 1024

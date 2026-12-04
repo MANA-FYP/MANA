@@ -90,7 +90,8 @@ class Robot:
     def drive(self, v: float, w: float) -> None:  # one command to MANA's gate; repeat each tick
         raise NotImplementedError
 
-    def command(self, name: str) -> None:  # to MANA: tracks, wheels, automatic, yes, no
+    def command(self, name: str) -> None:  # to MANA: tracks, wheels, automatic, yes, no,
+        # slower, faster (the user's speed, a step)
         raise NotImplementedError
 
     def on_tracks(self) -> bool | None:  # what the chair itself reports; None: changing over
@@ -202,6 +203,8 @@ class GoTo:
     _yes_at: float = -math.inf  # when MANA's question was last answered
     _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
     _held: bool = False  # the choice of wheels or tracks is held with MANA (_hold)
+
+    SPEED_STEPS = 3  # MANA's user speed goes from 1.0 to 0.25 in steps of 0.25
 
     # ---- the user's side
     def start(self, text: str) -> bool:
@@ -343,11 +346,18 @@ class GoTo:
         if not self._held:
             self._held = True
             self.robot.command("wheels")
+            # and the user's speed at its lowest (three steps down, a quarter of the top speed):
+            # MANA's stop distance grows with the speed it allows, 1.47 m at the user's full
+            # speed, and on a landing 2.5 m deep everything is nearer than that; 0.94 m then
+            for _ in range(self.SPEED_STEPS):
+                self.robot.command("slower")
 
     def _release(self) -> None:
-        """MANA's own choice of wheels or tracks again."""
+        """MANA's own choice of wheels or tracks again (and the user's speed as it was)."""
         if self._held:
             self._held = False
+            for _ in range(self.SPEED_STEPS):
+                self.robot.command("faster")
             self.robot.command("automatic")
 
     def _place(self, x: float, y: float, yaw: float) -> None:
@@ -884,8 +894,14 @@ class GoTo:
         return (y_edge + far) / 2
 
     def _to_line(self, c: dict, x: float, y_edge: float, yaw: float):
-        """On a landing, on wheels: onto the flight's line x at the landing's middle, facing yaw.
-        Straight to the middle first (away from a flight's edge), then across, then round."""
+        """On a landing, on wheels: onto the flight's line x near the landing's middle, facing
+        yaw. Towards the middle first (away from a flight's edge), then across, then round.
+
+        Across goes rear first. A flight's line is 0.9 m from the stairwell's side wall, and
+        nose first MANA stops the chair its stop distance before that wall, short of the line;
+        a chair backing it lets as near as its footprint check does. The way to the middle is
+        not insisted on: MANA may hold it (a wall or a flight's spine ahead), and a quarter of
+        a metre off the middle still leaves the turns room."""
         p = self.profile
         mid = self._landing(c, y_edge)
         yield from self._fix(c, 5)
@@ -895,17 +911,18 @@ class GoTo:
         # the point the chair turns about onto the landing's middle: the turns that follow
         # then keep as far from the flights' edges as from the wall behind
         to = mid - math.sin(along) * p.pivot_m
-        if abs(to - hy) > 0.08:
+        if abs(to - hy) > 0.25:
             v = p.drive_mps * 0.5 if (to - hy) * math.sin(along) > 0 else -p.back_mps
-            ok = ok and (yield from self._line(hx, to, along, v, 30.0))
+            near = lambda: abs(to - self._here()[1]) < 0.25 and self.robot.mana().stop  # noqa: E731
+            yield from self._line(hx, to, along, v, 15.0, stop=near)
         yield from self._fix(c, 5)
         hx, hy, hyaw = self._here()
         if abs(hx - x) > 0.08:
-            across = 0.0 if x > hx else math.pi
-            ok = ok and (yield from self._turn(across))
-            # the chair turns about a point ahead of base_link: stop short by that much
-            to = x - math.cos(across) * p.pivot_m
-            ok = ok and (yield from self._line(to, mid, across, p.drive_mps * 0.5, 30.0))
+            away = math.pi if x > hx else 0.0  # the rear towards the line
+            ok = ok and (yield from self._turn(away))
+            # the chair turns about a point ahead of base_link: on past the line by that much
+            to = x - math.cos(away) * p.pivot_m
+            ok = ok and (yield from self._line(to, self._here()[1], away, -p.back_mps, 40.0))
         ok = ok and (yield from self._turn(yaw))
         yield from self._fix(c, 5)
         return ok
