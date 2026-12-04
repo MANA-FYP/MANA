@@ -363,10 +363,15 @@ class GoTo:
 
     def _line(self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None):
         """Along the line through (x, y) with heading yaw, forwards (v > 0) or backwards, until
-        the chair has passed (x, y) along it; stop(): give up now. True: there."""
-        t0 = self.robot.now()
+        the chair has passed (x, y) along it, within seconds; stop(): give up now. True: there."""
+        t0, held, last = self.robot.now(), 0.0, self.robot.now()
         c, s = math.cos(yaw), math.sin(yaw)
-        while self.robot.now() - t0 < seconds:
+        # the time MANA holds the chair (up to wait_s) is not the move's own
+        while self.robot.now() - t0 < seconds + min(held, self.wait_s):
+            now = self.robot.now()
+            if v > 0 and self.robot.mana().stop:
+                held += now - last
+            last = now
             hx, hy, hyaw = self._here()
             ahead = ((x - hx) * c + (y - hy) * s) * math.copysign(1.0, v)
             if ahead <= 0.0:
@@ -635,13 +640,15 @@ class GoTo:
         side (0 or less: not in the doorway yet).
 
         Not into the doorway without time for all of it twice over. In it, on while backing
-        out would still be in time. At the last moment for that: back out if MANA is holding
+        out would still be in time, but not standing there: held by MANA for 1.5 s, out
+        again. At the last moment to back out: back out if MANA is holding
         the chair or the way on would take more than half the time there is; else on, to the
         end (from then on a hold of MANA's can leave the chair in the doorway: only door
         sensors, which a real lift has, would help). Through: on until MANA holds the chair
         (the wall ahead)."""
         r, p = self.robot, self.profile
         on = [False]  # past the last moment to back out
+        held = [None]  # since when MANA has been holding the chair in the doorway
 
         def stop() -> bool:
             f, b = fwd(), back()
@@ -650,7 +657,12 @@ class GoTo:
             left = shuts - self.door_margin_s - r.now()
             if b <= 0.0:
                 return b > -0.15 and left < 2.0 * f / v + 1.0
-            if on[0] or b / p.back_mps < left - 0.3:
+            if on[0]:
+                return False
+            held[0] = (held[0] or r.now()) if r.mana().stop else None
+            if held[0] is not None and r.now() - held[0] > 1.5:
+                return True  # held in the doorway: out of the door's way, and again later
+            if b / p.back_mps < left - 0.3:
                 return False
             if r.mana().stop or f / v > left / 2.0:
                 return True
