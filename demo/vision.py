@@ -28,6 +28,8 @@ if str(_PERCEPTION) not in sys.path:
 from mana_perception.detection import (  # noqa: E402, F401  (re-exported for the demo)
     DEFAULT_HFOV_RAD,
     DEFAULT_VFOV_RAD,
+    GENERIC,
+    NAME_CONFIDENCE,
     OBSTACLE_HEIGHT_M,
     OBSTACLE_WIDTH_M,
     Detection,
@@ -39,6 +41,7 @@ from mana_perception.detection import (  # noqa: E402, F401  (re-exported for th
     camera_trust_factor,
     distance_m,
     focal_from_fov,
+    said_as,
     side_gap_m,
     to_obstacles,
 )

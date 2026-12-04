@@ -9,8 +9,10 @@
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
     ros2 launch mana_sim world.launch.py odom:=wheels     # odom from the wheels and gyro (drifts)
+    ros2 launch mana_sim world.launch.py imu_yaw:=-1.5708 # the spawn faces -90 deg in the map frame
     ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
     ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
+    ros2 launch mana_sim world.launch.py steer:=true      # no driver: go round as the core asks
 
 The launch file sets the model path, starts Gazebo, bridges the chair's topics to ROS 2
 (config/bridge.yaml) and starts the host node, the sensors node, MANA's position and link nodes
@@ -38,7 +40,7 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from mana_sim.frames import depth_mount
+from mana_sim.frames import BASE, SENSORS, depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
 from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
 
@@ -165,6 +167,11 @@ def generate_launch_description():
                 description="ground_truth, or wheels: from the wheels and the gyro (#43)",
             ),
             DeclareLaunchArgument(
+                "imu_yaw",
+                default_value="0.0",
+                description="the spawn's heading in the map frame (rad), added to the IMU's",
+            ),
+            DeclareLaunchArgument(
                 "wheel_gain",
                 default_value="1.0",
                 description="odom:=wheels: the wheels read this times the real speed (slip)",
@@ -183,6 +190,12 @@ def generate_launch_description():
                 "driver",
                 default_value="false",
                 description="follow cmd_vel (forward and turn) from a driver, capped by MANA",
+            ),
+            DeclareLaunchArgument(
+                "steer",
+                default_value="false",
+                description="with no driver, go round what is in the way to the side the core "
+                "asks (DriveRequest.steer)",
             ),
             DeclareLaunchArgument(
                 "panel",
@@ -264,6 +277,7 @@ def generate_launch_description():
                         "follow_driver": ParameterValue(
                             LaunchConfiguration("driver"), value_type=bool
                         ),
+                        "steer": ParameterValue(LaunchConfiguration("steer"), value_type=bool),
                     }
                 ],
             ),
@@ -272,7 +286,12 @@ def generate_launch_description():
                 package="mana_sim",
                 executable="fault_node",
                 output="screen",
-                parameters=[{"use_sim_time": True}],
+                parameters=[
+                    {
+                        "use_sim_time": True,
+                        "imu_yaw": ParameterValue(LaunchConfiguration("imu_yaw"), value_type=float),
+                    }
+                ],
             ),
             Node(
                 package="mana_sim",
@@ -322,6 +341,15 @@ def generate_launch_description():
                         # the chair is 0.8 m wide (its footprint, config/nav2.yaml), not the
                         # node's default of a manual wheelchair's 0.7 m
                         "device_width_m": 0.8,
+                        # Gazebo's depth camera has no noise (its floor strays less than 1 mm
+                        # from flat): no sensor noise floor for the low things on the floor. The
+                        # noise measured in each frame still raises the threshold if there is any
+                        "floor_noise_per_m2": 0.0,
+                        # the low things on the floor for Nav2's costmaps (config/nav2.yaml
+                        # floor_layer), published only while Nav2 (autopilot.launch.py) listens
+                        "cloud_frame": BASE,
+                        "cloud_x_m": SENSORS["depth_link"][0],
+                        "cloud_z_m": SENSORS["depth_link"][2],
                     }
                 ],
             ),

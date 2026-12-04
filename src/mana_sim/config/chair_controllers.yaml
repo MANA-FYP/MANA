@@ -27,6 +27,11 @@ diff_drive_controller:
     left_wheel_names: [wheel_fl_joint, wheel_rl_joint]
     right_wheel_names: [wheel_fr_joint, wheel_rr_joint]
     wheel_separation: 0.7  # m, between the left and the right wheel centres (the SDF's DiffDrive)
+    # Four wheels on one side scrub when the chair turns (skid steer), so the chair turns less than
+    # the wheel speeds say: 0.66 of the commanded yaw rate in the lab check (0.5 and 1.0 rad/s, 3
+    # runs each, ground truth), an effective separation of 1.06 m. The multiplier makes the chair
+    # turn as asked.
+    wheel_separation_multiplier: 1.5
     wheel_radius: 0.15  # m
     odom_frame_id: odom
     base_frame_id: base_link

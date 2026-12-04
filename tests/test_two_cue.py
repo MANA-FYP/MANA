@@ -280,7 +280,8 @@ def drive(frames, check=True, stairs=None):
         "depth_hold": dz.Persist(*server.DEPTH_DROP_FRAMES),
         "drop_check": tc.DropCheck(3) if check else Always(),
         "depth_ground": True,
-        "live": {"stairs": stairs},
+        "depth_glare": False,
+        "live": {"stairs": stairs, "stairs_frames": []},
         "depth": {"seq": 0, "jpeg": b"", "seen": None, "t": None, "busy": False},
     }
     out = []

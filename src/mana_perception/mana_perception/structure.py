@@ -39,7 +39,6 @@ tilted less or a sensor looking up.
 from __future__ import annotations
 
 import math
-import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -99,20 +98,32 @@ def median3(depth: np.ndarray) -> np.ndarray:
     z = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan).astype(np.float64)
     pad = np.pad(z, 1, constant_values=np.nan)
     rows, cols = z.shape
-    stack = [pad[i : i + rows, j : j + cols] for i in range(3) for j in range(3)]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN neighbourhoods
-        return np.nanmedian(np.stack(stack), axis=0)
+    # np.nanmedian over the 9 neighbours, to the last bit, about 5 times faster: sorted, the NaNs
+    # last, the mean of the two middle readings (the same one twice for an odd count)
+    stack = np.sort(
+        np.stack([pad[i : i + rows, j : j + cols] for i in range(3) for j in range(3)]), 0
+    )
+    k = 9 - np.isnan(stack).sum(axis=0)
+    lo = np.take_along_axis(stack, ((k - 1) // 2)[None], 0)[0]
+    hi = np.take_along_axis(stack, (k // 2)[None], 0)[0]
+    return np.where(k > 0, (lo + hi) / 2.0, np.nan)
 
 
-def points(depth: np.ndarray, cam: Camera, mount: Camera | None = None, roll_rad: float = 0.0):
+def points(
+    depth: np.ndarray,
+    cam: Camera,
+    mount: Camera | None = None,
+    roll_rad: float = 0.0,
+    smooth: bool = True,
+):
     """Ahead, left and height above the ground of every valid pixel (REP 103: left is positive),
     and how far ahead each is along the device itself, with the camera as mounted: when the device
     pitches nose up, its own parts below the camera swing forward in the level frame. roll_rad is
     the device's own roll (REP 103: left side up is positive): on the stairs the tracks sit a
     little unevenly, and 2 degrees made the level floor at the top rise 4 cm across the path, an
-    obstacle."""
-    z = median3(depth)
+    obstacle. smooth=False skips the 3 x 3 median, which wipes out a cable one or two pixels
+    thick (floor_hazard.py)."""
+    z = median3(depth) if smooth else np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
     rows, cols = z.shape
     yn = (np.arange(rows)[:, None] - cam.cy) / cam.fy
     xn = (np.arange(cols)[None, :] - cam.cx) / cam.fx
@@ -136,10 +147,12 @@ def points(depth: np.ndarray, cam: Camera, mount: Camera | None = None, roll_rad
     return ahead[ok], np.broadcast_to(left, z.shape)[ok], height[ok], own[ok]
 
 
-def way_points(depth: np.ndarray, cam: Camera, chair_pitch_rad=0.0, chair_roll_rad=0.0):
+def way_points(
+    depth: np.ndarray, cam: Camera, chair_pitch_rad=0.0, chair_roll_rad=0.0, smooth=True
+):
     """points() for find and way, with the device's own pitch and roll."""
     seen_by = tilted(cam, chair_pitch_rad) if chair_pitch_rad else cam
-    return points(depth, seen_by, cam, chair_roll_rad)
+    return points(depth, seen_by, cam, chair_roll_rad, smooth)
 
 
 def way(
@@ -159,33 +172,167 @@ def way(
     seen is not called open, #254 review). A corridor whose floor drops drop_m or more below the
     device's (a platform edge, a stairwell beside the path) is blocked where the lower floor is
     seen: never called open."""
+    w = lanes(depth, cam, settings, chair_pitch_rad, chair_roll_rad, open_m, shifts=False)
+    return w.left_m, w.ahead_m, w.right_m
+
+
+@dataclass(frozen=True)
+class Way:
+    """way(), and how far to move to each side to pass what is in the way ahead (0: no move up to
+    one corridor over frees it; also 0 when the way ahead is clear)."""
+
+    left_m: float
+    ahead_m: float
+    right_m: float
+    left_shift_m: float = 0.0
+    right_shift_m: float = 0.0
+
+
+SHIFT_STEP_M = 0.1  # the moves looked at
+# up to one and a half corridors over: from a side told and moved towards, the other side can then
+# still be found when something steps into the first (Gazebo, 2 Dec)
+SHIFT_MAX = 1.5
+
+
+class RouteHeading:
+    """The heading the device had when it was first told a side to go round something
+    (DriveRequest.steer). While it goes round, the way is read along that heading (lanes yaw_rad):
+    read along the device's own heading, turning towards a gap swung the corridors onto the gap's
+    far side, and the advice changed side or the way read blocked (Gazebo, 2 Dec). Let go once no
+    side is told and the device faces within settle_rad of that heading again, or after max_s of
+    going round. Time held by a stop does not count: stopped in front of a 1.2 m gap, turned
+    towards it, the route was let go 15 s after the side was told, the corridors read along the
+    turned heading put the gap's far side ahead, and a stopped device was told the other side
+    (Gazebo, 2 Dec, every stopped gap run)."""
+
+    def __init__(self, settle_rad: float = 0.1, max_s: float = 15.0):
+        self.settle_rad, self.max_s = settle_rad, max_s
+        self.route: float | None = None
+        self.since = self.at = 0.0  # when the route was taken (less the time stopped); last call
+
+    def turned(self, steering: bool, yaw: float | None, now: float, stopped: bool = False) -> float:
+        """How far the device has turned from the route now (left positive), 0 with none. stopped:
+        a stop holds the device (DriveRequest.stop), since the last call."""
+        if yaw is None:
+            self.route = None
+            return 0.0
+        if self.route is None:
+            if not steering:
+                return 0.0
+            self.route, self.since = yaw, now
+        elif stopped:
+            self.since += now - self.at
+        self.at = now
+        d = math.atan2(math.sin(yaw - self.route), math.cos(yaw - self.route))
+        if (not steering and abs(d) < self.settle_rad) or now - self.since > self.max_s:
+            self.route = None
+            return 0.0
+        return d
+
+
+def lanes(
+    depth: np.ndarray,
+    cam: Camera,
+    settings: Settings = DEFAULTS,
+    chair_pitch_rad: float = 0.0,
+    chair_roll_rad: float = 0.0,
+    open_m: float = 2.5,
+    low: tuple[np.ndarray, np.ndarray] | None = None,
+    shifts: bool = True,
+    yaw_rad: float = 0.0,
+    pts: tuple | None = None,
+) -> Way:
+    """way(), and, when something stands in the corridor ahead within open_m, the move to each side
+    that gets round it (shifts). A move counts when the corridor that far over, as wide as the
+    device and its margins, is free and its floor seen out to open_m from the front, as an open
+    side corridor is: a gap narrower than a corridor never counts, and SHIFT_MAX corridors over is
+    the most it looks at. The move is the middle of the free moves, in steps of
+    SHIFT_STEP_M, from the least on (the middle of the gap, not a scrape past one side). low: the
+    ahead and left of low things on the floor (floor_hazard.hits), which block a corridor too.
+    yaw_rad: how far the device has turned (left positive) from the way it is going round
+    something (RouteHeading): the corridors are read along that way, from where the device is.
+    pts: way_points() of this image with this pitch and roll, when already worked out (find()
+    takes the same)."""
     reach = settings.body_m + open_m  # from the camera
     st = replace(settings, max_range_m=max(settings.max_range_m, reach))
-    pts = way_points(depth, cam, chair_pitch_rad, chair_roll_rad)
-    ahead, left, height = pts[0], pts[1], pts[2]
     width = st.device_width_m + 2.0 * st.margin_m
+    if pts is None:
+        pts = way_points(depth, cam, chair_pitch_rad, chair_roll_rad)
+    if yaw_rad:
+        c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+        a, y, h, own = pts
+        body = (own < st.body_m) & (np.abs(y) <= st.device_width_m / 2.0 + st.margin_m)
+        a, y, h, own = a[~body], y[~body], h[~body], own[~body]  # the device itself, before turning
+        pts = (a * c - y * s, a * s + y * c, h, own)
+        if low is not None:
+            la, ly = low
+            low = (la * c - ly * s, la * s + ly * c)
+    near_way = np.abs(pts[1]) <= (SHIFT_MAX + 0.5) * width + st.cell_m  # all the corridors hold
+    near_way &= (pts[0] >= st.min_range_m) & (pts[0] < st.max_range_m)  # and find() reads
+    pts = tuple(p[near_way] for p in pts)
+    # in the order of the bins find() reads them in: its stable sort then has nothing to move for
+    # each of the up to 29 corridors (the same points in the same order, so the same answer)
+    order = np.argsort(np.floor((pts[0] - st.min_range_m) / st.bin_m).astype(int), kind="stable")
+    pts = tuple(p[order] for p in pts)
+    ahead, left, height = pts[0], pts[1], pts[2]
     cells = max(1, math.ceil(width / st.cell_m - 1e-9))
-    out = []
-    for offset in (width, 0.0, -width):
+
+    def lane(offset: float) -> float:
         near = max(st.min_range_m, st.body_m) if offset == 0.0 else st.min_range_m
         bins = max(1, math.ceil((reach - near) / st.bin_m))
         found = find(depth, cam, st, chair_pitch_rad, chair_roll_rad, offset, pts)
-        if found is not None:  # blocked: what stands there hides the floor behind it
-            out.append(found.distance_m)
-            continue
+        d = math.inf if found is None else found.distance_m
+        if low is not None:
+            a, y = low
+            on = (np.abs(y - offset) <= width / 2.0) & (a >= near) & (a < reach)
+            d = min(d, float(a[on].min())) if on.any() else d
+        if d < math.inf:  # blocked: what stands there hides the floor behind it
+            return d
         lane = (np.abs(left - offset) <= width / 2.0) & (ahead >= near) & (ahead < reach)
         below = lane & (height < -st.drop_m)
         if below.sum() >= st.min_points * cells:  # the floor drops away in this corridor
-            out.append(float(np.percentile(ahead[below], 5)))
-            continue
+            return float(np.percentile(ahead[below], 5))
         lane &= np.abs(height) <= st.riser_max_m  # floor at about the device's own level
         row = np.minimum(np.floor((ahead[lane] - near) / st.bin_m).astype(int), bins - 1)
         col = np.clip(np.floor((left[lane] - offset + width / 2.0) / st.cell_m), 0, cells - 1)
         patches = np.unique(row * cells + col.astype(int))  # floor patches with a reading
         far = (patches // cells >= bins // 2).sum()  # in the far half of the corridor
         seen = patches.size >= bins * cells / 2.0 and far >= (bins - bins // 2) * cells / 2.0
-        out.append(math.inf if seen else NAN)
-    return out[0], out[1], out[2]
+        return math.inf if seen else NAN
+
+    left_m, ahead_m, right_m = lane(width), lane(0.0), lane(-width)
+    if not (shifts and ahead_m < reach):  # NaN too: the way ahead not seen, no move worked out
+        return Way(left_m, ahead_m, right_m)
+    steps = max(1, round(width / SHIFT_STEP_M))
+    step = width / steps
+    moves = []
+    for side, full in ((1.0, left_m), (-1.0, right_m)):
+        free = [i * step for i in range(1, math.floor(SHIFT_MAX * steps + 1e-9) + 1)]
+        free = [s for s in free if (full if abs(s - width) < 1e-9 else lane(side * s)) == math.inf]
+        least = most = free[0] if free else 0.0
+        for s in free[1:]:  # the free moves from the least on, while free one after another
+            if s - most > width / steps + 1e-9:
+                break
+            most = s
+        # the middle of the gap, but no further than one corridor over (or a step past the least
+        # move, when that is further): a chair in the middle needs no more
+        moves.append(min((least + most) / 2.0, max(width, least + step)) if free else 0.0)
+    return Way(left_m, ahead_m, right_m, moves[0], moves[1])
+
+
+def _pct(a: np.ndarray, q: float) -> float:
+    """np.percentile(a, q) of a 1-D array with no NaN, to the last bit (its linear method), without
+    its overhead: find() takes one for each bin, and lanes() runs find() for up to 29 corridors a
+    frame, which took the depth node to about 90 ms a frame (Gazebo, lab, 2 Dec)."""
+    n = a.size
+    v = (n - 1) * (q / 100)
+    i = math.floor(v)
+    if i >= n - 1:
+        return float(a.max())
+    lo, hi = np.partition(a, (i, i + 1))[i : i + 2]
+    t = v - i
+    d = hi - lo
+    return float(hi - d * (1 - t) if t >= 0.5 else lo + d * t)
 
 
 def min_height(distance_m: float, settings: Settings = DEFAULTS) -> float:
@@ -214,8 +361,9 @@ def find(
     ahead, left, height, own = pts
     left = left - offset_m
     keep = (np.abs(left) <= half) & (ahead >= st.min_range_m) & (ahead < st.max_range_m)
-    if not offset_m:  # the device's own front (its tracks) is only in its own corridor: beside
-        keep &= own >= st.body_m  # it, someone near is still seen (review of #254)
+    # the device's own front (its tracks) is only in its own corridor: beside it, someone near is
+    # still seen (review of #254), and a corridor moved part of the way over still holds it
+    keep &= (own >= st.body_m) | (np.abs(left + offset_m) > half)
     ahead, left, height = ahead[keep], left[keep], height[keep]
     cells = max(1, math.ceil(2 * half / st.cell_m - 1e-9))
     bins = np.floor((ahead - st.min_range_m) / st.bin_m).astype(int)
@@ -225,10 +373,16 @@ def find(
     ahead, left, height = ahead[order], left[order], height[order]
     starts = np.searchsorted(bins, np.arange(bins.max() + 1 if bins.size else 0))
     ends = np.searchsorted(bins, np.arange(len(starts)), side="right")
-    low = [
-        float(np.percentile(height[a:b], 100 * st.floor_share)) if b - a >= st.min_points else NAN
-        for a, b in zip(starts, ends, strict=True)
-    ]
+    lows: dict[int, float] = {}
+
+    def low(i: int) -> float:
+        """The floor in bin i: a low percentile of its heights (worked out only for the bins read:
+        the nearest blocked bin ends the search)."""
+        if i not in lows:
+            a, b = starts[i], ends[i]
+            lows[i] = _pct(height[a:b], 100 * st.floor_share) if b - a >= st.min_points else NAN
+        return lows[i]
+
     floor, floor_at = 0.0, 0.0  # the ground under the device, as the camera's mount gives it
     for i, (a, b) in enumerate(zip(starts, ends, strict=True)):
         if b - a < st.min_points:
@@ -237,7 +391,7 @@ def find(
         # the floor climbs at most a riser, and stairs as steep as any the device climbs over the
         # ground not seen since (the blind zone in front of the device, or while climbing)
         at = st.min_range_m + i * st.bin_m
-        floor = min(low[i], floor + st.riser_max_m + st.max_climb * max(0.0, at - floor_at))
+        floor = min(low(i), floor + st.riser_max_m + st.max_climb * max(0.0, at - floor_at))
         floor_at = at + st.bin_m
         rise = h - floor
         up = rise > min_height(st.min_range_m + (i + 0.5) * st.bin_m, st)
@@ -249,7 +403,7 @@ def find(
         if not blocked.any():
             continue
         hit = up & blocked[cell]
-        top = float(np.percentile(rise[hit], 95))
+        top = _pct(rise[hit], 95)
         if top <= st.riser_max_m:
             if chair_pitch_rad >= st.flight_pitch_rad:
                 # going down a flight the risers face away, so a rise of up to a riser is the next
@@ -282,14 +436,15 @@ def find(
             # edge_check_m: further off, stereo noise can leave a real riser's edge cell flat, and
             # the bin is checked again on every frame as the device comes nearer
             across_path = edge > st.edge_check_m or bool(touched[sides[0]] and touched[sides[-1]])
-            after = max((x for x in low[i + 1 : i + 3] if x == x), default=NAN)
-            spill = float(np.percentile(ahead[a:b][hit], 5)) >= edge - st.spill_m
+            nxt = (low(j) for j in range(i + 1, min(i + 3, len(starts))))
+            after = max((x for x in nxt if x == x), default=NAN)
+            spill = _pct(ahead[a:b][hit], 5) >= edge - st.spill_m
             rises = after - floor >= min_height(edge + st.bin_m, st)
             if across_path and (touched.sum() >= st.step_share * seen.sum() or (spill and rises)):
                 continue  # a step across the path: depth.py's to read
-        distance = float(np.percentile(ahead[a:b][hit], 5))  # its near face
+        distance = _pct(ahead[a:b][hit], 5)  # its near face
         bearing = math.atan2(float(np.median(y[hit])), distance)
-        if float(np.percentile(rise[hit], 5)) > st.overhang_min_m:
+        if _pct(rise[hit], 5) > st.overhang_min_m:
             return Obstacle(distance, "overhang", top, bearing)
         if blocked[seen].all():
             return Obstacle(distance, "wall", top, bearing)
@@ -299,7 +454,7 @@ def find(
             low_side = np.flatnonzero(blocked & (np.arange(cells) < free[0]))
             high_side = np.flatnonzero(blocked & (np.arange(cells) > free[-1]))
             if low_side.size and high_side.size:
-                opening = float(np.percentile(y[lefts], 5) - np.percentile(y[rights], 95))
+                opening = _pct(y[lefts], 5) - _pct(y[rights], 95)
                 return Obstacle(distance, "narrow opening", top, bearing, max(0.0, opening))
         return Obstacle(distance, "obstacle", top, bearing)
     return None

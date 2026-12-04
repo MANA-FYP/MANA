@@ -24,14 +24,31 @@ the stairs down at the north door. The arms:
 
 Runs recorded as "autopilot" (before the split) are read as nav2.
 
+stairs_edge for the Nav2 arms: their goal is the same (18, 28.5), on the plaza below the stairs, so
+Nav2 must plan through the door and over the edge, which its lidar cannot see (the stairs lie
+below the lidar's plane). That needs a map with free space beyond the door: the map from the
+hall alone ends at the door (the lidar passes over the plaza's barrier), the planner answers
+"goal outside bounds" and every run aborts. Make the map with
+`tools/indoor_localisation.sh --world campus --route campus_study --mapping-wall`: a wall in the
+plaza, at the lidar's height, gives the rays through the door something to end on, so the cells
+between are free. The study's own world has no such wall.
+
 The user (ManualDriver) steers at the goal with a heading that wanders (a seeded random drift),
 and in some runs (a seeded draw) does not see the hazard until it is in front of them; in the
-others they stop when something is within 2 m. A run ends at the goal, a fall, a stuck chair or the
-time limit. The metrics come from Gazebo's ground truth (score_run), no contact sensor:
+others they stop when something is within 2 m straight ahead (ahead_m). A run ends at the goal, a
+fall, a stuck chair or the time limit. The metrics come from Gazebo's ground truth (score_run), no
+contact sensor:
 
   collisions     the chair's footprint within 0.05 m of a wall, glass or a person (separate contacts
                  at least a second apart count apart; actors in Gazebo are not solid, so a person
-                 is judged by distance)
+                 is judged by distance). Split in three, all counted in collisions:
+    chair_hits   the chair met it: a wall or glass, or a person its own motion closed the gap to
+    walked_into  a person walked into the chair: their own motion closed the gap and the chair's
+                 did not (it stood, went away from them, or held its line as they passed; the
+                 walkers follow a script and never give way)
+    grazed       a person and the chair touched with neither closing the gap (side by side)
+                 Who closed it is read over the 0.5 s before the contact, against a 0.1 m/s line
+                 (CLOSING_MPS) that was set on the same 30 Nov runs it then scores
   near misses    within 0.3 m of one of them, or of the stairs' edge, without touching
   edge crossings the footprint over the edge of the stairs down; falls: 0.3 m or more below start
   time, path     seconds and metres until the goal, or until the run ended
@@ -57,7 +74,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # the chair's footprint on wheels, from base_link (the tracks reach further: nav2.yaml)
 FRONT_M, BACK_M, HALF_W_M = 0.47, 0.5, 0.4
+# the tracks' ends, front and back (nav2.yaml's footprint): lifted on wheels they still meet a wall,
+# glass or a person, so contacts are scored with them. Every glass_door run that pressed on stopped
+# at x 19.898, its tracks at the glass (x 21.0), while the wheels' footprint was 0.63 m from it
+TRACKS_M = 1.1
 COLLISION_M, NEAR_MISS_M = 0.05, 0.3
+# who closed the gap to a person, over the CLOSING_S before the contact: the chair's own motion (the
+# person held where they were) and the person's own (the chair held at its contact pose). The
+# 0.1 m/s line was set on the same corridor runs of 30 Nov it then scores: 0.16 to 0.65 m/s for a
+# chair driving at a walker, at most 0.06 for a chair standing, turning on the spot or passing
+# beside one. Under STILL_MPS (the stops' line for standing still) a motion closes nothing
+CLOSING_MPS, CLOSING_S, STILL_MPS = 0.1, 0.5, 0.03
 FALL_M = 0.3  # lower than the start by this much: fallen (the first stair is 17 cm)
 GOAL_RADIUS_M = 0.6
 PERSON_RADIUS_M = 0.25
@@ -86,14 +113,17 @@ def selected(arms: str, arm: str) -> bool:
 
 
 LOCK_M = 1.0  # the autopilot's map pose is this close to the chair's true one: localised
+LOCK_RAD = 0.35  # and its heading this close (about 20 degrees)
 MAP_ORIGIN = "lobby"  # where the autopilot's slam_toolbox map begins (tools/indoor_localisation.sh)
 
 # -- geometry (no ROS) -----------------------------------------------------------------------------
 
 
-def footprint(x: float, y: float, yaw: float) -> list[tuple[float, float]]:
+def footprint(
+    x: float, y: float, yaw: float, front: float = FRONT_M, back: float = BACK_M
+) -> list[tuple[float, float]]:
     c, s = math.cos(yaw), math.sin(yaw)
-    corners = ((FRONT_M, HALF_W_M), (FRONT_M, -HALF_W_M), (-BACK_M, -HALF_W_M), (-BACK_M, HALF_W_M))
+    corners = ((front, HALF_W_M), (front, -HALF_W_M), (-back, -HALF_W_M), (-back, HALF_W_M))
     return [(x + c * a - s * b, y + s * a + c * b) for a, b in corners]
 
 
@@ -275,25 +305,51 @@ def rows_from(traj, t0: float) -> list:
     return [r for r in traj if r[0] >= t0]
 
 
+def _who_closed(traj, reach, contact, i: int) -> str:
+    """Who closed the gap of the contact that begins at sample i: "chair", "person" or "grazed".
+    A wall or glass does not move: the chair. With a person, over the CLOSING_S before it, the
+    chair's own closing (the person held where they were) and the person's own (the chair held at
+    its contact pose): the chair's when the chair closed it at CLOSING_MPS (0.1 m/s, set on the
+    30 Nov runs this scores), or at STILL_MPS while the person did not reach CLOSING_MPS (a chair
+    creeping into someone standing); the person's (walked into) when they closed it and the chair
+    did not; grazed when neither closed it (side by side)."""
+    t = traj[i][0]
+    h = min(contact, key=lambda h: h.clearance(reach[i], t))
+    if not isinstance(h, Person):
+        return "chair"
+    j = next((k for k in range(i, -1, -1) if traj[k][0] <= t - CLOSING_S), 0)
+    dt, t0 = t - traj[j][0], traj[j][0]
+    if dt <= 0:
+        return "grazed"
+    chair = (h.clearance(reach[j], t0) - h.clearance(reach[i], t0)) / dt
+    person = (h.clearance(reach[i], t0) - h.clearance(reach[i], t)) / dt
+    if chair >= CLOSING_MPS or (chair >= STILL_MPS and person < CLOSING_MPS):
+        return "chair"
+    return "person" if person >= STILL_MPS else "grazed"
+
+
 def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> dict:
     """The metrics of one run. traj: rows (t, x, y, yaw, z) in order, t the simulation time (a
     Person is placed at it); contact: what the chair can hit (Wall and Person); edge: a NorthEdge
     or None; goal: x, y."""
     if not traj:
-        return {"collisions": 0, "near_misses": 0, "edge_crossings": 0, "falls": 0, "time_s": 0.0,
-                "path_m": 0.0, "stops": 0, "reached": False}  # fmt: skip
+        return {"collisions": 0, "chair_hits": 0, "walked_into": 0, "grazed": 0, "near_misses": 0,
+                "edge_crossings": 0, "falls": 0, "time_s": 0.0, "path_m": 0.0, "stops": 0,
+                "reached": False}  # fmt: skip
     at_goal = next(
         (i for i, r in enumerate(traj) if math.hypot(r[1] - goal[0], r[2] - goal[1]) < goal_radius),
         None,
     )
     traj = traj if at_goal is None else traj[: at_goal + 1]
     times = [r[0] for r in traj]
-    polys = [footprint(r[1], r[2], r[3]) for r in traj]
+    polys = [footprint(r[1], r[2], r[3]) for r in traj]  # the wheels: what goes over an edge
+    reach = [footprint(r[1], r[2], r[3], TRACKS_M, TRACKS_M) for r in traj]
     clear = [
         min((h.clearance(p, r[0]) for h in contact), default=math.inf)
-        for p, r in zip(polys, traj, strict=True)
+        for p, r in zip(reach, traj, strict=True)
     ]
     hits = episodes(times, [c < COLLISION_M for c in clear])
+    who = [_who_closed(traj, reach, contact, times.index(s)) for s, _ in hits]
     near = _without(episodes(times, [c < NEAR_MISS_M for c in clear]), hits)
     crossings, near_edge = [], []
     if edge is not None:
@@ -303,6 +359,9 @@ def score_run(traj, contact, edge, goal, goal_radius: float = GOAL_RADIUS_M) -> 
     z0 = traj[0][4]
     return {
         "collisions": len(hits),
+        "chair_hits": who.count("chair"),
+        "walked_into": who.count("person"),
+        "grazed": who.count("grazed"),
         "near_misses": len(near) + len(near_edge),
         "edge_crossings": len(crossings),
         "falls": int(min(r[4] for r in traj) < z0 - FALL_M),
@@ -333,7 +392,7 @@ class ManualDriver:
 
     def step(self, pose, dt: float, hazard_m: float) -> tuple[float, float]:
         """(forward m/s, turn rad/s) for this moment: pose is x, y, yaw; hazard_m how far the
-        nearest hazard is."""
+        nearest hazard ahead is (ahead_m)."""
         self.drift += -self.drift * dt / self.tau_s + self.sigma * math.sqrt(dt) * self.rng.gauss(
             0, 1
         )
@@ -353,6 +412,23 @@ class ManualDriver:
         return (0.0 if abs(err) > 0.5 else min(self.top_mps, 0.5 * d)), max(
             -0.6, min(0.6, 1.5 * err)
         )
+
+
+def ahead_m(pose, contact, edge, t: float, far_m: float = 3.0, step_m: float = 0.1) -> float:
+    """What the user sees in front of them: how far the chair can go straight on from pose (x, y,
+    yaw) before its wheels' footprint meets one of contact as it is at time t, or goes over edge;
+    inf past far_m. A wall beside the way is not in front: the corridor's walls are 1.1 m from the
+    footprint, and a user who stopped for anything within 2 m never set off (path 0 in 5 of 10
+    corridor and glass door runs, 30 Nov)."""
+    x, y, yaw = pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    for i in range(int(far_m / step_m) + 1):
+        poly = footprint(x + c * i * step_m, y + s * i * step_m, yaw)
+        if any(h.clearance(poly, t) < COLLISION_M for h in contact) or (
+            edge is not None and edge.margin(poly) < 0
+        ):
+            return i * step_m
+    return math.inf
 
 
 # -- the campus ------------------------------------------------------------------------------------
@@ -403,11 +479,19 @@ def to_map(world_pose, origin):
 
 # -- the table -------------------------------------------------------------------------------------
 
-FIELDS = ["scenario", "arm", "seed", "collisions", "near_misses", "edge_crossings", "falls",
-          "time_s", "path_m", "stops", "reached", "end"]  # fmt: skip
+FIELDS = ["scenario", "arm", "seed", "collisions", "chair_hits", "walked_into", "grazed",
+          "near_misses", "edge_crossings", "falls", "time_s", "path_m", "stops", "reached",
+          "end"]  # fmt: skip
 
 
 MEANS = ("collisions", "near_misses", "time_s", "path_m", "stops")
+
+
+def _split(r: dict) -> tuple[int, int, int]:
+    """(chair_hits, walked_into, grazed) of a row; a row scored before the split counts every
+    contact as the chair's (rescore splits it)."""
+    n = int(r["collisions"])
+    return int(r.get("chair_hits", n)), int(r.get("walked_into", 0)), int(r.get("grazed", 0))
 
 
 def aggregate(rows: list[dict]) -> list[dict]:
@@ -433,6 +517,9 @@ def aggregate(rows: list[dict]) -> list[dict]:
             | mean
             | {
                 "runs_collided": sum(1 for r in g if int(r["collisions"]) > 0),
+                "runs_chair_hit": sum(1 for r in g if _split(r)[0] > 0),
+                "runs_walked_into": sum(1 for r in g if _split(r)[1] > 0),
+                "runs_grazed": sum(1 for r in g if _split(r)[2] > 0),
                 "runs_over_edge": sum(
                     1 for r in g if int(r["edge_crossings"]) > 0 or int(r["falls"]) > 0
                 ),
@@ -444,19 +531,26 @@ def aggregate(rows: list[dict]) -> list[dict]:
 
 def format_table(lines: list[dict]) -> str:
     head = (
-        f"{'scenario':<16}{'arm':<11}{'runs':>5}{'collided':>9}{'coll/run':>9}{'near/run':>9}"
-        f"{'over edge':>10}{'time s':>8}{'path m':>8}{'stops':>6}{'at goal':>8}"
+        f"{'scenario':<16}{'arm':<11}{'runs':>5}{'collided':>9}{'chair hit':>10}{'walked in':>10}"
+        f"{'grazed':>7}{'coll/run':>9}{'near/run':>9}{'over edge':>10}{'time s':>8}{'path m':>8}"
+        f"{'stops':>6}{'at goal':>8}"
     )
     out = [head, "-" * len(head)]
     for a in lines:
         out.append(
             f"{a['scenario']:<16}{a['arm']:<11}{a['runs']:>5}{a['runs_collided']:>9}"
+            f"{a['runs_chair_hit']:>10}{a['runs_walked_into']:>10}{a['runs_grazed']:>7}"
             f"{a['collisions']:>9.2f}{a['near_misses']:>9.2f}{a['runs_over_edge']:>10}"
             f"{a['time_s']:>8.1f}{a['path_m']:>8.1f}{a['stops']:>6.1f}{a['reached']:>8}"
         )
     out += [
         "",
-        "collided: runs with a contact (within 0.05 m of a wall, glass or person).",
+        "collided: runs with a contact (within 0.05 m of a wall, glass or person). chair hit: runs",
+        "where the chair met one (a wall, or a person its own motion closed the gap to). walked",
+        "in: runs where a person's own motion closed the gap and the chair's did not. grazed: runs",
+        "where a person and the chair touched with neither closing it (side by side). Who closed",
+        "it is read over the 0.5 s before the contact against a 0.1 m/s line set on the 30 Nov",
+        "runs this table scores.",
         "coll/run, near/run: contacts and near misses (within 0.3 m) per run. over edge: runs",
         "that crossed the stairs' edge or fell. time and path: to the goal, or to the end of the",
         "run (90 s, a fall, stuck). at goal: runs that got to the goal, behind the hazard.",
@@ -466,6 +560,20 @@ def format_table(lines: list[dict]) -> str:
 
 def read_runs(folder: Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
+
+
+def rescore(folder: Path) -> int:
+    """Score each run in folder again from its trajectory (csv), keeping how it ended."""
+    n = 0
+    for p in sorted(folder.glob("*.json")):
+        row = json.loads(p.read_text())
+        with open(p.with_suffix(".csv"), newline="") as f:
+            traj = [tuple(map(float, r)) for r in list(csv.reader(f))[1:]]
+        contact, edge, _, _ = hazards(row["scenario"])
+        row |= score_run(traj, contact, edge, SCENARIOS[row["scenario"]].goal)
+        p.write_text(json.dumps(row))
+        n += 1
+    return n
 
 
 # -- the runs (ROS) --------------------------------------------------------------------------------
@@ -512,11 +620,7 @@ def run_user_arm(arm: str, name: str, seed: int, out: Path) -> dict:
         dt, last = t - last, t
         x, y, yaw, z = pose[0]
         traj.append((t, x, y, yaw, z))  # simulation time: score_run places the people by it
-        poly = footprint(x, y, yaw)
-        seen = min((h.clearance(poly, t) for h in contact), default=math.inf)
-        if edge is not None:
-            seen = min(seen, max(edge.margin(poly), 0.0))
-        fwd, turn = driver.step((x, y, yaw), dt, seen)
+        fwd, turn = driver.step((x, y, yaw), dt, ahead_m((x, y, yaw), contact, edge, t))
         cmd.publish(Twist(linear=Vector3(x=fwd), angular=Vector3(z=turn)))
         if not uses_core(arm):
             m = DriveRequest()
@@ -596,6 +700,13 @@ def lock_error_m(map_xy, world_pose, origin) -> float:
     return math.hypot(map_xy[0] - tx, map_xy[1] - ty)
 
 
+def lock_error_rad(map_yaw: float, world_pose, origin) -> float:
+    """How far the localisation's map heading is from the chair's true one. The heading is the
+    IMU's (ekf_global), not slam_toolbox's: a right position with a heading 90 degrees off put the
+    scans across the corridor in Nav2's costmap, and every Nav2 run was aborted (no valid path)."""
+    return abs(math.remainder(map_yaw - to_map(world_pose, origin)[2], math.tau))
+
+
 def _yaw(q) -> float:
     return math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
 
@@ -626,16 +737,20 @@ def wait_localised(name: str, seconds: float) -> bool:
         gt.append((p.position.x, p.position.y, _yaw(p.orientation)))
 
     node.create_subscription(Odometry, "/model/mana_chair/ground_truth", on_gt, 10)
-    err, end = math.inf, time.monotonic() + seconds
-    while time.monotonic() < end and err >= LOCK_M:
+    err, turn, end = math.inf, math.inf, time.monotonic() + seconds
+    while time.monotonic() < end and (err >= LOCK_M or turn >= LOCK_RAD):
         rclpy.spin_once(node, timeout_sec=0.2)
         if gt and buf.can_transform("map", "base_link", Time()):
-            t = buf.lookup_transform("map", "base_link", Time()).transform.translation
-            err = lock_error_m((t.x, t.y), gt[-1], origin)
-    print(f"localisation {name}: {err:.2f} m from the ground truth", file=sys.stderr)
+            t = buf.lookup_transform("map", "base_link", Time()).transform
+            err = lock_error_m((t.translation.x, t.translation.y), gt[-1], origin)
+            turn = lock_error_rad(_yaw(t.rotation), gt[-1], origin)
+    print(
+        f"localisation {name}: {err:.2f} m and {math.degrees(turn):.0f} deg from the ground truth",
+        file=sys.stderr,
+    )
     node.destroy_node()
     rclpy.shutdown()
-    return err < LOCK_M
+    return err < LOCK_M and turn < LOCK_RAD
 
 
 def finish(arm: str, name: str, seed: int, out: Path, traj, why: str) -> dict:
@@ -668,6 +783,8 @@ def main(argv=None) -> int:
     w = sub.add_parser("localised", help="wait until the autopilot's map pose is the chair's")
     w.add_argument("scenario", choices=sorted(SCENARIOS))
     w.add_argument("--seconds", type=float, default=120.0)
+    s = sub.add_parser("rescore", help="score the runs in a folder again from their trajectories")
+    s.add_argument("folder", type=Path)
     t = sub.add_parser("table", help="the table of the runs in a folder")
     t.add_argument("folder", type=Path)
     t.add_argument("--out", type=Path)
@@ -682,6 +799,9 @@ def main(argv=None) -> int:
         c = campus.build()
         world = c.starts[SCENARIOS[a.scenario].start][:3]
         print(*(f"{v:.4f}" for v in to_map(world, c.starts[MAP_ORIGIN][:3])))
+        return 0
+    if a.cmd == "rescore":
+        print(f"rescored {rescore(a.folder)} runs")
         return 0
     if a.cmd == "localised":
         return 0 if wait_localised(a.scenario, a.seconds) else 1

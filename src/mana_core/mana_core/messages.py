@@ -72,6 +72,7 @@ class MessageQueue:
         self._said: dict[str, tuple[str, float]] = {}  # kind -> the last text said, and when
         self._last_urgent_at = -math.inf  # when an URGENT message went out last
         self._last_priority = Priority.INFO  # of the message that went out last
+        self._last_text = ""  # and its text
 
     def _clock(self, now: float) -> None:
         if now < self._now:
@@ -82,6 +83,16 @@ class MessageQueue:
         """Nothing is ahead any more: the same direction may be said again if it comes back."""
         self._pushed.pop(DIRECTION, None)
         self._said.pop(DIRECTION, None)
+
+    def cut_short(self, texts, now: float) -> None:
+        """The line being said now is one of texts, and a line waiting says it too, with more:
+        let what waits out at once. It is not URGENT, so the host still says it after that line
+        (it does not cut it off), but it can no longer be held back here and then dropped as no
+        longer true: a steer line held behind "Obstacle ahead, slowing down" was dropped once the
+        device had moved over, so the user never heard which side (Gazebo, 1 Dec)."""
+        self._clock(now)
+        if self._last_text in texts:
+            self._free_at = min(self._free_at, now)
 
     def push(self, message: Message, now: float) -> None:
         self._clock(now)
@@ -168,7 +179,7 @@ class MessageQueue:
             spoken_s = len(best.text) / self.chars_per_s if best.speak else 0.0
             self._free_at = now + max(self.gap_s, spoken_s)
             self._said[best.kind] = (best.text, now)
-            self._last_priority = best.priority
+            self._last_priority, self._last_text = best.priority, best.text
             if best.priority == Priority.URGENT:
                 self._last_urgent_at = now
             return best

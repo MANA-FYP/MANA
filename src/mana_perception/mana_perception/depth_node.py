@@ -11,10 +11,14 @@ Topics (remap them to the camera's):
                      frame stamped 0 gets the time it arrived, or the core would see it as stale
   depth/camera_info  sensor_msgs/CameraInfo, for the focal lengths and the principal point
   motion             mana_msgs/MotionReport, the chair's pitch, added to the camera's tilt: on a
-                     ramp or on the stairs the mounting tilt alone reads level ground as a step
+                     ramp or on the stairs the mounting tilt alone reads level ground as a step;
+                     and how fast it changes: a chair tipping over the top step reads a drop at
+                     0 m as UNKNOWN (depth.read_ground)
   ground             mana_msgs/GroundReport, source DEPTH_CAMERA
   obstacle           mana_msgs/ObstacleReport, source DEPTH_CAMERA, the nearest thing in the path
-                     with its label ("wall", "obstacle", "overhang", "narrow opening"); nothing is
+                     with its label ("wall", "obstacle", "overhang", "narrow opening", or "something
+                     on the floor" for a low thing lying in the path: a cable, a bottle, litter,
+                     seen in 3 of the last 5 frames, mana_perception.floor_hazard); nothing is
                      sent when the path is clear, and the core lets the last report age out
 
 Parameters:
@@ -32,24 +36,38 @@ Parameters:
                     from the floor plane under the camera when the bottom rows are one, at about
                     the mounting height (#156); else the climbing pitch found within pitch_hold_s
                     (default 0.45 s, #171); else the tilt is the mounting's alone
+  floor_noise_per_m2  the depth sensor's noise, sigma per square metre of range, for the lowest
+                    thing on the floor reported (3 sigma; default 0.0035, a D435-class stereo
+                    camera); the noise measured in each frame raises it when larger
+  floor_min_height_m  the lowest thing on the floor reported however clean the depth (default
+                    0.007: above the 6.4 mm change in level a floor may have, ADA 303.2)
+  cloud_frame       a frame on the device: publish the low things on the floor, out to the side
+                    corridors, as floor_cloud (sensor_msgs/PointCloud2) in it, for a planner's
+                    costmap (the simulated chair's Nav2, config/nav2.yaml floor_layer); only once
+                    seen in 3 of the last 5 frames, and only while something subscribes. Default
+                    "": no cloud
+  cloud_x_m, cloud_z_m  where the camera is in cloud_frame: ahead of its origin and above it
+                    (default 0.0 and 0.0; the simulated chair's depth_link on base_link: 0.35, 0.6)
 """
 
+import math
 from dataclasses import replace
 
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 
 from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleReport, WayReport
 from mana_perception import depth as dp
-from mana_perception import stairs_geometry, structure
+from mana_perception import floor_hazard, stairs_geometry, structure
 
 
 class DepthNode(Node):
-    def __init__(self):
-        super().__init__("mana_depth_ground")
+    def __init__(self, **kwargs):  # kwargs: Node's (parameter_overrides in the tests)
+        super().__init__("mana_depth_ground", **kwargs)
         self.height_m = self.declare_parameter("camera_height_m", 1.0).value
         self.pitch_rad = self.declare_parameter("camera_pitch_rad", 0.6).value
         self.settings = dp.Settings(max_range_m=self.declare_parameter("max_range_m", 3.0).value)
@@ -61,8 +79,19 @@ class DepthNode(Node):
             body_m=self.declare_parameter("body_m", 0.0).value,
             max_range_m=self.settings.max_range_m,
         )
+        self.floor = floor_hazard.Settings(
+            device_width_m=self.structure.device_width_m,
+            body_m=self.structure.body_m,
+            noise_per_m2=self.declare_parameter("floor_noise_per_m2", 0.0035).value,
+            min_height_m=self.declare_parameter("floor_min_height_m", 0.007).value,
+        )
+        self.floor_seen = floor_hazard.Persist()
+        self.floor_wide = floor_hazard.Persist()  # out to the side corridors
+        self.steering, self.stopped, self.yaw = False, False, None
+        self.route = structure.RouteHeading()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
         self.hold = dp.PitchHold(self.declare_parameter("pitch_hold_s", 0.45).value)
+        self.rate = dp.PitchRate()  # from the motion reports
         self.chair_roll = 0.0  # with the pitch, from the same report
         self.cam: dp.Camera | None = None
         self.flight = dp.FlightMemory()  # stairs down read just before: the top of a flight
@@ -80,9 +109,35 @@ class DepthNode(Node):
         self.switch_s = self.declare_parameter("switch_s", 2.5).value
         self.switched_at: Time | None = None  # the mode last changed: tracks still moving
         self.create_subscription(DriveRequest, "drive_request", self.on_drive, 10)
+        # the heading, so that while the device goes round something the way is read along the
+        # way it was going (structure.RouteHeading); none: along its own heading, as before
+        self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
         self.way = self.create_publisher(WayReport, "way", 10)  # which way is open
+        self.cloud_frame = self.declare_parameter("cloud_frame", "").value
+        self.cloud_at = (
+            self.declare_parameter("cloud_x_m", 0.0).value,
+            self.declare_parameter("cloud_z_m", 0.0).value,
+        )
+        self.cloud = (
+            self.create_publisher(PointCloud2, "floor_cloud", 10) if self.cloud_frame else None
+        )
+
+    def publish_cloud(self, a, y, b, stamp) -> None:
+        """The low things on the floor as floor_cloud, for a planner's costmap."""
+        if self.cloud is None or not a.size or not self.cloud.get_subscription_count():
+            return
+        pts = floor_hazard.cloud(a, y, b, self.height_m, *self.cloud_at)
+        m = PointCloud2(height=1, width=len(pts), is_bigendian=False, is_dense=True)
+        m.header.stamp, m.header.frame_id = stamp, self.cloud_frame
+        m.fields = [
+            PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
+            for i, n in enumerate("xyz")
+        ]
+        m.point_step, m.row_step = 12, 12 * len(pts)
+        m.data = pts.astype("<f4").tobytes()
+        self.cloud.publish(m)
 
     def on_info(self, m: CameraInfo) -> None:
         fx, fy, cx, cy = m.k[0], m.k[4], m.k[2], m.k[5]
@@ -92,10 +147,12 @@ class DepthNode(Node):
     def on_motion(self, m: MotionReport) -> None:
         if m.trust < 0.5 or m.pitch_rad != m.pitch_rad:  # untrusted, or NaN: no pitch to go by
             self.chair_pitch, self.chair_roll = None, 0.0
+            self.rate.seen.clear()
             return
         stamped = m.header.stamp.sec or m.header.stamp.nanosec  # aged as the core ages it
         at = Time.from_msg(m.header.stamp) if stamped else self.get_clock().now()
         self.chair_pitch = (float(m.pitch_rad), at)
+        self.rate.add(at.nanoseconds / 1e9, float(m.pitch_rad))
         self.chair_roll = float(m.roll_rad) if m.roll_rad == m.roll_rad else 0.0
 
     def on_drive(self, m: DriveRequest) -> None:
@@ -103,6 +160,11 @@ class DepthNode(Node):
         if tracks != self.on_tracks:
             self.switched_at = self.get_clock().now()
         self.on_tracks = tracks
+        self.steering, self.stopped = bool(m.steer), bool(m.stop)
+
+    def on_odom(self, m: Odometry) -> None:
+        q = m.pose.pose.orientation
+        self.yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
     def ground_settings(self, now: Time | None = None) -> dp.Settings:
         """The ground reader's settings now: on tracks, and while the slides still move after a
@@ -132,6 +194,14 @@ class DepthNode(Node):
             found = dp.floor_pitch(image, self.cam)
         return self.hold.pitch(now.nanoseconds / 1e9, found)
 
+    def rate_now(self, now: Time) -> float:
+        """How fast the chair's pitch changes, from the recent motion reports; 0 (steady) when
+        none is fresh: the pitch then comes from the floor plane or the hold, and has no rate."""
+        if self.chair_pitch is None:
+            return 0.0
+        fresh = (now - self.chair_pitch[1]).nanoseconds / 1e9 <= self.motion_max_age_s
+        return self.rate.rad_s() if fresh else 0.0
+
     def roll_now(self, now: Time) -> float:
         """The chair's roll from the same recent motion report as its pitch; else 0."""
         if self.chair_pitch is None:
@@ -144,18 +214,33 @@ class DepthNode(Node):
             self.warned.add(text)
             self.get_logger().warning(text)
 
+    def due(self, at: Time) -> bool:
+        """A frame taken at this time is read when nine tenths of a period (1 / rate_hz) have
+        passed since the last one read (or the time went back: a new simulation). By the node's
+        own clock with a whole period, the node read every other frame of the 10 Hz camera in
+        Gazebo (5.0 a second with nothing ahead, lab, 2 Dec); by that clock frames still came
+        0.09 to 0.13 s apart, so the frame's own stamp is used when it has one (on_image). A camera
+        faster than rate_hz is still read at about rate_hz.
+        """
+        if self.last is None:
+            return True
+        passed = (at - self.last).nanoseconds / 1e9
+        return passed >= 0.9 * self.period_s or passed < 0.0
+
     def on_image(self, m: Image) -> None:
         if self.cam is None:
             self.warn_once("no camera info yet on depth/camera_info; skipping depth frames")
             return
         now = self.get_clock().now()  # not the frame's stamp, which some cameras leave at 0
-        if self.last is not None and (now - self.last).nanoseconds / 1e9 < self.period_s:
+        stamp = m.header.stamp
+        at = Time.from_msg(stamp) if stamp.sec or stamp.nanosec else now
+        if not self.due(at):
             return
         image = dp.to_metres(m.encoding, m.height, m.width, m.step, m.data, bool(m.is_bigendian))
         if image is None:
             self.warn_once(f"depth encoding {m.encoding!r} is not supported; use 32FC1 or 16UC1")
             return
-        self.last = now
+        self.last = at
         pitch = self.pitch_now(now, image)
         r = self.flight.read(
             image,
@@ -164,6 +249,7 @@ class DepthNode(Node):
             pitch,
             now.nanoseconds / 1e9,
             self.hold.after_climb,
+            self.rate_now(now),
         )
         msg = GroundReport(
             trust=0.0 if r.ground == dp.UNKNOWN else self.trust,
@@ -179,12 +265,39 @@ class DepthNode(Node):
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
         roll = self.roll_now(now)
-        left, ahead, right = structure.way(image, self.cam, self.structure, pitch, roll)
-        way = WayReport(trust=self.trust, left_m=left, ahead_m=ahead, right_m=right)
+        # low things on the floor out to the side corridors: they block a corridor as anything
+        # standing does, once seen in 3 of the last 5 frames (floor_hazard.Persist)
+        # as far out as the furthest corridor lanes() looks at: a cable seen only part of the way
+        # out read a move past its seen end as free (Gazebo, 2 Dec)
+        width = self.structure.device_width_m + 2.0 * self.structure.margin_m
+        side_m = (structure.SHIFT_MAX + 0.5) * width
+        a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
+        seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
+        if seen is not None:
+            self.publish_cloud(a, y, b, msg.header.stamp)
+        turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9, self.stopped)
+        low_pts = None if seen is None else (a, y)
+        pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
+        w = structure.lanes(
+            image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned, pts=pts
+        )
+        way = WayReport(trust=self.trust, left_m=w.left_m, ahead_m=w.ahead_m, right_m=w.right_m)
+        way.left_shift_m, way.right_shift_m = w.left_shift_m, w.right_shift_m
         way.header = msg.header
         self.way.publish(way)
-        found = structure.find(image, self.cam, self.structure, pitch, roll)
-        if found is not None:
+        found = structure.find(image, self.cam, self.structure, pitch, roll, pts=pts)
+        low = self.floor_seen.see(floor_hazard.nearest(a, y, b, self.floor))
+        if low is not None and (found is None or low.distance_m < found.distance_m):
+            # across the whole corridor and no move to either side gets round it: a cable or a
+            # hose across the path, said as such (the stop is the core's, as for anything else)
+            across = floor_hazard.spans(y[a <= low.distance_m + 0.3], self.floor)
+            label = (
+                floor_hazard.ACROSS
+                if across and not (w.left_shift_m or w.right_shift_m)
+                else floor_hazard.LABEL
+            )
+            found = structure.Obstacle(low.distance_m, label, low.height_m, low.bearing_rad)
+        if found is not None:  # the core keeps one report per source: the nearer of the two
             block = ObstacleReport(
                 trust=self.trust,
                 source=ObstacleReport.DEPTH_CAMERA,

@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
-from mana_core.decision import Ground, Mode
+from mana_core.decision import Ground, Limits, Mode
 from mana_core.evaluate import run as play_scripted
 
 from mana_core import scenarios as sc
@@ -54,6 +54,24 @@ def test_a_run_ends_before_the_stairs_down_and_the_drop_it_does_not_cross():
     assert gs.RUNS["curb"].start_x > 26.7  # after the stairs down
     assert gs.RUNS["curb"].end_x < 34.0  # on the platform, before the step down
     assert all(gs.RUNS[n].end_x <= gs.DROP_X for n in gs.RUNS)
+
+
+# where the step ends and where the next edge is, on the route (worlds/mana_route.sdf)
+AFTER_THE_STEP = {"stairs": (22.66, 26.0), "curb": (31.3, 34.0), "stairs_down": (26.66, 31.0)}
+
+
+@pytest.mark.parametrize("name", AFTER_THE_STEP)
+def test_no_back_on_wheels_mark_where_the_next_edge_is_in_reach_once_level(name):
+    # level once the tracks (2.2 m) are off the step, then level_hold_s at the slow speed (0.3 of
+    # config/core.yaml's top_mps, 1.2 m/s): the next edge is then within step_m of the tracks'
+    # front, so the core rightly stays on tracks for it and no Gazebo run can show wheels again
+    lim = Limits()
+    step_end, next_edge = AFTER_THE_STEP[name]
+    front = step_end + 2 * gs.FRONT_M[Mode.TRACKS] + lim.level_hold_s * lim.slow * 1.2
+    assert next_edge - front <= lim.step_m
+    texts = [m.text for m in gs.RUNS[name].marks]
+    assert "Back on wheels once the ground is level" not in texts
+    assert 'Shows "On tracks until the ground is level"' in texts
 
 
 def test_the_world_of_a_run_has_the_chair_at_the_start_and_the_boxes():

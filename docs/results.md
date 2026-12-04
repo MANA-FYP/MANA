@@ -656,7 +656,20 @@ What the runs show:
 - **EfficientAT needs 10 s of sound.** It was trained on AudioSet's 10 s clips. A shorter clip given as it is gets nonsense: every clip under 2 s (982 of them) scored over 0.9 for both siren and horn. In that first run, siren average precision was 0.22. Clips are now padded with silence to 10 s, as AudioSet's shorter clips were (`ten_seconds`). On a microphone stream, the model has to be given a 10 s window.
 - **Time:** a median 79 ms per clip for EfficientAT and 132 ms for YAMNet, on this laptop's CPU. Other heavy jobs ran at the same time, so these are upper bounds. Either keeps up with a microphone heard once a second.
 
-Not done here: the model on the phone's microphone stream, and the hazard report to the core.
+**The decision core's rule on these scores (D18, `tools/sound_hazards.py --rule`, lab CPU, 1 December 2026).** A clip that is neither a siren nor a car horn and still scores at or above a floor is a false trigger: the chair would slow to 30 percent for at least 2.5 s for nothing. Clip level, the scores above, no model run.
+
+| Floors (siren / horn) | Clips | False triggers on other sounds | Worst classes | Siren or horn clips caught |
+|---|---|---|---|---|
+| 0.22 / 0.08 (the rule's) | folds 6-10 | 49 of 3573 (1.4%, 95% 1.0% to 1.8%) | street_music 16/500, drilling 15/500, dog_bark 5/500 | 426 of 547 (78%) |
+| 0.22 / 0.08 (the rule's) | all 10 folds | 69 of 7374 (0.9%, 95% 0.7% to 1.2%) | street_music 27/1000, drilling 15/1000, dog_bark 8/1000 | 1129 of 1358 (83%) |
+| 0.50 / 0.50 | folds 6-10 | 7 of 3573 (0.2%, 95% 0.1% to 0.4%) | dog_bark 3/500, children_playing 2/500, engine_idling 1/483 | 256 of 547 (47%) |
+| 0.22 / 0.22 | folds 6-10 | 23 of 3573 (0.6%, 95% 0.4% to 1.0%) | drilling 6/500, dog_bark 5/500, street_music 4/500 | 413 of 547 (76%) |
+
+- The floors were chosen on folds 1 to 5, so folds 6 to 10 are the fair rows; the all-fold rows include the tuning folds.
+- The rule is only a slow-down, so the cost of a false trigger is a slower chair for a few seconds, and the cost of a miss is a warning not given. The horn floor of 0.08 adds 26 false triggers on folds 6 to 10 over a floor of 0.22 for 13 more clips caught, so it is a choice and not a finding; it is kept at the value the tagger was tuned to.
+- Not measured: a rate per hour of walking (the clips are 4 s or shorter, padded to 10 s, from city recordings, not a walk with the phone in a hand), the phone's own microphone, wind, or the model running once a second over a stream.
+
+Not done here: the model on the phone's microphone stream (the phone path now feeds the core; not tried on the live phone).
 
 ## Does the detector's confidence mean what the core's trust assumes? (#87)
 
@@ -709,6 +722,110 @@ was right 81 percent of the time, 36 boxes); the other obstacles are right about
   of 0.4 to 0.5 was right 77 to 80 percent of the time (172 boxes on both splits). For obstacles a
   missed person costs more than a needless stop, so this table is the evidence for lowering the
   detector's threshold. That is a separate decision, not made here.
+
+## Which names the detector may say (1 December 2026)
+
+The phone tells an obstacle by its name ("Chair ahead, 2 metres") once the core trusts it: the
+detector's confidence times the light factor must reach min_trust, 0.5. A wrong name ("Person
+ahead" for a statue) is worse than none, so we measured how often each name was wrong with
+`tools/eval_announce.py` (repeatable; run on the lab's RTX 4000 Ada):
+
+```
+python3 tools/eval_announce.py --weights yoloe-26s-mana52.pt --imgsz 640 416 \
+    --sanpo datasets/sanpo --ade ADEChallengeData2016 --doors doorhw/data --out runs/announce
+```
+
+**Model.** The demo's YOLOE-26 with 52 names (`yoloe-26s-mana52.pt`, `demo/build_detector.py`), at
+640 (the lab server) and 416 (the laptop default).
+
+**Data** (all already on the lab; nothing downloaded):
+
+| Set | Fit part (thresholds chosen) | Held-out part (reported) | Labels | Licence |
+|---|---|---|---|---|
+| SANPO-Real, chest and head cameras on walks | 705 frames, 14 training walks | 185 frames, 4 test walks | masks | CC BY 4.0 |
+| ADE20K (ADEChallengeData2016), indoor and street photos | 3,000 training photos, spread over the scene list | the 2,000 validation photos | masks, 150 classes | not recorded in docs/datasets.md; to check before any use beyond research |
+| DoorDetect | 742 train + 77 val photos | 93 test photos | door boxes | none stated, research use with citation (docs/datasets.md) |
+
+**How a box is judged.** On a mask set, a box named c is right when at least 10 percent of its
+pixels are labelled as c (which labels count is the table `CHECK` in the script: a chair is right on
+a chair, armchair, seat or swivel chair), neither right nor wrong on a neighbouring label (a chair
+on a sofa), unknown when half of it or more is unlabelled, and wrong otherwise. A door box is right
+when it overlaps a labelled door. Only the classes a set labels are judged on it. Recall is per
+image: the images holding the class on at least 0.5 percent of the frame (near: 5 percent) in which
+a right box of it was found.
+
+**The rule.** For each class the core hears as an obstacle, the lowest threshold from 0.5 up at which
+its boxes were right at least 98 percent of the time, with at least 20 right boxes, on the fit part
+at both image sizes. Classes that never got there are told as a plain "obstacle":
+`mana_perception.detection.NAME_CONFIDENCE`, used by `to_obstacles` (phone and ROS node) and the
+server's floor things. **Only the name changes**: the obstacle, its distance and bearing still reach
+the core, so the device slows and stops for it exactly as before.
+
+**Held-out part, before and after** (P precision, R recall, R near for objects on 5 percent or more
+of the frame; wrong boxes counted on the held-out images that label the class):
+
+| Class | Named from | 640: wrong, P, R near | 640 after | 416: wrong, P, R near | 416 after |
+|---|---|---|---|---|---|
+| person | 0.5 to 0.85 | 85, 0.95, 0.98 | 6, 0.99, 0.72 | 60, 0.96, 0.96 | 2, 0.99, 0.67 |
+| car | 0.5 to 0.55 | 16, 0.96, 0.76 | 11, 0.97, 0.75 | 9, 0.98, 0.77 | 4, 0.99, 0.72 |
+| bus | 0.5 to 0.7 | 1, 0.95, 0.21 | 0, 1.00, 0.21 | 3, 0.86, 0.25 | 0, 1.00, 0.21 |
+| couch | 0.5 | 2, 0.98, 0.85 | same | 1, 0.99, 0.85 | same |
+| chair | 0.5 to 0.9 | 31, 0.95, 0.74 | 0, 1.00, 0.13 | 29, 0.95, 0.71 | 0, 1.00, 0.05 |
+| bench | not named | 27, 0.49, 0.27 | - | 21, 0.52, 0.33 | - |
+| desk | not named | 57, 0.74, 0.40 | - | 46, 0.71, 0.27 | - |
+| handbag | not named | 37, 0.39, 0.10 | - | 14, 0.48, 0.10 | - |
+| backpack | not named | 9, 0.18, 0.10 | - | 5, 0.17, 0.10 | - |
+| potted plant | not named | 13, 0.91, 0.12 | - | 6, 0.95, 0.10 | - |
+| truck | not named | 2, 0.94, 0.41 | - | 0, 1.00, 0.37 | - |
+| dog | not named | 10, 0.41, 0.14 | - | 3, 0.77, 0.29 | - |
+
+Over all obstacle names on the 2,185 held-out SANPO and ADE20K images: at 640, 302 wrong names
+(0.14 a picture) before and 19 (0.009) after; at 416, 202 (0.09) and 7 (0.003). The right names
+fell too, from 3,244 to 1,013 at 640 and from 2,679 to 767 at 416: most obstacles are now told as
+"obstacle". Not named, and why:
+
+- **Never 98 percent right with 20 right boxes at both sizes:** bench, desk, handbag, backpack,
+  suitcase, bicycle, motorcycle, dog, potted plant, trash can, pillar, cabinet, and truck (98
+  percent from 0.7, but with 10 right boxes at 416).
+- **Too few boxes to judge:** table, box, shelf and pole (0 to 3 boxes at 0.5 or more in the fit
+  part's 4,524 images, so the detector seldom says them anyway).
+- **No labels in any set we have:** wheelchair, traffic cone, mop, broom, bucket, squeegee, wiper,
+  plastic bag, cable, wet floor sign, ladder, cart. They were added after a user test missed a floor
+  wiper and plastic, and they still slow and stop the device as an obstacle; only their names cannot
+  be shown to be right.
+
+**Persistence.** On SANPO's 18 walks (890 frames, 10 video frames or 0.67 s apart, without the
+path and distance filters the server applies first), frames in which a wrong name would be said:
+
+| imgsz | Every frame seen | Demo rule (3 of 5, any obstacle) | Same rule per class |
+|---|---|---|---|
+| 640, before | 32 (about 108 per 10 min at 5 frames a second) | 27 (91) | 8 (27) |
+| 640, after | 8 (27) | 3 (10) | 2 (7) |
+| 416, before | 27 (91) | 20 (67) | 3 (10) |
+| 416, after | 3 (10) | 0 | 0 |
+
+The demo's rule counts frames with any obstacle in the path, so a wrong name rides on a real
+obstacle nearby; per class it would hold back more, but a box whose label flips between person and
+chair would start over, and obstacles within the stopping distance are told at once anyway. With the
+new thresholds the difference is 1 frame of 890 at 640 and none at 416, so the rule is left as it is.
+
+**Unchanged, measured only.** Stairs (STAIRS_CONFIDENCE 0.3) were boxed 4 or 5 times at 0.5 or more
+in the 4,524 fit images, too few to choose a threshold; on the held-out part 0.92 precise at 640 (1
+wrong) and 1.00 at 416, recall near 0.18 and 0.21. They are told only when a second sensor agrees.
+Doors (DOOR_CONFIDENCE 0.3) were 0.83 and 0.91 precise; a door box only scopes the PUSH/PULL reading
+and its wording, and is never told as an obstacle.
+
+**Limits.**
+- No labelled frames from our own phone: the domain gap to the device is not measured. 9,005
+  unlabelled frames of our own walks exist (`phone_recordings/`, private, on the laptop) and were not
+  used; labelling a few hundred of them is the next step.
+- The judge is lenient (10 percent of the box) and the labels miss objects: by eye, about a third of
+  the held-out "wrong" chairs at 0.5 or more were real chairs ADE20K did not label, and some "wrong"
+  people were real people; most of the others were statues, paintings, posters, mannequins and
+  reflections. The thresholds are therefore on the strict side.
+- ADE20K photos are not walks, and SANPO has only 18 walks here: a class's 98 percent rests on a few
+  hundred boxes at most (bus: 36 and 22 right boxes at 0.7).
+- The persistence counts use SANPO's frames 0.67 s apart, slower than the phone's 5 a second.
 
 ## Mutation testing (#83)
 
@@ -1815,3 +1932,76 @@ the older StairNet classifier, so it would need the segmenter (and torch in the 
 
 Still open: that real second ground sensor on the chair, to replace the oracle, and the stop at
 the top edge of a long flight.
+
+## Cables and litter on the floor, from the camera (1 December 2026)
+
+The depth cannot see a thin cable: the stereo, or the depth model, merges it into the floor. So
+this is the colour camera's part. The demo's YOLOE (`yoloe-26s-mana52.pt`, 52 names, imgsz 640 as
+on the lab server) names "cable", "plastic bag" and "box", and the server acts on them from
+confidence 0.4 (`ON_THE_FLOOR`). A small detector of its own was trained for two classes, cable
+and litter, on open data, and scored next to it. Everything below ran on the lab PC with
+`tools/floor_hazards.py` (one seed, seed 0). Data, folders and licences: docs/datasets.md, "Cables
+and litter on the floor".
+
+**Data and parts.** Litter: the Indoor Waste set, split by video (280 / 60 / 60 videos; test 599
+frames, 988 objects). Cables: 47 REMODEL composites (40 train, 7 val; the archive is read at about
+0.2 MB/s, so 47 of the 400 asked for were read before training, and they are listed 8 times in
+train) and the 62 real REMODEL photos as the test (103 wire boxes, one box per connected wire in
+the mask). Negatives, for false alarms: crops of the litter frames that touch no box (val 241,
+test 273, from their own split's videos) and SANPO frames with nothing standing in the lower
+middle (val 102 from 6 held-out training walks, test 157 from SANPO's test walks). Each class's
+detections on the other class's photos count as false alarms too. A found object is one
+overlapped at IoU 0.3 or more. Thresholds were picked on val: the lowest confidence with no false
+alarm on any val negative. Test numbers only below.
+
+| Model, test split | Cable recall | Cable precision | Litter recall | Litter precision | False alarms on 273 floor crops / 157 SANPO frames |
+|---|---|---|---|---|---|
+| YOLOE mana52 as the server runs it (0.4) | 0.00 | none found | 0.004 | 1.00 | 0 / 0 |
+| YOLOE mana52 at 0.05 (its best recall) | 0.039 | 1.00 | 0.019 | 0.76 | 0 / 0 |
+| YOLOE with 12 floor prompts ("cable", "power cord", "litter", "crumpled paper" ...), 0.4 | 0.00 | none found | 0.072 | 0.99 | 0 / 2 frames |
+| **Floor model (YOLO26s, cable 0.7, litter 0.55, picked on val)** | **0.34** | **0.90** | **0.83** | **0.96** | **2 / 0** |
+| Floor model, cable 0.85, litter 0.9 (no false positive at all on the test) | 0.17 | 1.00 | 0.12 | 1.00 | 0 / 0 |
+
+- The cost of the val thresholds: at 0.1 the floor model finds 0.57 of the wires and 0.90 of the
+  litter; the picked thresholds keep 0.34 and 0.83. Its false positives on the positive photos
+  (a second box on the same wire, a box on the floor's own pattern): 0.065 a photo for cables,
+  0.052 for litter.
+- Both test floor-crop alarms are one shoe, in two frames of the same video: something on the
+  floor, but not litter. No cable alarm on any negative or on the 599 litter photos; one litter
+  alarm on the 62 wire photos.
+- A litter-only model (same recipe, no wires) at its own val pick (0.75): litter recall 0.74,
+  precision 0.98, no alarm on the test negatives. Run at imgsz 960 instead of 640 it did worse
+  (recall 0.70 at 0.75, and 2 to 7 floor-crop alarms at 0.6 to 0.75), so 640 stays.
+
+**On our own phone frames it is not ready.** 1,803 frames (every fifth) of five of our recorded
+sessions (indoors, mostly rooms at home), unlabelled, scored for alarms only, then looked at by
+eye:
+the floor model raised a cable alarm on 15 frames and a litter alarm on 8 (at the val
+thresholds). Of the cable frames, 3 show a real cable on the floor (with a box much larger than
+it); the others are laptop keyboards, bedding with people on it, and patterned carpets. Of the
+litter frames, 6 are a laptop's touchpad, 1 the foot of a wardrobe and 1 two small white things
+at a wall's foot that may be real. The phone frames were deleted from the lab PC after the
+scoring.
+
+**Why.** The open data is far from our camera: the litter frames come from a sweeping robot's
+camera a few centimetres above shiny floors (the litter is small, far ahead), and the wire photos
+are close-ups from above, with only 47 composites to learn from. No frame from a camera held at
+about 1 m, as on the chair or in a hand, was in training.
+
+**How it runs (off by default).** `python -m demo.server ... --floor-weights yolo26s-floor.pt`
+(the weights are on the lab PC, `~/sim/b3d_runs/joint/weights/best.pt`, and in
+F:\FYP_Data\MANA, 20 MB, not in git); in ROS, the detector node's `floor_weights`. The model runs
+beside YOLOE under labels of its own ("floor cable", "litter"), its thresholds in
+`mana_perception.floor_hazards.FLOOR_CLASSES`, so YOLOE's names and thresholds are untouched. A
+detection over its class's threshold becomes an obstacle where its box meets the floor (depth or
+the camera's tilt) and goes through the same in-path and 3-of-5-frames rules as every other
+obstacle. The core then slows or stops by its distance, and the user hears "Cable ahead, on your left." or
+"Something on the floor." (a warning, not again within 10 s).
+
+Still open: frames from our own camera height with cables and litter, labelled, to train and to
+score on; the rest of the wire composites; more than one seed.
+
+Runs on the lab PC: data and LICENCES.md in `~/b3d_data`, models in
+`~/sim/b3d_runs/{joint,litter_only}`,
+scores (JSON, with each model's predictions) in `~/sim/b3d_eval`; steps in
+`~/sim/scripts/b3d_floor.sh`.
