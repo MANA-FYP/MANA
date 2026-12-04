@@ -112,6 +112,7 @@ class GoToNode(Node, Robot):
         self._nav = "reached"
         self._nav_id = 0
         self._started = False
+        self._place = None  # the pose to give AMCL, and when (set_level)
 
         self.cmd = self.create_publisher(Twist, p("cmd_topic", "/cmd_vel_driver").value, 10)
         self.user = self.create_publisher(UserCommand, "user_command", 10)
@@ -176,6 +177,7 @@ class GoToNode(Node, Robot):
         if not self._started:
             self._begin()
             return
+        self.place()
         with self.lock:
             asked, self.inbox = self.inbox, []
         for text in asked:
@@ -304,20 +306,36 @@ class GoToNode(Node, Robot):
         req = LoadMap.Request(map_url=str(self.dir / name))
 
         def loaded(_future):
-            m = PoseWithCovarianceStamped()
-            m.header.frame_id = self.map_frame
-            m.header.stamp = self.get_clock().now().to_msg()
-            m.pose.pose.position.x, m.pose.pose.position.y = float(x), float(y)
-            m.pose.pose.orientation.z, m.pose.pose.orientation.w = quat(yaw)
-            m.pose.covariance[0] = m.pose.covariance[7] = 0.15**2
-            m.pose.covariance[35] = 0.15**2
-            self.initial.publish(m)
+            # AMCL starts again on the new map and may not be listening yet: the chair's place
+            # is given now and twice more (and until it has a pose at all, see place())
+            self._place = [(x, y, yaw), [self.now() + d for d in (0.3, 2.0, 4.0)]]
             for client in self.clear:
                 if client.service_is_ready():
                     client.call_async(ClearEntireCostmap.Request())
 
         self.load_map.call_async(req).add_done_callback(loaded)
         self.get_logger().info(f"level {level}: map {name}, chair at {x:.2f}, {y:.2f}")
+
+    def place(self) -> None:
+        """Give AMCL the chair's place on the level's map: at the times set_level asked for,
+        and every 2 s for as long as there is no pose in the map at all."""
+        if self._place is None:
+            return
+        (x, y, yaw), times = self._place
+        if times and self.now() >= times[0]:
+            times.pop(0)
+        elif not times and self.pose() is None:
+            times.append(self.now() + 2.0)
+        else:
+            return
+        m = PoseWithCovarianceStamped()
+        m.header.frame_id = self.map_frame
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.pose.pose.position.x, m.pose.pose.position.y = float(x), float(y)
+        m.pose.pose.orientation.z, m.pose.pose.orientation.w = quat(yaw)
+        m.pose.covariance[0] = m.pose.covariance[7] = 0.15**2
+        m.pose.covariance[35] = 0.15**2
+        self.initial.publish(m)
 
     def lift_call(self, connector: dict, level: int) -> None:
         for name, c in self.graph.connectors.items():
