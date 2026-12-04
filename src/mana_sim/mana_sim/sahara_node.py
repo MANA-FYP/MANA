@@ -1,8 +1,8 @@
 """ROS 2 node: MANA on the SAHARA wheelchair (mana_sim.sahara).
 
 - drive_request (the core) -> sahara/mode: WHEELS is "drive", TRACKS is "stair", sent once the
-  chair is reversing against the step. It sends nothing else to the chair: it neither drives nor
-  stops it.
+  chair is reversing against the step and the core asks for no stop. It sends nothing else to the
+  chair: it neither drives nor stops it.
 - sahara/imu and joint_states -> motion, for the core: the slope the chair is on, without the lean
   of Stair mode. And front/motion and rear/motion, for the two depth nodes: the pitch of the body
   the cameras are fixed to, mirrored for the one looking back.
@@ -52,7 +52,7 @@ class SaharaNode(Node):
         self.slope = 0.0
         self.speed = 0.0
         self.tilt: tuple[float, float, float] | None = None  # the body's (pitch, roll, time)
-        self.request: tuple[int, float] | None = None
+        self.request: tuple[int, bool, float] | None = None  # mode, stop, when
         self.command: tuple[float, float] = (0.0, 0.0)  # forward speed commanded, when
 
         self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
@@ -75,7 +75,7 @@ class SaharaNode(Node):
         return self.get_clock().now().nanoseconds / 1e9
 
     def on_request(self, m: DriveRequest) -> None:
-        self.request = (int(m.mode), self.now())
+        self.request = (int(m.mode), bool(m.stop), self.now())
 
     def on_command(self, m: Twist) -> None:
         self.command = (float(m.linear.x), self.now())
@@ -138,11 +138,11 @@ class SaharaNode(Node):
 
     def tick(self) -> None:
         now = self.now()
-        request = None
-        if self.request is not None and 0.0 <= now - self.request[1] <= FRESH_S:
-            request = self.request[0]
+        request, stop = None, False
+        if self.request is not None and 0.0 <= now - self.request[2] <= FRESH_S:
+            request, stop = self.request[:2]
         command = self.command[0] if 0.0 <= now - self.command[1] <= FRESH_S else 0.0
-        send = self.map.update(now, request, command, self.speed, self.slope)
+        send = self.map.update(now, request, command, self.speed, self.slope, stop)
         if send:
             self.get_logger().info(f"t={now:.2f} sahara/mode {send} (slope {self.slope:.2f} rad)")
             self.mode_pub.publish(String(data=send))

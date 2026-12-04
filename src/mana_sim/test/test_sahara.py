@@ -86,6 +86,16 @@ def test_otherwise_the_mode_stays(request_, command, speed):
     assert update(sahara.ModeMap(), seconds(0, 3), request_, command, speed) == []
 
 
+def test_stair_mode_is_not_deployed_while_the_core_asks_for_a_stop():
+    modes = sahara.ModeMap()
+    pushed = lambda times, stop: [  # noqa: E731
+        m for t in times if (m := modes.update(t, Mode.TRACKS, -0.15, 0.0, 0.0, stop))
+    ]
+    assert pushed(seconds(0, 3), True) == []  # against a wall or a person, the core says stop
+    assert pushed(seconds(3, 3.5), False) == []  # and the time against starts only after it
+    assert pushed(seconds(3.5, 5), False) == ["stair"]
+
+
 def test_wheels_are_drive_mode_again_only_off_the_slope():
     modes = sahara.ModeMap()
     update(modes, seconds(0, 2), Mode.TRACKS, -0.15, 0.0)

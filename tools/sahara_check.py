@@ -202,7 +202,8 @@ def climb(node: Check, seconds: float, speed: float, cameras: bool) -> int:
                 (node.rear_ground if behind else node.ground).publish(m)
         r = node.request
         v = 0.0
-        if r is not None and not r.stop:  # the test's own cap: MANA's limit on what is asked
+        # the test's own cap: MANA's limit, only from a request decided for reversing
+        if r is not None and r.behind and not r.stop:
             v = -min(speed, r.speed_limit * 1.0)
         landed = state["top"] and node.status == "DRIVE" and r is not None and not r.mode
         node.wish.publish(back(0.0 if landed else -speed))

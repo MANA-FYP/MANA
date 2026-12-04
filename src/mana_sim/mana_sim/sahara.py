@@ -113,13 +113,16 @@ class ModeMap:
         command_mps: float,
         speed_mps: float,
         slope_rad: float,
+        stop: bool = False,
     ) -> str | None:
         """request: the core's DriveRequest.mode, None when there is no fresh one (the mode then
         stays). command_mps and speed_mps: the forward speed the chair is commanded and has,
-        negative backwards. slope_rad: ground_pitch."""
+        negative backwards. slope_rad: ground_pitch. stop: the request's stop. A chair pushed back
+        against a wall or a person is told to stop: the arms do not go down against it."""
         against = (
             self.mode == DRIVE
             and request == Mode.TRACKS
+            and not stop
             and command_mps < -self.command_mps
             and speed_mps > -self.still_mps
         )
