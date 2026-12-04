@@ -100,6 +100,9 @@ class SaharaGate(RobotGate):
             climb_per_m=p("tracks_climb_per_m", 0.7).value,
         )
         self.step = None  # (time, x where a step up begins in the travel frame)
+        self.fronts = sv.Fronts()
+        # the core's front ahead of its 3D camera (config: front_wheels_m less depth_camera_m)
+        self.core_lead_m = p("core_lead_m", 0.29).value
         self.status = ""
         self.arm = 0.0  # 0 on the wheels, 1 with the tracks down
         self.reason = ""
@@ -137,13 +140,38 @@ class SaharaGate(RobotGate):
     def facing(self) -> str:
         return "rear" if self.reversed else "front"
 
+    def camera_x(self, name: str) -> float:
+        """The camera's place ahead of the base origin on the ground, in the travel frame."""
+        x, z = self.rgbd[name]
+        gx = float(sv.posture(np.array([[x, 0.0, z]]), *self.lean())[0, 0])
+        return -gx if self.reversed else gx
+
     def relay(self, name: str, pub, m) -> None:
+        """A report of the camera that looks the way the chair goes, on to the core, its distance
+        from the chair's own front in the posture now (to_core); the others are dropped."""
         if name != self.facing():
             return
+        ground = isinstance(m, GroundReport)
+        stair = self.status.upper().startswith("STAIR")
+        if (
+            ground
+            and m.source == GroundReport.DEPTH_CAMERA
+            and self.flight.pitched(self.pitch, stair)
+        ):
+            # pitched on a flight the camera's height above the ground it looks at is not known
+            # (Gazebo, stairs.sdf, 5 Dec: near the top the rear camera was 0.84 m above the landing,
+            # read as 0.51 m, the height above the steps; the landing was a "drop" and the core
+            # stopped the climb): unknown, as the reader says of a drop read while tipping over
+            m.ground, m.trust = GroundReport.UNKNOWN, 0.0
+            m.distance_m = m.step_height_m = math.nan
+        if hasattr(m, "distance_m") and math.isfinite(m.distance_m):
+            front = self.fronts.at(self.arm, self.reversed, body=not ground)
+            m.distance_m = sv.to_core(m.distance_m, self.camera_x(name), front, self.core_lead_m)
         pub.publish(m)
-        if isinstance(m, GroundReport):
-            x = self.rgbd[name][0] * (-1.0 if name == "rear" else 1.0)  # in the travel frame
-            at = sv.step_ahead(m.ground, m.distance_m, m.step_height_m, x)
+        if ground and m.source == GroundReport.DEPTH_CAMERA:
+            # where the step begins, in the travel frame: from the distance as measured
+            d = m.distance_m - self.core_lead_m + self.fronts.at(self.arm, self.reversed, False)
+            at = sv.step_ahead(m.ground, d, m.step_height_m, 0.0)
             self.step = None if at is None else (self.now(), at)
 
     def on_joints(self, m: JointState) -> None:

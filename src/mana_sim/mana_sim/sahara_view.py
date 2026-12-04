@@ -13,6 +13,7 @@
 """
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -21,6 +22,37 @@ from mana_sim import surround as sr
 STEP_UP = (2, 4)  # GroundReport STAIRS_UP, CURB
 RISER_MAX_M = 0.25  # a step higher than this is not one the tracks take
 BEFORE_M = 0.15  # the step's own edge, as the 3D camera places it, may be this much nearer
+
+
+@dataclass(frozen=True)
+class Fronts:
+    """Where the chair meets things, ahead of its base origin in the travel frame on the ground:
+    (going forwards, going backwards), on the wheels and with the tracks down, from the
+    collision shapes. Ground: the front wheels, the rear wheels; the tracks' ends. Body: the
+    lidar on the footrest, the low rear camera; in stair mode the lidar and the backrest's top."""
+
+    ground_wheels: tuple = (0.408, 0.399)
+    ground_tracks: tuple = (0.24, 0.92)
+    body_wheels: tuple = (0.79, 0.50)
+    body_tracks: tuple = (0.40, 1.34)
+
+    def at(self, arm: float, reversed_: bool, body: bool) -> float:
+        """The front for this much of stair mode (0 to 1), this way."""
+        w, t = (
+            (self.body_wheels, self.body_tracks)
+            if body
+            else (self.ground_wheels, self.ground_tracks)
+        )
+        i = 1 if reversed_ else 0
+        return w[i] + max(0.0, min(1.0, arm)) * (t[i] - w[i])
+
+
+def to_core(distance_m: float, camera_x: float, front_x: float, core_lead_m: float) -> float:
+    """A distance a 3D camera measured from itself, as the core takes it: the core counts its
+    front core_lead_m ahead of its 3D camera whatever the posture (mana_core Mount: front less
+    depth_camera_m); the chair's own front is front_x and the camera camera_x ahead of the base
+    origin in the travel frame now. The core then has the distance from the chair's own front."""
+    return distance_m + camera_x - front_x + core_lead_m
 
 
 def posture(points: np.ndarray, phi: float, h0: float) -> np.ndarray:

@@ -65,3 +65,21 @@ def test_flip_turns_round_and_keeps_height():
     p = np.array([[1.0, 0.5, 0.2]])
     assert np.allclose(sv.flip(p), [[-1.0, -0.5, 0.2]])
     assert np.allclose(p, [[1.0, 0.5, 0.2]])  # the input is not changed
+
+
+def test_distances_reach_the_core_from_the_chairs_own_front():
+    """Gazebo, stairs.sdf, 5 Dec: climbing backwards, the core took the rear 3D camera's distances
+    as from a camera 0.29 m behind its front, as on the wheels going forwards. In stair mode the
+    rear camera is 1.26 m behind the base on the ground, the tracks' end 0.92 m: a drop 1.33 m
+    from the camera is 1.66 m from the tracks, not 1.04 m."""
+    f = sv.Fronts()
+    core = (
+        sv.to_core(1.33, 1.255, f.at(1.0, True, body=False), 0.29) - 0.29
+    )  # the core's subtraction
+    assert abs(core - 1.665) < 1e-6
+    # going forwards on the wheels the core's own geometry holds for obstacles (the body's front)
+    assert sv.to_core(2.0, 0.50, f.at(0.0, False, body=True), 0.29) == 2.0
+    # and a drop is met by the front wheels, 0.38 m behind the footrest's front
+    assert abs(sv.to_core(2.0, 0.50, f.at(0.0, False, body=False), 0.29) - 2.382) < 1e-6
+    # half into stair mode: half way between the two fronts
+    assert abs(f.at(0.5, True, body=True) - 0.92) < 1e-6

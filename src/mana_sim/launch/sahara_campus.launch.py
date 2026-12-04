@@ -16,6 +16,11 @@ Arguments:
   headless    true (default): Gazebo's server only, rendering for the sensors
   traffic     campus5: the moving cars and the cyclist (mana_sim.campus_traffic)
   rate        the RGB-D cameras' frame rate (default 15)
+  stairs_weights  stairs segmentation weights for the RGB cameras' ground classifier
+              (mana_perception classifier_node, needs torch): the camera's half of the core's
+              two-sensor rule for stairs. Without them the core has the 3D camera alone, stops
+              at a step and never asks for the tracks by itself
+  torch_path  a folder of Python packages with torch, added to the classifiers' path only
 
 Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /cmd_vel and /odom):
   /cmd_vel_driver    geometry_msgs/Twist   the driver (keyboard, Nav2, a script): forward is the
@@ -135,7 +140,7 @@ def setup(context):
     a = {
         k: LaunchConfiguration(k).perform(context)
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "rate", "models")
-        + ("x", "y", "z", "yaw")
+        + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
     }
     share = get_package_share_directory("mana_sim")
     bring = get_package_share_directory("sahara_bringup")
@@ -218,13 +223,31 @@ def setup(context):
                 )
             )
     if with_mana or shadow:
-        out += mana_nodes(params, shadow)
+        out += mana_nodes(params, shadow, a["stairs_weights"], a["torch_path"])
     return out
 
 
-def mana_nodes(params: str, shadow: bool) -> list:
-    """The core, the two 3D camera readers and the SAHARA gate."""
+def mana_nodes(params: str, shadow: bool, weights: str, torch_path: str = "") -> list:
+    """The core, the two 3D camera readers, the two RGB stairs classifiers (with weights) and
+    the SAHARA gate."""
     pre = "/mana_shadow" if shadow else ""
+    path = os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), torch_path) if p)
+    classifiers = [
+        Node(
+            package="mana_perception",
+            executable="classifier_node",
+            name=f"mana_ground_classifier_{side}",
+            output="screen",
+            parameters=[{"use_sim_time": True, "segmenter": weights, "rate_hz": 4.0}],
+            additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "2"},
+            remappings=[
+                ("camera/image", f"/{cam}/color/image_raw"),
+                ("ground", f"/mana_{side}/ground"),
+            ],
+        )
+        for side, cam in (("front", "camera"), ("rear", "camera_rear"))
+        if weights
+    ]
     readers = [
         Node(
             package="mana_perception",
@@ -262,8 +285,12 @@ def mana_nodes(params: str, shadow: bool) -> list:
         ]
         + [(f"{s}/{t}", f"/mana_{s}/{t}") for s in ("front", "rear") for t in TOPICS],
     )
-    core = Node(package="mana_core", executable="core_node", output="screen", parameters=[params])
-    return [core, *readers, gate]
+    # two ground sensors (the camera and the 3D camera) with the classifiers, as on MANA's chair
+    sensors = {"ground_sensors": 2 if weights else 1}
+    core = Node(
+        package="mana_core", executable="core_node", output="screen", parameters=[params, sensors]
+    )
+    return [core, *readers, *classifiers, gate]
 
 
 def generate_launch_description():
@@ -280,6 +307,8 @@ def generate_launch_description():
         "y": "",
         "z": "",
         "yaw": "",
+        "stairs_weights": "",
+        "torch_path": "",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]
