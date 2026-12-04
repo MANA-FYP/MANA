@@ -65,3 +65,18 @@ def test_the_launch_bridges_every_all_round_camera():
         if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "SURROUND"
     )
     assert sorted(names) == sorted(GATE["surround_cameras"])
+
+
+def test_every_camera_stays_above_the_floor_in_stair_mode():
+    """Gazebo, stairs.sdf, 5 Dec: in stair mode the chassis leans back 0.80 rad and its rear goes
+    down to the ground; the low rear 3D camera (0.30 m up at the back) was then 0.34 m under the
+    floor, its points "edges" all round, and the gate held the chair on the landing's edge."""
+    import numpy as np
+
+    from mana_sim import sahara_view as sv
+
+    cams = {**mounts("ring"), **mounts("rgbd")}
+    pts = np.array([[x, y, z] for x, y, z, *_r in cams.values()])
+    g = sv.posture(pts, GATE["stair_pitch_rad"], GATE["stair_origin_m"])
+    low = {n: round(float(h), 2) for n, h in zip(cams, g[:, 2], strict=True) if h < 0.15}
+    assert not low

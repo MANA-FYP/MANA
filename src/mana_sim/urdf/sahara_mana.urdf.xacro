@@ -7,7 +7,7 @@
                   /camera/image, /camera/depth_image, /camera/camera_info (bridged to MANA's names)
     camera_rear   the same at the back, on the backrest's top (0.36 m behind, 1.40 m up, 0.5 rad
                   down): the chair climbs backwards, and MANA looks the way it goes
-    surround      eight 3D cameras all round (sides, corners, low at the front and the back),
+    surround      eight 3D cameras all round (sides, corners, low at the front, down at the back),
                   160x120, 1.75 rad wide: /surround/<name>/depth and camera_info
     lidar         a 2D lidar low at the front of the footrest, 240 degrees: /scan (the body
                   then reaches 0.79 m ahead of the base origin, with the lidar)
@@ -86,15 +86,17 @@
   <xacro:rgbd name="camera" xyz="0.50 0 0.95" rpy="0 0.4 0"/>
   <xacro:rgbd name="camera_rear" xyz="-0.36 0 1.40" rpy="0 0.5 ${pi}"/>
 
-  <!-- [x y z] and [0 pitch yaw]: config/sahara_mana.yaml surround_<name>_pose has the same -->
+  <!-- [x y z] and [0 pitch yaw]: config/sahara_mana.yaml surround_<name>_pose has the same. The
+       back ones sit high: in stair mode the chassis leans back and its rear goes down to the
+       ground (a camera 0.30 m up at the back was then 0.34 m under the floor, Gazebo, 5 Dec) -->
   <xacro:ring name="left" xyz="0.0 0.35 0.85" rpy="0 0.75 ${pi/2}"/>
   <xacro:ring name="right" xyz="0.0 -0.35 0.85" rpy="0 0.75 ${-pi/2}"/>
   <xacro:ring name="front_left" xyz="0.40 0.34 0.85" rpy="0 0.75 ${pi/4}"/>
   <xacro:ring name="front_right" xyz="0.40 -0.34 0.85" rpy="0 0.75 ${-pi/4}"/>
-  <xacro:ring name="rear_left" xyz="-0.44 0.33 0.85" rpy="0 0.75 ${3*pi/4}"/>
-  <xacro:ring name="rear_right" xyz="-0.44 -0.33 0.85" rpy="0 0.75 ${-3*pi/4}"/>
+  <xacro:ring name="rear_left" xyz="-0.42 0.33 1.0" rpy="0 0.75 ${3*pi/4}"/>
+  <xacro:ring name="rear_right" xyz="-0.42 -0.33 1.0" rpy="0 0.75 ${-3*pi/4}"/>
   <xacro:ring name="front_low" xyz="0.765 0 0.30" rpy="0 0.9 0"/>
-  <xacro:ring name="rear_low" xyz="-0.475 0 0.30" rpy="0 0.9 ${pi}"/>
+  <xacro:ring name="rear_low" xyz="-0.40 0 0.95" rpy="0 0.9 ${pi}"/>
 
   <xacro:mount name="lidar_link" xyz="0.775 0 0.22" rpy="0 0 0"/>
   <gazebo reference="lidar_link">

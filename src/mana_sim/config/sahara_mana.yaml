@@ -41,7 +41,7 @@ mana_depth_ground_rear:
     camera_height_m: 1.40
     camera_pitch_rad: 0.5
     device_width_m: 0.74
-    body_m: 0.14  # the back of the chair and the low rear camera, behind the camera
+    body_m: 0.14  # the back of the chair, behind the camera
     floor_noise_per_m2: 0.0
     pass_margin_m: 0.25
 mana_gate:
@@ -51,7 +51,7 @@ mana_gate:
     reverse_mps: 0.3
     tracks_mps: 0.15  # sahara_controller max_stair_speed
     device_width_m: 0.742
-    # the footprint with the sensors on it: the lidar at the front (0.79 m), the low rear camera
+    # the footprint with the sensors on it: the lidar at the front (0.79 m); the back 0.456 m
     front_m: 0.80
     rear_m: 0.50
     # in stair mode, on the ground: 0.38 m ahead of the origin (the lidar), 1.33 m behind (the backrest)
@@ -67,8 +67,8 @@ mana_gate:
     surround_right_pose: [0.0, -0.35, 0.85, -1.5708, 0.75]
     surround_front_left_pose: [0.40, 0.34, 0.85, 0.7854, 0.75]
     surround_front_right_pose: [0.40, -0.34, 0.85, -0.7854, 0.75]
-    surround_rear_left_pose: [-0.44, 0.33, 0.85, 2.3562, 0.75]
-    surround_rear_right_pose: [-0.44, -0.33, 0.85, -2.3562, 0.75]
+    surround_rear_left_pose: [-0.42, 0.33, 1.0, 2.3562, 0.75]
+    surround_rear_right_pose: [-0.42, -0.33, 1.0, -2.3562, 0.75]
     surround_front_low_pose: [0.765, 0.0, 0.30, 0.0, 0.9]
-    surround_rear_low_pose: [-0.475, 0.0, 0.30, 3.1416, 0.9]
+    surround_rear_low_pose: [-0.40, 0.0, 0.95, 3.1416, 0.9]
     lidar_pose: [0.775, 0.0, 0.22, 0.0]
