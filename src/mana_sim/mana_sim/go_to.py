@@ -167,6 +167,9 @@ class GoTo:
     near_m: float = 0.45
     near_s: float = 3.0
     held_s: float = 6.0  # held by MANA this long without a break, a step short of a door hop's end
+    stuck_s: float = (
+        6.0  # Nav2 standing this long with MANA holding the chair: turned along the way
+    )
 
     state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
     trips: int = 0  # how many were asked for
@@ -425,7 +428,7 @@ class GoTo:
                 if way is not None and yaw is not None:
                     gx += pivot * (math.cos(yaw) - math.cos(way))
                     gy += pivot * (math.sin(yaw) - math.sin(way))
-                yield from self._nav(leg, (gx, gy), way, j if steps else None)
+                yield from self._nav(leg, (gx, gy), way, j if steps else None, nodes[i:j])
                 here = r.pose()
             if here is not None:  # the last step and the turn: go_to's own moves
                 want = here[2] if yaw is None else yaw
@@ -435,16 +438,18 @@ class GoTo:
                     yield from self._to(node.x, node.y, want)
             i = j + 1
 
-    def _nav(self, leg: Leg, xy: tuple, yaw: float | None, step: int | None):
+    def _nav(self, leg: Leg, xy: tuple, yaw: float | None, step: int | None, via=()):
         """A Nav2 goal, given again after a stop of MANA's; Blocked when Nav2 cannot do it.
         Standing a step short of the goal (MANA holding the chair before a wall, the controller
-        not turning on the spot) counts as there: the last step is go_to's own."""
+        not turning on the spot) counts as there: the last step is go_to's own. Standing
+        elsewhere with MANA holding the chair (swung at a wall on its way round something):
+        go_to turns it along the way, through the points `via`, and gives the goal again."""
         r = self.robot
-        tries = 0
+        tries = turns = 0
         self._release()
         while True:
             r.nav_start(xy[0], xy[1], yaw)
-            at, since = r.odom(), r.now()
+            at, since, turned = r.odom(), r.now(), False
             while r.nav_state() == "active":
                 here, now = r.pose(), r.odom()
                 moved = math.hypot(now[0] - at[0], now[1] - at[1]) > 0.03
@@ -456,7 +461,19 @@ class GoTo:
                 ):
                     r.nav_cancel()
                     return
+                elif r.now() - since > self.stuck_s and r.mana().stop and turns < 4:
+                    way = self._way_on(here, via, xy)
+                    if abs(wrap(way - here[2])) > 0.3:
+                        r.nav_cancel()
+                        turns, turned = turns + 1, True
+                        self._place(*here)
+                        yield from self._turn(way)
+                        self._frame = None
+                        break
+                    since = r.now()
                 yield
+            if turned:
+                continue
             if r.nav_state() == "reached":
                 return
             # not reached: a stop of MANA's (someone in the way) is waited out and the goal
@@ -469,6 +486,29 @@ class GoTo:
             if gone:
                 raise Blocked(self._piece(leg, step), self._blocked_words(leg))
             yield from self._until(lambda: False, 2.0)  # the costmaps catch up
+
+    @staticmethod
+    def _way_on(here: tuple, via, goal: tuple) -> float:
+        """The heading along the way from where the chair is: towards the end of the piece of
+        the line through `via` (and on to the goal) that it is nearest to."""
+        pts = [(n.x, n.y) for n in via] + [goal]
+        best, to = math.inf, pts[-1]
+        prev = (here[0], here[1])
+        for p in pts:
+            ax, ay, bx, by = *prev, *p
+            ex, ey = bx - ax, by - ay
+            ll = ex * ex + ey * ey
+            u = (
+                0.0
+                if ll < 1e-9
+                else max(0.0, min(1.0, ((here[0] - ax) * ex + (here[1] - ay) * ey) / ll))
+            )
+            d = math.hypot(here[0] - ax - u * ex, here[1] - ay - u * ey)
+            far = math.hypot(bx - here[0], by - here[1]) > 0.8
+            if d < best - 1e-6 and far:
+                best, to = d, p
+            prev = p
+        return math.atan2(to[1] - here[1], to[0] - here[0])
 
     def _through(self, leg: Leg, i: int, nxt: Leg | None):
         """Straight through a doorway, from the point on its line where the chair stands to

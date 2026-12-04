@@ -39,6 +39,8 @@ class Sim(Robot):
         self.nav_short = 0.0  # Nav2 stands this far short of its goals, askew (MANA holds it)
         self.nav_into_wall = False  # a Nav2 goal faced one of the corridor's walls, close ahead
         self.desks = False  # a room's furniture stands 1 m past its place: MANA holds the chair
+        self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
+        self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
         self.lift_floor, self.lift_queue, self.lift_dead = 0, [], False
         self.door, self.door_state, self.door_timer = 0.0, "shut", 0.0  # 0 shut .. 1 open
@@ -141,6 +143,13 @@ class Sim(Robot):
                     if 15.0 < y_at < 18.0:
                         self.nav = "failed"
             d = math.hypot(gx - self.x, gy - self.y)
+            wx = self.nav_wedge_x
+            if wx is not None and WALLS[0] < self.y < WALLS[1] and (self.x - wx) * (gx - wx) < 0:
+                if abs(self.x - wx) < 0.1:  # round a bottle on the floor and on at the far wall
+                    self.yaw, self.nav_wedge_x, self.wedged = 2.2, None, True
+            if self.wedged:  # neither there nor given up: its controller does not turn on the spot
+                self.wedged = abs(math.sin(self.yaw)) > 0.5
+                return
             if self.nav == "active" and not any(a <= self.t < b for a, b, _ in self.stops):
                 if self.nav_short and d <= self.nav_short:
                     pass  # held near its goal: neither there nor given up
@@ -308,6 +317,8 @@ class Sim(Robot):
         return False
 
     def mana(self):
+        if self.wedged and abs(math.sin(self.yaw)) > 0.5:
+            return Mana(True, "Obstacle ahead, stopping", self.tracks)  # the wall 1 m ahead
         if self.desks and self._desk_ahead():
             return Mana(True, "Obstacle ahead, stopping", self.tracks)
         for a, b, reason in self.stops:
@@ -482,6 +493,16 @@ def test_a_room_whose_furniture_holds_the_chair_a_step_short_of_its_place():
     assert run(go, sim) == "arrived" and at(sim, "room_105") and safe(sim) and go.reroutes == 0
     assert go.start("room 107")  # and out again, and into the next room
     assert run(go, sim, seconds=sim.t + 1000) == "arrived" and at(sim, "room_107") and safe(sim)
+
+
+def test_nav2_standing_at_a_wall_is_turned_back_along_the_way():
+    """Gazebo, 5 Dec (run t8): round a water bottle on the corridor's floor Nav2 swung the chair
+    at the far wall; MANA held it 1 m before the wall, Nav2's controller does not turn on the
+    spot, and the chair stood. go_to turns it along its way and gives Nav2 the goal again."""
+    go, sim = trip("lift 1", pose=(30.0, 16.5, math.pi))
+    sim.nav_wedge_x = 17.3
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45) and safe(sim)
+    assert go.reroutes == 0 and sim.t < 200 and sim.nav_wedge_x is None and not sim.wedged
 
 
 def test_another_floor_by_the_lift():
