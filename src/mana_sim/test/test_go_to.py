@@ -44,9 +44,8 @@ class Sim(Robot):
         self.relocalised = []  # (t, the place told, the true one)
         self.yaw_off = 0.0  # the localisation's heading is this far out, at the ground floor's lift
         self.loc_off = (0.0, 0.0)  # and its place this far out, everywhere
-        self.landing_walls = (
-            False  # MANA stops the chair 0.94 m before a stairwell wall, nose first
-        )
+        self.landing_walls = False  # MANA stops the chair 0.94 m before a stairwell's wall
+        self.lone_step = False  # backing to a flight, MANA takes its first riser for a lone step
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -267,6 +266,8 @@ class Sim(Robot):
                 return 0.0, 0.0
             return 0.0, math.copysign(0.4, err)
         if self.phase == "back":
+            if self.mana().stop:
+                return 0.0, 0.0  # stopped by the core: it stands, and is not at the riser
             if (fy - self.y) * up <= self.p.riser_gap_m:
                 self.phase, self.phase_t, self.switch_to = "deploy", self.t, True
                 self.switch_until = self.t + SWITCH_S
@@ -346,8 +347,30 @@ class Sim(Robot):
             out.append((y0 - ny) / s)
         return min(out)
 
+    def _riser_near(self):
+        """On a landing, the chair's nose or rear within 0.7 m of a flight's first riser."""
+        if not self._in_stairwell() or self._flight() is not None:
+            return False
+        level = self.height == int(self.height)
+        for i, f in enumerate(STAIRS["flights"]):
+            (fx, fy), (_tx, ty) = f["foot"], f["top"]
+            up = math.copysign(1.0, ty - fy)
+            if level != (i == 0) or abs(self.x - fx) > 0.6 or abs(math.sin(self.yaw)) < 0.9:
+                continue
+            reach = self.p.front_m if math.sin(self.yaw) * up > 0 else self.p.rear_m
+            if -0.1 < (fy - self.y) * up - reach < 0.7:  # up to the riser itself
+                return True
+        return False
+
     def mana(self):
-        if self.landing_walls and self._stairwell_wall_ahead() < 0.94:
+        if self.lone_step and self.gate and self.phase == "back" and self.manual != "tracks":
+            f, up, _back = self.taking
+            if (f["foot"][1] - self.y) * up < 1.15:  # as in Gazebo: 0.67 m from riser to rear
+                return Mana(True, "Step ahead, stopping", self.tracks)
+        if self.lone_step and not self.tracks and self.manual != "tracks" and self._riser_near():
+            return Mana(True, "Step ahead, stopping", self.tracks)
+        backing = self.phase in ("back", "deploy", "climb", "top")  # MANA looks behind then
+        if self.landing_walls and not backing and self._stairwell_wall_ahead() < 0.94:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # at its lowest user speed
         if self.wedged and abs(math.sin(self.yaw)) > 0.5:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # the wall 1 m ahead
@@ -742,6 +765,32 @@ def test_on_a_landing_the_chair_goes_across_rear_first(goal, level, gate):
     go, sim = trip(goal, level=level, pose=start, use=("stairs",), gate=gate, auto_yes=True)
     sim.landing_walls = True
     assert run(go, sim, seconds=3000) == "arrived" and safe(sim) and go.reroutes == 0
+
+
+def test_a_stop_of_manas_before_a_flight_is_not_overridden():
+    """Gazebo, 5 Dec (run t11): MANA's gate was backing the chair to the flight when the core
+    took the first riser for a lone step ("Step ahead, stopping") and held the chair for good.
+    go_to could ask MANA for the tracks there, which lets the chair over a step MANA has stopped
+    for: it does not. The stop stands, the chair stays on the landing on its wheels, and the
+    trip says so."""
+    go, sim = trip("room 205", use=("stairs",), gate=True)
+    sim.lone_step = True
+    assert run(go, sim, seconds=1500) == "failed" and safe(sim)
+    assert "tracks" not in [name for _t, name in sim.commands]
+    assert not sim.flight_log and not sim.tracks and sim.level == 0 and sim.manual is None
+    assert sim.said[-1] == "There is no way to room 205 (stairs blocked)"
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_the_tracks_are_not_asked_for_where_mana_stops_the_chair_for_the_step(gate):
+    """Where MANA's gate does not take a flight, go_to asks MANA for the tracks itself. Not
+    where MANA is stopping the chair for the step ("Step ahead, stopping"): the tracks would
+    take the chair over what MANA stopped it for."""
+    go, sim = trip("room 205", use=("stairs",), gate=gate)
+    sim.lone_step, sim.sees_up = True, False
+    assert run(go, sim, seconds=1500) == "failed" and safe(sim)
+    assert "tracks" not in [name for _t, name in sim.commands]
+    assert not sim.flight_log and not sim.tracks and sim.level == 0 and sim.manual is None
 
 
 def test_mana_is_not_left_to_start_a_flight_from_the_stairwells_door():

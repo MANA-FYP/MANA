@@ -927,9 +927,19 @@ class GoTo:
         yield from self._fix(c, 5)
         return ok
 
+    def _held_for_the_ground(self) -> bool:
+        """MANA is stopping the chair for what it sees of the ground ahead (a step, a drop,
+        stairs down it has not been told to go down)."""
+        m = self.robot.mana()
+        return m.stop and m.reason.startswith(("Step ahead", "Drop ahead", "Stairs down ahead,"))
+
     def _mode(self, tracks: bool, v: float = 0.0, seconds: float = 25.0):
-        """Ask MANA for the tracks (or the wheels) and wait until the chair is on them."""
+        """Ask MANA for the tracks (or the wheels) and wait until the chair is on them. The
+        tracks are not asked for while MANA stops the chair for the ground ahead: on its tracks
+        MANA lets the user over a step, and that stop is not go_to's to lift."""
         r = self.robot
+        if tracks and self._held_for_the_ground():
+            return False
         r.command("tracks" if tracks else "wheels")
         t0 = r.now()
         while r.now() - t0 < seconds:
@@ -1006,8 +1016,9 @@ class GoTo:
         near = fy - up * (p.front_m + p.nose_gap_m)
         yield from self._line(fx, near, h, 0.12, 20.0, stop=taking)
         if not taking():
+            held = self._held_for_the_ground()
             self._hold()
-            return None
+            return False if held else None  # stopped for the step: not a flight to take by hand
         last, at = r.now(), r.odom()
         while taking() or r.on_tracks() is not False or abs(r.pitch()) > p.level_rad:
             r.drive(p.stair_mps, 0.0)
