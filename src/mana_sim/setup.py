@@ -65,6 +65,7 @@ setup(
             "level_frame_node = mana_sim.level_frame_node:main",
             "go_to_node = mana_sim.go_to_node:main",
             "go_to = mana_sim.go_to_cli:main",
+            "sahara_node = mana_sim.sahara_node:main",
         ]
     },
 )

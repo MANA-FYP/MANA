@@ -331,6 +331,65 @@ ros2 launch mana_sim world.launch.py world:=/tmp/campus.sdf headless:=true
 - **Not done yet:** the camera's mounting angle; a map of the plaza, ramps and terrace (the lidar
   is one plane, so ramps and curbs need more than this loop on one floor).
 
+## The city world: every hazard on a laptop (#377)
+
+`mana_sim/city.py` writes `worlds/mana_city.sdf`: a street, a plaza, a terrace and a two-storey
+building with every hazard of #377 in one place, made from simple shapes with PBR textures of our
+own (`mana_sim/city_art.py`) and shadows. It needs no download. It grows the campus, which stays as
+it is. The larger `campus5` world (`docs/campus5_world.md`) has five floors, real models and
+traffic; this one is for a laptop.
+
+```bash
+ros2 launch mana_sim world.launch.py world:=mana_city headless:=true   # the chair on the plaza
+python3 -m mana_sim.city --start before_lift > /tmp/city.sdf            # the chair elsewhere
+python3 -m mana_sim.city --walkers > /tmp/city_people.sdf               # with people walking
+ros2 launch mana_sim world.launch.py world:=/tmp/city.sdf headless:=true
+gz topic -t /city/lift/cmd_pos -m gz.msgs.Double -p "data: 2.72"        # the lift up (0: down)
+```
+
+| Hazard | Starts |
+|---|---|
+| Stairs up | `before_steps`, `before_floor_stairs` (16 risers), `before_terrace_stairs` |
+| Stairs down | `hall`, `floor_stairs_top`, `terrace_stairs_down` |
+| Curb and kerb ramp | `street`, `before_kerb_ramp` |
+| Other ramps | `before_entrance_ramp`, `before_terrace_ramp` |
+| Road end and drops | `road_end`, `pavement_end`, `terrace`, `upper_floor` |
+| Poles, benches, chairs | `poles`, `bench`, `cafe_chairs`, `hall` |
+| Cables, flat boxes, bags | `floor_lane`, `floor_lane_bags` |
+| Glass wall and glass door | `before_glass_door`, `behind_glass_door` |
+| Hinged door with a PUSH sign | `push_door`, `hall_push_side` |
+| Hinged door with a PULL sign | `pull_door`, `office_pull_side` |
+| Dark room | `outside_dark_room`, `dark_room` |
+| Lift | `before_lift`, `in_lift` |
+
+All the start poses are listed at the top of the world file.
+
+- **Doors** swing one way, with a weak closer: the chair can push them open from the PUSH side, and
+  nothing pulls them from the other. The project's sign reader (`demo/doorsign.py`) read the four
+  sides on frames of the chair's camera in Gazebo: push 0.95 and 0.95, pull 0.93 and 0.87.
+- **Dark room.** Gazebo has one ambient light for the whole world, so the room is dark by its roof
+  and near-black surfaces: the camera frame from `dark_room` has a mean of 5.9 of 255, other frames
+  about 70 to 160.
+- **Lift.** A platform on a vertical slide, with no doors and no buttons, moved by the gz topic
+  above.
+- **People walking** (`--walkers`) are Gazebo actors (the walking person of Gazebo Fuel, downloaded
+  once): they pass through the chair.
+- **Real-time factor** with the sensors on, headless, on a laptop (WSL Ubuntu, 8 logical
+  processors, the sensors rendered on the processor), shadows on, the chair standing on the plaza:
+  0.35 and 0.33 (two runs; simulation time over wall time across 60 s, load average 1.7 and 2.9
+  before the launch). The cameras and the lidar came at 3.3 to 3.5 Hz of wall time. `campus5`,
+  measured the same way on the same laptop without shadows or its traffic, ran at 0.19 (two runs).
+  Time a run by the simulation's clock (`use_sim_time`).
+- **Checked** without Gazebo (`test/test_city.py`): the committed world and textures are the
+  generator's; every start is clear of walls and furniture; a walk from the street, through the
+  doors and by the lift, reaches every hazard; the upper floor is reached by the stairs alone and
+  by the lift alone. In Gazebo the chair was set down at all 35 starts and settled 0.335 m above
+  the ground (the one start that did not was moved and tried again). Driven: up the kerb ramp, up
+  in the lift, off it and the lift down again, and through both doors from the PUSH side. The
+  16-riser flight has not been climbed.
+- **Not in it** (left for #377): a ready-made building, the Urban Stairwell of Gazebo Fuel, lift
+  doors, maps for Nav2.
+
 ## The host
 
 ![The test host on its wheels, with the tracks lifted](docs/host.png)

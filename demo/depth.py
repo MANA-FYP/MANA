@@ -24,6 +24,8 @@ import io
 import math
 import os
 import sys
+import time
+from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -97,12 +99,17 @@ def floor_in_view(cam: dp.Camera, rows: int) -> bool:
     return ahead is not None and ahead <= MAX_FLOOR_M
 
 
-def stairs_ground(box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen=None):
+def stairs_ground(
+    box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen=None, held: bool = False
+):
     """A detector's stairs box as ground: (code, distance). The distance is where the box's
     bottom edge meets the floor, from the camera's height and tilt (NaN without a tilt). Up or
     down comes from the depth when a scaled one is there: the middle of the box above the floor
     is steps up, below it steps down; without depth, steps up. A box says what is there; the
-    floor and the depth say where and which way."""
+    floor and the depth say where and which way. `held`: the depth has read a drop on enough of
+    its last images (Persist.held; the server passes it only with --depth-ground); only then does
+    a stairs box in the lower half whose middle is not clearly above the floor count as stairs
+    down."""
     distance = math.nan
     if pitch_rad is not None:
         at = floor_at(mount.camera(frame_w, frame_h, pitch_rad), box.y2)
@@ -111,6 +118,16 @@ def stairs_ground(box, frame_w: int, frame_h: int, mount: Mount, pitch_rad, seen
     if seen is not None and seen.scale is not None and seen.cam is not None:
         height = box_height(seen, box, frame_w, frame_h)
         if height is not None and height < -0.1:
+            ground = dp.STAIRS_DOWN
+        elif (
+            held
+            and (height is None or height <= 0.1)  # stairs clearly going up stay up
+            and box.y2 >= frame_h / 2
+            and seen.reading is not None
+            and (seen.reading.ground in (dp.DROP, dp.STAIRS_DOWN))
+        ):
+            # stairs in the lower half of the picture with the floor falling away: standing at
+            # the top edge, the steps are in the blind zone and the box's middle is not below us
             ground = dp.STAIRS_DOWN
     return ground, distance
 
@@ -215,7 +232,11 @@ class Reader:
         self._learning: list[float] = []
         self._differs_since: int | None = None  # the step count when the frames began to differ
 
-    def read(self, depth: np.ndarray, pitch_rad: float | None, steps: int = 0) -> Seen:
+    def read(self, depth: np.ndarray, pitch_rad: float | None, steps: int = 0, glare=None) -> Seen:
+        """glare: pixels of the picture that are specular highlights (glare_mask), same shape as
+        depth: the model's depth there is not the floor's, so it is taken from beside them."""
+        if glare is not None:
+            depth = fill_glare(depth, glare)
         if pitch_rad is None:
             return Seen(depth, None, None, why="no tilt from the motion sensor")
         cam = self.mount.camera(depth.shape[1], depth.shape[0], pitch_rad)
@@ -287,6 +308,88 @@ class Reader:
             self.held = float(np.median(self._learning))
         why = "learning the scale: point at level floor"
         return Seen(depth, None, None, ahead, why=why, cam=cam)
+
+
+GLARE_V, GLARE_S = 235, 0.2  # a highlight: very bright and nearly white
+GLARE_ROW_SHARE = 0.6  # a row with more glare than this is left as it is: a blown-out floor
+# A glare pixel is filled only where the model's depth is this many times the depth beside it: a
+# mirrored light is a hole or a far surface, but a white step or tile has a depth of its own, and
+# filling it would interpolate a real edge away.
+GLARE_FAR_X = 2.0
+
+
+def glare_mask(jpeg: bytes, rows: int, cols: int) -> np.ndarray:
+    """The very bright, nearly white pixels of a frame (ceiling lights mirrored in a glossy floor),
+    at the depth image's size and grown by one pixel to take in their halo. On a mirror-like floor
+    the depth model reads them as holes or far surfaces, which look like a drop."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(jpeg)) as im:
+        rgb = np.asarray(im.convert("RGB").resize((cols, rows), Image.BILINEAR), dtype=np.int16)
+    top, low = rgb.max(axis=2), rgb.min(axis=2)
+    hot = (top >= GLARE_V) & (top - low <= GLARE_S * top)
+    grown = hot.copy()
+    grown[1:] |= hot[:-1]
+    grown[:-1] |= hot[1:]
+    grown[:, 1:] |= hot[:, :-1]
+    grown[:, :-1] |= hot[:, 1:]
+    return grown
+
+
+def fill_glare(depth: np.ndarray, glare: np.ndarray) -> np.ndarray:
+    """The depth with each glare pixel replaced by the depth interpolated along its row from the
+    pixels beside it, where it reads far (GLARE_FAR_X) there. A row that is mostly glare, or has
+    too few pixels left, is not touched, so a floor that is bright all over (sun on a drop's edge)
+    is still read as it is. Limit: a real drop whose far side is white and read over twice as far
+    as the edge is filled."""
+    if glare.shape != depth.shape or not glare.any():
+        return depth
+    out = depth.copy()
+    cols = np.arange(depth.shape[1])
+    for r in np.flatnonzero(glare.any(axis=1)):
+        ok = ~glare[r] & np.isfinite(depth[r]) & (depth[r] > 0)
+        if glare[r].mean() > GLARE_ROW_SHARE or ok.sum() < 8:
+            continue
+        g = cols[glare[r]]
+        beside = np.interp(g, cols[ok], depth[r, ok])
+        far = depth[r, g] > GLARE_FAR_X * beside
+        out[r, g[far]] = beside[far]
+    return out
+
+
+class Persist:
+    """A drop or stairs down from the depth is sent when `frames` of the last `window` depth
+    images say it (2 of 3 by default), and at once when it is within `near_m` (the core's own drop
+    stop distance, DecisionCore.drop_stop_m: the hold only delays a drop the core would slow down
+    for) or its distance is not known (NaN). One stray far image on a glossy floor then changes
+    nothing, but a real drop whose reading flickers (drop, level, drop, ...) is still sent: every
+    drop image within the stop distance, and beyond it from the second of 3 on. The count is of
+    depth images processed, so a far drop seen on every image waits one image: 80 ms at 12.5
+    images a second, 0.2 s at 5.
+    Anything else is sent at once. A gap of more than `gap_s` between images starts the count
+    over, and the drop on the image after the gap is sent: at under one image a second, a drop is
+    never held."""
+
+    def __init__(self, frames: int = 2, window: int = 3, gap_s: float = 1.0):
+        self.frames, self.gap_s = frames, gap_s
+        self.recent: deque[bool] = deque(maxlen=window)
+        self.last: float | None = None
+
+    @property
+    def held(self) -> bool:
+        return sum(self.recent) >= self.frames
+
+    def ok(
+        self, ground: int | None, now: float, distance_m: float = math.inf, near_m: float = 0.0
+    ) -> bool:
+        gap = self.last is not None and now - self.last > self.gap_s
+        if gap:
+            self.recent.clear()
+        self.last = now
+        drop = ground in (dp.DROP, dp.STAIRS_DOWN)
+        self.recent.append(drop)
+        # after a gap there is no earlier image to wait for: images that slow never hold a drop
+        return not drop or gap or self.held or not distance_m > near_m  # NaN: not known, sent
 
 
 def floor_plane(depth: np.ndarray, cam: dp.Camera, rows_share=0.15, strip=0.3,
@@ -461,3 +564,118 @@ class DepthModel:
         with torch.inference_mode():
             out = self.model(**inputs).predicted_depth
         return out[0].float().cpu().numpy()
+
+
+VDA_REPO = "~/models/Video-Depth-Anything"
+VDA_CKPT = "metric_video_depth_anything_vits.pth"  # Small: Apache-2.0 (Base, Large: CC-BY-NC-4.0)
+# frames further apart than this are a new walk or a new phone: the model's cache starts again, so
+# a frame from before the pause is not kept as context (upstream always keeps its first one)
+VDA_GAP_S = 3.0
+
+
+class VdaModel:
+    """Video Depth Anything Small, metric, in its streaming mode: one frame at a time, with a
+    cache of past frames' attention states inside the model (no 32-frame chunks). estimate()
+    gives metres along the optical axis like DepthModel, at the frame's own size (long side
+    `long_side`), so the Reader and the rules after it are unchanged. The cache starts again when
+    the frame size changes (the model locks to the first frame's size: the phone turned), after a
+    gap of VDA_GAP_S, and after a frame that failed (upstream sets its transform before the first
+    frame's run and fills its cache only after it)."""
+
+    def __init__(self, net, device: str = "cpu", fp16: bool = True, long_side: int = 640,
+                 clock=time.monotonic):  # fmt: skip
+        self.net, self.device, self.fp16, self.long_side = net, device, fp16, long_side
+        self.clock = clock
+        self.shape = None  # the frame size the cache is for; None: start it again
+        self.last: float | None = None  # when the last frame ran
+
+    @classmethod
+    def load(cls, repo: str = VDA_REPO, ckpt: str | None = None, gpu_gb: float | None = None,
+             fp16: bool = True, long_side: int = 640) -> VdaModel | None:  # fmt: skip
+        """None when it cannot run here (the caller then falls back): torch, the repo or the
+        checkpoint missing, no GPU (on the CPU it is too slow to stream), or a blank first frame
+        that fails on the device (upstream passes the device to torch.autocast as it is given).
+        gpu_gb caps the whole process's GPU memory on that device (the lab GPU is shared); the cap
+        is taken off again when loading fails."""
+        capped = False
+        try:
+            dev = device()
+            if not dev.startswith("cuda"):
+                raise RuntimeError(f"it needs a GPU to stream, not {dev!r}")
+            import torch
+
+            root = Path(repo).expanduser()
+            path = Path(ckpt).expanduser() if ckpt else root / "checkpoints" / VDA_CKPT
+            if not path.exists():
+                raise FileNotFoundError(f"no checkpoint at {path}")
+            sys.path.insert(0, str(root))
+            from video_depth_anything.video_depth_stream import VideoDepthAnything
+
+            gpu = torch.device(dev).index  # cuda:1 is capped on its own card
+            gpu = torch.cuda.current_device() if gpu is None else gpu
+            if gpu_gb:
+                total = torch.cuda.get_device_properties(gpu).total_memory / 2**30
+                torch.cuda.set_per_process_memory_fraction(min(1.0, gpu_gb / total), gpu)
+                capped = True
+            cfg = {"encoder": "vits", "features": 64, "out_channels": [48, 96, 192, 384]}
+            net = VideoDepthAnything(**cfg)
+            net.load_state_dict(torch.load(path, map_location="cpu"), strict=True)
+            return cls(net.to(dev).eval(), dev, fp16, long_side).probed()
+        except Exception as e:  # not installed, not downloaded, or does not run here
+            if capped:
+                torch.cuda.set_per_process_memory_fraction(1.0, gpu)
+            print(f"Video Depth Anything not loaded: {e}", file=sys.stderr)
+            return None
+
+    def probed(self) -> VdaModel:
+        """Runs one blank frame (raises where the model cannot run), then starts the cache again."""
+        self.infer(np.zeros((self.long_side * 3 // 4, self.long_side, 3), np.uint8))
+        self.reset()
+        return self
+
+    def reset(self) -> None:
+        """The streaming model's fresh state (video_depth_stream.VideoDepthAnything)."""
+        self.net.transform, self.net.id = None, -1
+        self.net.frame_id_list, self.net.frame_cache_list = [], []
+        self.shape = self.last = None
+
+    def estimate(self, jpeg: bytes) -> np.ndarray:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(jpeg)) as im:
+            im = im.convert("RGB")
+            scale = self.long_side / max(im.size)
+            if scale < 1:
+                im = im.resize((round(im.width * scale), round(im.height * scale)))
+            rgb = np.asarray(im)
+        return self.infer(rgb)
+
+    def infer(self, rgb: np.ndarray) -> np.ndarray:
+        now = self.clock()
+        if self.shape != rgb.shape or (self.last is not None and now - self.last > VDA_GAP_S):
+            self.reset()
+        self.shape = None  # until this frame has run: a failed one starts the cache again
+        out = self.net.infer_video_depth_one(
+            rgb, input_size=518, device=self.device, fp32=not self.fp16
+        )
+        self.shape, self.last = rgb.shape, now
+        return np.asarray(out, dtype=np.float32)
+
+
+def load_depth(spec: str, size: int = 266, repo: str = VDA_REPO, ckpt: str | None = None,
+               gpu_gb: float | None = None, loaders: dict | None = None):  # fmt: skip
+    """The depth model for --depth: "vda" is Video Depth Anything Small, anything else a Depth
+    Anything V2 name. VDA that cannot load falls back to Depth Anything V2 (same units), with a
+    line saying so; None when nothing loads. `loaders` swaps the loaders (tests)."""
+    load = {
+        "vda": lambda: VdaModel.load(repo, ckpt, gpu_gb),
+        "dav2": lambda: DepthModel.load(size=size),
+        **(loaders or {}),
+    }
+    if spec != "vda":
+        return load["dav2"]() if spec == MODEL else DepthModel.load(spec, size)
+    model = load["vda"]()
+    if model is None:
+        print("depth: falling back to Depth Anything V2", file=sys.stderr)
+        model = load["dav2"]()
+    return model
