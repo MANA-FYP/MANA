@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 import pytest
-from mana_sim.scan_checks import box_fix, to_base, wall_angle, way_clear
+from mana_sim.scan_checks import box_fix, door_ahead, to_base, wall_angle, way_clear
 
 BOX = [0.3, 3.925, 6.3, 14.925]  # the stairwell (campus_world.STAIR)
 
@@ -164,3 +164,53 @@ def test_no_heading_from_no_wall_ahead():
     side = [((0.0, 1.0), (6.0, 1.0))]
     bearings, pts = scan(side, 0.0, 0.0, 0.0, mount=(0.775, 0, 0), fov=math.radians(240), rays=480)
     assert wall_angle(pts, 0.8, 3.0, 1.5) is None
+
+
+# a door in a corridor's wall, seen from the corridor's middle (the chair's frame, x ahead): the
+# wall 0.14 m thick 1.43 m ahead, the opening from -0.6 to 0.6 across, the room behind with a
+# door leaf open at one jamb and a desk; the corridor's own length either side
+def door(width=1.2, shift=0.0):
+    a, b = shift - width / 2, shift + width / 2
+    return [
+        ((1.43, -9.0), (1.43, a)),
+        ((1.43, b), (1.43, 9.0)),
+        ((1.43, a), (1.57, a)),
+        ((1.43, b), (1.57, b)),
+        ((1.57, a), (2.77, a - 0.03)),  # the leaf, swung into the room
+        ((1.57, -4.0), (1.57, a)),
+        ((1.57, b), (1.57, 4.0)),
+        ((4.0, -1.0), (4.0, 1.0)),  # a desk in the room
+        ((9.0, -4.0), (9.0, 4.0)),
+    ]
+
+
+@pytest.mark.parametrize("width", [0.85, 1.0, 1.2, 1.4])
+@pytest.mark.parametrize("side,turned", [(0.0, 0.0), (0.37, -0.07), (-0.25, 0.12), (0.1, 0.2)])
+def test_the_doorway_ahead_is_found_in_its_wall(width, side, turned):
+    """Gazebo, 5 Dec (run t10): the chair stood 0.37 m beside the stairwell door's axis (the
+    localisation was that far out) and MANA held it before the door's post. The opening in the
+    wall ahead gives the chair its place across the door and its heading."""
+    _b, pts = scan(
+        door(width),
+        0.0,
+        side,
+        turned,
+        mount=(0.775, 0, 0),
+        fov=math.radians(240),
+        rays=480,
+        noise=0.004,
+    )
+    got = door_ahead(pts, 0.8, 2.4)
+    assert got is not None
+    turn, centre, w = got
+    assert abs(turn - turned) < 0.03
+    assert abs(centre + side) < 0.05  # along the wall from the chair, which is `side` left of it
+    assert abs(w - width) < 0.12
+
+
+def test_no_doorway_in_a_blank_wall_or_a_shut_door():
+    blank = [((1.43, -9.0), (1.43, 9.0))]
+    _b, pts = scan(blank, 0.0, 0.0, 0.05, mount=(0.775, 0, 0), fov=math.radians(240), rays=480)
+    assert door_ahead(pts, 0.8, 2.4) is None
+    _b, pts = scan(lift(0.0), 0.0, 0.0, 0.0, mount=(0.775, 0, 0), fov=math.radians(240), rays=480)
+    assert door_ahead(pts, 0.8, 2.4) is None  # the lift's door shut, set back 0.125 m in its wall

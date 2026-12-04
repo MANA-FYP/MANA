@@ -126,6 +126,12 @@ class Robot:
         lidar); None: no fresh scan."""
         raise NotImplementedError
 
+    def door_ahead(self, near_m: float, far_m: float) -> tuple[float, float, float] | None:
+        """The doorway in the wall ahead, between near_m and far_m: (how far the chair is
+        turned from square to the wall, left positive; where the opening's middle lies to the
+        chair's left along the wall; its width). None: none found."""
+        return None
+
     def wall_turn(self, near_m: float, far_m: float, half_width_m: float) -> float | None:
         """How far the chair is turned (rad, left positive) from square to the wall ahead of
         it, between near_m and far_m ahead and half_width_m either side; None: no one wall."""
@@ -539,6 +545,7 @@ class GoTo:
             self._hold()  # into the stairwell: MANA sees the stairs from its door
         yaw = math.atan2(b.y - a.y, b.x - a.x)
         yield from self._to(a.x, a.y, yaw)  # onto the door's line, facing along it
+        yield from self._at_door(a, yaw)
         last, at, held = r.now(), self._here(), None
         for _ in self._line(b.x, b.y, yaw, self.profile.drive_mps * 0.6, 600.0):
             here = self._here()
@@ -562,6 +569,26 @@ class GoTo:
             self._release()  # out of the stairwell
         if end is not None and last_hop:
             yield from self._turn(end)
+
+    def _at_door(self, a, yaw: float):
+        """Before a door, onto the line through the middle of the opening the lidar finds in
+        the wall ahead, square to that wall: the localisation's own place for the chair can be
+        0.2 to 0.4 m out, more than a 1.1 m door leaves a 0.74 m chair."""
+        r, p = self.robot, self.profile
+        for _ in range(2):
+            yield from self._until(lambda: False, 0.5)  # standing: a scan from this place
+            found = r.door_ahead(p.front_m + 0.05, 2.4)
+            if found is None:
+                return
+            turn, left, _width = found
+            if abs(left) < 0.05 and abs(turn) < 0.03:
+                return
+            hx, hy, _ = self._here()
+            c, s = math.cos(yaw), math.sin(yaw)
+            along = (hx - a.x) * c + (hy - a.y) * s
+            # the opening's middle is `left` to the chair's left: the chair that far right of it
+            self._place(a.x + along * c + left * s, a.y + along * s - left * c, wrap(yaw + turn))
+            yield from self._to(a.x, a.y, yaw)
 
     def _piece(self, leg: Leg, step: int | None) -> str:
         """What to leave out after a drive failed: the corridor piece being driven; from where

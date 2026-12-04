@@ -42,6 +42,7 @@ class Sim(Robot):
         self.turned = 0.0  # rad the chair has turned by its own drive (not Nav2's), in all
         self.relocalised = []  # (t, the place told, the true one)
         self.yaw_off = 0.0  # the localisation's heading is this far out, at the ground floor's lift
+        self.loc_off = (0.0, 0.0)  # and its place this far out, everywhere
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -285,7 +286,8 @@ class Sim(Robot):
 
     def pose(self):
         near_lift = abs(self.x - LIFT["stop"]["x"]) < 3.0 and self.level == 0
-        return self.x, self.y, wrap(self.yaw + (self.yaw_off if near_lift else 0.0))
+        x, y = self.x + self.loc_off[0], self.y + self.loc_off[1]
+        return x, y, wrap(self.yaw + (self.yaw_off if near_lift else 0.0))
 
     def odom(self):  # another frame than the map's: turned 0.7 rad and shifted
         c, s = math.cos(0.7), math.sin(0.7)
@@ -411,6 +413,21 @@ class Sim(Robot):
         if at_lift and abs(wrap(self.yaw - math.pi / 2)) > 0.06 and math.sin(self.yaw) > 0:
             return False  # askew before the lift, the look through the doorway meets its jamb
         return self._ahead() > depth_m
+
+    def door_ahead(self, near_m, far_m):
+        """The doorway in the corridor's wall the chair faces, as the lidar finds it."""
+        if self._in_stairwell() and self._flight() is not None:
+            return None
+        facing = math.copysign(math.pi / 2, math.sin(self.yaw))
+        if abs(wrap(self.yaw - facing)) > 0.4:
+            return None
+        walls = [w for w in WALLS if 0.5 < (w - self.y) * math.sin(facing) < far_m]
+        doors = [d for d in DOORS if abs(d - self.x) < 0.8]
+        if not walls or not doors or self.level == max(GRAPH.levels):
+            return None
+        d = min(doors, key=lambda d: abs(d - self.x))
+        left = -(d - self.x) if facing > 0 else d - self.x
+        return wrap(self.yaw - facing), left, 1.2
 
     def wall_turn(self, near_m, far_m, half_width_m):
         at_lift = abs(self.x - LIFT["stop"]["x"]) < 1.0 and WALLS[0] < self.y < DOOR_Y
@@ -561,6 +578,19 @@ def test_before_the_lift_the_chair_squares_itself_to_the_wall():
     sim.yaw_off = 0.15
     assert run(go, sim) == "arrived" and at(sim, "room_205", 0.3) and safe(sim)
     assert go.reroutes == 0 and "The lift is here. Going in" in sim.said
+
+
+@pytest.mark.parametrize("off", [(0.3, 0.0), (-0.25, 0.1)])
+@pytest.mark.parametrize("goal", ["room 101", "room 204 by stairs"])
+def test_a_door_is_taken_on_its_own_line_wherever_the_localisation_has_the_chair(goal, off):
+    """Gazebo, 5 Dec (run t10): the localisation was 0.37 m out at the stairwell's door; the
+    chair lined up beside the door's axis and MANA held it before the door's post. Before a
+    door the chair finds the opening in the wall ahead with the lidar and lines up on that."""
+    use = ("stairs",) if "stairs" in goal else ("lift", "stairs")
+    go, sim = trip(goal.replace(" by stairs", ""), use=use)
+    sim.loc_off = off
+    assert run(go, sim, seconds=3000) == "arrived" and safe(sim)
+    assert not sim.door_post and go.reroutes == 0
 
 
 def test_another_floor_by_the_lift():

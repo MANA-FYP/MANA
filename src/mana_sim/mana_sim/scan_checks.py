@@ -66,6 +66,39 @@ def wall_angle(points, near_m: float, far_m: float, half_width_m: float, piece_m
     return float(np.mean(angle[agree]))
 
 
+def door_ahead(points, near_m: float, far_m: float, min_m: float = 0.7, max_m: float = 2.2):
+    """The doorway in the wall ahead of the chair, from the lidar's points (scan order):
+    (turn, centre, width): how far the chair is turned from square to that wall (rad, left
+    positive, as wall_angle), where the opening's middle lies to the left of base_link
+    measured along the wall (m), and how wide it is. The opening is the gap in the wall's own
+    points (those within 0.1 m of its line) that is nearest the chair's line and between min_m
+    and max_m wide. None: no one wall ahead, or no such gap in it."""
+    turn = wall_angle(points, near_m, far_m, 2.5)
+    if turn is None:
+        return None
+    pts = points[np.isfinite(points[:, 0])]
+    c, s = math.cos(turn), math.sin(turn)
+    x = c * pts[:, 0] - s * pts[:, 1]  # square to the wall: x towards it, y along it
+    y = s * pts[:, 0] + c * pts[:, 1]
+    ahead = (x > near_m) & (x < far_m) & (np.abs(y) < 3.0)
+    if int(ahead.sum()) < 20:
+        return None
+    hist, edges = np.histogram(x[ahead], bins=np.arange(near_m, far_m + 0.05, 0.05))
+    k = int(np.argmax(hist))
+    wall = ahead & (x > edges[k] - 0.1) & (x < edges[k + 1] + 0.1)
+    along = np.sort(y[wall])
+    gaps = np.diff(along)
+    best = None
+    for i in np.flatnonzero((gaps >= min_m) & (gaps <= max_m)):
+        lo, hi = float(along[i]), float(along[i + 1])
+        off = 0.0 if lo < 0.0 < hi else min(abs(lo), abs(hi))
+        if best is None or off < best[0]:
+            best = (off, (lo + hi) / 2, hi - lo)
+    if best is None or best[0] > 0.6:
+        return None
+    return turn, best[1], best[2]
+
+
 def box_fix(points, guess, box, search_m: float = 0.6, search_rad: float = 0.35):
     """The chair's (x, y, yaw) in a room whose walls are the rectangle box = [x0, x1, y0, y1],
     from the lidar's points and a guess good to search_m and search_rad (the odometry). The
