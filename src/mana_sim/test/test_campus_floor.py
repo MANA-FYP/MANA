@@ -87,3 +87,21 @@ def test_the_notice_board_hangs_on_a_wall_on_every_floor(site):
             )
         ]
         assert behind, f"level {k}: no wall behind the notice board at x {min(xs)}..{max(xs)}"
+
+
+def test_nothing_is_drawn_across_the_lifts_doorway(site):
+    """The lift door's steel surround was drawn as one plate over the whole doorway (17.91 m,
+    behind the sliding door, no collision). With the door open the lidar and the cameras still
+    saw a steel wall there: go_to's look through the doorway never found it clear, MANA would
+    stop for it, and the lift was given up (Gazebo, 5 Dec, runs t10 and t11)."""
+    from mana_sim.campus_world import CABIN, CORR, DOOR_H, LIFT_DOOR
+
+    for k in range(LEVELS):
+        z0 = level_z(k)
+        for mat, quads in site.meshes.groups[f"level{k}"].items():
+            for q in quads:
+                xs, ys, zs = ([p[i] for p in q] for i in range(3))
+                across = max(ys) - min(ys) < 0.02 and CORR[1] - 0.3 < min(ys) < CABIN[2] + 0.05
+                in_x = min(xs) < LIFT_DOOR[1] - 0.1 and max(xs) > LIFT_DOOR[0] + 0.1
+                in_z = min(zs) < z0 + DOOR_H - 0.1 and max(zs) > z0 + 0.1
+                assert not (across and in_x and in_z), (k, mat, min(xs), max(xs), min(ys))

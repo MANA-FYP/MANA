@@ -947,17 +947,15 @@ def storey(s: Site, k: int) -> None:
     wall(
         s, g, LIFT[0] + 0.075, LIFT[1] - 0.075, LIFT[3] - 0.075, LIFT[3] + 0.075, z0, z1, "concrete"
     )
-    s.meshes.box(
-        g,
-        LIFT_DOOR[0] - 0.12,
-        LIFT_DOOR[1] + 0.12,
-        CORR[1] - 0.09,
-        CORR[1] - 0.075,
-        z0,
-        z0 + DOOR_H + 0.1,
-        "steel",
-        skip="tb",
-    )
+    # the lift door's steel surround: two jambs and a head, not a plate over the doorway (the
+    # lidar and the cameras saw a steel wall there with the door open)
+    ya, yb = CORR[1] - 0.09, CORR[1] - 0.075
+    for xa, xb, za, zb in (
+        (LIFT_DOOR[0] - 0.12, LIFT_DOOR[0], z0, z0 + DOOR_H + 0.1),
+        (LIFT_DOOR[1], LIFT_DOOR[1] + 0.12, z0, z0 + DOOR_H + 0.1),
+        (LIFT_DOOR[0], LIFT_DOOR[1], z0 + DOOR_H, z0 + DOOR_H + 0.1),
+    ):
+        s.meshes.box(g, xa, xb, ya, yb, za, zb, "steel", skip="t")
     s.free.append((k, CABIN[0], CABIN[1], CABIN[2] - 0.1, CABIN[3]))
     for r in rs:
         furnish(s, k, r)
