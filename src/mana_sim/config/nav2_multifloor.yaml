@@ -291,16 +291,10 @@ lifecycle_manager_localisation:
   ros__parameters:
     use_sim_time: true
     autostart: true
-    # no bond: with the simulation's clock on a loaded machine the manager stood for good after
-    # map_server's bond (Gazebo, 5 Dec), and nothing here restarts a node anyway
-    bond_timeout: 0.0
     node_names: ["map_server", "amcl"]
 
 lifecycle_manager_navigation:
   ros__parameters:
     use_sim_time: true
     autostart: true
-    # no bond: with the simulation's clock on a loaded machine the manager stood for good after
-    # map_server's bond (Gazebo, 5 Dec), and nothing here restarts a node anyway
-    bond_timeout: 0.0
     node_names: ["controller_server", "planner_server", "behavior_server", "bt_navigator"]
