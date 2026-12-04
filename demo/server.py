@@ -1081,7 +1081,9 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
         and stairs_box.ground == Ground.STAIRS_DOWN
         and abs(now - stairs_box.stamp) <= 1.0
     )
-    sure = app["drop_check"].update(seen, down_seen)
+    # only with --depth-ground, where the verdict is sent: without it the plane fit would only delay
+    # the obstacle report of a drop image (review of #306)
+    sure = app["drop_check"].update(seen, down_seen) if app["depth_ground"] else True
     if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN:
         # a drop held back still counts for the edge kept on foot, as it does on main
         args = Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m

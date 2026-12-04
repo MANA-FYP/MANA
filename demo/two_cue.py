@@ -37,6 +37,9 @@ ROWS_BELOW = 3  # rows that must be broken, so one noisy row does not break the 
 INLIER_M = 0.04  # a pixel this near the plane is on the floor
 INLIER_SHARE = 0.6  # the lower rows must be a coherent plane for it to be compared with
 FAR_M = 15.0  # depth beyond this is the model's "far", not a surface it measured
+# floor the plane puts nearer than this is always measured; no value there, or the model's far, is
+# a hole as deep as a drop (as the reader, which reads the ground to 3 m: dp.Settings.max_range_m)
+HOLE_M = 4.0
 TILT_MAX_RAD = math.radians(25)  # the fitted floor may lean this far from the gravity direction
 TRIES = 100
 
@@ -90,9 +93,10 @@ def fit_floor(depth: np.ndarray, cam: dp.Camera, seed: int = 0):
 
 
 def plane_break(depth: np.ndarray, cam: dp.Camera) -> bool:
-    """The floor plane of the lower rows breaks: the floor farther up is measured below it across
-    most of the band in at least ROWS_BELOW rows, or the near floor is itself lower than the
-    person's (an edge at the feet). False when the lower rows are not a coherent plane."""
+    """The floor plane of the lower rows breaks: the floor farther up is measured below it (or not
+    measured at all where the plane says it would be) across most of the band in at least
+    ROWS_BELOW rows, or the near floor is itself lower than the person's (an edge at the feet).
+    False when the lower rows are not a coherent plane."""
     plane = fit_floor(depth, cam)
     if plane is None:
         return False
@@ -106,9 +110,15 @@ def plane_break(depth: np.ndarray, cam: dp.Camera) -> bool:
     u = np.arange(int(cols * BAND[0]), int(cols * BAND[1]))
     pts = _points(depth, cam, v, u).reshape(len(v), len(u), 3)
     z = pts[..., 2]
-    with np.errstate(invalid="ignore"):
+    # where each pixel's ray meets the plane (its depth there): a pixel with no value or the
+    # model's far, where the floor would be within HOLE_M, is a hole as deep as a drop (#306)
+    xn, yn = (u - cam.cx) / cam.fx, (v - cam.cy) / cam.fy
+    down = normal[0] * xn[None, :] + normal[1] * yn[:, None] + normal[2]
+    with np.errstate(invalid="ignore", divide="ignore"):
         measured = np.isfinite(pts).all(axis=-1) & (z > 0) & (z < FAR_M)
+        floor_z = np.where(down > 0, height / down, np.inf)
         below = measured & ((height - pts @ normal) < -STEP_M)
+        below |= ~measured & (floor_z < HOLE_M)
     return int(np.sum(below.mean(axis=1) >= WIDE)) >= ROWS_BELOW
 
 

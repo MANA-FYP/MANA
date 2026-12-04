@@ -365,3 +365,67 @@ def test_the_stairs_detector_confirms_a_drop_the_depth_alone_could_not():
     )  # seen in the same second
     out = drive(frames, stairs=box)
     assert out[-1].stop and out[-1].reason == STOP  # a drop 2.4 m off, now sure: as it always was
+
+
+def deep_drop(at, fill=20.0, seed=0):
+    """A drop so deep that nothing below the edge is measured: every row whose floor would lie
+    past `at` reads the model's far (20 m) or has no value (NaN)."""
+    img = scene(syn.flat, scale=1.2, noise=0.01, seed=seed)
+    cam = MOUNT.camera(img.shape[1], img.shape[0], PITCH)
+    for row in range(img.shape[0]):
+        ahead = dz.floor_at(cam, row)
+        if ahead is None or ahead > at:
+            img[row] = fill
+    return img
+
+
+@pytest.mark.parametrize("fill", [20.0, math.nan])
+def test_a_deep_drop_with_nothing_measured_below_breaks_the_plane(fill):
+    seen = reader_on(scale=1.2).read(deep_drop(2.0, fill), PITCH)
+    assert tc.plane_break(seen.depth, seen.cam)
+
+
+@pytest.mark.parametrize("fill", [20.0, math.nan])
+def test_a_deep_drop_walked_into_stops_the_walker_where_it_did_before_the_check(fill):
+    """Review of #306 (komail0), reproduced: walking in at 1.0 m/s from 3.6 m, 12.5 images a
+    second, a 2 m drop with nothing measured below it. The plane cue left out pixels with no
+    value or beyond FAR_M, so the drop was never confirmed and the first stop came at 2.48 m
+    against 2.56 m without the check. Such a pixel where the floor plane says the floor should
+    be measured now counts as below it."""
+    frames = [deep_drop(3.6 - 0.08 * i, fill, seed=i) for i in range(20)]
+    with_check = [d.stop for d in drive(frames)]
+    assert with_check == [d.stop for d in drive(frames, check=False)]
+    assert any(with_check)
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_the_second_cue_runs_only_with_depth_ground(asked):
+    """Review of #306 (komail0): without --depth-ground the verdict is not sent, so the plane fit
+    must not run before the drop image's obstacle report goes out."""
+    pytest.importorskip("aiohttp")
+    from test_demo_server import jpeg
+
+    from demo import server
+
+    app = server.build_app(depth=Frames(step_frames(2.0, n=4)), mount=MOUNT, depth_ground=asked)
+    app["mw"].gravity = (0.0, 9.81 * math.cos(PITCH), 9.81 * math.sin(PITCH))
+    app["depth_reader"] = reader_on(scale=1.2)
+    calls = []
+    app["drop_check"] = type("Seen", (), {"cues": {}, "update": lambda s, *a: calls.append(a)})()
+    for _ in range(4):
+        server.depth_step(app, jpeg())
+    assert app["depth"]["view"]["ground"] == "drop"
+    assert bool(calls) == asked
+
+
+def test_uncertain_ground_is_a_reason_the_state_and_the_tree_checker_know():
+    """Review of #306 (komail0): mobility.read put it on FLOOR, and tools/verify_tree.py did not
+    list it for any branch."""
+    from mana_core import mobility
+    from tools import verify_tree as vt
+
+    core = walker()
+    d = decide(core, 2.55, confirmed=False)  # past the stop, inside the slow-down
+    assert d.reason == UNSURE and not d.stop
+    assert mobility.read(core) == mobility.State.APPROACH
+    assert vt.reason_owners(UNSURE) == {"slow"}
