@@ -74,6 +74,7 @@ class FlightSettings:
     park_still_s: float = 1.5  # or, flat, the chair has not moved for this long (a stop)
     held_s: float = 1.5  # a turn held this long by the gate (a corner would touch): the other way
     backoff_s: float = 3.0  # held both ways: back away this long at back_mps, then try again
+    flip_s: float = 0.5  # the driver's other way asked this long, standing, turns the view round
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class Sensed:
     xy: tuple[float, float]
     speed: float
     held: bool = False
+    sent: float = 0.0  # the forward speed the gate last sent (travel frame)
 
 
 @dataclass(frozen=True)
@@ -124,11 +126,13 @@ class Flight:
         self.backoff_until = -math.inf
         self.last = ""  # the last thing done, for the log
         self.back = False  # in manual tracks: going backwards
+        self.other_since: float | None = None  # the driver asking the other way, since
 
     def _go(self, phase: str, s: Sensed) -> None:
         self.phase, self.since = phase, s.now
         self.held_since = self.slow_since = self.still_since = None
         self.flips, self.backoff_until = 0, -math.inf
+        self.other_since = None
         self.start_xy = s.xy
         if phase in (TURN, FACE):
             self.target = _wrap(s.yaw + math.pi)
@@ -210,16 +214,27 @@ class Flight:
             if mode != TRACKS:
                 self._go(DRIVE, s)
                 return Plan(fwd, turn, "drive", False, DRIVE)
-            if fwd < -0.02:
-                self.back = True
-            elif fwd > 0.02:
-                self.back = False
-            return Plan(abs(fwd), turn, "stair", self.back, MANUAL)
+            # the other way only once asked for flip_s with the chair standing: a single tick
+            # backwards must not turn MANA's view round half way up a flight
+            other = (fwd < -0.03) != self.back and abs(fwd) > 0.03
+            if not other or abs(s.speed) > st.stall_mps:
+                self.other_since = None
+            else:
+                self.other_since = self.other_since if self.other_since is not None else s.now
+                if s.now - self.other_since >= st.flip_s:
+                    self.back, self.other_since = not self.back, None
+            along = -fwd if self.back else fwd
+            return Plan(max(0.0, along), turn, "stair", self.back, MANUAL)
 
         if p in (TURN, FACE):
             if not on:
-                if p == TURN and fwd < -0.02:  # the driver backs away: not this flight
-                    self._go(DRIVE, s)
+                away = p == TURN and fwd < -0.03
+                if not away:
+                    self.other_since = None
+                elif self.other_since is None:
+                    self.other_since = s.now
+                if away and s.now - self.other_since >= st.flip_s:
+                    self._go(DRIVE, s)  # the driver backs away, and keeps to it: not this flight
                     return Plan(fwd, turn, "drive", False, DRIVE)
                 return Plan(0.0, 0.0, "drive", False, p)
             if s.now < self.backoff_until:  # held both ways round: back away from it
@@ -243,7 +258,10 @@ class Flight:
                 self._go(FACE, s)  # no riser: turn back round and leave it to the driver
                 return Plan(0.0, 0.0, "drive", False, FACE)
             moving = abs(s.speed) > st.stall_mps
-            if moving or s.now - self.since < 1.0:
+            # standing counts only while the gate sends the chair back: stopped by the core or
+            # held for something behind, it is not at a riser (it may be at a wall or a person)
+            pushing = s.sent >= 0.5 * st.back_mps and not stop
+            if moving or not pushing or s.now - self.since < 1.0:
                 self.slow_since = None
             else:
                 self.slow_since = s.now if self.slow_since is None else self.slow_since

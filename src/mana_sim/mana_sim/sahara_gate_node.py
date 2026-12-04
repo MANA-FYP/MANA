@@ -311,6 +311,7 @@ class SaharaGate(RobotGate):
                 xy=self.xy,
                 speed=self.speed,
                 held=self.held,
+                sent=self.sent[0],
             )
         )
         self.reversed = plan.reversed

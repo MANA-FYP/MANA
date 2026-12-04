@@ -30,6 +30,7 @@ class Chair:
             xy=(self.x, 0.0),
             speed=self.speed,
             held=held,
+            sent=self.plan.forward if self.plan else 0.0,
         )
         p = self.f.step(s)
         self.plan = p
@@ -123,7 +124,8 @@ def test_the_driver_letting_go_pauses_and_backing_away_ends_the_turn():
     c.step(request=(fl.TRACKS, False, UP))
     p = c.step(driver=(0.0, 0.0))
     assert p.phase == fl.TURN and (p.forward, p.turn) == (0.0, 0.0)
-    p = c.step(driver=(-0.2, 0.0))
+    for _ in range(int(ST.flip_s / 0.1) + 2):  # kept to, not one tick
+        p = c.step(driver=(-0.2, 0.0))
     assert p.phase == fl.DRIVE and p.forward == -0.2
 
 
@@ -188,17 +190,73 @@ def test_a_turn_held_both_ways_backs_away_and_tries_again():
 
 def test_tracks_the_user_chose_follow_the_driver_both_ways():
     """The user's TRACKS (the core's manual mode): stair mode, the driver's command, MANA looking
-    the way the chair goes (backwards: reversed); wheels when the core says wheels again."""
+    the way the chair goes (backwards: reversed, once asked for flip_s standing); wheels when the
+    core says wheels again."""
     c = Chair()
     manual = (fl.TRACKS, False, fl.MANUAL_REASON)
     p = c.step(driver=(-0.1, 0.0), request=manual)
-    assert (p.phase, p.mode, p.reversed, p.forward) == (fl.MANUAL, "stair", True, 0.1)
+    assert (p.phase, p.mode, p.reversed, p.forward) == (fl.MANUAL, "stair", False, 0.0)
+    for _ in range(int(ST.flip_s / 0.1) + 2):
+        p = c.step(driver=(-0.1, 0.0), request=manual)
+    assert (p.reversed, p.forward) == (True, 0.1)
     p = c.step(driver=(0.0, 0.0), request=manual)
     assert p.reversed and p.forward == 0.0  # standing: still looking back
-    p = c.step(driver=(0.12, 0.1), request=manual)
-    assert (p.reversed, p.forward, p.turn) == (False, 0.12, 0.1)
     p = c.step(driver=(0.2, 0.0), request=(fl.WHEELS, False, fl.MANUAL_REASON))
     assert (p.phase, p.mode) == (fl.DRIVE, "drive")
+
+
+def test_one_tick_the_other_way_does_not_turn_the_view_round():
+    """Review of #388: one tick backwards, with a 0.01 m/s dead band, switched the core's direction
+    and on a flight dropped the user's yes. On the tracks the view turns round only when the
+    other way is asked for flip_s, the chair standing; in the gate's own flight, never."""
+    c = Chair()
+    manual = (fl.TRACKS, False, fl.MANUAL_REASON)
+    for _ in range(int(ST.flip_s / 0.1) + 2):
+        c.step(driver=(-0.1, 0.0), request=manual)
+    c.speed = -0.1
+    for drv in ((0.05, 0.0), (-0.1, 0.0), (0.04, 0.0), (-0.1, 0.0)):  # moving, jitter forward
+        p = c.step(driver=drv, request=manual)
+        c.speed = -0.1
+        assert p.reversed
+    # the flight the gate takes: a tick backwards only pauses it
+    c = Chair()
+    c.f.phase, c.status, c.pitch = fl.CLIMB, "STAIR", math.radians(-14.0)
+    p = c.step(driver=(-0.2, 0.0), request=(fl.TRACKS, False, UP))
+    assert (p.phase, p.reversed, p.forward) == (fl.CLIMB, True, 0.0)
+    p = c.step(request=(fl.TRACKS, False, UP))
+    assert (p.phase, p.reversed, p.forward) == (fl.CLIMB, True, 0.3)
+
+
+def test_no_stair_mode_while_the_core_stops_or_the_gate_holds_the_chair_back():
+    """Review of #388: "pushed back and not moving" is also true against a wall or a person, and
+    the chair changed to stair mode while the core asked for a stop. Backing to the riser, a
+    chair standing because MANA stops it, or because the gate holds it, stays on its wheels."""
+    c = Chair()
+    run_until(c, fl.BACK, request=(fl.TRACKS, False, UP))
+    stop = (fl.TRACKS, True, "Obstacle ahead, stopping")
+    for _ in range(50):
+        p = c.step(request=stop)
+        c.speed = 0.0
+        assert p.phase == fl.BACK and p.mode == "drive"
+    # the core lets it go but the gate holds it (something behind): sent 0, still no tracks
+    for _ in range(50):
+        c.plan = fl.Plan(0.0, 0.0, "drive", True, fl.BACK)  # what the gate sent last
+        p = c.f.step(
+            fl.Sensed(
+                c.t,
+                (0.3, 0.0),
+                (fl.TRACKS, False, UP),
+                "DRIVE",
+                0.0,
+                c.yaw,
+                (c.x, 0.0),
+                0.0,
+                False,
+                0.0,
+            )
+        )
+        c.t += 0.1
+        assert p.mode == "drive"
 
 
 def test_an_edge_holds_the_forward_speed_except_on_a_flight_or_going_down():
