@@ -36,6 +36,7 @@ class Profile:
     climbs_backwards: bool = True
     # MANA's gate takes a flight up by itself once it sees the stairs ahead (the SAHARA gate:
     # it turns the chair round, backs it to the first riser, brings the tracks down, climbs)
+    half_width_m: float = 0.38
     gate_flights: bool = True
     # how near the nose goes to a flight's first riser while MANA is left to take it: the gate
     # turns the chair round where it stands, and its rear swings 0.79 m about the turning point
@@ -107,6 +108,9 @@ class Robot:
     def nav_cancel(self) -> None:
         raise NotImplementedError
 
+    def relocalise(self, x: float, y: float, yaw: float) -> None:  # the chair is here, on
+        pass  # this level's map: for a localisation that is told (AMCL's initial pose)
+
     def set_level(self, level: int, x: float, y: float, yaw: float) -> None:
         """The chair is now on this level, about here: its map, and the localisation started."""
         raise NotImplementedError
@@ -121,6 +125,11 @@ class Robot:
         """Nothing nearer than depth_m ahead within half_width_m of the chair's line (the
         lidar); None: no fresh scan."""
         raise NotImplementedError
+
+    def wall_turn(self, near_m: float, far_m: float, half_width_m: float) -> float | None:
+        """How far the chair is turned (rad, left positive) from square to the wall ahead of
+        it, between near_m and far_m ahead and half_width_m either side; None: no one wall."""
+        return None
 
     def box_fix(self, box: list[float], guess: tuple) -> tuple[float, float, float] | None:
         """Where the chair is in a room with straight walls (the stairwell), from the lidar and
@@ -413,6 +422,12 @@ class GoTo:
                 yaw = math.atan2(nodes[j + 1].y - node.y, nodes[j + 1].x - node.x)
             elif nxt is not None and nxt.kind == "stairs":
                 yaw = self._stairs_yaw(nxt)
+            if self._frame is not None:
+                # after go_to's own moves the localisation is told where they left the chair
+                # (where it had the chair before them, and the odometry since): it lags turns
+                # on the spot, 0.2 m after one and 1.2 m after three (Gazebo, 5 Dec)
+                r.relocalise(*self._here())
+                yield from self._until(lambda: False, 0.5)
             self._frame = None  # the localisation is in charge
             here = r.pose()
             if not (here and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m):
@@ -583,6 +598,7 @@ class GoTo:
                 raise Blocked(leg.connector, "I lost my place at the lift")
             self._place(*here)
             yield from self._to(stop.x, stop.y, yaw)
+            yield from self._square(yaw, c["door_m"])
             self._note("Calling the lift" if attempt == 0 else "Calling the lift again")
             if (yield from self._board(leg.connector, c, stop, leg.level)):
                 break
@@ -607,12 +623,26 @@ class GoTo:
                 return
         raise Failed(f"The lift's door at {name} did not open, or the way out is not clear")
 
+    def _square(self, yaw: float, wall_m: float):
+        """Square to the wall ahead (the one the lift's door is in), by the lidar: the chair's
+        heading taken from the localisation can be a tenth of a radian out after a turn on the
+        spot, and from 1.8 m that puts the door's jamb in its way."""
+        r, p = self.robot, self.profile
+        for _ in range(3):
+            yield from self._until(lambda: False, 0.5)  # standing: a scan from this heading
+            off = r.wall_turn(p.front_m + 0.05, wall_m + 0.6, 1.5)
+            if off is None or abs(off) < 0.02:
+                return
+            hx, hy, _ = self._here()
+            self._place(hx, hy, wrap(yaw + off))
+            yield from self._turn(yaw)
+
     def _board(self, name: str, c: dict, stop, level: int):
         """From the stop into the cabin, once the door has opened on a clear doorway. In before
         the door shuts (it has no sensors): past its line in time, or out again. True: inside."""
         r, p = self.robot, self.profile
         yaw, door = stop.yaw, c["door_m"]
-        half = c["width_m"] / 2 - 0.1
+        half = p.half_width_m + 0.08  # the chair's own lane through the doorway
         if not (yield from self._door_opens(c, level, c["back_m"] - 0.5, half)):
             raise Blocked(name, "The lift did not come, or its doorway is not clear")
         opened = r.now()
@@ -638,7 +668,7 @@ class GoTo:
         r, p = self.robot, self.profile
         yaw, door = stop.yaw, c["door_m"]
         out = wrap(yaw + math.pi)
-        half = c["width_m"] / 2 - 0.1
+        half = p.half_width_m + 0.08  # the chair's own lane through the doorway
         reach = self._along(stop, yaw) + p.front_m
         if reported is not None:
             # the lift reports a level a few seconds before its door opens there (Gazebo: the

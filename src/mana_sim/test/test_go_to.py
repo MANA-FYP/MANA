@@ -40,6 +40,8 @@ class Sim(Robot):
         self.nav_into_wall = False  # a Nav2 goal faced one of the corridor's walls, close ahead
         self.desks = False  # a room's furniture stands 1 m past its place: MANA holds the chair
         self.turned = 0.0  # rad the chair has turned by its own drive (not Nav2's), in all
+        self.relocalised = []  # (t, the place told, the true one)
+        self.yaw_off = 0.0  # the localisation's heading is this far out, at the ground floor's lift
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -282,7 +284,8 @@ class Sim(Robot):
         return self.phase
 
     def pose(self):
-        return self.x, self.y, self.yaw
+        near_lift = abs(self.x - LIFT["stop"]["x"]) < 3.0 and self.level == 0
+        return self.x, self.y, wrap(self.yaw + (self.yaw_off if near_lift else 0.0))
 
     def odom(self):  # another frame than the map's: turned 0.7 rad and shifted
         c, s = math.cos(0.7), math.sin(0.7)
@@ -386,6 +389,9 @@ class Sim(Robot):
         if self.nav == "active":
             self.nav = "failed"
 
+    def relocalise(self, x, y, yaw):
+        self.relocalised.append((round(self.t, 1), x, y, yaw, self.x, self.y, self.yaw))
+
     def set_level(self, level, x, y, yaw):
         self.levels_set.append((level, x, y, yaw))
 
@@ -401,7 +407,16 @@ class Sim(Robot):
         return self.lift_floor
 
     def way_clear(self, depth_m, half_width_m):
+        at_lift = abs(self.x - LIFT["stop"]["x"]) < 1.0 and WALLS[0] < self.y < DOOR_Y
+        if at_lift and abs(wrap(self.yaw - math.pi / 2)) > 0.06 and math.sin(self.yaw) > 0:
+            return False  # askew before the lift, the look through the doorway meets its jamb
         return self._ahead() > depth_m
+
+    def wall_turn(self, near_m, far_m, half_width_m):
+        at_lift = abs(self.x - LIFT["stop"]["x"]) < 1.0 and WALLS[0] < self.y < DOOR_Y
+        if at_lift and math.sin(self.yaw) > 0.7 and self.door < 0.05:
+            return wrap(self.yaw - math.pi / 2)  # from the wall the lift's door is in
+        return None
 
     def box_fix(self, box, guess):
         gx, gy, gyaw = guess
@@ -462,6 +477,10 @@ def test_leaving_a_room_the_chair_turns_round_itself():
     # (the lift's place is 0.4 m before its door: as near as MANA lets the chair go)
     assert run(go, sim) == "arrived" and at(sim, "lift_2", 0.45) and safe(sim)
     assert not sim.nav_on_the_spot and go.reroutes == 0
+    # out in the corridor, before Nav2 drives on, the localisation is told where the chair is
+    (told,) = sim.relocalised
+    assert math.hypot(told[1] - told[4], told[2] - told[5]) < 0.05 and abs(told[3] - told[6]) < 0.05
+    assert WALLS[0] < told[2] < WALLS[1]
 
 
 @pytest.mark.parametrize("goal", ["room 101", "lift 1", "room 305", "room 204 by stairs"])
@@ -531,6 +550,17 @@ def test_a_step_back_to_the_lifts_stop_is_backed_not_turned_round_for():
     assert "Calling the lift" in sim.said and sim.turned < 1.2
     assert abs(sim.x - stop["x"]) < 0.1 and abs(wrap(sim.yaw - stop["yaw"])) < 0.1
     assert run(go, sim) == "arrived" and safe(sim)
+
+
+def test_before_the_lift_the_chair_squares_itself_to_the_wall():
+    """Gazebo, 5 Dec (run t10): the chair stood 0.09 rad off square before the lift (its place
+    taken from the localisation after a turn on the spot); its look through the doorway met
+    the jamb, the door never counted as open, and the lift was given up. The wall the door is
+    in gives the heading."""
+    go, sim = trip("room 205")
+    sim.yaw_off = 0.15
+    assert run(go, sim) == "arrived" and at(sim, "room_205", 0.3) and safe(sim)
+    assert go.reroutes == 0 and "The lift is here. Going in" in sim.said
 
 
 def test_another_floor_by_the_lift():

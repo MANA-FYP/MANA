@@ -36,6 +36,36 @@ def way_clear(bearings, points, depth_m: float, half_width_m: float, front_m: fl
     return not bool(np.any(inside))
 
 
+def wall_angle(points, near_m: float, far_m: float, half_width_m: float, piece_m: float = 0.3):
+    """How far the chair is turned (rad, left positive) from square to the wall ahead of it,
+    from the lidar's points (in scan order) between near_m and far_m ahead of base_link and
+    within half_width_m of its line: the median direction of the pieces, about piece_m long,
+    between one point and a later one, that run across the chair's line. A door set back in
+    the wall is a second, parallel line and changes nothing. None when too few pieces run
+    across (no wall ahead, or less than 1 m of it), or when they do not agree (a person, a
+    curved thing)."""
+    pts = points[np.isfinite(points[:, 0])]
+    pts = pts[(pts[:, 0] > near_m) & (pts[:, 0] < far_m) & (np.abs(pts[:, 1]) < half_width_m)]
+    if len(pts) < 30:
+        return None
+    spacing = float(np.median(np.hypot(*np.diff(pts, axis=0).T)))
+    step = max(4, min(len(pts) // 4, round(piece_m / max(spacing, 1e-3))))
+    d = pts[step:] - pts[:-step]
+    length = np.hypot(d[:, 0], d[:, 1])
+    one = (length > 0.5 * piece_m) & (length < 2.0 * piece_m)  # on one surface, not across a gap
+    d, mid = d[one], (pts[step:] + pts[:-step])[one] / 2
+    d = np.where(d[:, 1:2] < 0, -d, d)
+    angle = np.arctan2(d[:, 0], d[:, 1])  # 0: across the chair's line
+    across = np.abs(angle) < 0.6
+    if int(across.sum()) < 12:
+        return None
+    angle, mid = angle[across], mid[across]
+    agree = np.abs(angle - float(np.median(angle))) < 0.08
+    if agree.mean() < 0.7 or np.ptp(mid[agree][:, 1]) < 1.0:
+        return None
+    return float(np.mean(angle[agree]))
+
+
 def box_fix(points, guess, box, search_m: float = 0.6, search_rad: float = 0.35):
     """The chair's (x, y, yaw) in a room whose walls are the rectangle box = [x0, x1, y0, y1],
     from the lidar's points and a guess good to search_m and search_rad (the odometry). The

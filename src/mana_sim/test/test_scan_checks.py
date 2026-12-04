@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 import pytest
-from mana_sim.scan_checks import box_fix, to_base, way_clear
+from mana_sim.scan_checks import box_fix, to_base, wall_angle, way_clear
 
 BOX = [0.3, 3.925, 6.3, 14.925]  # the stairwell (campus_world.STAIR)
 
@@ -131,3 +131,36 @@ def test_the_chairs_own_front_is_not_an_obstacle():
     bearings, pts = scan(lift(1.4) + own, 0.0, 0.0, 0.0)
     assert way_clear(bearings, pts, 3.9, 0.6, front_m=0.74) is True
     assert way_clear(bearings, pts, 3.9, 0.6, front_m=0.0) is False
+
+
+@pytest.mark.parametrize("off", [-0.2, -0.09, 0.0, 0.05, 0.16])
+def test_the_chairs_turn_away_from_square_to_the_lifts_wall(off):
+    """Before the lift the chair stood 0.09 rad off square (the localisation lags a turn on the
+    spot) and its look through the doorway met the door's jamb for good (Gazebo, 5 Dec, run
+    t10). The wall the lift's door is in gives the heading: shut door and wall, 5 cm apart."""
+    bearings, pts = scan(
+        lift(0.0),
+        0.05,
+        0.07,
+        off,
+        mount=(0.775, 0, 0),
+        fov=math.radians(240),
+        rays=480,
+        noise=0.005,
+    )
+    got = wall_angle(pts, 0.8, 3.0, 1.5)
+    assert got is not None and abs(got - off) < 0.02
+
+
+def test_no_heading_from_no_wall_ahead():
+    assert wall_angle(np.zeros((0, 2)), 0.8, 3.0, 1.5) is None
+    # the door open, seen through to the cabin: the wall each side of it still gives the heading
+    bearings, pts = scan(
+        lift(1.4), 0.0, 0.0, 0.1, mount=(0.775, 0, 0), fov=math.radians(240), rays=480
+    )
+    got = wall_angle(pts, 0.8, 3.0, 1.5)
+    assert got is None or abs(got - 0.1) < 0.03
+    # a wall beside the chair, along its own line, is not a wall ahead
+    side = [((0.0, 1.0), (6.0, 1.0))]
+    bearings, pts = scan(side, 0.0, 0.0, 0.0, mount=(0.775, 0, 0), fov=math.radians(240), rays=480)
+    assert wall_angle(pts, 0.8, 3.0, 1.5) is None

@@ -315,11 +315,12 @@ class GoToNode(Node, Robot):
     def set_level(self, level: int, x: float, y: float, yaw: float) -> None:
         name = self.graph.levels[level]["map"]
         req = LoadMap.Request(map_url=str(self.dir / name))
+        odom = self.odom()  # the pose given is carried on from here by the odometry
 
         def loaded(_future):
             # AMCL starts again on the new map and may not be listening yet: the chair's place
             # is given now and twice more (and until it has a pose at all, see place())
-            self._place = [(x, y, yaw), [self.now() + d for d in (0.3, 2.0, 4.0)]]
+            self._place = [(x, y, yaw), odom, [self.now() + d for d in (0.3, 2.0, 4.0)]]
             for client in self.clear:
                 if client.service_is_ready():
                     client.call_async(ClearEntireCostmap.Request())
@@ -327,18 +328,27 @@ class GoToNode(Node, Robot):
         self.load_map.call_async(req).add_done_callback(loaded)
         self.get_logger().info(f"level {level}: map {name}, chair at {x:.2f}, {y:.2f}")
 
+    def relocalise(self, x: float, y: float, yaw: float) -> None:
+        self._place = [(x, y, yaw), self.odom(), [self.now()]]
+
     def place(self) -> None:
         """Give AMCL the chair's place on the level's map: at the times set_level asked for,
-        and every 2 s for as long as there is no pose in the map at all."""
+        and every 2 s for as long as there is no pose in the map at all. The place is where
+        the chair was then, carried on by the odometry since (it may have driven on)."""
         if self._place is None:
             return
-        (x, y, yaw), times = self._place
+        (x, y, yaw), (ox, oy, oyaw), times = self._place
         if times and self.now() >= times[0]:
             times.pop(0)
         elif not times and self.pose() is None:
             times.append(self.now() + 2.0)
         else:
             return
+        nx, ny, nyaw = self.odom()
+        d = yaw - oyaw
+        c, sn = math.cos(d), math.sin(d)
+        x, y = x + c * (nx - ox) - sn * (ny - oy), y + sn * (nx - ox) + c * (ny - oy)
+        yaw = math.atan2(math.sin(nyaw + d), math.cos(nyaw + d))
         m = PoseWithCovarianceStamped()
         m.header.frame_id = self.map_frame
         m.header.stamp = self.get_clock().now().to_msg()
@@ -379,6 +389,12 @@ class GoToNode(Node, Robot):
         if scan is None or abs(self.pitch()) > 0.1:  # a tilted lidar reads the floor
             return None
         return scan_checks.way_clear(*scan, depth_m, half_width_m, self.go.profile.front_m)
+
+    def wall_turn(self, near_m: float, far_m: float, half_width_m: float):
+        scan = self._points()
+        if scan is None or abs(self.pitch()) > 0.1:
+            return None
+        return scan_checks.wall_angle(scan[1], near_m, far_m, half_width_m)
 
     def box_fix(self, box, guess):
         scan = self._points()
