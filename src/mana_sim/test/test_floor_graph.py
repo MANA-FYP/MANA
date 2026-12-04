@@ -11,7 +11,7 @@ from mana_sim.floor_graph import FloorGraph, NoRoute
 from mana_sim import campus_small, campus_world
 
 CONFIG = Path(__file__).parents[1] / "config" / "campus5"
-LOBBY = (0, 20.5, 10.0)
+LOBBY = (0, 22.5, 9.0)
 
 
 @pytest.fixture(scope="module")

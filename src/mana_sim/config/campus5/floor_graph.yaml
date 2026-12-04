@@ -14,7 +14,7 @@ junctions:
   c37: {x: 36.6, y: 16.5, levels: storeys}   # D and the staff room
   c42: {x: 42.2, y: 16.5, levels: storeys}   # H
   c46: {x: 46.0, y: 16.5, levels: storeys}   # the east end
-  lobby: {x: 20.5, y: 10.0, levels: ground}
+  lobby: {x: 22.0, y: 9.0, levels: ground}        # east of the reception counter (its box: x 12.6 to 20.9, y 10.3 to 13.6)
   entrance: {x: 20.5, y: 4.5, levels: ground}      # the platform outside the doors
   ramp_foot: {x: 30.4, y: 4.5, levels: ground}     # its ramp down to the plaza
   plaza: {x: 40.0, y: 1.5, levels: ground}

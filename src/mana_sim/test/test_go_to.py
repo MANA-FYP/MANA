@@ -12,7 +12,7 @@ from mana_sim.go_to import ASK_DOWN, TICK_S, GoTo, Mana, Profile, Robot, wrap
 CONFIG = Path(__file__).parents[1] / "config" / "campus5"
 GRAPH = FloorGraph.load(CONFIG)
 LIFT, STAIRS = GRAPH.connectors["lift"], GRAPH.connectors["stairs"]
-LOBBY = (20.5, 10.0, math.pi / 2)
+LOBBY = (22.5, 9.0, math.pi / 2)
 DOOR_Y = LIFT["stop"]["y"] + LIFT["door_m"]  # the lift door's line
 BACK_Y = LIFT["stop"]["y"] + LIFT["back_m"]  # the cabin's back wall
 OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = 12.0, 4.0, 1.5, 3.0

@@ -997,7 +997,9 @@ def lobby_front(s, z0, z1):
     )
     for p in (ENTRANCE_X[0] - 1.4, ENTRANCE_X[1]):
         s.glass.append(("level0_leaves", p, p + 1.4, y + 0.15, y + 0.17, z0, z0 + 2.25, False))
-    s.places["lobby"] = place(0, 20.5, 10.0, math.pi / 2, "lobby")
+    # before the reception counter, whose box begins at y 10.26: far enough from it for a robot
+    # that reaches 0.8 m ahead of its centre (the SAHARA chair) to stand there facing it
+    s.places["lobby"] = place(0, 20.5, 9.0, math.pi / 2, "lobby")
 
 
 def room_place(k, r, kind):
