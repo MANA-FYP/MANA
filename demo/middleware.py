@@ -505,7 +505,10 @@ SOLO_TEXT = {
 }
 NO_SENSOR_TEXT = "No sensor is on. MANA cannot make a decision, so it slows down to stay safe."
 # on foot, a drop's stop comes this much earlier: a walking pace of 1.0 m/s for 1.3 s to hear
-# "Stop" and react, and 0.8 m to stand still (Mount.walker_reach_m, docs/results.md)
+# "Stop" and react, and 0.8 m to stand still (Mount.walker_reach_m, docs/results.md). The server's
+# drop hold sends at once a drop within the core's whole stop distance (DecisionCore.drop_stop_m,
+# edge_m plus this); one beyond it, which only slows, waits for a second drop image
+# (server.DEPTH_DROP_FRAMES), 80 ms at 12.5 depth images a second, 0.2 s at 5
 WALKER_REACH_M = 2.1
 
 SHOWN_DISTANCE_M = 8.0  # camera distances beyond this are too rough to write down
@@ -1314,11 +1317,19 @@ class Middleware:
         distance_m: float = math.nan,
         now: float | None = None,
         step_height_m: float = math.nan,
+        send: bool = True,
     ) -> None:
+        """send=False: a report held back (the server's depth hold) still counts for the edge
+        kept on foot, and a nearer edge kept in its place is still sent, but the report itself
+        does not reach the core."""
         now = self.clock() if now is None else now
         trust = confidence * camera_trust_factor(self.brightness)
         if self.on_foot:
-            ground, distance_m, trust = self._edge(source, ground, distance_m, trust)
+            kept = self._edge(source, ground, distance_m, trust)
+            send = send or kept != (ground, distance_m, trust)
+            ground, distance_m, trust = kept
+        if not send:
+            return
         self.core.on_ground(GroundReport(now, trust, source, ground, distance_m, step_height_m))
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 

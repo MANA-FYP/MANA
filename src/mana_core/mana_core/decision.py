@@ -812,9 +812,7 @@ class DecisionCore:
         past = {name: lim.release_m if self._held(name) else 0.0 for name in STOPS}
         reach = self.mount.travel_m(self.moving_speed)  # the stop distances hold at standstill
         seen = {
-            "drop": self._drop_at_edge(
-                lim.edge_m + reach + self.mount.walker_reach_m + past["drop"]
-            ),
+            "drop": self._drop_at_edge(self.drop_stop_m()),
             "obstacle": self._obstacle_within(
                 self.obstacle_stop_m() + past["obstacle"], self.moving_speed
             ),
@@ -1071,6 +1069,16 @@ class DecisionCore:
     def _really_down(self) -> bool:
         """A sensor reports stairs down itself: not a drop taken for them after a yes."""
         return any(r.ground == Ground.STAIRS_DOWN for r in self.ground.values() if self._ok(r))
+
+    def drop_stop_m(self, source: Source | None = None) -> float:
+        """How near a drop stops the device now, from its front (the "drop" branch of tick), or
+        from the sensor of source: a drop report beyond it only slows it down."""
+        past = self.limits.release_m if self._held("drop") else 0.0
+        reach = self.mount.travel_m(self.moving_speed) + self.mount.walker_reach_m
+        stop = self.limits.edge_m + reach + past
+        if source is None:
+            return stop
+        return stop + self.mount.ahead_of_sensor(source, self.mode, self._switching())
 
     def _drop_at_edge(self, edge_m: float | None = None) -> bool:
         """A drop at the edge, or stairs going down at the edge that only one sensor sees: a fall
