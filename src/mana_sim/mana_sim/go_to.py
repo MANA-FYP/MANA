@@ -34,6 +34,9 @@ class Profile:
     """The chair, as far as go_to needs to know it (defaults: the SAHARA chair)."""
 
     climbs_backwards: bool = True
+    # MANA's gate takes a flight up by itself once it sees the stairs ahead (the SAHARA gate:
+    # it turns the chair round, backs it to the first riser, brings the tracks down, climbs)
+    gate_flights: bool = True
     # from base_link, on wheels: to the footrest's front, to the tracks' rear end, and to the
     # point the chair turns about on the spot (measured in Gazebo: 0.19 m ahead of base_link)
     front_m: float = 0.74
@@ -88,6 +91,9 @@ class Robot:
 
     def on_tracks(self) -> bool | None:  # what the chair itself reports; None: changing over
         raise NotImplementedError
+
+    def flight(self) -> str:  # the gate's flight phase; "" or "drive": it is not taking one
+        return ""
 
     def nav_start(self, x: float, y: float, yaw: float | None) -> None:
         raise NotImplementedError
@@ -705,8 +711,14 @@ class GoTo:
         return ((x - hx) * c + (y - hy) * s) * math.copysign(1.0, v) <= 0.02
 
     def _climb(self, c: dict, f: dict):
-        """Up one flight: rear (or nose) to it, to the first riser, tracks, up, wheels."""
+        """Up one flight. Where MANA's gate takes flights itself, the chair is put nose to the
+        flight and MANA does it (_climb_by_gate). Else, or where MANA did not see the stairs:
+        rear (or nose) to it, to the first riser, the tracks asked for, up, wheels."""
         p = self.profile
+        if p.gate_flights:
+            done = yield from self._climb_by_gate(c, f)
+            if done is not None:
+                return done
         (fx, fy), (tx, ty) = f["foot"], f["top"]
         up = math.copysign(1.0, ty - fy)
         h = math.atan2(ty - fy, tx - fx)
@@ -723,6 +735,44 @@ class GoTo:
         if not ok:
             return False
         return (yield from self._mode(False))
+
+    def _climb_by_gate(self, c: dict, f: dict):
+        """Up one flight as MANA takes it: onto the flight's line, nose to it, and forward.
+        MANA sees the stairs ("Stairs ahead, changing to tracks") and its gate turns the chair
+        round, backs it to the first riser, brings the tracks down, climbs, and puts it on its
+        wheels again past the top, while the driver only says go on. True: up. False: stopped
+        on the way. None: MANA did not take the flight (the chair is still on the landing)."""
+        r, p = self.robot, self.profile
+        (fx, fy), (tx, ty) = f["foot"], f["top"]
+        up = math.copysign(1.0, ty - fy)
+        h = math.atan2(ty - fy, tx - fx)
+        taking = lambda: r.flight() not in ("", "drive")  # noqa: E731
+        if not (yield from self._to_line(c, fx, fy, h)):
+            return None
+        # as far as the nose 0.35 m before the first riser, slowly; then a little longer on the spot
+        yield from self._line(fx, fy - up * (p.front_m + 0.35), h, 0.2, 40.0, stop=taking)
+        t0 = r.now()
+        while not taking() and r.now() - t0 < 8.0:
+            r.drive(p.creep_mps, 0.0)  # the gate starts a flight only while the driver says go on
+            yield
+        if not taking():
+            return None
+        last, at = r.now(), r.odom()
+        while taking() or r.on_tracks() is not False or abs(r.pitch()) > p.level_rad:
+            r.drive(p.stair_mps, 0.0)
+            now = r.odom()
+            if (
+                math.hypot(now[0] - at[0], now[1] - at[1]) > 0.05
+                or abs(wrap(now[2] - at[2])) > 0.05
+            ):
+                at, last = now, r.now()
+            if r.now() - last > 90.0:
+                r.drive(0.0, 0.0)
+                return False
+            yield
+        yield from self._fix(c, 10)
+        hy = self._here()[1]
+        return (hy - ty) * up > 0.2  # past the top edge
 
     def _descend(self, c: dict, f: dict):
         """Down one flight, nose first: to its top edge, tracks, down, wheels. Where MANA sees

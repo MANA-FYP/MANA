@@ -23,8 +23,9 @@ Topics: go_to (std_msgs/String in: a place, "cancel", "yes", "no"; "<place> by s
 
 Parameters: graph_dir (destinations.yaml, floor_graph.yaml and the level maps), level, x, y, yaw
 (where the chair starts), use ("lift,stairs"), auto_yes, the topics
-(cmd_topic, odom_topic, scan_topic, imu_topic, status_topic), the frames
-(map_frame, base_frame) and the chair's sizes (front_m, rear_m, pivot_m).
+(cmd_topic, odom_topic, scan_topic, imu_topic, status_topic, flight_topic), the frames
+(map_frame, base_frame), the chair's sizes (front_m, rear_m, pivot_m) and gate_flights (false:
+go_to does a flight up itself, asking MANA for the tracks; true: MANA's gate takes it).
 """
 
 import json
@@ -91,6 +92,7 @@ class GoToNode(Node, Robot):
             front_m=p("front_m", d.front_m).value,
             rear_m=p("rear_m", d.rear_m).value,
             pivot_m=p("pivot_m", d.pivot_m).value,
+            gate_flights=p("gate_flights", d.gate_flights).value,
         )
         use = tuple(u for u in p("use", "lift,stairs").value.split(",") if u)
         self.go = GoTo(
@@ -106,7 +108,7 @@ class GoToNode(Node, Robot):
         self.lock = threading.Lock()
         self.inbox: list[str] = []  # what the topic and the page asked for, taken by the timer
         self._odom = self._scan = self._imu = self._request = None
-        self._status, self._mount = "", None
+        self._status, self._flight, self._mount = "", "", None
         self._lift: dict[str, int] = {}
         self._goal = None
         self._nav = "reached"
@@ -126,6 +128,9 @@ class GoToNode(Node, Robot):
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         self.create_subscription(
             String, p("status_topic", "/sahara/status").value, self.on_status, latched
+        )
+        self.create_subscription(
+            String, p("flight_topic", "/sahara/flight").value, self.on_flight, 10
         )
         self.create_subscription(String, "go_to", lambda m: self.ask(m.data), 10)
         self.lift_cmd = {}
@@ -171,6 +176,9 @@ class GoToNode(Node, Robot):
 
     def on_status(self, m: String) -> None:
         self._status = m.data.upper()
+
+    def on_flight(self, m: String) -> None:
+        self._flight = m.data
 
     # ---- the timer
     def tick(self) -> None:
@@ -257,6 +265,9 @@ class GoToNode(Node, Robot):
         if self._status.startswith("STAIR"):
             return True
         return False if self._status.startswith("DRIVE") else None
+
+    def flight(self) -> str:
+        return self._flight
 
     def nav_start(self, x: float, y: float, yaw: float | None) -> None:
         if yaw is None:  # any heading: the one the chair comes with

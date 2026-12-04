@@ -44,6 +44,8 @@ class Sim(Robot):
         self.door_post = self.nav_through_door = False  # a door taken askew, or left to Nav2
         self.flight_log = []  # (tracks, moving the way it faces, going up) on a flight
         self.sees_down = True  # MANA sees the stairs down from the top of a flight, and asks
+        self.gate = False  # MANA's gate takes a flight up itself (the SAHARA gate)
+        self.phase, self.phase_t, self.taking = "drive", 0.0, None
         self.down_ok = False  # the user's yes for the flight in sight
         self.calls = []
 
@@ -141,6 +143,8 @@ class Sim(Robot):
         # the chair's own drive: MANA lets a stopped chair turn and back away, not go forward
         v, w = self.cmd
         self.cmd = (0.0, 0.0)  # a command lasts one tick (the gate's watchdog)
+        if self.gate:
+            v, w = self._gate_flight(v, w, dt)
         if self.switch_until is not None:
             v = w = 0.0
         if self.mana().stop and v > 0:
@@ -179,9 +183,52 @@ class Sim(Robot):
             if not square or min(abs(self.x - d) for d in DOORS) > 0.2:
                 self.door_post = True
 
+    def _gate_flight(self, v, w, dt):
+        """MANA's gate taking a flight up, as sahara_flight does: seen from within 1.6 m, nose
+        to it, the driver saying go on: round, back to the first riser, tracks, up, wheels 0.8 m
+        past the top, round again. The driver's forward is "go on"; its turn is not followed."""
+        on = v > 0.02
+        if self.phase == "drive":
+            for f in STAIRS["flights"]:
+                (fx, fy), (_tx, ty) = f["foot"], f["top"]
+                up = math.copysign(1.0, ty - fy)
+                facing = math.cos(self.yaw - math.atan2(ty - fy, 0.0)) > 0.95
+                near = 0.0 < (fy - self.y) * up < 1.6 and abs(self.x - fx) < 0.4
+                if on and facing and near and not self.tracks and self._in_stairwell():
+                    self.phase, self.taking = "turn", (f, up, wrap(self.yaw + math.pi))
+            return v, w
+        f, up, back = self.taking
+        (fx, fy), (_tx, ty) = f["foot"], f["top"]
+        if not on:
+            return 0.0, 0.0
+        if self.phase in ("turn", "face"):
+            want = back if self.phase == "turn" else wrap(back + math.pi)
+            err = wrap(want - self.yaw)
+            if abs(err) < 0.05:
+                self.phase = "back" if self.phase == "turn" else "drive"
+                return 0.0, 0.0
+            return 0.0, math.copysign(0.4, err)
+        if self.phase == "back":
+            if (fy - self.y) * up <= self.p.riser_gap_m:
+                self.phase, self.phase_t, self.switch_to = "deploy", self.t, True
+                self.switch_until = self.t + SWITCH_S
+            return -0.08, 0.0
+        if self.phase in ("deploy", "top"):
+            if self.t - self.phase_t >= SWITCH_S + 0.2:
+                self.phase = "climb" if self.phase == "deploy" else "face"
+            return 0.0, 0.0
+        if (self.y - ty) * up >= 0.8:  # climb: 0.8 m past the top edge, then the wheels
+            self.phase, self.phase_t, self.switch_to = "top", self.t, False
+            self.switch_until = self.t + SWITCH_S
+            return 0.0, 0.0
+        return -min(v, 0.15), 0.0
+
     # ---- Robot
     def now(self):
         return self.t
+
+    def flight(self):
+        return self.phase
 
     def pose(self):
         return self.x, self.y, self.yaw
@@ -292,9 +339,11 @@ def run(go: GoTo, sim: Sim, seconds=3000.0, each=None):
     return go.state
 
 
-def trip(goal, level=0, pose=LOBBY, **kw):
+def trip(goal, level=0, pose=LOBBY, gate=False, **kw):
+    """gate: MANA's gate takes a flight up itself (the SAHARA chair's); else go_to does."""
     sim = Sim(level, pose)
-    go = GoTo(GRAPH, sim, level=level, **kw)
+    sim.gate = gate
+    go = GoTo(GRAPH, sim, level=level, profile=Profile(gate_flights=gate), **kw)
     assert go.start(goal)
     return go, sim
 
@@ -388,6 +437,28 @@ def test_up_the_stairs_backwards_on_tracks_and_on_wheels_on_the_landings():
     assert "yes" not in names  # nothing to ask on the way up
     assert sim.levels_set[-1][0] == 1 and go.level == 1
     assert "Floor 2. On wheels again" in sim.said
+
+
+def test_up_the_stairs_as_manas_gate_takes_each_flight():
+    """The SAHARA gate: go_to puts the chair nose to the flight and says go on; MANA turns it
+    round, brings the tracks down and climbs. go_to asks for no tracks itself."""
+    go, sim = trip("room 205", use=("stairs",), gate=True)
+    assert run(go, sim) == "arrived" and at(sim, "room_205") and safe(sim)
+    assert sim.flight_log and all(tracks for tracks, _f, _u in sim.flight_log)
+    assert all(up and not forwards for _t, forwards, up in sim.flight_log)  # rear first
+    assert [name for _t, name in sim.commands] == ["automatic"]
+    assert go.level == 1 and sim.phase == "drive"
+
+
+def test_where_manas_gate_does_not_take_a_flight_go_to_asks_for_the_tracks():
+    go, sim = trip("room 205", use=("stairs",), gate=True)
+    sim.gate = (
+        False  # MANA does not see these stairs: nothing happens when the chair goes up to them
+    )
+    assert run(go, sim) == "arrived" and at(sim, "room_205") and safe(sim)
+    names = [name for _t, name in sim.commands]
+    assert names == ["tracks", "wheels", "tracks", "wheels", "automatic"]
+    assert all(up and not forwards for _t, forwards, up in sim.flight_log)
 
 
 def test_down_the_stairs_only_after_a_yes_and_nose_first():
