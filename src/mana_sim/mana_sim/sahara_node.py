@@ -55,7 +55,7 @@ class SaharaNode(Node):
         self.slope = 0.0
         self.speed = 0.0
         self.tilt: tuple[float, float, float] | None = None  # the body's (pitch, roll, time)
-        self.request: tuple[int, bool, float] | None = None  # mode, stop, when
+        self.request: tuple[int, bool, float, str] | None = None  # mode, stop, when, reason
         self.command: tuple[float, float] = (0.0, 0.0)  # forward speed commanded, when
 
         self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
@@ -78,7 +78,7 @@ class SaharaNode(Node):
         return self.get_clock().now().nanoseconds / 1e9
 
     def on_request(self, m: DriveRequest) -> None:
-        self.request = (int(m.mode), bool(m.stop), self.now())
+        self.request = (int(m.mode), bool(m.stop), self.now(), m.reason)
 
     def on_command(self, m: Twist) -> None:
         self.command = (float(m.linear.x), self.now())
@@ -143,11 +143,11 @@ class SaharaNode(Node):
         if not self.modes:
             return
         now = self.now()
-        request, stop = None, False
+        request, stop, reason = None, False, ""
         if self.request is not None and 0.0 <= now - self.request[2] <= FRESH_S:
-            request, stop = self.request[:2]
+            request, stop, _at, reason = self.request
         command = self.command[0] if 0.0 <= now - self.command[1] <= FRESH_S else 0.0
-        send = self.map.update(now, request, command, self.speed, self.slope, stop)
+        send = self.map.update(now, request, command, self.speed, self.slope, stop, reason)
         if send:
             self.get_logger().info(f"t={now:.2f} sahara/mode {send} (slope {self.slope:.2f} rad)")
             self.mode_pub.publish(String(data=send))

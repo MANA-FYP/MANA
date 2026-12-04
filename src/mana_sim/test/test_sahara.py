@@ -105,6 +105,38 @@ def test_wheels_are_drive_mode_again_only_off_the_slope():
     assert update(modes, seconds(5, 6), Mode.WHEELS, 0.0, 0.0, 0.02) == ["drive"]
 
 
+def test_after_the_yes_to_stairs_down_stair_mode_goes_in_going_forward():
+    """The #388 review: after the yes the core asks TRACKS with the chair going forward (down
+    front first); ModeMap returned None for good and the chair went down the flight on its
+    wheels."""
+    modes = sahara.ModeMap()
+    sent = [
+        m
+        for t in seconds(0, 1)
+        if (m := modes.update(t, Mode.TRACKS, 0.1, 0.0, 0.0, False, sahara.DOWN_REASON))
+    ]
+    assert sent == ["stair"]
+    # not while the core asks for a stop (the question itself), nor for a step up going forward
+    for stop, reason in ((True, sahara.DOWN_REASON), (False, "Stairs ahead, changing to tracks")):
+        m = sahara.ModeMap()
+        assert [
+            x for t in seconds(0, 1) if (x := m.update(t, Mode.TRACKS, 0.1, 0.0, 0.0, stop, reason))
+        ] == []
+
+
+def test_the_wheels_stand_until_stair_mode_is_in_unless_climbing_up():
+    """Never down a flight on the wheels: the core's TRACKS for anything but a climb up holds the
+    chair until the arms are all down."""
+    held = sahara.wheels_held
+    assert held(Mode.TRACKS, sahara.DOWN_REASON, 0.0)
+    assert held(Mode.TRACKS, sahara.DOWN_REASON, 0.5)  # the arms on the way
+    assert not held(Mode.TRACKS, sahara.DOWN_REASON, 1.0)
+    assert held(Mode.TRACKS, "On tracks until the ground is level", 0.0)
+    for reason in sahara.UP_REASONS:  # SAHARA backs onto the step in Drive mode
+        assert not held(Mode.TRACKS, reason, 0.0)
+    assert not held(Mode.WHEELS, "", 0.0) and not held(None, "", 0.0)
+
+
 # ---- the overlay xacro: SAHARA's model as it is, and the simulated chair's sensors on it
 
 
