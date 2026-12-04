@@ -71,18 +71,21 @@ def mode_allowed(
     """Whether MANA lets the chair change to `want`, and why not. Back to driving is always
     allowed. Standing and reclining move the seat and shift the weight: only at a standstill on
     level ground. Stair mode puts the chair on its tracks: only at a standstill, and only where
-    MANA sees a step or stairs (its drive request asks for tracks, or stops for a step or drop)."""
+    MANA sees a step or stairs (its drive request asks for tracks, or stops for a step or drop).
+    Without a drive request (request None) only driving is allowed."""
     if want not in MODES:
         return False, f"unknown mode {want}"
     if want == "drive":
         return True, ""
+    if request is None:  # the core not started, dead, or quiet for over a second
+        return False, "MANA is not answering"
     if abs(speed_mps) > 0.05:
         return False, "stop first"
     if want in ("stand", "recline") and abs(pitch_rad) > math.radians(4):
         return False, "not on a slope"
     if want == "stair":
-        reason = (request[2] if request else "").lower()
-        if not (request and (request[3] == 1 or any(w in reason for w in STAIR_WORDS))):
+        reason = request[2].lower()
+        if not (request[3] == 1 or any(w in reason for w in STAIR_WORDS)):
             return False, "no stairs or step in front"
     return True, ""
 
@@ -409,4 +412,17 @@ def key_ok(key: str | None, given: str = "", cookie: str = "") -> bool:
     """Whether a request may in: the key in the query (?k=) or in the mana_k cookie."""
     if not key:
         return False
-    return any(v and hmac.compare_digest(v, key) for v in (given, cookie))
+
+    def b(v: str) -> bytes:  # as bytes: any text compares, none raises (non-ASCII: 403, not 500)
+        return v.encode("utf-8", "surrogatepass")
+
+    return any(v and hmac.compare_digest(b(v), b(key)) for v in (given, cookie))
+
+
+def finite(v, default: float = 0.0) -> float:
+    """v as a float when it is a finite number, else default (the page's NaN, Infinity or text)."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default

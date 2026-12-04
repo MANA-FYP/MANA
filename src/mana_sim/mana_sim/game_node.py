@@ -13,7 +13,10 @@ server only listens where the launch says (the lab maps it to 127.0.0.1 and Tail
 Websocket: binary frames are one byte of channel (1 chase, 2 front camera, 3 depth), an 8-byte
 little-endian double (the server's clock when the image came from Gazebo) and a JPEG; the page
 acknowledges each one it has drawn or dropped ({"t": "ack"}), and at most WINDOW are on the way.
-Text frames are JSON (the state, 10 times a second, and pongs).
+Text frames are JSON (the state, 10 times a second, and pongs). From the page: keys (every
+150 ms, so a page that goes quiet for KEYS_QUIET_S, or closes, stops the chair and ends "go to"),
+stop (Space: ends "go to"), and actions; those that call Gazebo or plan a path run one at a time,
+in order, on an executor, so that the loop keeps reading keys and the MANA switch meanwhile.
 """
 
 import asyncio
@@ -25,6 +28,7 @@ import queue
 import struct
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -52,6 +56,8 @@ from mana_sim import game as g
 WEB = "game.html"
 CHASE, FRONT, DEPTH = 1, 2, 3
 WINDOW = 6  # frames sent to a page and not yet shown there (3 kept the video near 10 fps)
+KEYS_QUIET_S = 0.6  # no keys from the page for this long: stand still and end "go to"
+GATE_SILENT_S = 0.5  # MANA on and nothing from the gate for this long: stand still
 
 
 def _quat(roll: float, pitch: float, yaw: float) -> tuple:
@@ -182,6 +188,7 @@ class Game(Node):
         self.mobility = ""
         self.chair_mode = "drive"
         self.sent = (0.0, 0.0)
+        self.drv = (0.0, 0.0)  # the driver's command (keys or "go to"), last tick
         self.spoken: list[dict] = []
         self.spoken_n = 0
         self.notes: list[str] = []
@@ -191,6 +198,7 @@ class Game(Node):
         self.drop_n = 0
         self.goal = None  # (name, level, x, y)
         self.path: list = []
+        self.nav = threading.RLock()  # path and goal: set from the ROS thread, loop and executor
         self.mission = None  # (id, started wall time, done time or None)
         self.frames = {CHASE: None, FRONT: None, DEPTH: None}  # (seq, server time, jpeg)
         self.fps = {CHASE: 0.0, FRONT: 0.0, DEPTH: 0.0}
@@ -288,7 +296,7 @@ class Game(Node):
     def on_gate(self, m: Twist) -> None:
         self.gate_out, self.gate_at = (m.linear.x, m.angular.z), time.time()
         if self.mana_on:
-            self.send_chair(self.gate_out)
+            self.route()  # at once, not at the next tick
 
     def on_request(self, m: DriveRequest) -> None:
         self.request = (bool(m.stop), float(m.speed_limit), m.reason, int(m.mode))
@@ -320,29 +328,39 @@ class Game(Node):
         del self.notes[:-5]
         self.get_logger().info(text)
 
+    def cancel_goto(self, why: str) -> None:
+        with self.nav:
+            if self.path or self.goal:
+                self.path, self.goal = [], None
+                self.note(f"{why}: go-to cancelled")
+
     def driver(self) -> tuple[float, float]:
         fwd, turn, fast, at = self.keys
-        if time.time() - at > 0.6:  # the page went quiet: stand still
+        quiet = time.time() - at > KEYS_QUIET_S  # the page went quiet or closed: stand still
+        if quiet:
             fwd, turn = 0.0, 0.0
-        if (fwd or turn) and self.path:
-            self.path = []  # a key takes over from "go to"
-            self.note("Manual driving: go-to cancelled")
-        if self.path and self.pose:
-            x, y, _, h, _ = self.pose
-            v, w, self.path = g.pursue(self.path, (x, y, h))
-            if not self.path:
-                self.note(f"Arrived at {self.goal[0].replace('_', ' ')}")
-                self.goal = None
-            return v, w
+        with self.nav:
+            if quiet or fwd or turn:  # a key takes over from "go to"
+                self.cancel_goto("The page went quiet" if quiet else "Manual driving")
+            if self.path and self.pose:
+                x, y, _, h, _ = self.pose
+                v, w, self.path = g.pursue(self.path, (x, y, h))
+                if not self.path:
+                    self.note(f"Arrived at {self.goal[0].replace('_', ' ')}")
+                    self.goal = None
+                return v, w
         return g.drive_command(fwd, turn, fast)
 
+    def route(self) -> None:
+        """The chair's command (game.chair_command): MANA's gate output with MANA on (zero once
+        the gate is silent), the driver's command with MANA off."""
+        gate = self.gate_out if time.time() - self.gate_at <= GATE_SILENT_S else None
+        self.send_chair(g.chair_command(self.mana_on, self.drv, gate))
+
     def tick(self) -> None:
-        drv = self.driver()
+        self.drv = drv = self.driver()
         self.driver_pub.publish(Twist(linear=Vector3(x=drv[0]), angular=Vector3(z=drv[1])))
-        if not self.mana_on:
-            self.send_chair(drv)
-        elif time.time() - self.gate_at > 0.5:
-            self.send_chair((0.0, 0.0))  # the gate is silent: stand still
+        self.route()
         self.score()
 
     def score(self) -> None:
@@ -417,8 +435,9 @@ class Game(Node):
         if where not in g.STARTS:
             return False
         _, x, y, z, yaw = g.STARTS[where]
-        self.path, self.goal = [], None
-        self.keys = (0.0, 0.0, False, 0.0)
+        with self.nav:
+            self.path, self.goal = [], None
+        self.keys = (0.0, 0.0, False, time.time())
         p = _pose(x, y, z + 0.05, yaw=yaw)
         p.name = self.robot
         ok = self.call(f"/world/{self.world}/set_pose", p)
@@ -456,7 +475,8 @@ class Game(Node):
         if not path:
             self.note(f"No way to {name.replace('_', ' ')} on this floor's map")
             return
-        self.goal, self.path = (name, lvl, d["x"], d["y"]), path
+        with self.nav:
+            self.goal, self.path = (name, lvl, d["x"], d["y"]), path
         self.note(f"Going to {name.replace('_', ' ')} ({len(path)} points), through MANA")
 
     def plan(self, lvl: int, a: tuple, b: tuple) -> list:
@@ -522,12 +542,16 @@ class Game(Node):
     def on_page(self, m: dict) -> None:
         t = m.get("t")
         if t == "keys":
-            fwd, turn = float(m.get("fwd", 0)), float(m.get("turn", 0))
+            fwd, turn = g.finite(m.get("fwd")), g.finite(m.get("turn"))
             if fwd > 0 and self.keys[0] <= 0 and abs(self.speed) < 0.02:
                 self._key_wait = time.time()
             self.keys = (fwd, turn, bool(m.get("fast")), time.time())
+        elif t == "stop":
+            self.cancel_goto("Stop")
         elif t == "mana":
-            self.mana_on = bool(m.get("on"))
+            if not isinstance(m.get("on"), bool):
+                return
+            self.mana_on = m["on"]
             self.note("MANA ON: every command goes through MANA" if self.mana_on
                       else "MANA OFF: commands go straight to the chair")  # fmt: skip
         elif t == "mode":
@@ -548,15 +572,15 @@ class Game(Node):
             self.go_to(str(m.get("name", "")))
         elif t == "cam":
             o = self.orbit
-            o.yaw += float(m.get("dyaw", 0))
-            o.pitch += float(m.get("dpitch", 0))
-            o.dist *= float(m.get("zoom", 1)) if m.get("zoom") else 1.0
+            o.yaw += g.finite(m.get("dyaw"))
+            o.pitch += g.finite(m.get("dpitch"))
+            o.dist *= g.finite(m.get("zoom"), 1.0) or 1.0
             if m.get("reset"):
                 self.orbit = o = g.Orbit()
             o.clamp()
             self.sync_orbit()
         elif t == "latency":
-            v = float(m.get("ms", -1))
+            v = g.finite(m.get("ms"), -1.0)
             if 0 <= v < 5000:
                 self.latency_ms.append(v)
                 del self.latency_ms[:-100]
@@ -569,6 +593,7 @@ class Web:
         self.g = game
         self.window: dict = {}  # websocket: frames on the way
         self.driver_ws = None
+        self.pool = ThreadPoolExecutor(max_workers=1)  # the page's actions: in order, off the loop
         self.app = web.Application(middlewares=[self.keyed])
         self.app.add_routes([
             web.get("/", self.page),
@@ -633,6 +658,8 @@ class Web:
                     m = json.loads(msg.data)
                 except ValueError:
                     continue
+                if not isinstance(m, dict):
+                    continue
                 t = m.get("t")
                 if t == "ping":
                     await ws.send_str(json.dumps({"t": "pong", "c": m.get("c"), "s": time.time()}))
@@ -646,8 +673,11 @@ class Web:
                         self.g.on_page(m)
                 elif t in ("cam", "latency", "mana"):
                     self.g.on_page(m)
-                else:  # Gazebo service calls: off the loop, so the video keeps going
-                    await asyncio.get_running_loop().run_in_executor(None, self.g.on_page, m)
+                elif t == "stop":  # now, and again after a "go to" still being planned
+                    self.g.on_page(m)
+                    self.submit(m)
+                else:  # Gazebo service calls and path plans: not awaited, the loop reads on
+                    self.submit(m)
         finally:
             sender.cancel()
             self.window.pop(ws, None)
@@ -655,6 +685,13 @@ class Web:
                 self.driver_ws = None
                 self.g.keys = (0.0, 0.0, False, 0.0)
         return ws
+
+    def submit(self, m: dict) -> None:
+        self.pool.submit(self.g.on_page, m).add_done_callback(self.failed)
+
+    def failed(self, f) -> None:
+        if f.exception():
+            self.g.get_logger().error(f"page action failed: {f.exception()!r}")
 
     async def send_loop(self, ws):
         """The newest frame of each view whenever the page has shown the ones before (at most

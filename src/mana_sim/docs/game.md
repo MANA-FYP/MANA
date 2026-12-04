@@ -12,6 +12,11 @@ ros2 launch mana_sim game.launch.py world:=/tmp/campus5/campus5.sdf \
 # then open http://127.0.0.1:8450/?k=<key> (once; the key is then kept in a cookie)
 ```
 
+Do not run the game near a real robot. The launch keeps ROS on this machine
+(`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`) and Gazebo in a partition of its own (`GZ_PARTITION`),
+but the game node publishes `/cmd_vel` about 20 times a second, and with MANA off that is the
+page's command as it is.
+
 ## How it works
 
 | Part | File | What it does |
@@ -19,7 +24,7 @@ ros2 launch mana_sim game.launch.py world:=/tmp/campus5/campus5.sdf \
 | Chair | `urdf/sahara_mana.urdf.xacro` | sahara_description as delivered, plus a colour camera, a 3D camera and a 2D lidar on a bracket at the front of the footrest |
 | MANA | `config/robot_gate_sahara.yaml` | the chair's size and sensor mounting for the core, the 3D camera reader and the gate |
 | Launch | `launch/game.launch.py` | Gazebo (server, headless rendering), the chair and its controllers, the bridge, MANA, the cars, the game node; optionally the object detector |
-| Game node | `mana_sim/game_node.py` | the web server and websocket, the Twist on `cmd_vel_driver`, the switch that sends the chair (`/cmd_vel`) MANA's output (`/mana/cmd_vel`) or the driver's command, the chase camera, objects dropped in Gazebo, start points, missions, "go to" |
+| Game node | `mana_sim/game_node.py` | the web server and websocket, the Twist on `cmd_vel_driver`, the switch that sends the chair (`/cmd_vel`) MANA's output (`/mana/cmd_vel`) or the driver's command (`game.chair_command`), the chase camera, objects dropped in Gazebo, start points, missions, "go to" (tests with ROS, Gazebo and the web server stubbed: `test/test_game_node.py`) |
 | Rules | `mana_sim/game.py` | keys to speeds, the switch, the HUD's reading of the drive request, posture changes, the chase camera, contacts and counters, missions, a path on one floor's map, the access key (tests: `test/test_game.py`) |
 | Page | `web/game.html` | the chase view, the chair's camera, the 3D camera, the floor map, MANA's decision, spoken lines (subtitles and the browser's voice), counters |
 
@@ -33,8 +38,13 @@ callbacks (about 1 frame a second).
 
 Posture changes go through `game.mode_allowed` with MANA on: stand and recline only at a
 standstill on level ground, stair mode only at a standstill where MANA sees a step, stairs or a
-drop. "Go to" plans on the floor's map (`game.plan_path`, same floor only) and drives the path
-through MANA like a player would.
+drop; with no drive request from MANA (not started, or quiet for over a second) only drive mode
+is allowed. "Go to" plans on the floor's map (`game.plan_path`, same floor only) and drives the
+path through MANA like a player would. A driving key, Space, or the page going quiet for 0.6 s
+(it sends its keys every 150 ms, so this is also a closed page) ends "go to" and stops the chair.
+Dropping objects, clearing them, start points, missions, posture changes and "go to" run one at a
+time, in order, off the websocket loop, so a slow Gazebo call or path plan does not hold up the
+keys or the MANA switch.
 
 ## Measured (in simulation, lab PC, 5 Dec 2026)
 

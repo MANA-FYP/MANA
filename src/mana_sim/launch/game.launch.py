@@ -10,6 +10,10 @@ urdf/sahara_mana.urdf.xacro with its controllers and sahara_controller, the brid
 gate's output on /mana/cmd_vel), the cars (campus_traffic), optionally the object detector, and
 game_node, which serves the page on host:port. The chair follows /cmd_vel, which game_node
 writes: MANA's output with MANA on, the driver's command with it off.
+
+ROS stays on this machine (ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST) and Gazebo in a partition of
+its own (GZ_PARTITION, as sahara_bringup's sim.launch.py), so that the page cannot drive another
+robot on the network or mix with another simulation. Do not run it near a real robot all the same.
 """
 
 import os
@@ -23,6 +27,7 @@ from launch.actions import (
     IncludeLaunchDescription,
     OpaqueFunction,
     RegisterEventHandler,
+    SetEnvironmentVariable,
 )
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -32,6 +37,15 @@ from launch_ros.actions import Node
 from mana_sim import game as g
 
 SIM = {"use_sim_time": True}
+
+
+def isolation() -> list:
+    """ROS on this machine only; Gazebo in a partition of its own (one per launch unless set)."""
+    partition = os.environ.get("GZ_PARTITION") or f"mana_game_{os.getpid()}"
+    return [
+        SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST"),
+        SetEnvironmentVariable("GZ_PARTITION", partition),
+    ]
 
 
 def nodes(context):
@@ -132,7 +146,7 @@ def nodes(context):
         remappings=[("gate_out", "/mana/cmd_vel"), ("sahara/mode", "/sahara/mode"),
                     ("sahara/status", "/sahara/status")],
     )  # fmt: skip
-    out = [
+    out = isolation() + [
         gz,
         Node(
             package="robot_state_publisher",

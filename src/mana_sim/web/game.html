@@ -75,7 +75,7 @@
     <span>things hit: <b id="c_thit" style="font-size:15px">0</b></span></div>
   <div class="k" id="perf" style="margin-top:4px"></div><div class="k">H: keys and help</div>
 </div>
-<div id="help" class="panel"><b>Keys</b> W A S D or arrows: drive, Shift: faster, Space: stop<br>
+<div id="help" class="panel"><b>Keys</b> W A S D or arrows: drive, Shift: faster, Space: stop (also ends "go to")<br>
   Mouse drag: look round, wheel: zoom, C: camera back<br>M: MANA on/off, Q stand, E recline, R stair, F drive<br>
   1-4: drop a person, cable, box, bottle in front; X: clear<br>Enter: type where to go<br>H: hide this help</div>
 <script>
@@ -205,7 +205,7 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "KeyX" && !e.repeat) { send({ t: "clear" }); return; }
   if (e.code === "KeyC") { send({ t: "cam", reset: 1 }); return; }
   if (e.code === "KeyH") { document.body.classList.toggle("help"); return; }
-  if (e.code === "Space") { held.clear(); send(keyAxes()); e.preventDefault(); return; }
+  if (e.code === "Space") { held.clear(); send(keyAxes()); send({ t: "stop" }); e.preventDefault(); return; }
   const a = ACT[e.code];
   if (a && !e.repeat) { send(a[0] === "mode" ? { t: "mode", mode: a[1] } : { t: "drop", what: a[1] }); return; }
   if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) { held.add(e.code); send(keyAxes()); e.preventDefault(); }

@@ -1,0 +1,234 @@
+"""The game node (mana_sim.game_node) with ROS, Gazebo and the web server stubbed out: the MANA
+switch, "go to" and its stops, the websocket loop, bad input from the page; and the launch file's
+isolation from other robots and simulations."""
+
+import asyncio
+import importlib
+import importlib.util
+import json
+import math
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest import mock
+
+import pytest
+
+from mana_sim import game as g
+
+STUBBED = [
+    "rclpy", "rclpy.executors", "rclpy.node", "rclpy.qos",
+    "geometry_msgs", "geometry_msgs.msg", "std_msgs", "std_msgs.msg", "mana_msgs", "mana_msgs.msg",
+    "gz", "gz.msgs10", "gz.msgs10.boolean_pb2", "gz.msgs10.entity_factory_pb2",
+    "gz.msgs10.entity_pb2", "gz.msgs10.image_pb2", "gz.msgs10.odometry_pb2", "gz.msgs10.pose_pb2",
+    "gz.transport13", "aiohttp", "cv2",
+]  # fmt: skip
+
+
+class FakeNode:
+    log = mock.MagicMock()
+
+    def get_logger(self):
+        return self.log
+
+
+class Pub:
+    def __init__(self):
+        self.msgs = []
+
+    def publish(self, m):
+        self.msgs.append(m)
+
+    def last(self) -> tuple:
+        return self.msgs[-1].linear.x, self.msgs[-1].angular.z
+
+
+class FakeWS:
+    """A websocket that delivers msgs (JSON objects) and closes; then() runs before it closes."""
+
+    def __init__(self, msgs, then=None):
+        self.msgs, self.then, self.closed = msgs, then, False
+
+    async def prepare(self, request):
+        pass
+
+    async def _read(self):
+        for m in self.msgs:
+            yield NS(type="text", data=json.dumps(m))
+            await asyncio.sleep(0)
+        if self.then:
+            self.then()
+        self.closed = True
+
+    def __aiter__(self):
+        return self._read()
+
+    async def send_str(self, s):
+        pass
+
+
+@pytest.fixture
+def gn(monkeypatch):
+    for name in STUBBED:
+        monkeypatch.setitem(sys.modules, name, mock.MagicMock())
+    sys.modules["rclpy.node"].Node = FakeNode
+    msg = sys.modules["geometry_msgs.msg"]
+    msg.Twist = lambda linear=None, angular=None: NS(linear=linear, angular=angular)
+    msg.Vector3 = lambda x=0.0, y=0.0, z=0.0: NS(x=x, y=y, z=z)
+    sys.modules["std_msgs.msg"].String = lambda data="": NS(data=data)
+    sys.modules["aiohttp"].WSMsgType = NS(TEXT="text")
+    monkeypatch.delitem(sys.modules, "mana_sim.game_node", raising=False)
+    mod = importlib.import_module("mana_sim.game_node")
+    yield mod
+    sys.modules.pop("mana_sim.game_node", None)
+
+
+def make_game(gn, mana_on=True):
+    """A Game with only the state the switch, "go to" and the page's input use."""
+    game = gn.Game.__new__(gn.Game)
+    game.mana_on = mana_on
+    game.keys = (0.0, 0.0, False, time.time())
+    game.path, game.goal, game.pose = [], None, (0.0, 0.0, 0.0, 0.0, 0.0)
+    game.nav = threading.RLock()
+    game.gate_out, game.gate_at = None, 0.0
+    game.sent, game.drv = (0.0, 0.0), (0.0, 0.0)
+    game.speed, game._key_wait = 0.0, None
+    game.notes, game.latency_ms = [], []
+    game.orbit, game.shared = g.Orbit(), [0.0] * 8
+    game.driver_pub, game.chair_pub = Pub(), Pub()
+    game.score = lambda: None
+    return game
+
+
+def going_to(game):
+    game.path = [(1.0, 0.0), (2.0, 0.0), (3.0, 0.0)]
+    game.goal = ("lobby", 0, 3.0, 0.0)
+
+
+def run_page(gn, game, msgs, then=None):
+    """The websocket handler for one page that sends msgs and closes; the Web's executor."""
+    web = gn.Web(game)
+    gn.web.WebSocketResponse = lambda **kw: FakeWS(msgs, then)
+
+    async def no_video(self, ws):
+        pass
+
+    with mock.patch.object(gn.Web, "send_loop", no_video):
+        asyncio.run(web.ws(None))
+    return web
+
+
+def test_mana_on_with_the_gate_silent_sends_zero(gn):
+    game = make_game(gn, mana_on=True)
+    game.keys = (1.0, 0.0, False, time.time())
+    game.gate_out, game.gate_at = (0.5, 0.1), time.time() - 1.0  # last heard 1 s ago
+    game.tick()
+    assert game.driver_pub.last() == (g.WALK_MPS, 0.0)  # the driver's command goes to MANA
+    assert game.chair_pub.last() == (0.0, 0.0)
+    game.on_gate(NS(linear=NS(x=0.3), angular=NS(z=0.1)))
+    assert game.chair_pub.last() == (0.3, 0.1)
+    game.tick()
+    assert game.chair_pub.last() == (0.3, 0.1)
+    game.mana_on = False
+    game.tick()
+    assert game.chair_pub.last() == (g.WALK_MPS, 0.0)
+
+
+def test_space_stops_go_to(gn):
+    game = make_game(gn, mana_on=False)
+    going_to(game)
+    game.tick()
+    assert game.chair_pub.last()[0] > 0  # driving the path
+    game.on_page({"t": "stop"})
+    game.tick()
+    assert game.chair_pub.last() == (0.0, 0.0)
+    assert game.path == [] and game.goal is None
+
+
+def test_a_closed_page_stops_go_to(gn):
+    game = make_game(gn, mana_on=False)
+    going_to(game)
+    run_page(gn, game, [{"t": "keys", "fwd": 0, "turn": 0}])
+    game.tick()
+    assert game.chair_pub.last() == (0.0, 0.0)
+    assert game.path == [] and game.goal is None
+
+
+def test_a_quiet_page_stops_go_to(gn):
+    game = make_game(gn, mana_on=False)
+    going_to(game)
+    game.keys = (0.0, 0.0, False, time.time() - 1.0)  # no keys for 1 s
+    game.tick()
+    assert game.chair_pub.last() == (0.0, 0.0) and game.path == []
+
+
+def test_a_slow_gazebo_call_does_not_hold_up_the_keys_and_calls_keep_their_order(gn):
+    game = make_game(gn)
+    release, order, seen = threading.Event(), [], {}
+
+    def slow_drop(kind):
+        release.wait(3.0)
+        order.append("drop")
+
+    game.drop = slow_drop
+    game.teleport = lambda where: order.append("start")
+    msgs = [{"t": "drop", "what": "box"}, {"t": "start", "where": "lobby"},
+            {"t": "keys", "fwd": 1, "turn": 0}, {"t": "mana", "on": False}]  # fmt: skip
+    t0 = time.time()
+    web = run_page(gn, game, msgs, then=lambda: seen.update(keys=game.keys, mana=game.mana_on))
+    assert time.time() - t0 < 1.0
+    assert seen["keys"][0] == 1.0 and seen["mana"] is False
+    assert order == []  # the drop still waiting
+    release.set()
+    web.pool.shutdown(wait=True)
+    assert order == ["drop", "start"]
+
+
+def test_a_failed_call_is_logged(gn):
+    game = make_game(gn)
+    game.clear_drops = mock.Mock(side_effect=RuntimeError("gazebo gone"))
+    FakeNode.log.reset_mock()
+    web = run_page(gn, game, [{"t": "clear"}])
+    web.pool.shutdown(wait=True)
+    assert "gazebo gone" in str(FakeNode.log.error.call_args)
+
+
+def test_bad_input_from_the_page_is_ignored(gn):
+    game = make_game(gn)
+    for m in [
+        {"t": "cam", "dyaw": float("nan"), "dpitch": float("inf"), "zoom": float("nan")},
+        {"t": "keys", "fwd": float("nan"), "turn": "x"},
+        {"t": "latency", "ms": float("inf")},
+        {"t": "latency", "ms": "x"},
+    ]:
+        game.on_page(m)
+    o = game.orbit
+    assert all(math.isfinite(v) for v in (o.yaw, o.pitch, o.dist))
+    assert game.keys[:2] == (0.0, 0.0) and game.latency_ms == []
+    for m in [{"t": "mana"}, {"t": "mana", "on": 0}, {"t": "mana", "on": "false"}]:
+        game.on_page(m)
+        assert game.mana_on is True
+    game.on_page({"t": "mana", "on": False})
+    assert game.mana_on is False
+
+
+LAUNCH = Path(__file__).resolve().parents[1] / "launch" / "game.launch.py"
+
+
+@pytest.mark.skipif(importlib.util.find_spec("launch_ros") is None, reason="needs ROS 2 launch")
+def test_the_launch_keeps_ros_and_gazebo_to_this_machine(monkeypatch):
+    from launch import LaunchContext
+
+    spec = importlib.util.spec_from_file_location("game_launch", LAUNCH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.delenv("GZ_PARTITION", raising=False)
+    monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "SUBNET")
+    ctx = LaunchContext()
+    for action in mod.isolation():
+        action.execute(ctx)
+    env = ctx.environment
+    assert env["ROS_AUTOMATIC_DISCOVERY_RANGE"] == "LOCALHOST"
+    assert env["GZ_PARTITION"].startswith("mana_game_")

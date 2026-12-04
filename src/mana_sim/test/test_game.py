@@ -48,6 +48,8 @@ def test_posture_changes_only_where_mana_allows():
     assert g.mode_allowed("stair", 0.0, 0.0, (True, 0.0, "Drop ahead, stop", 0))[0]
     assert g.mode_allowed("stair", 0.0, 0.0, (False, 0.3, "Stairs up", 1))[0]
     assert not g.mode_allowed("fly", 0.0, 0.0, level)[0]
+    for want in ("stand", "recline", "stair"):  # no drive request: MANA is not there
+        assert g.mode_allowed(want, 0.0, 0.0, None) == (False, "MANA is not answering")
 
 
 def test_the_chase_camera_sits_behind_and_above_looking_at_the_chair():
@@ -143,6 +145,14 @@ def test_the_access_key():
     assert not g.key_ok("abc", given="abd", cookie="")
     assert not g.key_ok(None, given="", cookie="")
     assert not g.key_ok("", given="", cookie="")
+    assert not g.key_ok("abc", given="äbc") and not g.key_ok("abc", cookie="\udcff")
+    assert g.key_ok("kéy", given="kéy")
+
+
+def test_numbers_from_the_page():
+    assert g.finite(1.5) == 1.5 and g.finite("2") == 2.0
+    for bad in (float("nan"), float("inf"), "x", None, [1]):
+        assert g.finite(bad, -1.0) == -1.0
 
 
 def test_a_path_through_a_door_on_a_map():
