@@ -1,0 +1,13 @@
+# gz transport -> ROS 2 for the sensors urdf/sahara_sensors.urdf.xacro adds to SAHARA, under the
+# names MANA reads. SAHARA's own topics are bridged by its own file
+# (sahara_bringup/config/gz_bridge.yaml). All ROS names are relative, so a namespace moves them.
+- {ros_topic_name: camera/image, gz_topic_name: /camera/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: camera/camera_info, gz_topic_name: /camera/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: depth/image, gz_topic_name: /depth/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: depth/camera_info, gz_topic_name: /depth/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/camera/image, gz_topic_name: /rear/camera/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/camera/camera_info, gz_topic_name: /rear/camera/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/depth/image, gz_topic_name: /rear/depth/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/depth/camera_info, gz_topic_name: /rear/depth/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: scan, gz_topic_name: /scan_raw, ros_type_name: sensor_msgs/msg/LaserScan, gz_type_name: gz.msgs.LaserScan, direction: GZ_TO_ROS}
+- {ros_topic_name: gps/fix, gz_topic_name: /gps/fix_raw, ros_type_name: sensor_msgs/msg/NavSatFix, gz_type_name: gz.msgs.NavSat, direction: GZ_TO_ROS}
