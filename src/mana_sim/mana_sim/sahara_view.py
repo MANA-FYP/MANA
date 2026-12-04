@@ -86,9 +86,45 @@ def solid(
     on_steps: sr.Settings,
     step_x: float | None,
 ) -> np.ndarray:
-    """surround.solid() of ground-frame points, with on_steps' floor (a flight's rise) from a step
-    up at step_x on (None: no step read ahead)."""
+    """surround.solid() of ground-frame points, with a flight's rise from a step up at step_x on
+    (None: no step read ahead): there the floor may be on_steps.min_height_m higher, and
+    on_steps.climb_per_m more for each metre past the step (the steps' nosings rise at the
+    flight's slope from its first riser, not from the chair's front)."""
     if step_x is None or not len(pts):
         return sr.solid(pts, fp, st)
     near = pts[:, 0] < step_x - BEFORE_M
-    return np.concatenate([sr.solid(pts[near], fp, st), sr.solid(pts[~near], fp, on_steps)])
+    far = pts[~near]
+    x, z = far[:, 0], far[:, 2]
+    floor = on_steps.min_height_m + on_steps.climb_per_m * np.maximum(x - step_x, 0.0)
+    xy = far[(z > floor) & (z < on_steps.top_m), :2]
+    xy = xy[sr.gap(xy, fp) > on_steps.self_m]
+    return np.concatenate([sr.solid(pts[near], fp, st), xy])
+
+
+DROP_M = 0.12  # the floor this much lower than the chair's own ground (and the slope below): a drop
+DROP_SLOPE = 0.12  # per metre out from the wheels: a 1:12 ramp down is not a drop
+DROP_REACH_M = 1.5  # drops further out than this from the wheels are left to the core
+
+
+def contact(arm: float, reversed_: bool, half_m: float = 0.371) -> sr.Footprint:
+    """Where the chair stands on the ground (wheels, or the tracks in stair mode), in the travel
+    frame: the footprint a drop must stay clear of."""
+    f = Fronts()
+    front = f.at(arm, reversed_, body=False)
+    back = f.at(arm, not reversed_, body=False)
+    half = half_m if arm < 0.5 else 0.2  # the tracks run 0.18 m each side of the middle
+    return sr.Footprint(front, back, half)
+
+
+def drops(pts: np.ndarray, fp: sr.Footprint) -> np.ndarray:
+    """The (N, 2) ground-plane points where the floor near the chair falls away: lower than the
+    chair's own ground by DROP_M and the slope, within DROP_REACH_M of where it stands. In
+    Gazebo (stairs.sdf, 5 Dec) the chair, turning round on the 1.4 m wide landing, drifted 0.4 m
+    sideways and towards the top step on its skid-steered wheels and fell off the landing: the
+    gate held a turn only for things that stand up, not for an edge."""
+    if not len(pts):
+        return np.zeros((0, 2))
+    xy = pts[:, :2]
+    out = sr.gap(xy, fp)
+    low = pts[:, 2] < -(DROP_M + DROP_SLOPE * out)
+    return xy[low & (out <= DROP_REACH_M)]

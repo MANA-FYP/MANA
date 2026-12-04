@@ -63,8 +63,10 @@ class FlightSettings:
     flat_pitch_rad: float = -0.80  # the chassis on level ground in stair mode (-45.9 degrees)
     level_rad: float = 0.05  # within this of flat_pitch_rad: the tracks lie flat
     flight_rad: float = 0.12  # further than this from it: on the flight
-    park_m: float = 0.4  # on from where the tracks lay flat again, before the wheels come down
+    park_m: float = 0.6  # on from where the tracks lay flat again, before the wheels come down
+    park_still_s: float = 1.5  # or, flat, the chair has not moved for this long (a stop)
     held_s: float = 1.5  # a turn held this long by the gate (a corner would touch): the other way
+    backoff_s: float = 3.0  # held both ways: back away this long at back_mps, then try again
 
 
 @dataclass(frozen=True)
@@ -110,11 +112,15 @@ class Flight:
         self.slow_since: float | None = None
         self.on_flight = False
         self.flat_xy: tuple[float, float] | None = None
+        self.still_since: float | None = None
+        self.flips = 0  # turns held one way, then the other
+        self.backoff_until = -math.inf
         self.last = ""  # the last thing done, for the log
 
     def _go(self, phase: str, s: Sensed) -> None:
         self.phase, self.since = phase, s.now
-        self.held_since = self.slow_since = None
+        self.held_since = self.slow_since = self.still_since = None
+        self.flips, self.backoff_until = 0, -math.inf
         self.start_xy = s.xy
         if phase in (TURN, FACE):
             self.target = _wrap(s.yaw + math.pi)
@@ -134,6 +140,7 @@ class Flight:
             self.held_since = s.now if self.held_since is None else self.held_since
             if s.now - self.held_since >= self.st.held_s:
                 self.side, self.held_since = -self.side, None  # round the other way
+                self.flips += 1
         else:
             self.held_since = None
         # the last part of the turn at a lower rate, so that it ends on the yaw
@@ -147,7 +154,13 @@ class Flight:
             self.on_flight, self.flat_xy = True, None
         elif self.on_flight and off <= st.level_rad:
             self.flat_xy = self.flat_xy or s.xy
-            return math.dist(self.flat_xy, s.xy) >= st.park_m
+            if abs(s.speed) > st.stall_mps:
+                self.still_since = None
+            else:
+                self.still_since = s.now if self.still_since is None else self.still_since
+            # far enough on, or standing (the core stopped it: an edge or something ahead)
+            still = self.still_since is not None and s.now - self.still_since >= st.park_still_s
+            return math.dist(self.flat_xy, s.xy) >= st.park_m or still
         elif off > st.level_rad:
             self.flat_xy = None
         return False
@@ -176,7 +189,12 @@ class Flight:
                     self._go(DRIVE, s)
                     return Plan(fwd, turn, "drive", False, DRIVE)
                 return Plan(0.0, 0.0, "drive", False, p)
+            if s.now < self.backoff_until:  # held both ways round: back away from it
+                return Plan(-st.back_mps, 0.0, "drive", False, p)
             done, w = self._turned(s)
+            if not done and self.flips >= 2:
+                self.flips, self.backoff_until = 0, s.now + st.backoff_s
+                return Plan(-st.back_mps, 0.0, "drive", False, p)
             if not done:
                 return Plan(0.0, w, "drive", False, p)
             self._go(BACK if p == TURN else DRIVE, s)

@@ -158,3 +158,29 @@ def test_the_gate_lets_tracks_go_at_their_speed_only_with_tracks_mps():
     assert gate((0.3, 0.0), 0.0, (fl.TRACKS, True, 1.0), 0.0, 0.1, lim) == (0.0, 0.0)
     slow = (fl.TRACKS, False, 0.05)  # 5% of 1.2 m/s
     assert gate((0.1, 0.0), 0.0, slow, 0.0, 0.1, lim) == (0.06, 0.0)
+
+
+def test_flat_on_the_landing_and_stopped_by_the_core_parks_there():
+    """A short landing: the core stops the chair for its far edge before park_m; standing flat
+    on the tracks it parks there (else the flight waited for distance it could not go)."""
+    c = Chair()
+    c.f.phase, c.status = fl.CLIMB, "STAIR"
+    c.pitch = math.radians(-14.0)
+    c.step(request=(fl.TRACKS, False, UP))
+    c.pitch = ST.flat_pitch_rad
+    for _ in range(5):
+        c.step(request=(fl.TRACKS, False, UP))
+    p = None
+    for _ in range(int(ST.park_still_s / 0.1) + 3):
+        p = c.step(driver=(0.3, 0.0), request=(fl.TRACKS, True, "Drop ahead, stopping"))
+        c.speed = 0.0
+        c.x -= 0.0
+    assert p.phase == fl.TOP and p.mode == "drive"
+
+
+def test_a_turn_held_both_ways_backs_away_and_tries_again():
+    c = Chair()
+    c.step(request=(fl.TRACKS, False, UP))
+    plans = [c.step(request=(fl.TRACKS, False, UP), held=True) for _ in range(60)]
+    assert any(p.forward < 0.0 and p.turn == 0.0 for p in plans)  # backed away
+    assert plans[-1].phase == fl.TURN

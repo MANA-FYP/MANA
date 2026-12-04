@@ -83,3 +83,39 @@ def test_distances_reach_the_core_from_the_chairs_own_front():
     assert abs(sv.to_core(2.0, 0.50, f.at(0.0, False, body=False), 0.29) - 2.382) < 1e-6
     # half into stair mode: half way between the two fronts
     assert abs(f.at(0.5, True, body=True) - 0.92) < 1e-6
+
+
+def test_an_edge_beside_the_wheels_holds_a_turn():
+    """Gazebo, stairs.sdf, 5 Dec: turning round on the 1.4 m wide landing the chair drifted 0.4 m
+    sideways on its skid-steered wheels and fell off it; the gate held turns only for things
+    that stand up. The landing's edge 0.05 m beside the wheels' corner holds the turn now."""
+    fp = sv.contact(0.0, False)
+    # the floor beyond the landing's side edge, 1.4 m below, from y = 0.42 m out
+    beyond = np.array([(x, y, -1.4) for x in np.linspace(-0.6, 0.6, 13) for y in (0.42, 0.6, 0.8)])
+    floor = np.array([(x, y, 0.0) for x in np.linspace(-1, 1, 11) for y in np.linspace(-1, 0.4, 8)])
+    low = sv.drops(np.concatenate([beyond, floor]), fp)
+    assert len(low) == len(beyond)
+    st = sr.Settings()
+    assert sr.hold(low, fp, 0.0, 0.4, st)[1] == 0.0  # the turn is held
+    assert sr.hold(sr.solid(np.concatenate([beyond, floor]), FP, ST), fp, 0.0, 0.4, st)[1] == 0.4
+    # a ramp down at 1:12 is not an edge
+    ramp = np.array([(x, 0.0, -x / 12.0) for x in np.linspace(0.5, 1.5, 11)])
+    assert len(sv.drops(ramp, fp)) == 0
+
+
+def test_the_ground_footprint_follows_the_posture_and_the_way():
+    assert sv.contact(0.0, False).front_m == 0.408 and sv.contact(0.0, True).front_m == 0.399
+    tracks_up = sv.contact(1.0, True)  # climbing backwards: the tracks' end 0.92 m ahead
+    assert tracks_up.front_m == 0.92 and tracks_up.rear_m == 0.24 and tracks_up.half_m == 0.2
+
+
+def test_the_flights_rise_counts_from_its_first_riser_not_the_chairs_front():
+    """Gazebo, stairs.sdf, 5 Dec: at the riser, the tracks coming down, the footprint reaches 1.34 m
+    back (the backrest leaning back) and the steps past it, 0.7 m up, were "something in the path"
+    to the all-round view: the core stopped the chair twice while its tracks came down."""
+    fp = sr.Footprint(1.34, 0.80, 0.371)  # going backwards, half into stair mode
+    steps = flight(first_x=0.44)  # the first riser at the rear wheels
+    xy = sv.solid(steps, fp, ST, STEPS, 0.44)
+    assert len(xy) == 0
+    old_floor_from_front = sr.solid(steps, fp, STEPS)  # what the view did
+    assert len(old_floor_from_front) > 0

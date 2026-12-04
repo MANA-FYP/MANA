@@ -49,6 +49,8 @@ from mana_sim.robot_gate import GateLimits, gate
 from mana_sim.robot_gate_node import RobotGate
 
 ARM_JOINT = "rear_arm_left_joint"
+STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was seen
+TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
 
 
 class SaharaGate(RobotGate):
@@ -99,7 +101,7 @@ class SaharaGate(RobotGate):
             min_height_m=p("tracks_rise_m", 0.28).value,
             climb_per_m=p("tracks_climb_per_m", 0.7).value,
         )
-        self.step = None  # (time, x where a step up begins in the travel frame)
+        self.step = None  # (time, x, y in odometry) where a step up was read to begin
         self.fronts = sv.Fronts()
         # the core's front ahead of its 3D camera (config: front_wheels_m less depth_camera_m)
         self.core_lead_m = p("core_lead_m", 0.29).value
@@ -114,6 +116,7 @@ class SaharaGate(RobotGate):
         self.mode_sent, self.mode_at = "", -math.inf
         self.heights: dict[str, float] = {}
         self.solid = (-math.inf, np.zeros((0, 2)), False)  # (time, travel-frame points, reversed)
+        self.drops = (-math.inf, np.zeros((0, 2)), False)  # the same for edges (sahara_view.drops)
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
         self.flight_pub = pub(String, "flight", 10)
@@ -172,7 +175,10 @@ class SaharaGate(RobotGate):
             # where the step begins, in the travel frame: from the distance as measured
             d = m.distance_m - self.core_lead_m + self.fronts.at(self.arm, self.reversed, False)
             at = sv.step_ahead(m.ground, d, m.step_height_m, 0.0)
-            self.step = None if at is None else (self.now(), at)
+            if at is not None:  # kept where it is on the ground, for when it is out of sight
+                yaw = self.yaw + (math.pi if self.reversed else 0.0)
+                wx, wy = self.xy[0] + at * math.cos(yaw), self.xy[1] + at * math.sin(yaw)
+                self.step = (self.now(), wx, wy)
 
     def on_joints(self, m: JointState) -> None:
         if ARM_JOINT in m.name and self.arm_max > 0.0:
@@ -246,6 +252,18 @@ class SaharaGate(RobotGate):
             a = sr.Footprint(max(a.front_m, b.front_m), max(a.rear_m, b.rear_m), a.half_m)
         return sr.Footprint(a.rear_m, a.front_m, a.half_m) if self.reversed else a
 
+    def step_x(self, now: float) -> float | None:
+        """Where the step up last read begins, ahead in the travel frame now: from where it was
+        seen on the ground (odometry), for STEP_KEEP_S, so that it still counts at the riser
+        and while the tracks come down, out of the camera's sight; None once behind."""
+        if self.step is None or not 0.0 <= now - self.step[0] <= STEP_KEEP_S:
+            return None
+        yaw = self.yaw + (math.pi if self.reversed else 0.0)
+        ahead = (self.step[1] - self.xy[0]) * math.cos(yaw) + (
+            self.step[2] - self.xy[1]
+        ) * math.sin(yaw)
+        return ahead if ahead > -0.5 else None
+
     def report(self) -> None:
         """The SURROUND report in the travel frame: the points in the ground's frame, turned
         round while the chair goes backwards, so that solid() reads the flight's rise ahead."""
@@ -257,9 +275,9 @@ class SaharaGate(RobotGate):
         if self.reversed:
             pts = sv.flip(pts)
         fp, st = self.footprint(), self.settings()
-        step = self.step if self.step is not None and now - self.step[0] <= 0.5 else None
-        xy = sv.solid(pts, fp, st, self.sst_tracks, None if step is None else step[1])
+        xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now))
         self.solid = (now, xy, self.reversed)
+        self.drops = (now, sv.drops(pts, sv.contact(self.arm, self.reversed)), self.reversed)
         found = sr.report(xy, fp, st)
         pose = self.pose_at(now)
         if pose is not None:
@@ -303,7 +321,21 @@ class SaharaGate(RobotGate):
         at, xy, rev = self.solid
         if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
             fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
-        self.held = why == sr.HELD_TURN
+        at, low, rev = self.drops
+        if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
+            # an edge beside or behind: no move that brings the wheels or the tracks nearer it.
+            # Going down a flight the chair goes over the top edge on purpose: forward is left
+            # to the core (its yes) and only the turn is checked
+            down = plan.phase in (fl.DEPLOY_DOWN, fl.DESCEND, fl.FOOT)
+            f2, t2, why2 = sr.hold(low, sv.contact(self.arm, self.reversed), fwd, turn, self.sst)
+            if down:
+                f2 = fwd
+            if (f2, t2) != (fwd, turn):
+                fwd, turn, why = f2, t2, why or why2.replace("touch something", "go over an edge")
+        self.held = why in (
+            sr.HELD_TURN,
+            sr.HELD_TURN.replace("touch something", "go over an edge"),
+        )
         if turn and self.flight.pitched(self.pitch, stair):
             turn, why = 0.0, why or "turn held: on the tracks"
         self.sent = (fwd, turn)
