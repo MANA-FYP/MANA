@@ -28,6 +28,8 @@ ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=room_305 with
 | `rate` | `15` | the RGB-D cameras' frame rate |
 | `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself |
 | `torch_path` | | a folder of Python packages with torch, for the classifiers only |
+| `detector_weights` | | object detector (YOLO) on the front camera, reports on `/mana_front/obstacle` |
+| `glass_weights` | | glass segmentation weights for the detector (glass doors and walls) |
 
 ## Topics
 
@@ -102,3 +104,14 @@ behind it, 0.371 m each side.
 | IMU | the delivered one (`/sahara/imu`) | |
 
 There is no rider in the model: nothing stands for the rider's legs in front of the front camera.
+
+## What the gate checks besides the core
+
+- A detector report reaches the core only when a 3D source (a 3D camera reader or the all-round
+  view) also has something in the path within 1 m; glass always (the 3D cameras see through it).
+  A detector alone mistook the corridor floor for a bed and stopped the chair in Gazebo.
+- People walking (all-round view, `surround.Tracker`): a cluster counts as a walker once it has
+  walked 0.15 m; its velocity is a line fit over the last second (one leg's swing is not a turn);
+  clusters in the shadow of something nearer are dropped. A walker is checked against the move the
+  driver asks for: a chair asked to stand is not stopped for people passing it.
+- Edges beside the wheels hold a turn; no turning on the tracks while the chassis is pitched.
