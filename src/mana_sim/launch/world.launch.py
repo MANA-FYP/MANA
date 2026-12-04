@@ -27,6 +27,7 @@ ros2 run mana_core core_node --ros-args --params-file <mana_sim share>/config/co
 import os
 import shutil
 import tempfile
+import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -99,6 +100,24 @@ def world_file(world: str, share: str) -> str:
     return named if plain and os.path.isfile(named) else world
 
 
+def world_name(world: str) -> str:
+    """The name inside the world file, which Gazebo's services are under (/world/<name>/...). A
+    world that cannot be read here (one Gazebo finds on its own path) keeps the route's name."""
+    try:
+        found = ET.parse(world).getroot().find("world")
+    except (OSError, ET.ParseError):
+        found = None
+    return found.get("name", "mana_route") if found is not None else "mana_route"
+
+
+def unpause(world: str) -> TimerAction:
+    """The window sometimes starts paused: make sure the simulation runs."""
+    service = f"/world/{world_name(world)}/control"
+    cmd = ["gz", "service", "-s", service, "--reqtype", "gz.msgs.WorldControl"]
+    cmd += ["--reptype", "gz.msgs.Boolean", "--timeout", "3000", "--req", "pause: false"]
+    return TimerAction(period=8.0, actions=[ExecuteProcess(cmd=cmd)])
+
+
 def gazebo(context):
     """Gazebo, with the window or headless. sensors:=false starts it on the world with no cameras
     and no lidar (a machine with no GPU), which is made only then."""
@@ -125,7 +144,10 @@ def gazebo(context):
             + os.environ.get("GZ_SIM_RESOURCE_PATH", "")
         )
     return [
-        ExecuteProcess(cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env)
+        ExecuteProcess(
+            cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env
+        ),
+        unpause(world),
     ]
 
 
@@ -217,28 +239,6 @@ def generate_launch_description():
                 models + os.pathsep + os.environ.get("GZ_SIM_RESOURCE_PATH", ""),
             ),
             OpaqueFunction(function=gazebo),
-            # the window sometimes starts paused: make sure the simulation runs
-            TimerAction(
-                period=8.0,
-                actions=[
-                    ExecuteProcess(
-                        cmd=[
-                            "gz",
-                            "service",
-                            "-s",
-                            "/world/mana_route/control",
-                            "--reqtype",
-                            "gz.msgs.WorldControl",
-                            "--reptype",
-                            "gz.msgs.Boolean",
-                            "--timeout",
-                            "3000",
-                            "--req",
-                            "pause: false",
-                        ],
-                    )
-                ],
-            ),
             # started again if it dies: the drive plugins keep the last command they got, so
             # without the bridge the host cannot stop the chair (#85)
             Node(
