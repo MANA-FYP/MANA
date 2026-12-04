@@ -4,11 +4,11 @@ real models (cars, a bus, bicycles, trees, lamp posts, people, desks, chairs) fr
     python3 -m mana_sim.campus_fetch ~/sim/campus5_models          # the models, once
     python3 -m mana_sim.campus_world --models ~/sim/campus5_models --out /tmp/campus5
     GZ_SIM_RESOURCE_PATH=~/sim/campus5_models:/tmp/campus5 gz sim /tmp/campus5/campus5.sdf
-    python3 -m mana_sim.campus_traffic          # the moving car and cyclist, beside the world
+    python3 -m mana_sim.campus_traffic          # the moving cars and cyclist, beside the world
 
 The generator writes <out>/campus5.sdf, the building and ground meshes with their textures
 (<out>/campus5_meshes), one occupancy map per level for Nav2 (<out>/maps) and the named
-destinations (<out>/destinations.yaml). Without --models it still writes the maps, the
+destinations (<out>/maps/destinations.yaml). Without --models it still writes the maps, the
 destinations and a world in which each real model is a plain box of its size (for tests).
 docs/campus5_world.md describes the place; config/campus5 holds the maps and destinations.
 
@@ -440,6 +440,7 @@ def outdoors(s: Site) -> None:
         s.solid(M, g, *r, 0.0, KERB, "kerb", top="paving", skip="b")
     for a, b, ya, yb in cuts_far:
         s.ramp(M, g, a, b, ya, yb, KERB, 0.0, "y")
+        s.occupied += [(0, a - 0.05, a + 0.05, ya, yb), (0, b - 0.05, b + 0.05, ya, yb)]  # sides
         m.box(g, a + 0.2, b - 0.2, yb - 0.6, yb - 0.02, 0.0, 0.002, "yellow")
     # the plaza (pavement, paths, lawns) a kerb above the road, cut for the curb cuts
     cuts = [(c - CUT_HALF, c + CUT_HALF, ROAD_Y[1], ROAD_Y[1] + CUT_RUN) for c in CROSSINGS]
@@ -449,6 +450,7 @@ def outdoors(s: Site) -> None:
         s.solid(M, g, *r, 0.0, KERB, "kerb", top="paving", skip="b")
     for a, b, ya, yb in cuts:
         s.ramp(M, g, a, b, ya, yb, 0.0, KERB, "y")
+        s.occupied += [(0, a - 0.05, a + 0.05, ya, yb), (0, b - 0.05, b + 0.05, ya, yb)]  # sides
         m.box(g, a + 0.2, b - 0.2, ya + 0.02, ya + 0.6, 0.0, 0.002, "yellow")
     s.ramp(M, g, CAR_RAMP[0], CAR_RAMP[1], CAR_RAMP[2], CAR_RAMP[3], 0.0, KERB, "x")
     # lawns (flush with the paving; the robot may drive on them)
@@ -494,7 +496,9 @@ def outdoors(s: Site) -> None:
     s.occupied.append((0, px0 - 0.1, px0 + 0.1, CAR_RAMP[3], cy1))
     s.occupied.append((0, cx0, px0, cy1 - 0.1, cy1 + 0.1))
     s.occupied.append((0, cx0 - 0.1, cx0 + 0.1, ROAD_Y[1], cy1))
-    s.free.append((0, CAR_RAMP[0] - 0.2, CAR_RAMP[1], CAR_RAMP[2], CAR_RAMP[3]))
+    rx0, rx1, ry0, ry1 = CAR_RAMP
+    s.free.append((0, rx0 - 0.2, rx1, ry0 + 0.1, ry1 - 0.1))
+    s.occupied += [(0, rx0, rx1, ry0 - 0.05, ry0 + 0.1), (0, rx0, rx1, ry1 - 0.1, ry1 + 0.05)]
     s.occupied.append((0, x0, x1, Y_EXT[0], FAR_PAVE_Y[0] - 3.0))  # the far side's lawn
     s.occupied.append((0, x0, px0 - 0.1, cy1, Y_EXT[1]))
 
@@ -524,6 +528,7 @@ def entrance(s: Site) -> None:
     s.occupied.append((0, 16.5, px1, py0 - 0.32, py0 + 0.05))  # the steps
     s.occupied.append((0, px1 - 0.05, px1 + 0.1, py0, 3.6))  # the platform's open edges
     s.occupied.append((0, px1 - 0.05, px1 + 0.1, 5.4, py1))
+    s.occupied.append((0, px1, px1 + 3.6, 3.5, 3.65))  # the ramp's open south side
     s.places["entrance_main"] = place(0, 20.5, 4.5, math.pi / 2, "entrance")
     s.places["entrance_ramp_foot"] = place(0, px1 + 4.4, 4.5, math.pi, "ramp")
     s.places["entrance_steps_top"] = place(0, 22.5, 3.4, -math.pi / 2, "steps (hazard)")
@@ -787,10 +792,9 @@ def floor_slab(s: Site, k: int) -> None:
     s.occupied.append((k, STAIR[0], STAIR[1], STAIR[2], LANDING_Y))
 
 
-def wall(s, g, x0, x1, y0, y1, z0, z1, mat="paint", outer=None):
-    """An interior wall (or an exterior one with `outer` facing outward)."""
+def wall(s, g, x0, x1, y0, y1, z0, z1, mat="paint"):
+    """A wall of the building (no top or bottom faces drawn)."""
     s.solid("building", g, x0, x1, y0, y1, z0, z1, mat, skip="tb")
-    del outer
 
 
 def wall_with_doors(s, g, axis, at, a, b, doors, z0, z1, mat="paint", t=INT_T):
@@ -2111,6 +2115,18 @@ def write(out: Path, models: Path | None, lights="none", photo=False, shadows=Fa
     return s
 
 
+def missing_models(models: Path) -> list:
+    """The keys of campus_fetch.MODELS not fetched into `models` (no SOURCES.json entry or no
+    model.sdf in its folder)."""
+    import json
+
+    from mana_sim.campus_fetch import MODELS
+
+    f = models / "SOURCES.json"
+    sources = json.loads(f.read_text()) if f.exists() else {}
+    return [k for k in MODELS if k not in sources or not (models / k / "model.sdf").exists()]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Write the 5-floor campus world.")
     ap.add_argument("--out", type=Path, required=True)
@@ -2121,14 +2137,14 @@ def main(argv=None) -> int:
         default="none",
         help="indoor point lights (one a room and three a corridor, or the corridors' only); "
         "with them the robot's sensors ran the lab PC at 0.42 to 0.46 of real time indoors, "
-        "without at 0.65 (the sun and the ambient light the rooms then)",
+        "without at 0.74 indoors and 0.82 on the plaza (the sun and the ambient light the rooms)",
     )
     ap.add_argument("--photo", action="store_true", help="add a free camera on /photo (stills)")
     ap.add_argument(
         "--shadows",
         action="store_true",
-        help="the sun casts shadows: looks better, but the robot's sensors then ran the lab PC "
-        "at 0.14 of real time (0.57 without)",
+        help="the sun casts shadows: looks better, but with the lamps on too the robot's sensors "
+        "ran the lab PC at 0.14 of real time on the plaza (0.57 lamps only, 0.82 neither)",
     )
     ap.add_argument("--maps-only", action="store_true", help="only the maps and destinations")
     a = ap.parse_args(argv)
@@ -2137,8 +2153,10 @@ def main(argv=None) -> int:
         write_maps(s, a.out)
         write_destinations(s, a.out / "destinations.yaml")
         return 0
-    if a.models is not None and not (a.models / "SOURCES.json").exists():
-        ap.error(f"{a.models} has no SOURCES.json: run mana_sim.campus_fetch first")
+    if a.models is not None:
+        missing = missing_models(a.models)
+        if missing:
+            ap.error(f"{a.models} lacks {', '.join(missing)}: run mana_sim.campus_fetch again")
     write(a.out, a.models, a.lights, a.photo, a.shadows)
     if a.models is not None:
         shutil.copy(a.models / "SOURCES.json", a.out / "SOURCES.json")

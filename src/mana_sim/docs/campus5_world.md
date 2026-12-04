@@ -25,7 +25,7 @@ Frame: x east, y north, metres; the road surface is z = 0, the plaza 0.15 m abov
 
 | Part | Where | What |
 |---|---|---|
-| Road | y -14 to -6, x -70 to 95 | two 4 m lanes, asphalt, edge lines, dashed centre line; two cars drive west along it and stop for people on a crossing |
+| Road | y -14 to -6, x -70 to 95 | two 4 m lanes, asphalt, edge lines, dashed centre line; two cars drive west along it, keep their distance, and stop for people or the robot on a crossing or close ahead in their lane |
 | Zebra crossings | x 12 and x 60 | 4 m stripes; a 3 m curb cut (1:12) with tactile paving at each end; signals at x 60 |
 | Kerbs | y -6 and y -14 | 0.15 m drops everywhere else (a hazard) |
 | Car park | x -50 to -14, y -6 to 16, at road level | 22 bays, 14 cars (hatchbacks, SUV, Prius, pickup), cones; a pedestrian ramp up to the plaza at x -14, y 2 to 4.5 |
@@ -82,7 +82,7 @@ were not checked on camera, and the robot did not drive in or out under its own 
 `config/campus5/level<k>.yaml` (Nav2 map_server, 5 cm cells) for levels 0 to 4 (floors 1 to 5) and
 5 (the roof), made from the world's geometry: every wall, slab edge, stair and model box that
 reaches 0.05 to 1.9 m above the level's floor is occupied, and so are the stair voids, the kerbs
-except the curb cuts, the entrance step, and the road except the zebra crossings (the robot is
+except the curb cuts, the open sides of the curb cuts and ramps, the entrance step, and the road except the zebra crossings (the robot is
 meant to cross there). The lift's cabin is free on every level. People and floor clutter are not
 in the maps. `config/campus5/destinations.yaml` names the rooms (`room_305`), toilets, lift doors
 (`lift_3`), stairwell doors, hazards, the entrances, the bus stop, the car park and the roof, each
@@ -118,9 +118,19 @@ as a walking `male_visitor` with it froze the rendering, and with it the simulat
 
 All from Gazebo Fuel (fuel.gazebosim.org), downloaded without an account by `campus_fetch`, which
 reads each model's licence from Fuel and refuses anything but CC0 1.0 or CC BY 4.0, and records
-owner, name, version and licence in `SOURCES.json` beside the models. The CC BY 4.0 models are
-used with attribution to their Fuel owners below; `campus_fetch` changes them only by pointing
-their SDF at their own folder and copying their textures beside their meshes.
+owner, name, version, licence and link in `SOURCES.json` beside the models. Each model's page is
+`https://fuel.gazebosim.org/1.0/<owner>/models/<model>` (spaces as `%20`), for example
+https://fuel.gazebosim.org/1.0/OpenRobotics/models/Prius%20Hybrid. Licences:
+CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/) and CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/); the CC BY 4.0 models below are by the Fuel owner
+named with them.
+
+Changes made to the models: `campus_fetch` points each model's SDF at its own folder
+(`model://<key>/`) and copies its textures beside its meshes; the generator draws the `desk`
+model at 1.35 times its size (1.5 for the teacher's desk), copies the models' visuals into the
+world with their poses (collisions replaced by boxes of their size), and makes the grass texture
+from the CC BY `Grass Plane` photograph with its green channel raised by 12 %. Nothing else is
+changed.
 
 | Key | Fuel owner / model | Licence |
 |---|---|---|

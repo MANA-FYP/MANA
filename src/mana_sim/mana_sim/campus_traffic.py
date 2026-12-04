@@ -18,6 +18,7 @@ LOOK_AHEAD = 14.0  # m: a car stops if its way is blocked this close ahead
 STOP_SHORT = 3.0  # m before the crossing's near edge
 CROSSING_HALF = 2.0  # zebra stripes are 4 m wide
 KERB_MARGIN = 1.0  # a walker this close to the road at a crossing is about to step onto it
+LANE_AHEAD = 10.4  # m from a car's origin: its front (2.6 m), the next car's back (2.5 m), 5 m
 
 
 def on_crossing(x: float, y: float) -> float | None:
@@ -31,9 +32,12 @@ def on_crossing(x: float, y: float) -> float | None:
     return None
 
 
-def blocked(mv: Mover, dist: float, others: list) -> bool:
-    """Whether the car at `dist` along its line must wait: something on a crossing ahead
-    (within LOOK_AHEAD of its stop line), or in its lane ahead."""
+def blocked(mv: Mover, dist: float, others: list, vehicles: list = ()) -> bool:
+    """Whether the car at `dist` along its line must wait: something (`others`: walkers, the
+    robot) on a crossing ahead within LOOK_AHEAD of its stop line, or anything (`others` or
+    `vehicles`, the other cars' positions) in its lane from its origin to LANE_AHEAD ahead.
+    The car's front is at most 2.6 m ahead of its origin, so the lane check starts at the
+    origin; the other cars only count in the lane."""
     if not mv.car:
         return False
     x, y, yaw = mover_pose(mv, dist)
@@ -45,9 +49,10 @@ def blocked(mv: Mover, dist: float, others: list) -> bool:
             ahead = (c - x) * hx - CROSSING_HALF - STOP_SHORT
             if 0.0 <= ahead <= LOOK_AHEAD:
                 return True
+    for ox, oy in list(others) + list(vehicles):
         along = (ox - x) * hx + (oy - y) * hy
         across = -(ox - x) * hy + (oy - y) * hx
-        if 2.0 <= along <= 2.0 + LOOK_AHEAD * 0.6 and abs(across) <= 1.8:
+        if 0.0 <= along <= LANE_AHEAD and abs(across) <= 1.8:
             return True
     return False
 
@@ -69,8 +74,10 @@ class Traffic:
         self.t = t
         people = [w.where(t) for w in self.walkers] + list(robots)
         out = []
+        cars = {m.name: mover_pose(m, self.dist[m.name])[:2] for m in self.movers if m.car}
         for mv in self.movers:
-            if not blocked(mv, self.dist[mv.name], people):
+            vehicles = [xy for name, xy in cars.items() if name != mv.name]
+            if not blocked(mv, self.dist[mv.name], people, vehicles):
                 self.dist[mv.name] += mv.speed * dt
             x, y, yaw = mover_pose(mv, self.dist[mv.name])
             out.append((mv.name, x, y, mv.z, yaw))
