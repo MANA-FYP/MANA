@@ -21,6 +21,9 @@ Arguments:
               two-sensor rule for stairs. Without them the core has the 3D camera alone, stops
               at a step and never asks for the tracks by itself
   torch_path  a folder of Python packages with torch, added to the classifiers' path only
+  detector_weights, glass_weights  the RGB object detector on the front camera (people named as
+              people, mana_perception detector_node) and its glass model (a closed glass door,
+              which the 3D cameras and the lidar see through); needs ultralytics and torch
 
 Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /cmd_vel and /odom):
   /cmd_vel_driver    geometry_msgs/Twist   the driver (keyboard, Nav2, a script): forward is the
@@ -141,6 +144,7 @@ def setup(context):
         k: LaunchConfiguration(k).perform(context)
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "rate", "models")
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
+        + ("detector_weights", "glass_weights")
     }
     share = get_package_share_directory("mana_sim")
     bring = get_package_share_directory("sahara_bringup")
@@ -224,7 +228,32 @@ def setup(context):
             )
     if with_mana or shadow:
         out += mana_nodes(params, shadow, a["stairs_weights"], a["torch_path"])
+        out += detector(a["detector_weights"], a["glass_weights"], a["torch_path"])
     return out
+
+
+def detector(weights: str, glass: str, torch_path: str) -> list:
+    """The object detector on the front camera, its reports through the gate (the front
+    camera's, passed on while the chair goes forwards)."""
+    if not weights:
+        return []
+    path = os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), torch_path) if p)
+    prm = {"use_sim_time": True, "weights": weights, "rate_hz": 5.0, "glass_weights": glass}
+    prm.update(camera_height_m=0.95, camera_pitch_rad=0.4, path_half_m=0.62)
+    return [
+        Node(
+            package="mana_perception",
+            executable="detector_node",
+            output="screen",
+            parameters=[prm],
+            additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "2"},
+            remappings=[
+                ("camera/image", "/camera/color/image_raw"),
+                ("camera/camera_info", "/camera/color/camera_info"),
+                ("obstacle", "/mana_front/obstacle"),
+            ],
+        )
+    ]
 
 
 def mana_nodes(params: str, shadow: bool, weights: str, torch_path: str = "") -> list:
@@ -309,6 +338,8 @@ def generate_launch_description():
         "yaw": "",
         "stairs_weights": "",
         "torch_path": "",
+        "detector_weights": "",
+        "glass_weights": "",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]
