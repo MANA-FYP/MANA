@@ -236,6 +236,29 @@ def test_a_clock_that_went_back_ends_the_kept_yes():
     assert not drive.core.down_ok
 
 
+@pytest.mark.parametrize(
+    "pitch, seconds",
+    [(None, 20.0), (-0.1, 20.0), (0.0, 1.8)],
+    ids=["motion-quiet", "nose-up", "level-under-level_hold_s"],
+)
+def test_a_kept_yes_lapses_off_its_flight_as_a_yes_in_use_does(pitch, seconds):
+    """Kept for the way not driven, the yes lapses down_forget_s after the device was last nose
+    down for that way: a quiet motion sensor, or ground never level for level_hold_s, must not
+    carry it to the next stairs down (second review of #388)."""
+    drive = down_a_flight()
+    drive.ahead = {Source.CAMERA: (Ground.FLAT,), Source.DEPTH_CAMERA: (Ground.FLAT,)}
+    drive.core.look(True)
+    drive.pitch = pitch
+    drive.run(seconds)
+    stairs = (Ground.STAIRS_DOWN, 0.3, 0.17)
+    drive.ahead = {Source.CAMERA: stairs, Source.DEPTH_CAMERA: stairs}
+    drive.pitch = 0.4  # nose down again, at stairs down
+    drive.run(0.2)
+    drive.core.look(False)
+    d = drive.core.tick(drive.t)
+    assert (d.stop, d.reason) == (True, ASK_DOWN)
+
+
 def monitor_down_a_flight():
     monitor = TwoWayMonitor(None, AHEAD, BEHIND)
     monitor.check(1.0, True, 0.0, asking=True)
@@ -260,6 +283,19 @@ def test_a_no_or_a_stop_takes_the_monitor_s_kept_yes_back(command):
     monitor = monitor_down_a_flight()
     monitor.look(True)
     monitor.on_command(command, 1.0)
+    monitor.look(False)
+    assert not monitor.said_yes and not monitor.foot_ok
+
+
+def test_the_monitor_s_kept_yes_ends_at_a_landing_as_the_core_s_does():
+    monitor = monitor_down_a_flight()
+    monitor.look(True)
+    for i in range(1, 31):  # level for 3 s, looking behind
+        t = 1.0 + i / 10
+        monitor.on_motion(MotionReport(t, 1.0, 0.0, 0.0))
+        monitor.check(t, False, 0.3)
+    monitor.on_motion(MotionReport(4.1, 1.0, 0.4, 0.0))  # nose down again
+    monitor.check(4.1, False, 0.3)
     monitor.look(False)
     assert not monitor.said_yes and not monitor.foot_ok
 

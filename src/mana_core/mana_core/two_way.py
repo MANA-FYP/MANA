@@ -12,7 +12,10 @@ without it DecisionCore and Monitor are as they were.
 The way changes at the first request for it, so a stop for that way is never decided late. A yes
 to stairs down stays with the way it was given while the device is pitched on that flight: one
 request the other way and back must not stop it half-way down. Off a flight a change of way drops
-it, and the user is asked again.
+it, and the user is asked again. Kept for the way not driven, it lapses down_forget_s after the
+device was last nose down for that way, as a yes in use does once its stairs are out of sight, and
+at a landing: a quiet motion sensor, or ground never level for long, must not carry it to other
+stairs.
 
 Pure Python, no ROS.
 """
@@ -155,6 +158,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         )
         self._start(rear)
         self._left_at = 0.0  # travelled_m when the way not driven was left
+        self._kept_at = -math.inf  # when the device was last nose down for the way not driven
 
     def on_ground(self, report, behind: bool = False) -> None:
         with self._view(behind):
@@ -176,7 +180,11 @@ class TwoWayCore(_TwoWay, DecisionCore):
         if now < self.now:  # the clock went back: what was kept for the other way is gone
             self._other["down_ok"] = False
         decision = super().tick(now)
-        if self._level_held():  # a landing or the bottom: the next flight is asked again
+        m = self.motion if self._ok(self.motion) else None
+        if m is not None and -m.pitch_rad > self.limits.level_rad:  # mirrored: the way not driven
+            self._kept_at = now
+        # a landing or the bottom, or off that flight for down_forget_s: asked again (#388)
+        if self._level_held() or not now - self._kept_at <= self.limits.down_forget_s:
             self._other["down_ok"] = False
         return decision
 
@@ -190,6 +198,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         left, self._left_at = self._left_at, self.travelled_m
         self._swap()
         self.behind = behind
+        self._kept_at = self.now
         self._seen_at.update(faults)
         # a held edge stays as far off as it was when left: the device has only gone away from it
         gone = self.travelled_m - left
@@ -218,6 +227,7 @@ class TwoWayMonitor(_TwoWay, Monitor):
     def __init__(self, limits=None, mount=None, rear_mount=None):
         super().__init__(limits, mount)
         self._start(rear_mount or self.mount)
+        self._kept_at = -math.inf  # as the core's
 
     def on_ground(self, report, behind: bool = False) -> None:
         with self._view(behind):
@@ -236,7 +246,11 @@ class TwoWayMonitor(_TwoWay, Monitor):
             self._other.update(said_yes=False, foot_ok=False)
 
     def check(self, now: float, stop: bool, speed_limit: float, asking: bool = False):
-        if now < self.now:  # the clock went back, for the way not driven too
+        m = self.motion
+        if m is not None and self._fresh(m, now) and -m.pitch_rad > self.lim.level_rad:
+            self._kept_at = now
+        # the clock went back, or the way not driven is off its flight (and so at a landing)
+        if now < self.now or not now - self._kept_at <= self.lim.down_forget_s:
             self._other.update(said_yes=False, foot_ok=False)
         return super().check(now, stop, speed_limit, asking)
 
@@ -256,5 +270,6 @@ class TwoWayMonitor(_TwoWay, Monitor):
             self.asking = False
         self._swap()
         self.behind = behind
+        self._kept_at = self.now
         if self.motion is not None:
             self.motion = mirrored(self.motion)
