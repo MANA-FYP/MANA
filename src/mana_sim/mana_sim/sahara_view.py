@@ -47,14 +47,6 @@ class Fronts:
         return w[i] + max(0.0, min(1.0, arm)) * (t[i] - w[i])
 
 
-def to_core(distance_m: float, camera_x: float, front_x: float, core_lead_m: float) -> float:
-    """A distance a 3D camera measured from itself, as the core takes it: the core counts its
-    front core_lead_m ahead of its 3D camera whatever the posture (mana_core Mount: front less
-    depth_camera_m); the chair's own front is front_x and the camera camera_x ahead of the base
-    origin in the travel frame now. The core then has the distance from the chair's own front."""
-    return distance_m + camera_x - front_x + core_lead_m
-
-
 def posture(points: np.ndarray, phi: float, h0: float) -> np.ndarray:
     """Base-frame points (N, 3) in the ground's frame: the chassis pitched phi (REP 103, nose down
     positive) to the ground under its wheels or tracks, and its origin h0 above that ground."""

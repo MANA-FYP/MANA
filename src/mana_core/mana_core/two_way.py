@@ -100,6 +100,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "obstacles",
         "tracks",
         "_latch",
+        "_obstacle_seen_at",  # the all-round view's obstacle latch (Mount.surround), with _latch
         "_edge",
         "_seen_at",
         "_depth_step",

@@ -1,5 +1,6 @@
-"""The SAHARA chair's sensors as mounted (urdf/sahara_mana.urdf.xacro) and as MANA is told they are
-(config/sahara_mana.yaml), and the launch's bridged cameras: the three must agree."""
+"""The SAHARA chair's all-round cameras as mounted (urdf/sahara_mana.urdf.xacro) and as the gate is
+told they are (config/sahara_mana.yaml), and the launch's bridged cameras: the three must agree.
+The other sensors are urdf/sahara_sensors.urdf.xacro's, from config/sahara_mounts.yaml."""
 
 import ast
 import math
@@ -12,6 +13,7 @@ PKG = Path(__file__).resolve().parents[1]
 XACRO = (PKG / "urdf" / "sahara_mana.urdf.xacro").read_text()
 CONF = yaml.safe_load((PKG / "config" / "sahara_mana.yaml").read_text())
 GATE = CONF["mana_gate"]["ros__parameters"]
+MOUNTS = yaml.safe_load((PKG / "config" / "sahara_mounts.yaml").read_text())["sensors"]
 
 
 def _num(v: str) -> float:
@@ -42,19 +44,8 @@ def test_every_sensor_is_inside_the_footprint_the_gate_drops_as_the_chair_itself
     and the all-round view reported it as something in the path, 0.03 m ahead: the core stopped
     the chair where it stood."""
     front, rear, half = GATE["front_m"], GATE["rear_m"], GATE["device_width_m"] / 2
-    for name, (x, y, *_rest) in {**mounts("ring"), **mounts("rgbd"), **mounts("mount")}.items():
+    for name, (x, y, *_rest) in mounts("ring").items():  # sahara_mounts.yaml's have no shape
         assert -rear < x < front and abs(y) < half, name
-
-
-def test_the_3d_camera_readers_know_the_mounts():
-    rgbd = mounts("rgbd")
-    for side, cam in (("front", "camera"), ("rear", "camera_rear")):
-        x, _y, z, _r, pitch, _yaw = rgbd[cam]
-        reader = CONF[f"mana_depth_ground_{side}"]["ros__parameters"]
-        assert reader["camera_height_m"] == z and reader["camera_pitch_rad"] == pitch
-        assert GATE[f"{side}_camera_xz"] == [abs(x) if side == "front" else x, z]
-    lidar = mounts("mount")["lidar_link"]
-    assert GATE["lidar_pose"][:3] == lidar[:3]
 
 
 def test_the_launch_bridges_every_all_round_camera():
@@ -75,7 +66,7 @@ def test_every_camera_stays_above_the_floor_in_stair_mode():
 
     from mana_sim import sahara_view as sv
 
-    cams = {**mounts("ring"), **mounts("rgbd")}
+    cams = {**mounts("ring"), **{n: m["xyz"] for n, m in MOUNTS.items()}}
     pts = np.array([[x, y, z] for x, y, z, *_r in cams.values()])
     g = sv.posture(pts, GATE["stair_pitch_rad"], GATE["stair_origin_m"])
     low = {n: round(float(h), 2) for n, h in zip(cams, g[:, 2], strict=True) if h < 0.15}

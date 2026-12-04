@@ -1,5 +1,7 @@
-"""The SAHARA chair with MANA in Gazebo: its world, the chair (urdf/sahara_mana.urdf.xacro: the
-delivered model and MANA's sensors), its controllers and controller node, and MANA in the loop.
+"""The SAHARA chair with MANA in Gazebo: its world, the chair (urdf/sahara_mana.urdf.xacro:
+urdf/sahara_sensors.urdf.xacro and the all-round view), its controllers and controller node, and
+MANA in the loop: launch/sahara.launch.py's readers, SAHARA node (its mode left to the gate) and
+core with rear_sensors, and the SAHARA gate between the driver and the chair.
 
     ros2 launch mana_sim sahara_campus.launch.py                       # stairs.sdf (sahara_bringup)
     ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=lobby
@@ -15,7 +17,6 @@ Arguments:
               /mana_shadow/cmd_vel and /mana_shadow/mode, so that its decisions can be logged)
   headless    true (default): Gazebo's server only, rendering for the sensors
   traffic     campus5: the moving cars and the cyclist (mana_sim.campus_traffic)
-  rate        the RGB-D cameras' frame rate (default 15)
   stairs_weights  stairs segmentation weights for the RGB cameras' ground classifier
               (mana_perception classifier_node, needs torch): the camera's half of the core's
               two-sensor rule for stairs. Without them the core has the 3D camera alone, stops
@@ -24,6 +25,7 @@ Arguments:
   detector_weights, glass_weights  the RGB object detector on the front camera (people named as
               people, mana_perception detector_node) and its glass model (a closed glass door,
               which the 3D cameras and the lidar see through); needs ultralytics and torch
+  mounts      where the sensors sit; empty: config/sahara_mounts.yaml
 
 Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /cmd_vel and /odom):
   /cmd_vel_driver    geometry_msgs/Twist   the driver (keyboard, Nav2, a script): forward is the
@@ -34,8 +36,10 @@ Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /c
   /sahara/status, /sahara/odom, /sahara/imu, /joint_states, /tf: the chair's
   /sahara/flight     std_msgs/String       the gate's flight phase: drive, turn, back, deploy,
                                            climb, top, face, deploy down, descend, foot
+  /sahara/asked      geometry_msgs/Twist   what the gate asks of the chair, in the chair's frame:
+                                           its sign tells the core which way to look
   /drive_request, /user_message, /ground, /obstacle, /motion ...: MANA's core, as on its chair
-  /camera/..., /camera_rear/..., /surround/<name>/..., /scan: the sensors
+  /camera/..., /depth/..., /rear/..., /surround/<name>/..., /scan: the sensors
 """
 
 import os
@@ -58,6 +62,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from mana_sim import sahara
+
 SURROUND = (
     "left",
     "right",
@@ -68,7 +74,6 @@ SURROUND = (
     "front_low",
     "rear_low",
 )
-TOPICS = ("ground", "obstacle", "way", "motion")  # each 3D camera reader's, through the gate
 STAIRS_START = (0.0, 0.0, 0.03, 0.0)  # sahara_bringup's own start, its back to the stairs
 
 
@@ -81,14 +86,7 @@ def bridge_args() -> list[str]:
         "/sahara/odom/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V",
         "/sahara/track_left/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
         "/sahara/track_right/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
-        "/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
     ]
-    for cam in ("camera", "camera_rear"):
-        out += [
-            f"/{cam}/image@sensor_msgs/msg/Image[gz.msgs.Image",
-            f"/{cam}/depth_image@sensor_msgs/msg/Image[gz.msgs.Image",
-            f"/{cam}/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
-        ]
     for n in SURROUND:
         out += [
             f"/surround/{n}/depth@sensor_msgs/msg/Image[gz.msgs.Image",
@@ -97,15 +95,7 @@ def bridge_args() -> list[str]:
     return out
 
 
-BRIDGE_REMAP = [
-    ("/sahara/odom/tf", "/tf"),
-    ("/camera/image", "/camera/color/image_raw"),
-    ("/camera/depth_image", "/camera/depth/image_rect_raw"),
-    ("/camera/camera_info", "/camera/color/camera_info"),
-    ("/camera_rear/image", "/camera_rear/color/image_raw"),
-    ("/camera_rear/depth_image", "/camera_rear/depth/image_rect_raw"),
-    ("/camera_rear/camera_info", "/camera_rear/color/camera_info"),
-]
+BRIDGE_REMAP = [("/sahara/odom/tf", "/tf")]
 
 
 def start_pose(world: str, start: str, given: dict) -> tuple[float, float, float, float]:
@@ -142,14 +132,15 @@ def world_file(world: str, models: str) -> str:
 def setup(context):
     a = {
         k: LaunchConfiguration(k).perform(context)
-        for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "rate", "models")
+        for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "models")
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
-        + ("detector_weights", "glass_weights")
+        + ("detector_weights", "glass_weights", "mounts")
     }
     share = get_package_share_directory("mana_sim")
     bring = get_package_share_directory("sahara_bringup")
     desc = get_package_share_directory("sahara_description")
     params = os.path.join(share, "config", "sahara_mana.yaml")
+    mounts = a["mounts"] or os.path.join(share, "config", "sahara_mounts.yaml")
     with_mana = a["with_mana"].lower() == "true"
     shadow = not with_mana and a["shadow"].lower() == "true"
     models = a["models"] or os.environ.get("CAMPUS5_MODELS", "")
@@ -158,8 +149,9 @@ def setup(context):
     robot = xacro.process_file(
         os.path.join(share, "urdf", "sahara_mana.urdf.xacro"),
         mappings={
+            "sim_mode": "gazebo",
             "controllers": os.path.join(bring, "config", "controllers.yaml"),
-            "rate": a["rate"],
+            "mounts": mounts,
         },
     ).toxml()
     sim = {"use_sim_time": True}
@@ -218,6 +210,13 @@ def setup(context):
             remappings=BRIDGE_REMAP,
             parameters=[sim],
         ),
+        Node(  # the sensors of sahara_sensors.urdf.xacro, as launch/sahara.launch.py
+            package="ros_gz_bridge",
+            executable="parameter_bridge",
+            name="sahara_sensor_bridge",
+            output="screen",
+            parameters=[{"config_file": os.path.join(share, "config", "sahara_bridge.yaml")}, sim],
+        ),
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=after_spawn)),
     ]
     if models:
@@ -231,19 +230,21 @@ def setup(context):
                 )
             )
     if with_mana or shadow:
-        out += mana_nodes(params, shadow, a["stairs_weights"], a["torch_path"])
-        out += detector(a["detector_weights"], a["glass_weights"], a["torch_path"])
+        config = sahara.load(mounts)
+        out += mana_nodes(params, mounts, config, shadow, a["stairs_weights"], a["torch_path"])
+        out += detector(config, a["detector_weights"], a["glass_weights"], a["torch_path"])
     return out
 
 
-def detector(weights: str, glass: str, torch_path: str) -> list:
-    """The object detector on the front camera, its reports through the gate (the front
-    camera's, passed on while the chair goes forwards)."""
+def detector(config: dict, weights: str, glass: str, torch_path: str) -> list:
+    """The object detector on the front camera, its reports through the gate (passed on while
+    the chair goes forwards, when a 3D sensor bears them out)."""
     if not weights:
         return []
     path = os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), torch_path) if p)
+    cam = config["sensors"]["camera_link"]
     prm = {"use_sim_time": True, "weights": weights, "rate_hz": 5.0, "glass_weights": glass}
-    prm.update(camera_height_m=0.95, camera_pitch_rad=0.4, path_half_m=0.62)
+    prm.update(camera_height_m=cam["xyz"][2], camera_pitch_rad=cam["pitch"], path_half_m=0.62)
     return [
         Node(
             package="mana_perception",
@@ -252,78 +253,118 @@ def detector(weights: str, glass: str, torch_path: str) -> list:
             parameters=[prm],
             additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "2"},
             remappings=[
-                ("camera/image", "/camera/color/image_raw"),
-                ("camera/camera_info", "/camera/color/camera_info"),
-                ("obstacle", "/mana_front/obstacle"),
+                ("camera/image", "/camera/image"),
+                ("camera/camera_info", "/camera/camera_info"),
+                ("obstacle", "/mana_detector/obstacle"),
             ],
         )
     ]
 
 
-def mana_nodes(params: str, shadow: bool, weights: str, torch_path: str = "") -> list:
-    """The core, the two 3D camera readers, the two RGB stairs classifiers (with weights) and
-    the SAHARA gate."""
+def mana_nodes(
+    params: str, mounts: str, config: dict, shadow: bool, weights: str, torch_path: str = ""
+) -> list:
+    """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
+    rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
+    way the gate asks the chair to go (/sahara/asked), not the way the driver asks."""
     pre = "/mana_shadow" if shadow else ""
+    asked = f"{pre}/sahara/asked"
+    sim = {"use_sim_time": True}
+    share = get_package_share_directory("mana_sim")
     path = os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), torch_path) if p)
     classifiers = [
         Node(
             package="mana_perception",
             executable="classifier_node",
-            name=f"mana_ground_classifier_{side}",
+            name=name,
             output="screen",
-            parameters=[{"use_sim_time": True, "segmenter": weights, "rate_hz": 4.0}],
+            parameters=[{"segmenter": weights, "rate_hz": 4.0, **sim}],
             additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "2"},
-            remappings=[
-                ("camera/image", f"/{cam}/color/image_raw"),
-                ("ground", f"/mana_{side}/ground"),
-            ],
+            remappings=[("camera/image", image), ("ground", ground)],
         )
-        for side, cam in (("front", "camera"), ("rear", "camera_rear"))
+        for name, image, ground in (
+            ("mana_ground_classifier", "/camera/image", "/ground"),
+            ("mana_ground_classifier_rear", "/rear/camera/image", "/rear/ground"),
+        )
         if weights
     ]
+    reader = {"floor_noise_per_m2": 0.0, "switch_s": 4.0, **sim}  # as launch/sahara.launch.py
     readers = [
         Node(
             package="mana_perception",
             executable="depth_node",
-            name=f"mana_depth_ground_{side}",
+            name="mana_depth_ground",
             output="screen",
-            parameters=[params],
+            parameters=[{**sahara.depth_settings(config, "depth_link"), **reader}, params],
+            remappings=[("motion", "/front/motion"), ("odom", "/sahara/odom")],
+        ),
+        Node(
+            package="mana_perception",
+            executable="depth_node",
+            name="mana_depth_ground_rear",
+            output="screen",
+            parameters=[{**sahara.depth_settings(config, "rear_depth_link"), **reader}, params],
             remappings=[
-                ("depth/image", f"/{cam}/depth/image_rect_raw"),
-                ("depth/camera_info", f"/{cam}/color/camera_info"),
+                ("depth/image", "/rear/depth/image"),
+                ("depth/camera_info", "/rear/depth/camera_info"),
+                ("motion", "/rear/motion"),
+                ("ground", "/rear/ground"),
+                ("obstacle", "/rear/obstacle"),
+                ("way", "/rear/way"),
                 ("odom", "/sahara/odom"),
-                ("motion", f"/mana_{side}/motion"),
-                ("ground", f"/mana_{side}/ground"),
-                ("obstacle", f"/mana_{side}/obstacle"),
-                ("way", f"/mana_{side}/way"),
             ],
-        )
-        for side, cam in (("front", "camera"), ("rear", "camera_rear"))
+        ),
     ]
+    host = Node(  # motion, the rear readers' reports marked behind, the lidar; the mode: the gate
+        package="mana_sim",
+        executable="sahara_node",
+        output="screen",
+        parameters=[{"mounts": mounts, "modes": False, **sim}],
+        remappings=[("odom", "/sahara/odom"), ("cmd_vel", asked)],
+    )
+    s = config["sensors"]
     gate = Node(
         package="mana_sim",
         executable="sahara_gate",
         output="screen",
-        parameters=[params],
+        parameters=[
+            params,
+            {
+                "front_camera_xz": [s["depth_link"]["xyz"][0], s["depth_link"]["xyz"][2]],
+                "rear_camera_xz": [s["rear_depth_link"]["xyz"][0], s["rear_depth_link"]["xyz"][2]],
+                "lidar_pose": [*s["lidar_link"]["xyz"], s["lidar_link"]["yaw"]],
+            },
+        ],
         remappings=[
             ("cmd_vel_in", "/cmd_vel_driver"),
             ("cmd_vel_out", f"{pre}/sahara/cmd_vel"),
             ("sahara_mode", f"{pre}/sahara/mode"),
             ("sahara_status", "/sahara/status"),
             ("flight", f"{pre}/sahara/flight"),
+            ("asked", asked),
+            ("detector", "/mana_detector/obstacle"),
+            ("motion", "/mana_gate/motion"),  # the core's motion is the SAHARA node's
             ("scan", "/scan"),
             ("imu", "/sahara/imu"),
             ("odom", "/sahara/odom"),
             ("joint_states", "/joint_states"),
-        ]
-        + [(f"{s}/{t}", f"/mana_{s}/{t}") for s in ("front", "rear") for t in TOPICS],
+        ],
     )
     # two ground sensors (the camera and the 3D camera) with the classifiers, as on MANA's chair
     sensors = {"ground_sensors": 2 if weights else 1}
     core = Node(
-        package="mana_core", executable="core_node", output="screen", parameters=[params, sensors]
+        package="mana_core",
+        executable="core_node",
+        output="screen",
+        parameters=[
+            os.path.join(share, "config", "sahara_core.yaml"),
+            sahara.core_mount(config),
+            params,
+            sensors,
+        ],
+        remappings=[("cmd_vel", asked)],
     )
-    return [core, *readers, *classifiers, gate]
+    return [core, *readers, host, *classifiers, gate]
 
 
 def generate_launch_description():
@@ -334,7 +375,6 @@ def generate_launch_description():
         "shadow": "false",
         "headless": "true",
         "traffic": "true",
-        "rate": "15",
         "models": "",
         "x": "",
         "y": "",
@@ -344,6 +384,7 @@ def generate_launch_description():
         "torch_path": "",
         "detector_weights": "",
         "glass_weights": "",
+        "mounts": "",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]

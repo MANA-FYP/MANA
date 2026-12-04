@@ -1,48 +1,20 @@
-# MANA on the SAHARA chair (src/sahara_bringup), for launch/sahara_campus.launch.py. Distances in
-# metres from the chair's base origin (base_link), along it. From the collision shapes in drive
-# mode: the body reaches 0.743 m ahead (the footrest), the front wheels 0.408 m, the back 0.456 m
-# behind (the rear wheels 0.399 m), 0.371 m each side, 1.55 m up. Sensors: urdf/sahara_mana.urdf.xacro.
+# MANA on the SAHARA chair with its driver gated (launch/sahara_campus.launch.py), on top of what
+# launch/sahara.launch.py gives it: the sensors' mounts are config/sahara_mounts.yaml, the core's
+# settings config/sahara_core.yaml and sahara.core_mount, the 3D camera readers' sahara.depth_settings.
+# Only what this launch adds is here. Sensors: urdf/sahara_mana.urdf.xacro.
 mana_core:
   ros__parameters:
-    use_sim_time: true
-    # the front the core measures from is the body's, the lidar on the footrest's front (0.79 m),
-    # on the wheels and on the tracks: a drop is met by the front wheels 0.38 m further on, so
-    # its stops are that much early
-    front_wheels_m: 0.79
-    front_tracks_m: 0.79
-    camera_m: 0.50
-    depth_camera_m: 0.50
-    lidar_m: 0.775
-    lidar_height_m: 0.22
-    # the stop allowance: the chair's top speed on the wheels (sahara_controller max_linear_speed),
-    # and the reaction and braking guessed as for the megabot (the real chair's are not known)
-    top_mps: 1.0
-    reaction_s: 0.5
-    decel_mps2: 3.0
-    ground_sensors: 1  # the 3D camera only (front or rear, the way the chair goes)
-    depth_required: true
     surround: true  # an obstacle stop holds until the all-round view reports the path clear
-mana_depth_ground_front:
+mana_depth_ground:
   ros__parameters:
-    use_sim_time: true
-    camera_height_m: 0.95  # set by the gate while the chair is in stair mode (lower)
-    camera_pitch_rad: 0.4
-    device_width_m: 0.74
-    body_m: 0.29  # the footrest and the lidar, ahead of the camera
-    floor_noise_per_m2: 0.0  # Gazebo's depth camera has no noise
     pass_margin_m: 0.25
-    # the low things on the floor for a planner's costmap (Nav2 floor_layer), while one listens
+    # the low things on the floor for a planner's costmap (Nav2 floor_layer), while one listens:
+    # the front 3D camera's mount (sahara_mounts.yaml depth_link)
     cloud_frame: base_link
-    cloud_x_m: 0.50
-    cloud_z_m: 0.95
+    cloud_x_m: 0.45
+    cloud_z_m: 1.20
 mana_depth_ground_rear:
   ros__parameters:
-    use_sim_time: true
-    camera_height_m: 1.40
-    camera_pitch_rad: 0.5
-    device_width_m: 0.74
-    body_m: 0.14  # the back of the chair, behind the camera
-    floor_noise_per_m2: 0.0
     pass_margin_m: 0.25
 mana_gate:
   ros__parameters:
@@ -51,17 +23,16 @@ mana_gate:
     reverse_mps: 0.3
     tracks_mps: 0.15  # sahara_controller max_stair_speed
     device_width_m: 0.742
-    # the footprint with the sensors on it: the lidar at the front (0.79 m); the back 0.456 m
+    # the footprint the all-round view drops as the chair itself: the body reaches 0.743 m ahead
+    # of the base origin (the footrest), 0.456 m behind it
     front_m: 0.80
     rear_m: 0.50
-    # in stair mode, on the ground: 0.38 m ahead of the origin (the lidar), 1.33 m behind (the backrest)
+    # in stair mode, on the ground: 0.38 m ahead of the origin, 1.33 m behind (the backrest)
     stair_footprint: [0.40, 1.34]
     # the chassis on level ground in stair mode (Gazebo, stairs.sdf, 4 Dec: -45.9 degrees, the
     # rear arms at 87 degrees) and its origin then, above the ground (-0.21 m: below it)
     stair_pitch_rad: -0.80
     stair_origin_m: -0.206
-    front_camera_xz: [0.50, 0.95]
-    rear_camera_xz: [-0.36, 1.40]
     surround_cameras: [left, right, front_left, front_right, rear_left, rear_right, front_low, rear_low]
     surround_left_pose: [0.0, 0.35, 0.85, 1.5708, 0.75]
     surround_right_pose: [0.0, -0.35, 0.85, -1.5708, 0.75]
@@ -71,4 +42,3 @@ mana_gate:
     surround_rear_right_pose: [-0.42, -0.33, 1.0, -2.3562, 0.75]
     surround_front_low_pose: [0.765, 0.0, 0.30, 0.0, 0.9]
     surround_rear_low_pose: [-0.40, 0.0, 0.95, 3.1416, 0.9]
-    lidar_pose: [0.775, 0.0, 0.22, 0.0]
