@@ -24,6 +24,7 @@ import io
 import math
 import os
 import sys
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -427,25 +428,40 @@ class DepthModel:
 
 VDA_REPO = "~/models/Video-Depth-Anything"
 VDA_CKPT = "metric_video_depth_anything_vits.pth"  # Small: Apache-2.0 (Base, Large: CC-BY-NC-4.0)
+# frames further apart than this are a new walk or a new phone: the model's cache starts again, so
+# a frame from before the pause is not kept as context (upstream always keeps its first one)
+VDA_GAP_S = 3.0
 
 
 class VdaModel:
     """Video Depth Anything Small, metric, in its streaming mode: one frame at a time, with a
     cache of past frames' attention states inside the model (no 32-frame chunks). estimate()
     gives metres along the optical axis like DepthModel, at the frame's own size (long side
-    `long_side`), so the Reader and the rules after it are unchanged. The model locks to the
-    first frame's size: a different size (the phone turned) starts the cache again."""
+    `long_side`), so the Reader and the rules after it are unchanged. The cache starts again when
+    the frame size changes (the model locks to the first frame's size: the phone turned), after a
+    gap of VDA_GAP_S, and after a frame that failed (upstream sets its transform before the first
+    frame's run and fills its cache only after it)."""
 
-    def __init__(self, net, device: str = "cpu", fp16: bool = True, long_side: int = 640):
+    def __init__(self, net, device: str = "cpu", fp16: bool = True, long_side: int = 640,
+                 clock=time.monotonic):  # fmt: skip
         self.net, self.device, self.fp16, self.long_side = net, device, fp16, long_side
-        self.shape = None
+        self.clock = clock
+        self.shape = None  # the frame size the cache is for; None: start it again
+        self.last: float | None = None  # when the last frame ran
 
     @classmethod
     def load(cls, repo: str = VDA_REPO, ckpt: str | None = None, gpu_gb: float | None = None,
              fp16: bool = True, long_side: int = 640) -> VdaModel | None:  # fmt: skip
-        """None when torch, the repo or the checkpoint is missing (the caller then falls back).
-        gpu_gb caps the whole process's GPU memory (the lab GPU is shared)."""
+        """None when it cannot run here (the caller then falls back): torch, the repo or the
+        checkpoint missing, no GPU (on the CPU it is too slow to stream), or a blank first frame
+        that fails on the device (upstream passes the device to torch.autocast as it is given).
+        gpu_gb caps the whole process's GPU memory on that device (the lab GPU is shared); the cap
+        is taken off again when loading fails."""
+        capped = False
         try:
+            dev = device()
+            if not dev.startswith("cuda"):
+                raise RuntimeError(f"it needs a GPU to stream, not {dev!r}")
             import torch
 
             root = Path(repo).expanduser()
@@ -455,18 +471,33 @@ class VdaModel:
             sys.path.insert(0, str(root))
             from video_depth_anything.video_depth_stream import VideoDepthAnything
 
-            dev = device()
-            if dev.startswith("cuda") and gpu_gb:
-                total = torch.cuda.get_device_properties(0).total_memory / 2**30
-                torch.cuda.set_per_process_memory_fraction(min(1.0, gpu_gb / total))
+            gpu = torch.device(dev).index  # cuda:1 is capped on its own card
+            gpu = torch.cuda.current_device() if gpu is None else gpu
+            if gpu_gb:
+                total = torch.cuda.get_device_properties(gpu).total_memory / 2**30
+                torch.cuda.set_per_process_memory_fraction(min(1.0, gpu_gb / total), gpu)
+                capped = True
             cfg = {"encoder": "vits", "features": 64, "out_channels": [48, 96, 192, 384]}
             net = VideoDepthAnything(**cfg)
             net.load_state_dict(torch.load(path, map_location="cpu"), strict=True)
-            net = net.to(dev).eval()
-        except Exception as e:  # not installed, not downloaded
+            return cls(net.to(dev).eval(), dev, fp16, long_side).probed()
+        except Exception as e:  # not installed, not downloaded, or does not run here
+            if capped:
+                torch.cuda.set_per_process_memory_fraction(1.0, gpu)
             print(f"Video Depth Anything not loaded: {e}", file=sys.stderr)
             return None
-        return cls(net, dev, fp16, long_side)
+
+    def probed(self) -> VdaModel:
+        """Runs one blank frame (raises where the model cannot run), then starts the cache again."""
+        self.infer(np.zeros((self.long_side * 3 // 4, self.long_side, 3), np.uint8))
+        self.reset()
+        return self
+
+    def reset(self) -> None:
+        """The streaming model's fresh state (video_depth_stream.VideoDepthAnything)."""
+        self.net.transform, self.net.id = None, -1
+        self.net.frame_id_list, self.net.frame_cache_list = [], []
+        self.shape = self.last = None
 
     def estimate(self, jpeg: bytes) -> np.ndarray:
         from PIL import Image
@@ -477,13 +508,17 @@ class VdaModel:
             if scale < 1:
                 im = im.resize((round(im.width * scale), round(im.height * scale)))
             rgb = np.asarray(im)
-        if self.shape not in (None, rgb.shape):  # the model's cache is for one frame size
-            self.net.transform, self.net.id = None, -1
-            self.net.frame_id_list, self.net.frame_cache_list = [], []
-        self.shape = rgb.shape
+        return self.infer(rgb)
+
+    def infer(self, rgb: np.ndarray) -> np.ndarray:
+        now = self.clock()
+        if self.shape != rgb.shape or (self.last is not None and now - self.last > VDA_GAP_S):
+            self.reset()
+        self.shape = None  # until this frame has run: a failed one starts the cache again
         out = self.net.infer_video_depth_one(
             rgb, input_size=518, device=self.device, fp32=not self.fp16
         )
+        self.shape, self.last = rgb.shape, now
         return np.asarray(out, dtype=np.float32)
 
 

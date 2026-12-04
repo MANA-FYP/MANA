@@ -1260,8 +1260,10 @@ def main(argv=None) -> None:
     p.add_argument("--vda-repo", default=dz.VDA_REPO, help="checkout of Video-Depth-Anything")
     p.add_argument("--vda-ckpt", help="metric VDA Small checkpoint (default: in --vda-repo)")
     p.add_argument("--gpu-gb", type=float, default=10.0,
-                   help="GPU memory this process may use with --depth vda")  # fmt: skip
-    p.add_argument("--depth-size", type=int, default=266, help="depth model input; 518 is finer")
+                   help="GPU memory this process may use with --depth vda (taken off again "
+                        "when it falls back to V2)")  # fmt: skip
+    p.add_argument("--depth-size", type=int, default=266,
+                   help="depth model input; 518 is finer (vda always takes 518)")  # fmt: skip
     p.add_argument("--depth-ground", action="store_true",
                    help="also send the ground read from the depth's shape (unreliable on "
                         "real frames, see docs/results.md)")  # fmt: skip
