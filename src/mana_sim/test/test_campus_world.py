@@ -87,11 +87,10 @@ def test_the_lift_stops_at_every_level(world):
     doors = [j.get("name") for j in lift.findall("joint") if j.get("name").startswith("door_")]
     assert len(doors) == LEVELS + 1
     assert lift.find("plugin[@name='gz::sim::systems::Elevator']") is not None
-    for i, link in enumerate(sorted(lift.findall("link"), key=lambda e: e.get("name"))):
+    for link in lift.findall("link"):
         if link.get("name").startswith("floor_"):
             z = float(link.find("pose").text.split()[2])
             assert z == pytest.approx(level_z(int(link.get("name")[6:])) - level_z(0))
-        del i
 
 
 def test_destinations_are_free_cells_on_their_level(site):
@@ -208,3 +207,83 @@ def test_the_fetcher_refuses_unsafe_zips_and_points_sdf_at_its_own_folder(tmp_pa
         == "<uri>model://prius/meshes/Hybrid.obj</uri><uri>meshes/x.dae</uri>"
     )
     assert all(len(v) == 2 for v in campus_fetch.MODELS.values())
+
+
+def _fake_fuel(monkeypatch, fail_zip_times):
+    """Fuel stubbed: a CC0 record and a one-file model zip; the zip fails the first n times."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("model.sdf", "<sdf><model name='x'><link name='l'/></model></sdf>")
+    calls = {"zip": 0}
+
+    def get(url, timeout=300):
+        if url.endswith(".zip"):
+            calls["zip"] += 1
+            if calls["zip"] <= fail_zip_times:
+                raise TimeoutError("The read operation timed out")
+            return buf.getvalue()
+        return b'{"license_name": "Creative Commons Zero v1.0 Universal", "version": 1}'
+
+    monkeypatch.setattr(campus_fetch, "get", get)
+
+
+def test_a_failed_download_can_be_retried(tmp_path, monkeypatch):
+    _fake_fuel(monkeypatch, fail_zip_times=1)
+    assert campus_fetch.main([str(tmp_path), "--only", "prius"]) == 1
+    assert not (tmp_path / ".tmp_prius").exists() and not (tmp_path / "prius").exists()
+    assert campus_world.missing_models(tmp_path)  # the generator would refuse this folder
+    assert campus_fetch.main([str(tmp_path), "--only", "prius"]) == 0
+    assert (tmp_path / "prius" / "model.sdf").exists()
+    (tmp_path / ".tmp_hatchback" / "meshes").mkdir(parents=True)  # left by a killed run
+    assert campus_fetch.main([str(tmp_path), "--only", "hatchback"]) == 0
+    assert not (tmp_path / ".tmp_hatchback").exists()
+    assert "prius" not in campus_world.missing_models(tmp_path)
+    with pytest.raises(SystemExit):  # the generator stops on a partly fetched folder
+        campus_world.main(["--out", str(tmp_path / "w"), "--models", str(tmp_path)])
+
+
+def _body(kind, x, y, yaw):
+    """A car's footprint as (x0, x1, y0, y1), for cars driving along x."""
+    bx0, bx1, by0, by1, _h = KINDS[kind].box
+    if math.cos(yaw) < 0:
+        bx0, bx1, by0, by1 = -bx1, -bx0, -by1, -by0
+    return x + bx0, x + bx1, y + by0, y + by1
+
+
+def test_the_cars_never_drive_into_each_other_while_one_waits_for_a_robot():
+    for robot in ([(CROSSINGS[0], -10.0)], []):
+        t = Traffic()
+        cars = [m for m in MOVERS if m.car]
+        for i in range(int((120 if robot else 1200) / 0.1)):
+            placed = {n: (x, y, yaw) for n, x, y, _z, yaw in t.step(i * 0.1, robot)}
+            a, b = (_body(m.kind, *placed[m.name]) for m in cars)
+            overlap = (
+                min(a[1], b[1]) - max(a[0], b[0]) > 0 and min(a[3], b[3]) - max(a[2], b[2]) > 0
+            )
+            assert not overlap, (i * 0.1, a, b)
+
+
+def test_a_car_waits_for_a_robot_right_at_its_front():
+    car = MOVERS[0]
+    d = 20.0  # away from both crossings (it starts at x 95, going west)
+    x, y, _ = mover_pose(car, d)
+    for gap in (0.5, 1.5, 1.9, 2.5, 8.0):
+        assert blocked(car, d, [(x - gap, y)]), gap
+    assert not blocked(car, d, [(x + 1.0, y)])  # behind it
+    assert blocked(car, d, [], [(x - 9.0, y)])  # another car close ahead
+
+
+def test_every_drop_beside_a_ramp_or_curb_cut_is_an_obstacle(site):
+    g0 = occupancy(site, 0)
+
+    def cell(x, y):
+        x0, _x1, _y0, y1 = level_bounds(0)
+        return g0[int((y1 - y) / 0.05), int((x - x0) / 0.05)]
+
+    for c in CROSSINGS:
+        for side in (c - 1.5, c + 1.5):
+            assert cell(side, -5.0) == 0 and cell(side, -15.0) == 0  # the curb cuts' sides
+        assert cell(c, -5.0) == 254  # the cut itself
+    assert cell(27.8, 3.58) == 0  # the entrance ramp's open south side
+    assert cell(-13.0, 2.0) == 0 and cell(-13.0, 4.5) == 0  # the car park ramp's sides
+    assert cell(-13.0, 3.25) == 254

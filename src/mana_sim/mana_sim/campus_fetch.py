@@ -15,6 +15,7 @@ import argparse
 import io
 import json
 import re
+import shutil
 import sys
 import urllib.parse
 import urllib.request
@@ -118,11 +119,27 @@ def fetch(key: str, owner: str, name: str, dest: Path) -> dict:
         raise ValueError(f"{owner}/{name}: licence {licence!r} is not CC0 or CC BY 4.0")
     folder = dest / key
     tmp = dest / f".tmp_{key}"
-    if tmp.exists():
-        for p in sorted(tmp.rglob("*"), reverse=True):
-            p.rmdir() if p.is_dir() else p.unlink()
+    shutil.rmtree(tmp, ignore_errors=True)  # left by an earlier failed try
     tmp.mkdir(parents=True)
-    unzip_safely(get(f"{FUEL}/{owner}/models/{quoted}/tip/{quoted}.zip"), tmp)
+    try:
+        _unpack(get(f"{FUEL}/{owner}/models/{quoted}/tip/{quoted}.zip"), tmp, key)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    shutil.rmtree(folder, ignore_errors=True)
+    tmp.rename(folder)
+    return {
+        "owner": owner,
+        "name": name,
+        "version": meta.get("version"),
+        "licence": licence,
+        "licence_url": meta.get("license_url"),
+        "url": f"{FUEL}/{owner}/models/{quoted}",
+    }
+
+
+def _unpack(data: bytes, tmp: Path, key: str) -> None:
+    unzip_safely(data, tmp)
     for sdf in list(tmp.rglob("*.sdf")) + list(tmp.rglob("*.config")):
         sdf.write_text(own_folder_refs(sdf.read_text(errors="replace"), key))
     # textures beside the meshes too: an OBJ's material names its texture by file name only,
@@ -134,19 +151,6 @@ def fetch(key: str, owner: str, name: str, dest: Path) -> dict:
                 and not (mesh_dir / tex.name).exists()
             ):
                 (mesh_dir / tex.name).write_bytes(tex.read_bytes())
-    if folder.exists():
-        for p in sorted(folder.rglob("*"), reverse=True):
-            p.rmdir() if p.is_dir() else p.unlink()
-        folder.rmdir()
-    tmp.rename(folder)
-    return {
-        "owner": owner,
-        "name": name,
-        "version": meta.get("version"),
-        "licence": licence,
-        "licence_url": meta.get("license_url"),
-        "url": f"{FUEL}/{owner}/models/{quoted}",
-    }
 
 
 def main(argv=None) -> int:
