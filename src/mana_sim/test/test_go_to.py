@@ -39,6 +39,7 @@ class Sim(Robot):
         self.nav_short = 0.0  # Nav2 stands this far short of its goals, askew (MANA holds it)
         self.nav_into_wall = False  # a Nav2 goal faced one of the corridor's walls, close ahead
         self.desks = False  # a room's furniture stands 1 m past its place: MANA holds the chair
+        self.turned = 0.0  # rad the chair has turned by its own drive (not Nav2's), in all
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -178,6 +179,7 @@ class Sim(Robot):
             self.y + math.sin(self.yaw) * self.p.pivot_m,
         )
         self.yaw = wrap(self.yaw + w * dt)
+        self.turned += abs(w * dt)
         self.x = px - math.cos(self.yaw) * self.p.pivot_m + math.cos(self.yaw) * v * dt
         self.y = py - math.sin(self.yaw) * self.p.pivot_m + math.sin(self.yaw) * v * dt
         after = self._flight()
@@ -515,6 +517,20 @@ def test_the_way_on_is_towards_the_next_point_of_the_route():
     assert abs(GoTo._way_on((8.0, 16.2, 2.0), c, goal)) < 0.1
     # no points between: straight to the goal
     assert abs(GoTo._way_on((20.0, 12.0, 0.0), (), (20.0, 16.0)) - math.pi / 2) < 1e-6
+
+
+def test_a_step_back_to_the_lifts_stop_is_backed_not_turned_round_for():
+    """Gazebo, 5 Dec (run t10): Nav2 left the chair 0.15 m past the lift's stop; go_to turned
+    it right round to face the corridor's wall for that step, and MANA held it there. A place a
+    step behind the chair is backed to."""
+    stop = LIFT["stop"]
+    go, sim = trip("room 205", pose=(stop["x"] + 0.08, stop["y"] + 0.15, 1.91))
+    while "Calling the lift" not in sim.said and sim.t < 120:
+        go.tick()
+        sim.step()
+    assert "Calling the lift" in sim.said and sim.turned < 1.2
+    assert abs(sim.x - stop["x"]) < 0.1 and abs(wrap(sim.yaw - stop["yaw"])) < 0.1
+    assert run(go, sim) == "arrived" and safe(sim)
 
 
 def test_another_floor_by_the_lift():

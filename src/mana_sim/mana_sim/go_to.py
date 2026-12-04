@@ -415,7 +415,7 @@ class GoTo:
                 yaw = self._stairs_yaw(nxt)
             self._frame = None  # the localisation is in charge
             here = r.pose()
-            if not (here and math.hypot(here[0] - node.x, here[1] - node.y) < 0.15):
+            if not (here and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m):
                 # Nav2 ends heading the way it comes. Facing a door, the lift or a wall at the
                 # end is go_to's own turn: from the corridor's middle the nose is then within
                 # MANA's stop distance of the wall, MANA holds the chair (it lets a stopped
@@ -576,7 +576,9 @@ class GoTo:
         yaw = stop.yaw
         name = self.graph.levels[leg.to_level]["name"]
         for attempt in range(3):
-            here = r.pose()
+            # where the chair's own last moves left it, when it has just made some: the
+            # localisation lags a turn on the spot by 0.2 m (Gazebo, 5 Dec)
+            here = self._here() or r.pose()
             if here is None:
                 raise Blocked(leg.connector, "I lost my place at the lift")
             self._place(*here)
@@ -736,16 +738,20 @@ class GoTo:
     def _to(self, x: float, y: float, yaw: float, near: float = 0.1):
         """A short move on wheels to a pose (by odometry): round, straight, round. The chair
         turns about a point pivot_m ahead of base_link: that point is taken to where the last
-        turn leaves base_link on (x, y)."""
+        turn leaves base_link on (x, y), forwards or, when it lies behind, backwards."""
         p = self.profile
         hx, hy, hyaw = self._here()
         px, py = x + math.cos(yaw) * p.pivot_m, y + math.sin(yaw) * p.pivot_m
         cx, cy = hx + math.cos(hyaw) * p.pivot_m, hy + math.sin(hyaw) * p.pivot_m
         if math.hypot(px - cx, py - cy) > near:
             face = math.atan2(py - cy, px - cx)
+            # a place behind the chair is backed to: no turning right round for a short step
+            v = p.drive_mps * 0.5
+            if abs(wrap(face - hyaw)) > math.pi / 2:
+                face, v = wrap(face + math.pi), -p.back_mps
             yield from self._turn(face)
             bx, by = px - math.cos(face) * p.pivot_m, py - math.sin(face) * p.pivot_m
-            yield from self._line(bx, by, face, p.drive_mps * 0.5, 20.0)
+            yield from self._line(bx, by, face, v, 20.0)
         return (yield from self._turn(yaw))
 
     # ---- the stairs
