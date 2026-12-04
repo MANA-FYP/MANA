@@ -1,0 +1,512 @@
+<?xml version="1.0"?>
+<!--
+  MANA city world (#377): street, plaza, terrace and a two-storey building with every hazard,
+  made by mana_sim/city.py (python3 -m mana_sim.city). Do not edit by hand.
+
+  Steps 0.17 m, curb 0.12 m, entrance ramp 4.8 deg,
+  terrace ramp 7.0 deg, terrace drop 1.0 m, pit 0.8 m below the road.
+  Heights: road 0, pavement 0.12, building floor 0.63, terrace 1.12,
+  upper floor 3.35.
+
+  Start poses (the chair stands at plaza; the start option of mana_sim.city picks another):
+    plaza                    x   -2.00  y    2.50  yaw  1.571  ground 0.120
+    street                   x   -8.00  y  -11.00  yaw  1.571  ground 0.000
+    before_kerb_ramp         x   -1.00  y  -11.00  yaw  1.571  ground 0.000
+    road_end                 x   25.50  y  -13.00  yaw  0.000  ground 0.000
+    pavement_end             x   26.00  y  -17.00  yaw  0.000  ground 0.120
+    poles                    x    6.50  y   -4.00  yaw  0.000  ground 0.120
+    bench                    x   -8.00  y   -1.40  yaw -1.571  ground 0.120
+    cafe_chairs              x   16.80  y   -1.40  yaw  0.000  ground 0.120
+    floor_lane               x  -30.50  y    0.00  yaw  0.000  ground 0.120
+    floor_lane_bags          x  -19.40  y    0.00  yaw  0.000  ground 0.120
+    before_terrace_ramp      x  -26.50  y    2.96  yaw  1.571  ground 0.120
+    terrace                  x  -25.00  y   22.50  yaw  1.571  ground 1.120
+    terrace_stairs_down      x  -23.00  y   19.50  yaw  0.000  ground 1.120
+    before_terrace_stairs    x  -15.20  y   19.50  yaw  3.142  ground 0.120
+    before_steps             x   10.00  y    2.00  yaw  1.571  ground 0.120
+    before_entrance_ramp     x   14.00  y   -2.97  yaw  1.571  ground 0.120
+    lobby                    x   12.00  y    9.50  yaw  1.571  ground 0.630
+    push_door                x   15.70  y    9.50  yaw  0.000  ground 0.630
+    office_pull_side         x   20.70  y    9.50  yaw  3.142  ground 0.630
+    pull_door                x    2.70  y   15.30  yaw  1.571  ground 0.630
+    hall_push_side           x    2.70  y   19.40  yaw -1.571  ground 0.630
+    corridor                 x    6.00  y   15.50  yaw  0.000  ground 0.630
+    outside_dark_room        x    8.50  y    9.60  yaw  3.142  ground 0.630
+    dark_room                x    3.60  y    9.60  yaw  3.142  ground 0.630
+    before_glass_door        x   17.00  y   15.50  yaw  0.000  ground 0.630
+    behind_glass_door        x   23.00  y   15.50  yaw  3.142  ground 0.630
+    hall                     x   18.00  y   21.00  yaw  1.571  ground 0.630
+    behind_building          x   18.00  y   30.00  yaw -1.571  ground 0.120
+    under_room               x   30.00  y   22.80  yaw  3.142  ground 0.630
+    before_floor_stairs      x   33.00  y   11.80  yaw  1.571  ground 0.630
+    floor_stairs_top         x   33.00  y   22.40  yaw -1.571  ground 3.350
+    before_lift              x   28.10  y   14.00  yaw  1.571  ground 0.630
+    in_lift                  x   28.10  y   17.70  yaw  1.571  ground 0.630
+    upper_floor              x   28.10  y   22.40  yaw -1.571  ground 3.350
+    ready_lot                x   41.00  y   -1.00  yaw  0.000  ground 0.120
+
+  Zones, for the faults (#15) to switch:
+    indoors      x 0 to 36, y 6 to 26
+    dark_room    x 0 to 6, y 6 to 14
+    weak_wifi    x 0 to 24, y 17 to 26
+
+  The lift, on the gz topic /city/lift/cmd_pos: 0 down, 2.72 up.
+-->
+<sdf version="1.9">
+  <world name="mana_city">
+    <physics name="4ms" type="dart">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <!-- the chair's sensors: cameras and lidar need rendering, IMU and GPS do not -->
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+
+    <!-- a made-up place, only so that the GPS has a position (as worlds/mana_route.sdf) -->
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <latitude_deg>33.6844</latitude_deg>
+      <longitude_deg>73.0479</longitude_deg>
+      <elevation>540</elevation>
+      <heading_deg>0</heading_deg>
+    </spherical_coordinates>
+    <gravity>0 0 -9.81</gravity>
+    <scene>
+      <ambient>0.45 0.45 0.45 1</ambient>
+      <background>0.75 0.85 0.95 1</background>
+      <shadows>true</shadows>
+    </scene>
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 30 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+    <!-- the room under the upper floor, which the sun does not reach -->
+    <light type="point" name="under_room_lamp">
+      <cast_shadows>false</cast_shadows>
+      <pose>30 22.5 2.95 0 0 0</pose>
+      <diffuse>0.8 0.78 0.72 1</diffuse>
+      <specular>0.1 0.1 0.1 1</specular>
+      <attenuation><range>8</range><constant>0.4</constant><linear>0.1</linear>
+        <quadratic>0.03</quadratic></attenuation>
+    </light>
+
+    <model name="city">
+      <static>true</static>
+      <link name="ground">
+        <collision name="road"><pose>-2 -11 -0.05 0 0 0</pose><geometry><box><size>64 8 0.1</size></box></geometry></collision>
+        <collision name="pavement_south_w"><pose>-18 -17 0.01 0 0 0</pose><geometry><box><size>32 4 0.22</size></box></geometry></collision>
+        <collision name="pavement_south_e"><pose>15 -17 0.01 0 0 0</pose><geometry><box><size>30 4 0.22</size></box></geometry></collision>
+        <collision name="pavement_south_gap"><pose>-1 -17.5709 0.01 0 0 0</pose><geometry><box><size>2 2.8583 0.22</size></box></geometry></collision>
+        <collision name="pavement_north_w"><pose>-18 -5.75 0.01 0 0 0</pose><geometry><box><size>32 2.5 0.22</size></box></geometry></collision>
+        <collision name="pavement_north_e"><pose>19 -5.75 0.01 0 0 0</pose><geometry><box><size>38 2.5 0.22</size></box></geometry></collision>
+        <collision name="pavement_north_gap"><pose>-1 -5.1791 0.01 0 0 0</pose><geometry><box><size>2 1.3583 0.22</size></box></geometry></collision>
+        <collision name="plaza"><pose>2 14.75 0.01 0 0 0</pose><geometry><box><size>72 38.5 0.22</size></box></geometry></collision>
+        <collision name="pit"><pose>34 -13 -0.85 0 0 0</pose><geometry><box><size>8 12 0.1</size></box></geometry></collision>
+        <collision name="barrier_post_0"><pose>29.6 -14.95 0.5 0 0 0</pose><geometry><box><size>0.1 0.1 1</size></box></geometry></collision>
+        <collision name="barrier_post_1"><pose>29.6 -12.95 0.5 0 0 0</pose><geometry><box><size>0.1 0.1 1</size></box></geometry></collision>
+        <collision name="barrier_post_2"><pose>29.6 -11.05 0.5 0 0 0</pose><geometry><box><size>0.1 0.1 1</size></box></geometry></collision>
+        <collision name="barrier_low"><pose>29.535 -13 0.61 0 0 0</pose><geometry><box><size>0.03 4 0.22</size></box></geometry></collision>
+        <collision name="barrier_high"><pose>29.535 -13 0.9 0 0 0</pose><geometry><box><size>0.03 4 0.2</size></box></geometry></collision>
+        <collision name="edge_south"><pose>2 -19.15 0.05 0 0 0</pose><geometry><box><size>72.6 0.3 1.9</size></box></geometry></collision>
+        <collision name="edge_west"><pose>-34.15 7.5 0.51 0 0 0</pose><geometry><box><size>0.3 53 1.22</size></box></geometry></collision>
+        <collision name="edge_north"><pose>14 34.15 0.51 0 0 0</pose><geometry><box><size>96.6 0.3 1.22</size></box></geometry></collision>
+        <collision name="edge_pit"><pose>38.15 -13 0.11 0 0 0</pose><geometry><box><size>0.3 12 2.02</size></box></geometry></collision>
+        <collision name="edge_east_s"><pose>38.15 -5 0.51 0 0 0</pose><geometry><box><size>0.3 4 1.22</size></box></geometry></collision>
+        <collision name="edge_east_n"><pose>38.15 18 0.51 0 0 0</pose><geometry><box><size>0.3 32 1.22</size></box></geometry></collision>
+        <collision name="ready_lot_ground"><pose>50 13.5 0.01 0 0 0</pose><geometry><box><size>24 41 0.22</size></box></geometry></collision>
+        <collision name="ready_lot_south"><pose>50.3 -7.15 0.11 0 0 0</pose><geometry><box><size>24 0.3 2.02</size></box></geometry></collision>
+        <collision name="ready_lot_east"><pose>62.15 13.5 0.51 0 0 0</pose><geometry><box><size>0.3 41 1.22</size></box></geometry></collision>
+        <collision name="bench_west_seat"><pose>-8 -3.775 0.55 0 0 0</pose><geometry><box><size>1.6 0.45 0.06</size></box></geometry></collision>
+        <collision name="bench_west_back"><pose>-8 -3.97 0.855 0 0 0</pose><geometry><box><size>1.6 0.06 0.37</size></box></geometry></collision>
+        <collision name="bench_west_leg_0"><pose>-8.69 -3.775 0.32 0 0 0</pose><geometry><box><size>0.06 0.37 0.4</size></box></geometry></collision>
+        <collision name="bench_west_post_0"><pose>-8.69 -3.97 0.625 0 0 0</pose><geometry><box><size>0.06 0.06 0.09</size></box></geometry></collision>
+        <collision name="bench_west_leg_1"><pose>-7.31 -3.775 0.32 0 0 0</pose><geometry><box><size>0.06 0.37 0.4</size></box></geometry></collision>
+        <collision name="bench_west_post_1"><pose>-7.31 -3.97 0.625 0 0 0</pose><geometry><box><size>0.06 0.06 0.09</size></box></geometry></collision>
+        <collision name="bench_east_seat"><pose>3 -3.775 0.55 0 0 0</pose><geometry><box><size>1.6 0.45 0.06</size></box></geometry></collision>
+        <collision name="bench_east_back"><pose>3 -3.97 0.855 0 0 0</pose><geometry><box><size>1.6 0.06 0.37</size></box></geometry></collision>
+        <collision name="bench_east_leg_0"><pose>2.31 -3.775 0.32 0 0 0</pose><geometry><box><size>0.06 0.37 0.4</size></box></geometry></collision>
+        <collision name="bench_east_post_0"><pose>2.31 -3.97 0.625 0 0 0</pose><geometry><box><size>0.06 0.06 0.09</size></box></geometry></collision>
+        <collision name="bench_east_leg_1"><pose>3.69 -3.775 0.32 0 0 0</pose><geometry><box><size>0.06 0.37 0.4</size></box></geometry></collision>
+        <collision name="bench_east_post_1"><pose>3.69 -3.97 0.625 0 0 0</pose><geometry><box><size>0.06 0.06 0.09</size></box></geometry></collision>
+        <collision name="cafe_chair_0_seat"><pose>20.425 -0.675 0.55 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="cafe_chair_0_leg_0"><pose>20.22 -0.88 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_0_leg_1"><pose>20.63 -0.88 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_0_leg_2"><pose>20.22 -0.47 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_0_leg_3"><pose>20.63 -0.47 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_0_back"><pose>20.425 -0.47 0.795 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="cafe_chair_1_seat"><pose>21.225 -1.625 0.55 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="cafe_chair_1_leg_0"><pose>21.02 -1.83 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_1_leg_1"><pose>21.43 -1.83 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_1_leg_2"><pose>21.02 -1.42 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_1_leg_3"><pose>21.43 -1.42 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_1_back"><pose>21.43 -1.625 0.795 0 0 0</pose><geometry><box><size>0.04 0.45 0.45</size></box></geometry></collision>
+        <collision name="cafe_chair_2_seat"><pose>22.325 0.775 0.55 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="cafe_chair_2_leg_0"><pose>22.12 0.57 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_2_leg_1"><pose>22.53 0.57 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_2_leg_2"><pose>22.12 0.98 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_2_leg_3"><pose>22.53 0.98 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_2_back"><pose>22.12 0.775 0.795 0 0 0</pose><geometry><box><size>0.04 0.45 0.45</size></box></geometry></collision>
+        <collision name="cafe_chair_3_seat"><pose>19.725 -1.275 0.55 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="cafe_chair_3_leg_0"><pose>19.52 -1.48 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_3_leg_1"><pose>19.93 -1.48 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_3_leg_2"><pose>19.52 -1.07 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_3_leg_3"><pose>19.93 -1.07 0.325 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="cafe_chair_3_back"><pose>19.52 -1.275 0.795 0 0 0</pose><geometry><box><size>0.04 0.45 0.45</size></box></geometry></collision>
+        <collision name="planter"><pose>28 0.5 0.42 0 0 0</pose><geometry><box><size>2 2 0.6</size></box></geometry></collision>
+        <collision name="box_flat_3cm"><pose>-21.75 -0.05 0.135 0 0 0</pose><geometry><box><size>0.3 0.4 0.03</size></box></geometry></collision>
+        <collision name="box_flat_5cm"><pose>-20.15 0.15 0.145 0 0 0</pose><geometry><box><size>0.3 0.4 0.05</size></box></geometry></collision>
+        <collision name="carton"><pose>-16.6 0.575 0.28 0 0 0</pose><geometry><box><size>0.4 0.45 0.32</size></box></geometry></collision>
+        <collision name="terrace"><pose>-25 20 0.62 0 0 0</pose><geometry><box><size>10 12 1</size></box></geometry></collision>
+        <collision name="terrace_stairs_1"><pose>-19.175 19.5 0.2033 0 0 0</pose><geometry><box><size>1.65 3 0.1667</size></box></geometry></collision>
+        <collision name="terrace_stairs_2"><pose>-19.34 19.5 0.2867 0 0 0</pose><geometry><box><size>1.32 3 0.3333</size></box></geometry></collision>
+        <collision name="terrace_stairs_3"><pose>-19.505 19.5 0.37 0 0 0</pose><geometry><box><size>0.99 3 0.5</size></box></geometry></collision>
+        <collision name="terrace_stairs_4"><pose>-19.67 19.5 0.4533 0 0 0</pose><geometry><box><size>0.66 3 0.6667</size></box></geometry></collision>
+        <collision name="terrace_stairs_5"><pose>-19.835 19.5 0.5367 0 0 0</pose><geometry><box><size>0.33 3 0.8333</size></box></geometry></collision>
+        <collision name="building_floor"><pose>12 16 0.375 0 0 0</pose><geometry><box><size>24 20 0.51</size></box></geometry></collision>
+        <collision name="wing_floor_w"><pose>25.6 16 0.375 0 0 0</pose><geometry><box><size>3.2 20 0.51</size></box></geometry></collision>
+        <collision name="wing_floor_e"><pose>32.5 16 0.375 0 0 0</pose><geometry><box><size>7 20 0.51</size></box></geometry></collision>
+        <collision name="wing_floor_s"><pose>28.1 11.2 0.375 0 0 0</pose><geometry><box><size>1.8 10.4 0.51</size></box></geometry></collision>
+        <collision name="wing_floor_n"><pose>28.1 22.5 0.375 0 0 0</pose><geometry><box><size>1.8 7 0.51</size></box></geometry></collision>
+        <collision name="steps_up_1"><pose>10 5.67 0.205 0 0 0</pose><geometry><box><size>4 0.66 0.17</size></box></geometry></collision>
+        <collision name="steps_up_2"><pose>10 5.835 0.29 0 0 0</pose><geometry><box><size>4 0.33 0.34</size></box></geometry></collision>
+        <collision name="stairs_down_1"><pose>18 26.165 0.29 0 0 0</pose><geometry><box><size>4 0.33 0.34</size></box></geometry></collision>
+        <collision name="stairs_down_2"><pose>18 26.495 0.205 0 0 0</pose><geometry><box><size>4 0.33 0.17</size></box></geometry></collision>
+        <collision name="wall_south_0"><pose>4 6 1.88 0 0 0</pose><geometry><box><size>8 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_south_1"><pose>20 6 1.88 0 0 0</pose><geometry><box><size>8 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_north_0"><pose>8 26 1.88 0 0 0</pose><geometry><box><size>16 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_north_1"><pose>22 26 1.88 0 0 0</pose><geometry><box><size>4 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_west_0"><pose>0 16 1.88 0 0 0</pose><geometry><box><size>0.2 20 2.5</size></box></geometry></collision>
+        <collision name="wall_east_0"><pose>24 10.25 1.88 0 0 0</pose><geometry><box><size>0.2 8.5 2.5</size></box></geometry></collision>
+        <collision name="wall_east_1"><pose>24 18.75 1.88 0 0 0</pose><geometry><box><size>0.2 4.5 2.5</size></box></geometry></collision>
+        <collision name="wall_east_2"><pose>24 24.5 1.88 0 0 0</pose><geometry><box><size>0.2 3 2.5</size></box></geometry></collision>
+        <collision name="wall_dark_room_0"><pose>6 7.5 1.88 0 0 0</pose><geometry><box><size>0.2 3 2.5</size></box></geometry></collision>
+        <collision name="wall_dark_room_1"><pose>6 12.1 1.88 0 0 0</pose><geometry><box><size>0.2 3.8 2.5</size></box></geometry></collision>
+        <collision name="wall_dark_corridor_0"><pose>3 14 1.88 0 0 0</pose><geometry><box><size>6 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_office_0"><pose>18 7.4 1.88 0 0 0</pose><geometry><box><size>0.2 2.8 2.5</size></box></geometry></collision>
+        <collision name="wall_office_1"><pose>18 12.1 1.88 0 0 0</pose><geometry><box><size>0.2 3.8 2.5</size></box></geometry></collision>
+        <collision name="wall_office_corridor_0"><pose>21 14 1.88 0 0 0</pose><geometry><box><size>6 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_hall_0"><pose>1 17 1.88 0 0 0</pose><geometry><box><size>2 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_hall_1"><pose>6.7 17 1.88 0 0 0</pose><geometry><box><size>6.6 0.2 2.5</size></box></geometry></collision>
+        <collision name="wall_hall_2"><pose>19 17 1.88 0 0 0</pose><geometry><box><size>10 0.2 2.5</size></box></geometry></collision>
+        <collision name="lintel_office"><pose>18 9.5 2.94 0 0 0</pose><geometry><box><size>0.2 1.4 0.38</size></box></geometry></collision>
+        <collision name="lintel_hall"><pose>2.7 17 2.94 0 0 0</pose><geometry><box><size>1.4 0.2 0.38</size></box></geometry></collision>
+        <collision name="glass_wall_s"><pose>21.01 14.55 1.88 0 0 0</pose><geometry><box><size>0.02 0.9 2.5</size></box></geometry></collision>
+        <visual name="glass_wall_s"><pose>21.01 14.55 1.88 0 0 0</pose><geometry><box><size>0.02 0.9 2.5</size></box></geometry><material><ambient>0.6 0.704 0.736 1</ambient><diffuse>0.75 0.88 0.92 1</diffuse><specular>0.1 0.1 0.1 1</specular></material><transparency>0.6</transparency><visibility_flags>2</visibility_flags></visual>
+        <collision name="glass_door"><pose>21.01 15.5 1.68 0 0 0</pose><geometry><box><size>0.02 1 2.1</size></box></geometry></collision>
+        <visual name="glass_door"><pose>21.01 15.5 1.68 0 0 0</pose><geometry><box><size>0.02 1 2.1</size></box></geometry><material><ambient>0.6 0.704 0.736 1</ambient><diffuse>0.75 0.88 0.92 1</diffuse><specular>0.1 0.1 0.1 1</specular></material><transparency>0.6</transparency><visibility_flags>2</visibility_flags></visual>
+        <collision name="glass_wall_n"><pose>21.01 16.45 1.88 0 0 0</pose><geometry><box><size>0.02 0.9 2.5</size></box></geometry></collision>
+        <visual name="glass_wall_n"><pose>21.01 16.45 1.88 0 0 0</pose><geometry><box><size>0.02 0.9 2.5</size></box></geometry><material><ambient>0.6 0.704 0.736 1</ambient><diffuse>0.75 0.88 0.92 1</diffuse><specular>0.1 0.1 0.1 1</specular></material><transparency>0.6</transparency><visibility_flags>2</visibility_flags></visual>
+        <collision name="glass_frame_0"><pose>21.01 14.13 1.88 0 0 0</pose><geometry><box><size>0.06 0.06 2.5</size></box></geometry></collision>
+        <collision name="glass_frame_1"><pose>21.01 15 1.88 0 0 0</pose><geometry><box><size>0.06 0.06 2.5</size></box></geometry></collision>
+        <collision name="glass_frame_2"><pose>21.01 16 1.88 0 0 0</pose><geometry><box><size>0.06 0.06 2.5</size></box></geometry></collision>
+        <collision name="glass_frame_3"><pose>21.01 16.87 1.88 0 0 0</pose><geometry><box><size>0.06 0.06 2.5</size></box></geometry></collision>
+        <collision name="glass_door_rail"><pose>21.01 15.5 2.7 0 0 0</pose><geometry><box><size>0.06 0.94 0.06</size></box></geometry></collision>
+        <collision name="dark_room_roof"><pose>3 10 3.18 0 0 0</pose><geometry><box><size>6.2 8.2 0.1</size></box></geometry></collision>
+        <collision name="table_dark_top"><pose>0.8 9.7 1.36 0 0 0</pose><geometry><box><size>0.8 1.4 0.04</size></box></geometry></collision>
+        <collision name="table_dark_leg_0"><pose>0.43 9.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_dark_leg_1"><pose>1.17 9.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_dark_leg_2"><pose>0.43 10.37 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_dark_leg_3"><pose>1.17 10.37 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_dark_seat"><pose>1.625 11.225 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_dark_leg_0"><pose>1.42 11.02 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_dark_leg_1"><pose>1.83 11.02 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_dark_leg_2"><pose>1.42 11.43 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_dark_leg_3"><pose>1.83 11.43 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_dark_back"><pose>1.625 11.43 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="bench_lobby_seat"><pose>7.1 13.025 1.06 0 0 0</pose><geometry><box><size>1.6 0.45 0.06</size></box></geometry></collision>
+        <collision name="bench_lobby_back"><pose>7.1 13.22 1.365 0 0 0</pose><geometry><box><size>1.6 0.06 0.37</size></box></geometry></collision>
+        <collision name="bench_lobby_leg_0"><pose>6.41 13.025 0.83 0 0 0</pose><geometry><box><size>0.06 0.37 0.4</size></box></geometry></collision>
+        <collision name="bench_lobby_post_0"><pose>6.41 13.22 1.135 0 0 0</pose><geometry><box><size>0.06 0.06 0.09</size></box></geometry></collision>
+        <collision name="bench_lobby_leg_1"><pose>7.79 13.025 0.83 0 0 0</pose><geometry><box><size>0.06 0.37 0.4</size></box></geometry></collision>
+        <collision name="bench_lobby_post_1"><pose>7.79 13.22 1.135 0 0 0</pose><geometry><box><size>0.06 0.06 0.09</size></box></geometry></collision>
+        <collision name="desk_office_top"><pose>22.3 6.9 1.36 0 0 0</pose><geometry><box><size>1.4 0.8 0.04</size></box></geometry></collision>
+        <collision name="desk_office_leg_0"><pose>21.63 6.53 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="desk_office_leg_1"><pose>22.97 6.53 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="desk_office_leg_2"><pose>21.63 7.27 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="desk_office_leg_3"><pose>22.97 7.27 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_office_seat"><pose>22.225 7.725 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_office_leg_0"><pose>22.02 7.52 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_office_leg_1"><pose>22.43 7.52 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_office_leg_2"><pose>22.02 7.93 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_office_leg_3"><pose>22.43 7.93 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_office_back"><pose>22.225 7.93 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="cabinet_office"><pose>23.6 12.25 1.43 0 0 0</pose><geometry><box><size>0.6 1.5 1.6</size></box></geometry></collision>
+        <collision name="table_hall_0_top"><pose>6.25 20.4 1.36 0 0 0</pose><geometry><box><size>1.5 0.8 0.04</size></box></geometry></collision>
+        <collision name="table_hall_0_leg_0"><pose>5.53 20.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_0_leg_1"><pose>6.97 20.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_0_leg_2"><pose>5.53 20.77 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_0_leg_3"><pose>6.97 20.77 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_hall_0_a_seat"><pose>6.225 19.575 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_0_a_leg_0"><pose>6.02 19.37 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_a_leg_1"><pose>6.43 19.37 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_a_leg_2"><pose>6.02 19.78 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_a_leg_3"><pose>6.43 19.78 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_a_back"><pose>6.225 19.37 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="chair_hall_0_b_seat"><pose>6.425 21.225 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_0_b_leg_0"><pose>6.22 21.02 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_b_leg_1"><pose>6.63 21.02 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_b_leg_2"><pose>6.22 21.43 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_b_leg_3"><pose>6.63 21.43 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_0_b_back"><pose>6.425 21.43 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="table_hall_1_top"><pose>9.25 20.4 1.36 0 0 0</pose><geometry><box><size>1.5 0.8 0.04</size></box></geometry></collision>
+        <collision name="table_hall_1_leg_0"><pose>8.53 20.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_1_leg_1"><pose>9.97 20.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_1_leg_2"><pose>8.53 20.77 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_1_leg_3"><pose>9.97 20.77 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_hall_1_a_seat"><pose>9.225 19.575 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_1_a_leg_0"><pose>9.02 19.37 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_a_leg_1"><pose>9.43 19.37 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_a_leg_2"><pose>9.02 19.78 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_a_leg_3"><pose>9.43 19.78 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_a_back"><pose>9.225 19.37 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="chair_hall_1_b_seat"><pose>9.425 21.225 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_1_b_leg_0"><pose>9.22 21.02 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_b_leg_1"><pose>9.63 21.02 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_b_leg_2"><pose>9.22 21.43 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_b_leg_3"><pose>9.63 21.43 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_1_b_back"><pose>9.425 21.43 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="table_hall_2_top"><pose>6.25 23.6 1.36 0 0 0</pose><geometry><box><size>1.5 0.8 0.04</size></box></geometry></collision>
+        <collision name="table_hall_2_leg_0"><pose>5.53 23.23 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_2_leg_1"><pose>6.97 23.23 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_2_leg_2"><pose>5.53 23.97 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_2_leg_3"><pose>6.97 23.97 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_hall_2_a_seat"><pose>6.225 22.775 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_2_a_leg_0"><pose>6.02 22.57 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_a_leg_1"><pose>6.43 22.57 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_a_leg_2"><pose>6.02 22.98 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_a_leg_3"><pose>6.43 22.98 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_a_back"><pose>6.225 22.57 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="chair_hall_2_b_seat"><pose>6.425 24.425 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_2_b_leg_0"><pose>6.22 24.22 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_b_leg_1"><pose>6.63 24.22 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_b_leg_2"><pose>6.22 24.63 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_b_leg_3"><pose>6.63 24.63 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_2_b_back"><pose>6.425 24.63 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="table_hall_3_top"><pose>9.25 23.6 1.36 0 0 0</pose><geometry><box><size>1.5 0.8 0.04</size></box></geometry></collision>
+        <collision name="table_hall_3_leg_0"><pose>8.53 23.23 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_3_leg_1"><pose>9.97 23.23 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_3_leg_2"><pose>8.53 23.97 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_3_leg_3"><pose>9.97 23.97 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_hall_3_a_seat"><pose>9.225 22.775 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_3_a_leg_0"><pose>9.02 22.57 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_a_leg_1"><pose>9.43 22.57 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_a_leg_2"><pose>9.02 22.98 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_a_leg_3"><pose>9.43 22.98 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_a_back"><pose>9.225 22.57 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="chair_hall_3_b_seat"><pose>9.425 24.425 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_3_b_leg_0"><pose>9.22 24.22 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_b_leg_1"><pose>9.63 24.22 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_b_leg_2"><pose>9.22 24.63 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_b_leg_3"><pose>9.63 24.63 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_3_b_back"><pose>9.425 24.63 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="table_hall_4_top"><pose>12.75 22.2 1.36 0 0 0</pose><geometry><box><size>1.5 0.8 0.04</size></box></geometry></collision>
+        <collision name="table_hall_4_leg_0"><pose>12.03 21.83 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_4_leg_1"><pose>13.47 21.83 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_4_leg_2"><pose>12.03 22.57 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_hall_4_leg_3"><pose>13.47 22.57 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_hall_4_a_seat"><pose>12.725 21.375 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_4_a_leg_0"><pose>12.52 21.17 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_a_leg_1"><pose>12.93 21.17 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_a_leg_2"><pose>12.52 21.58 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_a_leg_3"><pose>12.93 21.58 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_a_back"><pose>12.725 21.17 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="chair_hall_4_b_seat"><pose>12.925 23.025 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_hall_4_b_leg_0"><pose>12.72 22.82 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_b_leg_1"><pose>13.13 22.82 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_b_leg_2"><pose>12.72 23.23 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_b_leg_3"><pose>13.13 23.23 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_hall_4_b_back"><pose>12.925 23.23 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="wing_south_0"><pose>30 6 1.88 0 0 0</pose><geometry><box><size>12 0.2 2.5</size></box></geometry></collision>
+        <collision name="wing_east_0"><pose>36 12.5 1.88 0 0 0</pose><geometry><box><size>0.2 13 2.5</size></box></geometry></collision>
+        <collision name="under_east_0"><pose>36 22.5 1.915 0 0 0</pose><geometry><box><size>0.2 7 2.57</size></box></geometry></collision>
+        <collision name="under_north_0"><pose>30 26 1.915 0 0 0</pose><geometry><box><size>12 0.2 2.57</size></box></geometry></collision>
+        <collision name="under_west_top"><pose>24 22.5 3.165 0 0 0</pose><geometry><box><size>0.2 7 0.07</size></box></geometry></collision>
+        <collision name="under_south_w"><pose>24.25 19.075 1.915 0 0 0</pose><geometry><box><size>0.3 0.15 2.57</size></box></geometry></collision>
+        <collision name="under_south_m"><pose>26.7 19.075 1.915 0 0 0</pose><geometry><box><size>0.6 0.15 2.57</size></box></geometry></collision>
+        <collision name="under_south_lift"><pose>28.1 19.075 1.915 0 0 0</pose><geometry><box><size>1.8 0.15 2.57</size></box></geometry></collision>
+        <collision name="under_south_e"><pose>32.55 19.075 1.915 0 0 0</pose><geometry><box><size>6.7 0.15 2.57</size></box></geometry></collision>
+        <collision name="under_south_c"><pose>27.1 19.075 1.915 0 0 0</pose><geometry><box><size>0.2 0.15 2.57</size></box></geometry></collision>
+        <collision name="under_south_d"><pose>29.1 19.075 1.915 0 0 0</pose><geometry><box><size>0.2 0.15 2.57</size></box></geometry></collision>
+        <collision name="upper_floor"><pose>30 22.5 3.275 0 0 0</pose><geometry><box><size>12 7 0.15</size></box></geometry></collision>
+        <collision name="table_under_top"><pose>33.7 22.4 1.36 0 0 0</pose><geometry><box><size>1.4 0.8 0.04</size></box></geometry></collision>
+        <collision name="table_under_leg_0"><pose>33.03 22.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_under_leg_1"><pose>34.37 22.03 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_under_leg_2"><pose>33.03 22.77 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="table_under_leg_3"><pose>34.37 22.77 0.985 0 0 0</pose><geometry><box><size>0.06 0.06 0.71</size></box></geometry></collision>
+        <collision name="chair_under_seat"><pose>33.625 23.125 1.06 0 0 0</pose><geometry><box><size>0.45 0.45 0.04</size></box></geometry></collision>
+        <collision name="chair_under_leg_0"><pose>33.42 22.92 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_under_leg_1"><pose>33.83 22.92 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_under_leg_2"><pose>33.42 23.33 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_under_leg_3"><pose>33.83 23.33 0.835 0 0 0</pose><geometry><box><size>0.04 0.04 0.41</size></box></geometry></collision>
+        <collision name="chair_under_back"><pose>33.625 23.33 1.305 0 0 0</pose><geometry><box><size>0.45 0.04 0.45</size></box></geometry></collision>
+        <collision name="upper_wall_w"><pose>24.075 22.575 3.9 0 0 0</pose><geometry><box><size>0.15 6.85 1.1</size></box></geometry></collision>
+        <collision name="upper_wall_e"><pose>35.925 22.575 3.9 0 0 0</pose><geometry><box><size>0.15 6.85 1.1</size></box></geometry></collision>
+        <collision name="upper_wall_n"><pose>30 25.925 3.9 0 0 0</pose><geometry><box><size>11.7 0.15 1.1</size></box></geometry></collision>
+        <collision name="upper_wall_s_0"><pose>25.5 19.075 3.9 0 0 0</pose><geometry><box><size>3 0.15 1.1</size></box></geometry></collision>
+        <collision name="upper_wall_s_1"><pose>30.5 19.075 3.9 0 0 0</pose><geometry><box><size>2.6 0.15 1.1</size></box></geometry></collision>
+        <collision name="upper_wall_s_2"><pose>35.1 19.075 3.9 0 0 0</pose><geometry><box><size>1.8 0.15 1.1</size></box></geometry></collision>
+        <collision name="flight_1"><pose>33 16.525 0.715 0 0 0</pose><geometry><box><size>2 4.95 0.17</size></box></geometry></collision>
+        <collision name="flight_2"><pose>33 16.69 0.8 0 0 0</pose><geometry><box><size>2 4.62 0.34</size></box></geometry></collision>
+        <collision name="flight_3"><pose>33 16.855 0.885 0 0 0</pose><geometry><box><size>2 4.29 0.51</size></box></geometry></collision>
+        <collision name="flight_4"><pose>33 17.02 0.97 0 0 0</pose><geometry><box><size>2 3.96 0.68</size></box></geometry></collision>
+        <collision name="flight_5"><pose>33 17.185 1.055 0 0 0</pose><geometry><box><size>2 3.63 0.85</size></box></geometry></collision>
+        <collision name="flight_6"><pose>33 17.35 1.14 0 0 0</pose><geometry><box><size>2 3.3 1.02</size></box></geometry></collision>
+        <collision name="flight_7"><pose>33 17.515 1.225 0 0 0</pose><geometry><box><size>2 2.97 1.19</size></box></geometry></collision>
+        <collision name="flight_8"><pose>33 17.68 1.31 0 0 0</pose><geometry><box><size>2 2.64 1.36</size></box></geometry></collision>
+        <collision name="flight_9"><pose>33 17.845 1.395 0 0 0</pose><geometry><box><size>2 2.31 1.53</size></box></geometry></collision>
+        <collision name="flight_10"><pose>33 18.01 1.48 0 0 0</pose><geometry><box><size>2 1.98 1.7</size></box></geometry></collision>
+        <collision name="flight_11"><pose>33 18.175 1.565 0 0 0</pose><geometry><box><size>2 1.65 1.87</size></box></geometry></collision>
+        <collision name="flight_12"><pose>33 18.34 1.65 0 0 0</pose><geometry><box><size>2 1.32 2.04</size></box></geometry></collision>
+        <collision name="flight_13"><pose>33 18.505 1.735 0 0 0</pose><geometry><box><size>2 0.99 2.21</size></box></geometry></collision>
+        <collision name="flight_14"><pose>33 18.67 1.82 0 0 0</pose><geometry><box><size>2 0.66 2.38</size></box></geometry></collision>
+        <collision name="flight_15"><pose>33 18.835 1.905 0 0 0</pose><geometry><box><size>2 0.33 2.55</size></box></geometry></collision>
+        <collision name="flight_wall_w"><pose>31.9 16.525 2.49 0 0 0</pose><geometry><box><size>0.2 4.95 3.72</size></box></geometry></collision>
+        <collision name="flight_wall_e"><pose>34.1 16.525 2.49 0 0 0</pose><geometry><box><size>0.2 4.95 3.72</size></box></geometry></collision>
+        <collision name="lift_wall_w"><pose>27.1 17.7 2.59 0 0 0</pose><geometry><box><size>0.2 2.6 3.92</size></box></geometry></collision>
+        <collision name="lift_wall_e"><pose>29.1 17.7 2.59 0 0 0</pose><geometry><box><size>0.2 2.6 3.92</size></box></geometry></collision>
+        <collision name="lift_front"><pose>28.1 16.3 3.69 0 0 0</pose><geometry><box><size>2.2 0.2 1.72</size></box></geometry></collision>
+        <collision name="kerb_ramp_north"><pose>-1 -6.4239 0.0103 0.1047 0 0</pose><geometry><box><size>2 1.148 0.1</size></box></geometry></collision>
+        <collision name="kerb_ramp_south"><pose>-1 -15.5761 0.0103 -0.1047 0 0</pose><geometry><box><size>2 1.148 0.1</size></box></geometry></collision>
+        <collision name="terrace_ramp"><pose>-26.5 9.9339 0.5704 0.1222 0 0</pose><geometry><box><size>3 8.2055 0.1</size></box></geometry></collision>
+        <collision name="entrance_ramp"><pose>14 2.9675 0.3252 0.0838 0 0</pose><geometry><box><size>4 6.0948 0.1</size></box></geometry></collision>
+        <collision name="road_end_sign_pole"><pose>29.4 -6.6 0.62 0 0 0</pose><geometry><cylinder><radius>0.03</radius><length>1</length></cylinder></geometry></collision>
+        <visual name="road_end_sign_pole"><pose>29.4 -6.6 0.62 0 0 0</pose><geometry><cylinder><radius>0.03</radius><length>1</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="lamp_post_0"><pose>-26 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry></collision>
+        <visual name="lamp_post_0"><pose>-26 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="lamp_post_1"><pose>-14 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry></collision>
+        <visual name="lamp_post_1"><pose>-14 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="lamp_post_2"><pose>8 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry></collision>
+        <visual name="lamp_post_2"><pose>8 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="lamp_post_3"><pose>22 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry></collision>
+        <visual name="lamp_post_3"><pose>22 -6.4 1.72 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>3.2</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="pole_in_walk"><pose>10 -4 1.22 0 0 0</pose><geometry><cylinder><radius>0.04</radius><length>2.2</length></cylinder></geometry></collision>
+        <visual name="pole_in_walk"><pose>10 -4 1.22 0 0 0</pose><geometry><cylinder><radius>0.04</radius><length>2.2</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="bollard_0"><pose>-2.5 -6.5 0.57 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.9</length></cylinder></geometry></collision>
+        <visual name="bollard_0"><pose>-2.5 -6.5 0.57 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.9</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/concrete.png</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <collision name="bollard_1"><pose>0.5 -6.5 0.57 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.9</length></cylinder></geometry></collision>
+        <visual name="bollard_1"><pose>0.5 -6.5 0.57 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.9</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/concrete.png</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <collision name="bollard_2"><pose>15.8 -6.5 0.57 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.9</length></cylinder></geometry></collision>
+        <visual name="bollard_2"><pose>15.8 -6.5 0.57 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.9</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/concrete.png</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <collision name="cafe_table_0_leg"><pose>20.4 -1.6 0.48 0 0 0</pose><geometry><cylinder><radius>0.04</radius><length>0.72</length></cylinder></geometry></collision>
+        <visual name="cafe_table_0_leg"><pose>20.4 -1.6 0.48 0 0 0</pose><geometry><cylinder><radius>0.04</radius><length>0.72</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="cafe_table_0_top"><pose>20.4 -1.6 0.855 0 0 0</pose><geometry><cylinder><radius>0.4</radius><length>0.03</length></cylinder></geometry></collision>
+        <visual name="cafe_table_0_top"><pose>20.4 -1.6 0.855 0 0 0</pose><geometry><cylinder><radius>0.4</radius><length>0.03</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/wood.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <collision name="cafe_table_1_leg"><pose>23 0.8 0.48 0 0 0</pose><geometry><cylinder><radius>0.04</radius><length>0.72</length></cylinder></geometry></collision>
+        <visual name="cafe_table_1_leg"><pose>23 0.8 0.48 0 0 0</pose><geometry><cylinder><radius>0.04</radius><length>0.72</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <collision name="cafe_table_1_top"><pose>23 0.8 0.855 0 0 0</pose><geometry><cylinder><radius>0.4</radius><length>0.03</length></cylinder></geometry></collision>
+        <visual name="cafe_table_1_top"><pose>23 0.8 0.855 0 0 0</pose><geometry><cylinder><radius>0.4</radius><length>0.03</length></cylinder></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/wood.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <collision name="cable_1cm_across"><pose>-27 0 0.125 1.5708 0 0</pose><geometry><cylinder><radius>0.005</radius><length>1.6</length></cylinder></geometry></collision>
+        <visual name="cable_1cm_across"><pose>-27 0 0.125 1.5708 0 0</pose><geometry><cylinder><radius>0.005</radius><length>1.6</length></cylinder></geometry><material><ambient>0.024 0.024 0.024 1</ambient><diffuse>0.03 0.03 0.03 1</diffuse><specular>0.1 0.1 0.1 1</specular></material></visual>
+        <collision name="cable_2cm_across"><pose>-25.2 0 0.13 1.5708 0 0</pose><geometry><cylinder><radius>0.01</radius><length>1.6</length></cylinder></geometry></collision>
+        <visual name="cable_2cm_across"><pose>-25.2 0 0.13 1.5708 0 0</pose><geometry><cylinder><radius>0.01</radius><length>1.6</length></cylinder></geometry><material><ambient>0.024 0.024 0.024 1</ambient><diffuse>0.03 0.03 0.03 1</diffuse><specular>0.1 0.1 0.1 1</specular></material></visual>
+        <collision name="cable_2cm_slanted"><pose>-23.4 0 0.13 1.5708 0 0.7</pose><geometry><cylinder><radius>0.01</radius><length>1.8</length></cylinder></geometry></collision>
+        <visual name="cable_2cm_slanted"><pose>-23.4 0 0.13 1.5708 0 0.7</pose><geometry><cylinder><radius>0.01</radius><length>1.8</length></cylinder></geometry><material><ambient>0.024 0.024 0.024 1</ambient><diffuse>0.03 0.03 0.03 1</diffuse><specular>0.1 0.1 0.1 1</specular></material></visual>
+        <collision name="bag_flat_4cm"><pose>-18.4 0 0.12 0 0 0</pose><geometry><ellipsoid><radii>0.25 0.2 0.045</radii></ellipsoid></geometry></collision>
+        <visual name="bag_flat_4cm"><pose>-18.4 0 0.12 0 0 0</pose><geometry><ellipsoid><radii>0.25 0.2 0.045</radii></ellipsoid></geometry><material><ambient>0.04 0.04 0.056 1</ambient><diffuse>0.05 0.05 0.07 1</diffuse><specular>0.1 0.1 0.1 1</specular></material></visual>
+        <collision name="backpack"><pose>-14.8 -0.2 0.32 0 0 0</pose><geometry><ellipsoid><radii>0.14 0.18 0.22</radii></ellipsoid></geometry></collision>
+        <visual name="backpack"><pose>-14.8 -0.2 0.32 0 0 0</pose><geometry><ellipsoid><radii>0.14 0.18 0.22</radii></ellipsoid></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/fabric.png</albedo_map><roughness>1</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <collision name="shopping_bag"><pose>-13.2 0.4 0.21 0 0 0</pose><geometry><ellipsoid><radii>0.2 0.15 0.1</radii></ellipsoid></geometry></collision>
+        <visual name="shopping_bag"><pose>-13.2 0.4 0.21 0 0 0</pose><geometry><ellipsoid><radii>0.2 0.15 0.1</radii></ellipsoid></geometry><material><ambient>0.72 0.72 0.736 1</ambient><diffuse>0.9 0.9 0.92 1</diffuse><specular>0.1 0.1 0.1 1</specular></material></visual>
+        <collision name="bottle"><pose>-12 -0.3 0.155 1.5708 0 0.4</pose><geometry><cylinder><radius>0.035</radius><length>0.26</length></cylinder></geometry></collision>
+        <visual name="bottle"><pose>-12 -0.3 0.155 1.5708 0 0.4</pose><geometry><cylinder><radius>0.035</radius><length>0.26</length></cylinder></geometry><material><ambient>0.08 0.4 0.2 1</ambient><diffuse>0.1 0.5 0.25 1</diffuse><specular>0.1 0.1 0.1 1</specular></material></visual>
+        <visual name="mesh_asphalt"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/asphalt.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/asphalt.png</albedo_map><normal_map>model://mana_city/materials/textures/asphalt_normal.png</normal_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_barrier"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/barrier.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/barrier.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_brick"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/brick.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/brick.png</albedo_map><normal_map>model://mana_city/materials/textures/brick_normal.png</normal_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_cardboard"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/cardboard.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/cardboard.png</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_carpet"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/carpet.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/carpet.png</albedo_map><roughness>1</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_concrete"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/concrete.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/concrete.png</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_dark"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/dark.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/dark.png</albedo_map><roughness>1</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_metal"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/metal.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <visual name="mesh_nosing"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/nosing.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/nosing.png</albedo_map><roughness>0.7</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_paint"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/paint.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/paint.png</albedo_map><roughness>0.7</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_paving"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/paving.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/paving.png</albedo_map><normal_map>model://mana_city/materials/textures/paving_normal.png</normal_map><roughness>0.85</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_plaster"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/plaster.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/plaster.png</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_tactile"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/tactile.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/tactile.png</albedo_map><normal_map>model://mana_city/materials/textures/tactile_normal.png</normal_map><roughness>0.8</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_tile"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/tile.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/tile.png</albedo_map><normal_map>model://mana_city/materials/textures/tile_normal.png</normal_map><roughness>0.35</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="mesh_wood"><pose>0 0 0 0 0 0</pose><geometry><mesh><uri>model://mana_city/meshes/wood.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/wood.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="road_end_sign"><pose>29.36 -6.6 1.22 0 0 3.1416</pose><geometry><mesh><uri>model://mana_city/meshes/sign.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/sign_road_end.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+      </link>
+    </model>
+
+    <model name="door_office">
+      <pose>18 10.2 0.63 0 0 -1.5708</pose>
+      <link name="leaf">
+        <inertial><pose>0.7 0 1.045 0 0 0</pose><mass>8</mass><inertia><ixx>2.8033</ixx><iyy>3.9987</iyy><izz>1.1987</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+        <collision name="leaf"><pose>0.7 0 1.045 0 0 0</pose><geometry><box><size>1.34 0.05 2.05</size></box></geometry></collision>
+        <visual name="leaf"><pose>0.7 0 1.045 0 0 0</pose><geometry><box><size>1.34 0.05 2.05</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/wood.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="sign_push"><pose>0.767 -0.029 1.1 0 0 -1.5708</pose><geometry><mesh><uri>model://mana_city/meshes/sign.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/sign_push.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="push_plate"><pose>1.25 -0.028 0.95 0 0 0</pose><geometry><box><size>0.1 0.004 0.3</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <visual name="sign_pull"><pose>0.767 0.029 1.1 0 0 1.5708</pose><geometry><mesh><uri>model://mana_city/meshes/sign.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/sign_pull.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="handle"><pose>1.25 0.075 0.95 0 0 0</pose><geometry><box><size>0.04 0.03 0.35</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+      </link>
+      <joint name="hinge" type="revolute">
+        <parent>world</parent><child>leaf</child>
+        <axis><xyz>0 0 1</xyz>
+          <limit><lower>0</lower><upper>1.75</upper></limit>
+          <dynamics><damping>4</damping><spring_reference>0</spring_reference>
+            <spring_stiffness>2</spring_stiffness></dynamics>
+        </axis>
+      </joint>
+    </model>
+    <model name="door_hall">
+      <pose>2 17 0.63 0 0 0</pose>
+      <link name="leaf">
+        <inertial><pose>0.7 0 1.045 0 0 0</pose><mass>8</mass><inertia><ixx>2.8033</ixx><iyy>3.9987</iyy><izz>1.1987</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+        <collision name="leaf"><pose>0.7 0 1.045 0 0 0</pose><geometry><box><size>1.34 0.05 2.05</size></box></geometry></collision>
+        <visual name="leaf"><pose>0.7 0 1.045 0 0 0</pose><geometry><box><size>1.34 0.05 2.05</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/wood.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="sign_push"><pose>0.767 0.029 1.1 0 0 1.5708</pose><geometry><mesh><uri>model://mana_city/meshes/sign.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/sign_push.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="push_plate"><pose>1.25 0.028 0.95 0 0 0</pose><geometry><box><size>0.1 0.004 0.3</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <visual name="sign_pull"><pose>0.767 -0.029 1.1 0 0 -1.5708</pose><geometry><mesh><uri>model://mana_city/meshes/sign.obj</uri></mesh></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/sign_pull.png</albedo_map><roughness>0.6</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="handle"><pose>1.25 -0.075 0.95 0 0 0</pose><geometry><box><size>0.04 0.03 0.35</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+      </link>
+      <joint name="hinge" type="revolute">
+        <parent>world</parent><child>leaf</child>
+        <axis><xyz>0 0 1</xyz>
+          <limit><lower>-1.75</lower><upper>0</upper></limit>
+          <dynamics><damping>4</damping><spring_reference>0</spring_reference>
+            <spring_stiffness>2</spring_stiffness></dynamics>
+        </axis>
+      </joint>
+    </model>
+    <model name="city_lift">
+      <pose>28.1 17.7 0.58 0 0 0</pose>
+      <link name="platform">
+        <inertial><pose>0 0 0 0 0 0</pose><mass>40</mass><inertia><ixx>21.8787</ixx><iyy>10.3587</iyy><izz>32.1707</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+        <collision name="platform"><pose>0 0 0 0 0 0</pose><geometry><box><size>1.76 2.56 0.1</size></box></geometry></collision>
+        <visual name="platform"><pose>0 0 0 0 0 0</pose><geometry><box><size>1.76 2.56 0.1</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/metal.png</albedo_map><roughness>0.4</roughness><metalness>0.8</metalness></metal></pbr></material></visual>
+        <visual name="edge_s"><pose>0 -1.23 0.052 0 0 0</pose><geometry><box><size>1.76 0.1 0.003</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/nosing.png</albedo_map><roughness>0.7</roughness><metalness>0</metalness></metal></pbr></material></visual>
+        <visual name="edge_n"><pose>0 1.23 0.052 0 0 0</pose><geometry><box><size>1.76 0.1 0.003</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><albedo_map>model://mana_city/materials/textures/nosing.png</albedo_map><roughness>0.7</roughness><metalness>0</metalness></metal></pbr></material></visual>
+      </link>
+      <joint name="lift" type="prismatic">
+        <parent>world</parent><child>platform</child>
+        <axis><xyz>0 0 1</xyz>
+          <limit><lower>0</lower><upper>2.72</upper></limit>
+          <dynamics><damping>13000</damping></dynamics></axis>
+      </joint>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>lift</joint_name>
+        <topic>/city/lift/cmd_pos</topic>
+        <p_gain>30000</p_gain><i_gain>15000</i_gain><d_gain>0</d_gain>
+        <i_max>2500</i_max><i_min>-2500</i_min>
+        <cmd_max>6000</cmd_max><cmd_min>-6000</cmd_min>
+        <initial_position>0</initial_position>
+      </plugin>
+    </model>
+
+    <include>
+      <uri>model://mana_chair</uri>
+      <name>mana_chair</name>
+      <pose>-2 2.5 0.5 0 0 1.5708</pose>
+    </include>
+  </world>
+</sdf>

@@ -5,6 +5,7 @@
     ros2 launch mana_sim world.launch.py stub:=true       # also the scripted perception stub
     ros2 launch mana_sim world.launch.py detector:=true   # also the object detector on the camera
     ros2 launch mana_sim world.launch.py world:=/path/to/world.sdf   # another world, for a scenario
+    ros2 launch mana_sim world.launch.py world:=mana_city   # one of the package's worlds, by name
     ros2 launch mana_sim world.launch.py sensors:=false   # no cameras and lidar (no GPU, as in CI)
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
@@ -91,12 +92,21 @@ def chair_with_3d_lidar(models: str) -> str:
     return folder
 
 
+def world_file(world: str, share: str) -> str:
+    """world:= as a path, as it is; or the name of one of the package's worlds (mana_city)."""
+    named = os.path.join(share, "worlds", f"{world}.sdf")
+    plain = os.sep not in world and not world.endswith(".sdf") and not os.path.exists(world)
+    return named if plain and os.path.isfile(named) else world
+
+
 def gazebo(context):
     """Gazebo, with the window or headless. sensors:=false starts it on the world with no cameras
     and no lidar (a machine with no GPU), which is made only then."""
+    share = get_package_share_directory("mana_sim")
     world = LaunchConfiguration("world").perform(context) or os.path.join(
-        get_package_share_directory("mana_sim"), "worlds", "mana_route.sdf"
+        share, "worlds", "mana_route.sdf"
     )
+    world = world_file(world, share)
     payload_kg = float(LaunchConfiguration("payload_kg").perform(context))
     if payload_kg > 0:
         world = with_payload(world, payload_kg)
@@ -106,7 +116,7 @@ def gazebo(context):
     server = ["-s", "--headless-rendering"] if headless else []
     env = {}
     if LaunchConfiguration("lidar").perform(context) == "3d":
-        models = os.path.join(get_package_share_directory("mana_sim"), "models")
+        models = os.path.join(share, "models")
         env["GZ_SIM_RESOURCE_PATH"] = (
             chair_with_3d_lidar(models)
             + os.pathsep
