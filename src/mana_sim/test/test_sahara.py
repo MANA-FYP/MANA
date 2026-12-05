@@ -502,3 +502,33 @@ def test_the_world_bridge_gives_sahara_s_topics_mana_s_names():
     chair = {b["ros_topic_name"] for b in bridge(ROOT / "config" / "bridge.yaml").values()}
     raw = {n for n in names.values() if n.endswith("_raw")}
     assert raw == {n for n in chair if n.endswith("_raw")} - {"joint_states_raw"}
+
+
+def test_at_the_stairs_down_edge_on_wheels_it_does_not_turn_on_the_spot():
+    """#394 review: after the question the host let a turn on the spot through on the wheels, and
+    a skid-steered SAHARA sweeps its corners over the edge."""
+    host = sahara.SaharaHost()
+    ask = request(stop=True, behind=False, reason=ASK_DOWN)
+    assert drive(host, ask, asked=(0.0, 0.5)) == (0.0, 0.0)
+    # once it is back from the edge with no stop (wheels asked), it turns again
+    assert drive(host, request(behind=False), asked=(0.0, 0.5)) == (0.0, 0.5)
+
+
+def test_on_a_flight_after_a_climb_it_does_not_go_down_without_the_yes():
+    """#394 review: on the tracks after a climb (nose down: the front faces down the flight), a
+    request with no stop decided for forward took it front first down the flight at 0.15 m/s."""
+    host = sahara.SaharaHost()
+    up = request(Mode.TRACKS, limit=0.3, reason=UP)
+    drive(host, up, now=10.0, chair=sahara.STAIR, share=1.0)
+    forward = request(Mode.WHEELS, behind=False, reason="On tracks until the ground is level")
+    got = host.drive(forward, 20.0, 20.0, sahara.STAIR, 1.0, (1.0, 0.0), 20.0, 0.25)
+    assert got[0] == 0.0
+    # backing on up the flight it climbs, and on level ground it goes forward
+    got = host.drive(up, 20.0, 20.0, sahara.STAIR, 1.0, (-1.0, 0.0), 20.0, 0.25)
+    assert got[0] == pytest.approx(-0.15)
+    got = host.drive(forward, 21.0, 21.0, sahara.STAIR, 1.0, (1.0, 0.0), 21.0, 0.02)
+    assert got[0] == pytest.approx(0.15)
+    # after the yes, down front first
+    down = request(Mode.TRACKS, behind=False, limit=0.3, reason=sahara.DOWN_REASON)
+    got = host.drive(down, 22.0, 22.0, sahara.STAIR, 1.0, (1.0, 0.0), 22.0, 0.25)
+    assert got[0] == pytest.approx(0.15)
