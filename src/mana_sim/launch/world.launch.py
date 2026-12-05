@@ -5,6 +5,8 @@
     ros2 launch mana_sim world.launch.py stub:=true       # also the scripted perception stub
     ros2 launch mana_sim world.launch.py detector:=true   # also the object detector on the camera
     ros2 launch mana_sim world.launch.py world:=/path/to/world.sdf   # another world, for a scenario
+    ros2 launch mana_sim world.launch.py world:=mana_city   # one of the package's worlds, by name
+    ros2 launch mana_sim world.launch.py world:=mana_city walkers:=true  # people, with boxes
     ros2 launch mana_sim world.launch.py sensors:=false   # no cameras and lidar (no GPU, as in CI)
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
@@ -13,6 +15,7 @@
     ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
     ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
     ros2 launch mana_sim world.launch.py steer:=true      # no driver: go round as the core asks
+    ros2 launch mana_sim world.launch.py chair:=sahara    # the SAHARA wheelchair (sahara_chair)
 
 The launch file sets the model path, starts Gazebo, bridges the chair's topics to ROS 2
 (config/bridge.yaml) and starts the host node, the sensors node, MANA's position and link nodes
@@ -25,24 +28,34 @@ ros2 run mana_core core_node --ros-args --params-file <mana_sim share>/config/co
 
 import os
 import shutil
+import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
+    AppendEnvironmentVariable,
     DeclareLaunchArgument,
     ExecuteProcess,
+    IncludeLaunchDescription,
+    LogInfo,
     OpaqueFunction,
     SetEnvironmentVariable,
     TimerAction,
 )
 from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from mana_sim.frames import BASE, SENSORS, depth_mount
+from mana_sim.frames import BASE, MAP, ODOM, SENSORS, depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
-from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
+from mana_sim.walker_boxes import with_walkers
+from mana_sim.world_variants import for_sahara, with_3d_lidar, without_rendering_sensors
+
+from mana_sim import sahara
 
 
 def bare_world(world: str) -> str:
@@ -56,6 +69,21 @@ def bare_world(world: str) -> str:
     with os.fdopen(fd, "w") as out:
         out.write(text)
     path = os.path.join(folder, "mana_route_no_rendering.sdf")
+    os.replace(part, path)
+    return path
+
+
+def with_people(world: str) -> str:
+    """A copy of the world with people walking and a box with each (mana_sim.walker_boxes), in a
+    folder of this user; written as bare_world's."""
+    with open(world) as f:
+        text = with_walkers(f.read())
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, part = tempfile.mkstemp(dir=folder, suffix=".sdf")
+    with os.fdopen(fd, "w") as out:
+        out.write(text)
+    path = os.path.join(folder, "mana_walkers.sdf")
     os.replace(part, path)
     return path
 
@@ -91,12 +119,44 @@ def chair_with_3d_lidar(models: str) -> str:
     return folder
 
 
+def world_file(world: str, share: str) -> str:
+    """world:= as a path, as it is; or the name of one of the package's worlds (mana_city)."""
+    named = os.path.join(share, "worlds", f"{world}.sdf")
+    plain = os.sep not in world and not world.endswith(".sdf") and not os.path.exists(world)
+    return named if plain and os.path.isfile(named) else world
+
+
+def world_name(world: str) -> str:
+    """The name inside the world file, which Gazebo's services are under (/world/<name>/...). A
+    world that cannot be read here (one Gazebo finds on its own path) keeps the route's name."""
+    try:
+        found = ET.parse(world).getroot().find("world")
+    except (OSError, ET.ParseError):
+        found = None
+    return found.get("name", "mana_route") if found is not None else "mana_route"
+
+
+def unpause(world: str) -> TimerAction:
+    """The window sometimes starts paused: make sure the simulation runs."""
+    service = f"/world/{world_name(world)}/control"
+    cmd = ["gz", "service", "-s", service, "--reqtype", "gz.msgs.WorldControl"]
+    cmd += ["--reptype", "gz.msgs.Boolean", "--timeout", "3000", "--req", "pause: false"]
+    return TimerAction(period=8.0, actions=[ExecuteProcess(cmd=cmd)])
+
+
 def gazebo(context):
     """Gazebo, with the window or headless. sensors:=false starts it on the world with no cameras
     and no lidar (a machine with no GPU), which is made only then."""
+    share = get_package_share_directory("mana_sim")
     world = LaunchConfiguration("world").perform(context) or os.path.join(
-        get_package_share_directory("mana_sim"), "worlds", "mana_route.sdf"
+        share, "worlds", "mana_route.sdf"
     )
+    world = world_file(world, share)
+    people = []
+    if LaunchConfiguration("walkers").perform(context) == "true":
+        world = with_people(world)
+        mover = [sys.executable, "-m", "mana_sim.walker_boxes", world]
+        people = [ExecuteProcess(cmd=mover, output="screen")]
     payload_kg = float(LaunchConfiguration("payload_kg").perform(context))
     if payload_kg > 0:
         world = with_payload(world, payload_kg)
@@ -106,7 +166,7 @@ def gazebo(context):
     server = ["-s", "--headless-rendering"] if headless else []
     env = {}
     if LaunchConfiguration("lidar").perform(context) == "3d":
-        models = os.path.join(get_package_share_directory("mana_sim"), "models")
+        models = os.path.join(share, "models")
         env["GZ_SIM_RESOURCE_PATH"] = (
             chair_with_3d_lidar(models)
             + os.pathsep
@@ -115,11 +175,117 @@ def gazebo(context):
             + os.environ.get("GZ_SIM_RESOURCE_PATH", "")
         )
     return [
-        ExecuteProcess(cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env)
+        ExecuteProcess(
+            cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env
+        ),
+        unpause(world),
+        *people,
     ]
 
 
-def generate_launch_description():
+# what chair:=sahara has no part for yet: left at anything else, the launch stops
+SIM_CHAIR_ONLY = {
+    "payload_kg": "0",
+    "lidar": "2d",
+    "odom": "ground_truth",
+    "wheel_gain": "1.0",
+    "wheel_gain_from_s": "0.0",
+    "tracker": "none",
+    "steer": "false",
+    "walkers": "false",
+}
+
+
+def sahara_chair(context):
+    """chair:=sahara: SAHARA with MANA's sensors in the same world (world_variants.for_sahara),
+    through launch/sahara.launch.py with the SAHARA node as its host, and the nodes that serve
+    either chair. The core is started separately, as for the simulated chair, with the parameters
+    written to core_sahara.yaml in this user's folder (config/sahara_core.yaml and where SAHARA's
+    ends and sensors are)."""
+
+    def arg(name: str) -> str:
+        return LaunchConfiguration(name).perform(context)
+
+    for name, usual in SIM_CHAIR_ONLY.items():
+        if arg(name) != usual:
+            raise RuntimeError(f"chair:=sahara has no {name}:={arg(name)} yet")
+    share = get_package_share_directory("mana_sim")
+    world = world_file(arg("world") or os.path.join(share, "worlds", "mana_route.sdf"), share)
+    with open(world) as f:
+        text, (x, y, z, yaw) = for_sahara(f.read())
+    if arg("sensors") == "false":
+        text = without_rendering_sensors(text)
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, path = tempfile.mkstemp(dir=folder, prefix="sahara_", suffix=".sdf")
+    with os.fdopen(fd, "w") as out:
+        out.write(text)
+    params = os.path.join(folder, "core_sahara.yaml")
+    with open(params, "w") as out:
+        out.write(core_params(share))
+    sim = {"use_sim_time": True}
+
+    def node(executable: str, package: str = "mana_sim", when: bool = True, **more):
+        more.setdefault("parameters", [sim])
+        made = Node(package=package, executable=executable, output="screen", **more)
+        return [made] if when else []
+
+    chair = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(share, "launch", "sahara.launch.py")),
+        launch_arguments={
+            "headless": arg("headless"),
+            "world": path,
+            "x": str(x),
+            "y": str(y),
+            "z": str(z),
+            "yaw": str(yaw),
+            "sensors": arg("sensors"),
+            "core": "false",
+            "asked_topic": "cmd_vel",
+            "stairs_weights": arg("stairs_weights"),
+            "drive": "true",
+            "follow_driver": arg("driver"),
+            "raw_sensors": "true",
+        }.items(),
+    )
+    return [
+        LogInfo(msg=f"chair:=sahara: start the core with --params-file {params}"),
+        AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", os.path.join(share, "models")),
+        chair,
+        # SAHARA's ground truth is odom > base_footprint (its own bridge's tf), and the map is odom
+        *node(
+            "static_transform_publisher",
+            "tf2_ros",
+            arguments=["--frame-id", MAP, "--child-frame-id", ODOM],
+        ),
+        *node(
+            "fault_node",
+            parameters=[{"imu_yaw": float(arg("imu_yaw")), **sim}],
+        ),
+        *node("link_node", "mana_connectivity"),
+        *node("driver_select", when=arg("driver") == "true"),
+        *node("panel_node", when=arg("panel") == "true"),
+        *node(
+            "detector_node",
+            "mana_perception",
+            when=arg("detector") == "true",
+            parameters=[{"weights": arg("weights"), **sim}],
+        ),
+        *node("stub_node", "mana_perception", when=arg("stub") == "true"),
+    ]
+
+
+def core_params(share: str) -> str:
+    """core_node's parameters on SAHARA: config/sahara_core.yaml, with its ends and sensors from
+    config/sahara_mounts.yaml, as one params file."""
+    with open(os.path.join(share, "config", "sahara_core.yaml")) as f:
+        params = yaml.safe_load(f)
+    mounts = sahara.load(os.path.join(share, "config", "sahara_mounts.yaml"))
+    params["mana_core"]["ros__parameters"].update(sahara.core_mount(mounts))
+    return yaml.safe_dump(params)
+
+
+def mana_chair_launch():
     share = get_package_share_directory("mana_sim")
     models = os.path.join(share, "models")
     depth_height_m, depth_pitch_rad = depth_mount()
@@ -151,6 +317,12 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "world", default_value="", description="a world file to use instead of the route"
+            ),
+            DeclareLaunchArgument(
+                "walkers",
+                default_value="false",
+                description="true: people walking in the city world (world:=mana_city), each "
+                "with a collision box that walks with them",
             ),
             DeclareLaunchArgument(
                 "weights", default_value="yolo26n.pt", description="the object detector's weights"
@@ -207,28 +379,6 @@ def generate_launch_description():
                 models + os.pathsep + os.environ.get("GZ_SIM_RESOURCE_PATH", ""),
             ),
             OpaqueFunction(function=gazebo),
-            # the window sometimes starts paused: make sure the simulation runs
-            TimerAction(
-                period=8.0,
-                actions=[
-                    ExecuteProcess(
-                        cmd=[
-                            "gz",
-                            "service",
-                            "-s",
-                            "/world/mana_route/control",
-                            "--reqtype",
-                            "gz.msgs.WorldControl",
-                            "--reptype",
-                            "gz.msgs.Boolean",
-                            "--timeout",
-                            "3000",
-                            "--req",
-                            "pause: false",
-                        ],
-                    )
-                ],
-            ),
             # started again if it dies: the drive plugins keep the last command they got, so
             # without the bridge the host cannot stop the chair (#85)
             Node(
@@ -389,5 +539,33 @@ def generate_launch_description():
                 parameters=[{"use_sim_time": True}],
                 condition=IfCondition(LaunchConfiguration("stub")),
             ),
+        ]
+    )
+
+
+def generate_launch_description():
+    """chair:=sim, the default: the launch as it was (mana_chair_launch). chair:=sahara:
+    sahara_chair. Both take the same arguments."""
+    actions = mana_chair_launch().entities
+    arguments = [a for a in actions if isinstance(a, DeclareLaunchArgument)]
+    sim_chair = [a for a in actions if not isinstance(a, DeclareLaunchArgument)]
+
+    def start(context):
+        chair = LaunchConfiguration("chair").perform(context)
+        if chair == "sim":
+            return sim_chair
+        if chair == "sahara":
+            return sahara_chair(context)
+        raise RuntimeError(f"chair is sim or sahara, not {chair!r}")
+
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument(
+                "chair",
+                default_value="sim",
+                description="sim: the simulated chair mana_chair; sahara: the SAHARA wheelchair",
+            ),
+            *arguments,
+            OpaqueFunction(function=start),
         ]
     )

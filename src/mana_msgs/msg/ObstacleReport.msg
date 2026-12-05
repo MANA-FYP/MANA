@@ -7,8 +7,11 @@ uint8 DEPTH_CAMERA=1
 uint8 LIDAR=2
 uint8 CLASSIFIER=3        # ground classifier on the camera image
 uint8 DETECTOR=4          # object detector on the camera image
+uint8 SURROUND=5          # all round the footprint: a host's side 3D cameras and lidar, fused by its
+                          # adapter; distance_m from the device's front (label "close beside": alongside)
 uint8 source
 
 string label            # detector class, for example "person"; empty when the type is unknown
 float32 distance_m
 float32 bearing_rad     # angle from straight ahead, positive to the left (REP 103)
+bool behind             # true: behind the device, as in GroundReport

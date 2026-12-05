@@ -327,6 +327,7 @@ BRANCH_REASONS = {
     "lone step": [r"Step ahead, stopping"],
     "stairs down": [re.escape(d.ASK_DOWN)],
     "going down": [r"Going down the stairs on tracks"],
+    "turn round": [r"(Stairs|Curb) ahead\. Turn the chair round to climb (them|it) backwards"],
     "manual": [
         r"Manual mode",
         re.escape(d.NO_GROUND),
@@ -377,7 +378,7 @@ def reason_names_one_branch(reason):
     )
 
 
-STOP_BRANCHES = {"user stop", "drop", "obstacle", "lone step", "stairs down"}
+STOP_BRANCHES = {"user stop", "drop", "obstacle", "lone step", "stairs down", "turn round"}
 
 
 def _sensor_m(mount, source):

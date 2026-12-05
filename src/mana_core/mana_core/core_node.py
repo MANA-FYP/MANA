@@ -13,21 +13,38 @@ host's own control.
 Every change of decision is logged at INFO (time, reason, stop, speed, mode), so a run's core log
 says why the chair stopped. With the parameter report_log set to a file, every obstacle and ground
 report is also written to it as CSV (time, topic, source, kind, distance, trust): a run's timeline.
+
+With the parameter rear_sensors true (default false), the host drives both ways and has sensors
+that look behind it: ground and obstacle reports with behind set are read while it reverses, the
+others while it drives forward (two_way.py). The way is the sign of linear.x on cmd_vel, what the
+host is asked to do. The rear sensors' places are the parameters rear.front_wheels_m,
+rear.front_tracks_m, rear.camera_m, rear.depth_camera_m and rear.lidar_m, behind the device's
+point. A change of way is decided at once, without waiting for the next tick; the drive request
+says which way it was decided for (behind), and its reason says "behind" while looking behind.
+With rear_sensors false, reports with behind set are not used.
 """
 
 import math
 from dataclasses import fields, replace
 
 import rclpy
+from geometry_msgs.msg import Twist
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
 from std_msgs.msg import Int32, String
 
 from mana_core import decision as d
-from mana_core import steer
+from mana_core import steer, two_way
 from mana_core.baseline import BaselineController
-from mana_core.messages import SAID_AS, Message, MessageQueue, WayTeller, direction
+from mana_core.messages import (
+    SAID_AS,
+    Message,
+    MessageQueue,
+    WayTeller,
+    direction,
+    named_reason,
+)
 from mana_core.mobility import Supervisor
 from mana_core.monitor import Monitor
 from mana_msgs.msg import (
@@ -48,6 +65,21 @@ from mana_msgs.msg import (
 # a decision that the steer line ("Obstacle ahead, move left a little.") already tells: said before
 # it, it held the side back until the way was clear and the side was dropped (Gazebo, 1 Dec)
 STEER_SAYS = frozenset({"Obstacle ahead, slowing down"})
+# slowing for something beside the path, not in it: no "Way clear, go ahead." over these (on_way)
+PASSING_SAYS = frozenset({d.BESIDE_SLOW, d.PASSAGE_SLOW})
+# ahead_name: another sensor's report this close to a low thing's (or nearer) is the same thing,
+# standing taller than the floor
+FLOOR_NAME_M = 0.3
+# the slow-down line waits this long at most for a side about to be told (tick's hold)
+STEER_HOLD_S = 0.5
+# the parts of the Mount that differ behind the device (rear_sensors)
+REAR_MOUNT = ("front_wheels_m", "front_tracks_m", "camera_m", "depth_camera_m", "lidar_m")
+# rear_sensors: with nothing asked after this long, say so: a wrong remap leaves the rear unread
+NO_WAY_ASKED_S = 5.0
+# rear_sensors: the 3D camera behind is gone while the core would only say it is on tracks, or
+# that it cannot see
+NOTHING_BEHIND = "Nothing watching behind, slowing down"
+UNWATCHED = ("On tracks until the ground is level", d.NO_DEPTH)
 
 
 class CoreNode(Node):
@@ -62,7 +94,21 @@ class CoreNode(Node):
         )
         # "baseline" puts the if-else baseline in place of the core, for the same drive (#81)
         controller = self.declare_parameter("controller", "mana").value
-        if controller == "mana":
+        self.two_way = self.declare_parameter("rear_sensors", False).value
+        if limits.climb_reverse and not self.two_way:
+            raise ValueError("climb_reverse needs rear_sensors: the climb is watched behind")
+        if self.two_way:
+            if controller != "mana":
+                raise ValueError("rear_sensors needs controller mana")
+            rear = replace(
+                mount,
+                **{
+                    k: self.declare_parameter(f"rear.{k}", getattr(mount, k)).value
+                    for k in REAR_MOUNT
+                },
+            )
+            self.core = two_way.TwoWayCore(limits, mount, rear)
+        elif controller == "mana":
             self.core = d.DecisionCore(limits, mount)
         elif controller == "baseline":
             self.core = BaselineController(limits)
@@ -71,8 +117,13 @@ class CoreNode(Node):
         self.controller = controller
         # a last check outside the tree: it can only make the output more cautious (monitor.py);
         # not on the baseline, whose drives are repeated and compared as they are (#81)
-        self.monitor = Monitor(limits, mount)
+        if self.two_way:
+            self.monitor = two_way.TwoWayMonitor(limits, mount, rear)
+        else:
+            self.monitor = Monitor(limits, mount)
         self.last_reason = None
+        self.named = None  # (the core's reason, the reason with a name): tick
+        self.held_since = None  # when the slow-down line began to wait for a side (tick)
         path = self.declare_parameter("report_log", "").value
         self.report_log = open(path, "w", buffering=1) if path else None  # noqa: SIM115
         if self.report_log:
@@ -98,11 +149,19 @@ class CoreNode(Node):
         self.create_subscription(SoundReport, "sound", self.on_sound, 10)
         self.create_subscription(HealthReport, "health", self.on_health, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
+        if self.two_way:
+            self.way_asked = False
+            self.create_subscription(Twist, "cmd_vel", self.on_way_asked, 10)
+            self.way_check = self.create_timer(NO_WAY_ASKED_S, self.check_way_asked)
         # which way is open when the way ahead is blocked, from the 3D camera's three corridors
         self.way = WayTeller()
         # and which side to move to when something is in the way and a side is open (steer.py)
-        self.steer = steer.SteerGuide()
+        self.steer = steer.SteerGuide(
+            quiet_under_stop=self.declare_parameter("steer_quiet_under_stop", False).value
+        )
         self.create_subscription(WayReport, "way", self.on_way, 10)
+        # the all-round view's last report ahead (stamp, from the front, bearing): steer.close_side
+        self.surround_seen = None
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
         # how many outputs the monitor has made more cautious so far (0 for a healthy tree)
@@ -119,6 +178,33 @@ class CoreNode(Node):
     def ignore(self, kind, msg) -> None:
         self.get_logger().warning(f"ignored a {kind} with an unknown code: {msg}")
 
+    def on_way_asked(self, m: Twist) -> None:
+        """Which way to look: the way the host is asked to drive (two_way.way)."""
+        self.way_asked = True
+        behind = two_way.way(m.linear.x, self.core.behind)
+        if behind != self.core.behind:
+            self.core.look(behind)
+            self.monitor.look(behind)
+            self.get_logger().info(f"looking {'behind' if behind else 'ahead'}")
+            self.tick()  # the request out there was decided for the other way
+
+    def check_way_asked(self) -> None:
+        """Once, a while after the start (rear_sensors)."""
+        self.way_check.cancel()
+        if not self.way_asked:
+            self.get_logger().warning(
+                f"rear_sensors: nothing has come on {self.resolve_topic_name('cmd_vel')} yet, "
+                "so only the sensors ahead are read. Is the topic remapped?"
+            )
+
+    def take(self, kind: str, report, behind: bool) -> None:
+        """A ground or obstacle report to the core and the monitor, for the way it looks."""
+        for to in (self.core, self.monitor):
+            if self.two_way:
+                getattr(to, f"on_{kind}")(report, behind)
+            elif not behind:  # a host that only looks ahead has no use for what is behind it
+                getattr(to, f"on_{kind}")(report)
+
     def on_ground(self, m: GroundReport) -> None:
         try:
             report = d.GroundReport(
@@ -133,7 +219,7 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("ground report", m)
         self.record(
-            "ground",
+            "rear ground" if m.behind else "ground",
             m,
             d.Source(m.source).name,
             d.Ground(m.ground).name,
@@ -141,8 +227,7 @@ class CoreNode(Node):
             step_m=report.step_height_m,
             seen_m=report.seen_to_m,
         )
-        self.core.on_ground(report)
-        self.monitor.on_ground(report)
+        self.take("ground", report, m.behind)
 
     def on_obstacle(self, m: ObstacleReport) -> None:
         try:
@@ -151,9 +236,17 @@ class CoreNode(Node):
             )
         except ValueError:
             return self.ignore("obstacle report", m)
-        self.record("obstacle", m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
-        self.core.on_obstacle(report)
-        self.monitor.on_obstacle(report)
+        if (
+            report.source == d.Source.SURROUND
+            and not m.behind
+            and m.trust >= self.core.limits.min_trust
+        ):
+            ahead = self.core.from_front_m(d.Source.SURROUND, m.distance_m)
+            self.surround_seen = (report.stamp, ahead, m.bearing_rad)
+        topic = "rear obstacle" if m.behind else "obstacle"
+        if m.label not in d.STILL_LABELS or math.isfinite(m.distance_m):  # not "nothing beside"
+            self.record(topic, m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
+        self.take("obstacle", report, m.behind)
 
     def record(
         self,
@@ -182,6 +275,7 @@ class CoreNode(Node):
         now = self.get_clock().now().nanoseconds / 1e9
         if (
             self.controller != "mana"
+            or (self.two_way and self.core.behind)  # the corridors are the way ahead
             or m.trust < self.core.limits.min_trust
             or now - self.measured(m) > 1.0
         ):
@@ -190,8 +284,19 @@ class CoreNode(Node):
         left, ahead, right = (self.core.from_front_m(d.Source.DEPTH_CAMERA, x) for x in lanes)
         before = self.steer.side
         shifts = (m.left_shift_m, m.right_shift_m)  # sideways: the same from the front
+        if self.surround_seen is not None and now - self.surround_seen[0] <= 1.0:
+            left, right, shifts = steer.close_side(left, right, shifts, *self.surround_seen[1:])
         what = self.ahead_name(now)
-        if said := self.steer.on_frame(left, ahead, right, now, self.queue, what, shifts):
+        stopped = self.core.decision.stop
+        said = self.steer.on_frame(
+            left, ahead, right, now, self.queue, what, shifts, stopped=stopped
+        )
+        if said and said.text == steer.GO_AHEAD and self.core.decision.reason in PASSING_SAYS:
+            # the way ahead is clear, but something is close beside: the slow-down says so, and
+            # "Way clear, go ahead." is not said over it (it was, at full speed, 0.29 m from a
+            # person the SAHARA chair was passing: Gazebo, campus plaza, game take a_r2, 5 Dec)
+            said = None
+        if said:
             self.queue.push(said, now)
             if self.steer.side:  # "Obstacle ahead, move left a little." says the slow-down too
                 self.queue.waiting = [w for w in self.queue.waiting if w.text not in STEER_SAYS]
@@ -224,9 +329,27 @@ class CoreNode(Node):
             r
             for r in self.core.obstacles.values()
             if r.label
-            and r.label != d.NARROW_PASSAGE
+            and r.label not in d.PASSING
+            and r.label not in d.STILL_LABELS  # where it is, not what: never "Beside ahead"
             and r.trust >= lim.min_trust
             and 0.0 <= now - r.stamp <= lim.max_age_s
+        ]
+        # a low thing on the floor that another sensor also has, as near or nearer, stands taller
+        # than the floor: a person 2.5 m ahead was told as "Something on the floor ahead" (the
+        # 3D camera saw only their lower part, the lidar had them; game, campus5, 5 Dec)
+        others = [
+            r.distance_m
+            for r in self.core.obstacles.values()
+            if r.label != steer.ON_FLOOR
+            and r.label not in d.PASSING
+            and r.trust >= lim.min_trust
+            and 0.0 <= now - r.stamp <= lim.max_age_s
+        ]
+        named = [
+            r
+            for r in named
+            if r.label != steer.ON_FLOOR
+            or not any(x <= r.distance_m + FLOOR_NAME_M for x in others)
         ]
         if not named:
             return ""
@@ -288,12 +411,23 @@ class CoreNode(Node):
     def tick(self) -> None:
         now = self.get_clock().now()
         dec = self.core.tick(now.nanoseconds / 1e9)
-        side = self.steer.hint(now.nanoseconds / 1e9) if self.controller == "mana" else 0
+        behind = self.two_way and self.core.behind
+        # a side to steer to is from the corridors ahead: none while looking behind
+        side = 0
+        if self.controller == "mana" and not behind:
+            side = self.steer.hint(now.nanoseconds / 1e9)
         # going round something: at the slow speed, in manual mode too, so that there is time to
         # move over before the obstacle stop (only ever lower: a stop stays a stop, the stop
         # distances stay the tree's, and the monitor below still checks the result)
         if side and not dec.stop and dec.speed_limit > self.core.limits.slow:
-            dec = replace(dec, speed_limit=self.core.limits.slow)
+            # with the reason that sets the speed: going round what is ahead, which the steer
+            # line says (not "Level ground" at 30 %: game, campus5, 5 Dec)
+            dec = replace(
+                dec,
+                speed_limit=self.core.limits.slow,
+                reason=next(iter(STEER_SAYS)),
+                priority=max(dec.priority, d.Priority.WARNING),
+            )
             self.core.on_override(dec.stop, dec.speed_limit)  # the travel counts from it
         if self.controller == "mana":
             asking = dec.reason == d.ASK_DOWN
@@ -310,13 +444,32 @@ class CoreNode(Node):
                     priority=d.Priority.URGENT,
                 )
                 self.overrides.publish(Int32(data=self.monitor.overrides))
+        # what is in the way by its name, where the detector names it and a range sensor has it
+        # there (messages.named_reason): kept while the reason stays, so the name does not flicker
+        # with the detector's frames. The checks below use the reason as the core gave it
+        said = dec.reason
+        if not behind and self.controller == "mana":
+            said = named_reason(self.core, dec.reason, now.nanoseconds / 1e9)
+            if said != dec.reason:
+                self.named = (dec.reason, said)
+            elif self.named is not None and self.named[0] == dec.reason:
+                said = self.named[1]
+            else:
+                self.named = None
+        if behind:  # the words only: the core's own decision and what it asked stay as they are
+            if not dec.stop and dec.reason in UNWATCHED and self.core._depth_missing():
+                dec = replace(dec, reason=NOTHING_BEHIND, priority=d.Priority.WARNING)
+            dec = replace(dec, reason=two_way.said_behind(dec.reason))
         out = DriveRequest(
             mode=int(dec.mode),
             stop=dec.stop,
             speed_limit=dec.speed_limit,
-            reason=dec.reason,
+            reason=said if not behind else dec.reason,
             steer=side,
             steer_m=self.steer.shift if side else 0.0,
+            behind=behind,
+            # something beside or behind is in the way of a turn or a reverse: no escape either
+            still=dec.stop and self.controller == "mana" and self.core.still(),
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)
@@ -329,17 +482,28 @@ class CoreNode(Node):
         # a side about to be told (seen, not yet confirmed): the slow-down line waits a tick or
         # two, so the side is said first and not queued behind it (2 of 15 automatic runs, #359)
         hold = dec.reason in STEER_SAYS and not side and self.steer.pending(seconds)
-        if dec.reason != self.last_reason and not hold:
+        # a tick or two, not more: with the corridors flickering between a side and clear, the
+        # side was "about to be told" for 2 s and "Obstacle ahead, slowing down" was never said
+        # while the decision showed it (game, campus5, cross_r3, 5 Dec)
+        if hold and out.reason != self.last_reason:
+            self.held_since = self.held_since if self.held_since is not None else seconds
+            hold = seconds - self.held_since < STEER_HOLD_S
+        else:
+            self.held_since = None
+        said = out.reason
+        if said != self.last_reason and not hold:
             speak = dec.priority >= d.Priority.WARNING
             if not (side and dec.reason in STEER_SAYS):  # the steer line says it (on_way)
-                self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)
-            self.last_reason = dec.reason
+                self.queue.push(Message(said, dec.priority, speak, seconds), seconds)
+            self.last_reason = said
             self.get_logger().info(
-                f"t={seconds:.2f} reason={dec.reason!r} stop={dec.stop} "
+                f"t={seconds:.2f} reason={said!r} stop={dec.stop} "
                 f"speed={dec.speed_limit:.2f} mode={dec.mode.name}"
             )
         if self.directions:
             if ahead := direction(self.core, seconds):
+                if behind:
+                    ahead = replace(ahead, text=two_way.said_behind(ahead.text))
                 self.queue.push(ahead, seconds)
             else:
                 self.queue.direction_gone()

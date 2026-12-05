@@ -17,6 +17,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mana_perception"))
 
 from mana_core.decision import (  # noqa: E402
+    BESIDE_SLOW,
+    CLOSE_BESIDE,
+    NARROW_PASSAGE,
+    PASSAGE_SLOW,
     UNSURE,
     DecisionCore,
     Ground,
@@ -24,6 +28,7 @@ from mana_core.decision import (  # noqa: E402
     Mode,
     MotionReport,
     Mount,
+    ObstacleReport,
     Source,
 )
 from test_demo_depth import MOUNT, PITCH, reader_on, scene  # noqa: E402
@@ -92,6 +97,25 @@ def test_farther_out_it_slows_the_walker_and_says_the_ground_is_uncertain():
         )
     far = decide(walker(), 3.2, confirmed=False)  # as a confirmed one: nothing to say yet
     assert not far.stop and far.reason == decide(walker(), 3.2, confirmed=True).reason
+
+
+@pytest.mark.parametrize(
+    ("label", "slow"), [(CLOSE_BESIDE, BESIDE_SLOW), (NARROW_PASSAGE, PASSAGE_SLOW)]
+)
+def test_something_beside_outranks_uncertain_ground_and_a_near_drop_still_stops(label, slow):
+    """Both rules of _slow_reason at once (main's close-beside slow-down, #306's uncertain ground):
+    what is beside the path is said first, as obstacles always were, and neither turns the
+    unconfirmed drop's stop inside 2.5 m into a slow-down."""
+
+    def beside(distance):
+        core = walker()
+        core.on_obstacle(ObstacleReport(100.0, 0.9, Source.LIDAR, 1.0, label))
+        return decide(core, distance, confirmed=False)
+
+    d = beside(2.55)
+    assert not d.stop and d.reason == slow
+    d = beside(2.4)
+    assert d.stop and d.reason == STOP
 
 
 BRAKES = Mount(top_mps=1.2, reaction_s=0.4, decel_mps2=3.0)
