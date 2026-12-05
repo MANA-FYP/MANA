@@ -128,3 +128,14 @@ def test_the_nearer_of_the_two_stair_rear_sensors_fresh_reports_is_sent():
     seen["lidar"] = (9.0, r(0.4))  # the lidar's is old: the camera's
     assert sv.stair_rear_pick(seen, 10.2, 0.5).distance_m == 0.9
     assert sv.stair_rear_pick(seen, 12.0, 0.5) is None
+
+
+def test_a_backward_ask_between_two_reports_still_turns_the_report_round():
+    """Re-review of #392, finding 7: core_node takes the way on each /sahara/asked (the gate's
+    tick, 20 Hz), the report comes at 10 Hz. Asked back for one tick and then 0, the core looks
+    behind; so does the report, the gate keeping the way at each tick (sv.way) as core_node does."""
+    behind = False
+    for asked_x in (-0.2, 0.0):  # two ticks of the gate
+        behind = sv.way(asked_x, behind)
+    assert sv.surround_way(REAR_03, FP, 0.0, behind)[0]
+    assert not sv.surround_way(REAR_03, FP, 0.0, False)[0]  # the way kept at reports only

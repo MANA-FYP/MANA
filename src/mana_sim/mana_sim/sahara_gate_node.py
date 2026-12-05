@@ -449,6 +449,7 @@ class SaharaGate(RobotGate):
         self.asked = (plan.forward, plan.turn)  # what the driver (or the flight) asks for
         back = -plan.forward if plan.reversed else plan.forward
         self.asked_x = back
+        self.behind = sv.way(back, self.behind)  # as core_node takes it, on each ask
         self.asked_pub.publish(Twist(linear=Vector3(x=back), angular=Vector3(z=plan.turn)))
         stair = self.status.upper().startswith("STAIR")
         # the plan, with what the all-round view holds; the core's decision is the host's
