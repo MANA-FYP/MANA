@@ -48,6 +48,7 @@ from std_msgs.msg import String
 
 from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
 from mana_sim import converters as conv
+from mana_sim import flight_witness as fw
 from mana_sim import sahara
 from mana_sim import sahara_flight as fl
 from mana_sim import sahara_view as sv
@@ -130,6 +131,8 @@ class SaharaGate(RobotGate):
         self.mode_pub = pub(String, "sahara_mode", 10)
         self.flight_pub = pub(String, "flight", 10)
         self.asked_pub = pub(Twist, "asked", 10)
+        self.ground_pub = pub(GroundReport, "ground", 10)  # the kept camera's (flight_witness)
+        self.witness = fw.FlightWitness()
         names = {"front": "mana_depth_ground", "rear": "mana_depth_ground_rear"}
         self.readers = {
             n: AsyncParameterClient(self, p(f"{n}_reader", names[n]).value) for n in self.rgbd
@@ -157,14 +160,36 @@ class SaharaGate(RobotGate):
 
     def on_ground(self, m: GroundReport) -> None:
         """Where a step up the 3D camera looking the way the chair goes reads begins, kept on the
-        ground (odometry) for when it is out of sight: the riser while the tracks come down."""
-        if m.source != GroundReport.DEPTH_CAMERA or bool(m.behind) != self.reversed:
+        ground (odometry) for when it is out of sight: the riser while the tracks come down. And
+        the camera's stairs going forwards, kept with that place, as the camera's report for the
+        same riser read behind (flight_witness)."""
+        now, behind = self.now(), bool(m.behind)
+        if behind != self.reversed:
             return
-        at = sv.step_ahead(m.ground, m.distance_m, m.step_height_m, self.camera_x(self.facing()))
+        if m.source == GroundReport.CLASSIFIER and m.ground == GroundReport.STAIRS_UP:
+            if not behind:
+                self.witness.camera_stairs(now, m.trust)
+            return
+        if m.source != GroundReport.DEPTH_CAMERA:
+            return
+        yaw = self.yaw + (math.pi if self.reversed else 0.0)
+        cx = self.camera_x(self.facing())
+        at = sv.step_ahead(m.ground, m.distance_m, m.step_height_m, cx)
         if at is not None:
-            yaw = self.yaw + (math.pi if self.reversed else 0.0)
             wx, wy = self.xy[0] + at * math.cos(yaw), self.xy[1] + at * math.sin(yaw)
-            self.step = (self.now(), wx, wy)
+            self.step = (now, wx, wy)
+            if not behind:
+                self.witness.depth_step(now, (wx, wy), yaw, m.step_height_m)
+        if behind and m.ground in (GroundReport.STAIRS_UP, GroundReport.CURB):
+            cam = (self.xy[0] + cx * math.cos(yaw), self.xy[1] + cx * math.sin(yaw))
+            trust = self.witness.confirms(now, cam, yaw, m.distance_m, m.step_height_m)
+            if trust is not None:
+                r = GroundReport(source=GroundReport.CAMERA, ground=GroundReport.STAIRS_UP)
+                r.header.stamp = self.get_clock().now().to_msg()
+                r.header.frame_id = "base_link"
+                r.trust, r.behind = float(trust), True
+                r.distance_m = r.step_height_m = r.seen_to_m = math.nan
+                self.ground_pub.publish(r)
 
     def on_seen(self, m: ObstacleReport) -> None:
         """The 3D camera's obstacle reports, the way the chair goes: what bears a picture out."""
