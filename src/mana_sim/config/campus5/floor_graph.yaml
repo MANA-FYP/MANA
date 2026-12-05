@@ -1,0 +1,70 @@
+# How the campus5 building hangs together, for go_to (mana_sim.floor_graph). The places are in
+# destinations.yaml; here are the corridor junctions, the corridor pieces between them, the doors
+# between rooms, and what joins the levels. x, y in the world frame, as destinations.yaml.
+# Levels are named by role, so the same file fits the two-floor test building (campus_small):
+# all, storeys (every level under the roof), upper (storeys above the ground floor), ground, roof.
+junctions:
+  c02: {x: 2.0, y: 16.5, levels: storeys}    # the stairwell's door
+  c06: {x: 6.0, y: 16.5, levels: storeys}    # classroom A and the toilets
+  c10: {x: 10.0, y: 16.5, levels: storeys}   # the lift
+  c13: {x: 13.2, y: 16.5, levels: storeys}   # B and E
+  c21: {x: 21.2, y: 16.5, levels: storeys}   # F (and the lobby on the ground floor)
+  c27: {x: 26.8, y: 16.5, levels: storeys}   # C
+  c29: {x: 29.3, y: 16.5, levels: storeys}   # the lab and G
+  c37: {x: 36.6, y: 16.5, levels: storeys}   # D and the staff room
+  c42: {x: 42.2, y: 16.5, levels: storeys}   # H
+  c46: {x: 46.0, y: 16.5, levels: storeys}   # the east end
+  lobby: {x: 22.0, y: 9.0, levels: ground}        # east of the reception counter (its box: x 12.6 to 20.9, y 10.3 to 13.6)
+  entrance: {x: 20.5, y: 4.5, levels: ground}      # the platform outside the doors
+  ramp_foot: {x: 30.4, y: 4.5, levels: ground}     # its ramp down to the plaza
+  plaza: {x: 40.0, y: 1.5, levels: ground}
+  plaza_west: {x: 8.0, y: 0.0, levels: ground}
+edges:
+  - {between: [c02, c06]}
+  - {between: [c06, c10]}
+  - {between: [c10, c13]}
+  - {between: [c13, c21]}   # floor 2: the cable lies across this piece
+  - {between: [c21, c27]}
+  - {between: [c27, c29]}
+  - {between: [c29, c37]}
+  - {between: [c37, c42]}
+  - {between: [c42, c46]}   # floor 4: the cable lies across this piece
+  - {between: [c21, lobby]}
+  - {between: [lobby, entrance]}
+  - {between: [entrance, ramp_foot]}
+  - {between: [ramp_foot, plaza]}
+  - {between: [ramp_foot, plaza_west]}
+# rooms off the corridor: entered straight through their door, from the point before it on
+# the corridor's middle (the place's x, facing as the place does), never at an angle: MANA
+# stops the chair for a door post that is in its lane
+rooms: [classroom, lab, staff, toilets]
+links:
+  # the inner door between classrooms B and C (x 20, y 9 to 10.2): the way round c13-c21
+  - {between: ["room_{f}02", "room_{f}03"], levels: upper}
+connectors:
+  lift:
+    kind: lift
+    levels: all
+    # where the chair waits, in the corridor, facing the door; the rest is measured from there
+    # along that heading: the door's panel, where the chair stands in the cabin, its back wall
+    stop: {x: 10.0, y: 16.1, yaw: 1.571, junction: c10}
+    door_m: 1.775
+    cabin_m: 2.7
+    back_m: 4.39
+    width_m: 1.4
+    cmd: /model/elevator/cmd      # std_msgs/Int32, the level to go to (gz topic, bridged)
+    state: /model/elevator/state  # std_msgs/Int32, the level the cabin is at
+  stairs:
+    kind: stairs
+    # not the roof: its stair tower's door is shut in the roof's map (level5.yaml), so Nav2 has
+    # no way between the tower's landing and the roof; the roof is reached by the lift
+    levels: storeys
+    # on the landing, straight in through the stairwell's 1.1 m door from its junction
+    stop: {x: 2.0, y: 13.9, junction: c02, door: true}
+    box: [0.3, 3.925, 6.3, 14.925]           # the stairwell's walls: x0, x1, y0, y1
+    width_m: 1.76                            # a flight, from the side wall to the spine
+    # up from a level's landing: to the half landing, then on to the next level. foot and top
+    # are the middle of the first and of the last riser
+    flights:
+      - {foot: [1.18, 12.4], top: [1.18, 9.88]}
+      - {foot: [3.04, 9.88], top: [3.04, 12.4]}

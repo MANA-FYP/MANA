@@ -749,8 +749,8 @@ def building(s: Site) -> None:
     B = "building"
     # the plinth under the ground floor, with the lift's pit
     pit = (LIFT[0] + 0.075, LIFT[1] - 0.075, LIFT[2] + 0.13, LIFT[3] - 0.075)
-    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):
-        s.solid(B, "level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
+    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):  # drawn; the floor is what collides
+        s.meshes.box("level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
     s.solid(B, "level0", *pit, -0.2, Z0 - 0.6, "concrete", skip="b")
     for k in range(LEVELS + 1):
         floor_slab(s, k)
@@ -778,8 +778,12 @@ def floor_slab(s: Site, k: int) -> None:
         top = "roof" if k == LEVELS else mat
         for r in subtract((x0, x1, y0, y1), holes):
             if k == 0:
+                # the ground floor collides as one thick box down through the plinth. As a 1 cm
+                # box lying on the plinth's own box (2 mm lower), the SAHARA chair's wheels sank
+                # through it and jammed: it stood still in the lobby and before the lift with
+                # its wheels commanded (Gazebo, Bullet, 5 Dec)
                 s.meshes.box(g, *r, z0, z, "concrete", top=top, skip="bNSEW")
-                s.col(B, *r, z0, z)
+                s.col(B, *r, -0.2, z)
             else:
                 s.solid(B, g, *r, z0, z, "render", top=top, bottom="ceiling", skip="NSEW")
     if k:  # the slab's edge round the outside
@@ -943,17 +947,15 @@ def storey(s: Site, k: int) -> None:
     wall(
         s, g, LIFT[0] + 0.075, LIFT[1] - 0.075, LIFT[3] - 0.075, LIFT[3] + 0.075, z0, z1, "concrete"
     )
-    s.meshes.box(
-        g,
-        LIFT_DOOR[0] - 0.12,
-        LIFT_DOOR[1] + 0.12,
-        CORR[1] - 0.09,
-        CORR[1] - 0.075,
-        z0,
-        z0 + DOOR_H + 0.1,
-        "steel",
-        skip="tb",
-    )
+    # the lift door's steel surround: two jambs and a head, not a plate over the doorway (the
+    # lidar and the cameras saw a steel wall there with the door open)
+    ya, yb = CORR[1] - 0.09, CORR[1] - 0.075
+    for xa, xb, za, zb in (
+        (LIFT_DOOR[0] - 0.12, LIFT_DOOR[0], z0, z0 + DOOR_H + 0.1),
+        (LIFT_DOOR[1], LIFT_DOOR[1] + 0.12, z0, z0 + DOOR_H + 0.1),
+        (LIFT_DOOR[0], LIFT_DOOR[1], z0 + DOOR_H, z0 + DOOR_H + 0.1),
+    ):
+        s.meshes.box(g, xa, xb, ya, yb, za, zb, "steel", skip="t")
     s.free.append((k, CABIN[0], CABIN[1], CABIN[2] - 0.1, CABIN[3]))
     for r in rs:
         furnish(s, k, r)
@@ -993,7 +995,9 @@ def lobby_front(s, z0, z1):
     )
     for p in (ENTRANCE_X[0] - 1.4, ENTRANCE_X[1]):
         s.glass.append(("level0_leaves", p, p + 1.4, y + 0.15, y + 0.17, z0, z0 + 2.25, False))
-    s.places["lobby"] = place(0, 20.5, 10.0, math.pi / 2, "lobby")
+    # before the reception counter, whose box begins at y 10.26: far enough from it for a robot
+    # that reaches 0.8 m ahead of its centre (the SAHARA chair) to stand there facing it
+    s.places["lobby"] = place(0, 20.5, 9.0, math.pi / 2, "lobby")
 
 
 def room_place(k, r, kind):
@@ -1049,7 +1053,10 @@ def corridor(s: Site, k: int) -> None:
         (k, "extinguisher", 40.0, y0 + 0.18, z + 1.0, math.pi),
         (k, "trash_bin", 23.0, y1 - 0.35, z, 0.0),
     ]
-    s.meshes.box(g, 15.0, 17.2, y0 + 0.075, y0 + 0.1, z + 1.0, z + 2.0, "cork")
+    # the notice board, on the south wall: east of the lobby on the ground floor, where that
+    # wall is open to the lobby from x 12 to 28 (the board hung in the opening, in mid-air)
+    bx = 30.6 if k == 0 else 15.0
+    s.meshes.box(g, bx, bx + 2.2, y0 + 0.075, y0 + 0.1, z + 1.0, z + 2.0, "cork")
     for x in range(4, 48, 8):
         s.meshes.box(
             g,
@@ -1719,6 +1726,15 @@ def mover_pose(mv: Mover, dist: float) -> tuple:
     return x1, y1, math.atan2(y1 - y0, x1 - x0) + mv.yaw_offset
 
 
+# The floors, stairs and ground grip as the SAHARA chair's own stairs do (sahara_bringup
+# worlds/stairs.sdf, docs/sahara-chair.md): two surfaces in contact slide at the lower of their
+# coefficients, so with 2.0 here the chair's own decide (tyres 1.0, track run 1.2, track ends
+# 2.0). With Gazebo's default of 1.0 its track ends slipped on the first riser of the stairwell
+# and the chair did not climb (Gazebo, 5 Dec). A robot whose wheels have 1.0 or less drives as
+# before.
+GRIP = "<surface><friction><ode><mu>2.0</mu><mu2>2.0</mu2></ode></friction></surface>"
+
+
 def mesh_sdf(s: Site) -> str:
     """Everything that does not move as ONE static link: the ground's, the building's and the
     far terrace's meshes, and every collision (as boxes: the ground, the building, the glass
@@ -1738,7 +1754,7 @@ def mesh_sdf(s: Site) -> str:
         size = " ".join(f"{v:.3f}" for v in c.s)
         items.append(
             f'<collision name="c{i}"><pose>{pose}</pose>'
-            f"<geometry><box><size>{size}</size></box></geometry></collision>"
+            f"<geometry><box><size>{size}</size></box></geometry>{GRIP}</collision>"
         )
     for i, (_k, kind, x, y, z, yaw) in enumerate(s.furniture):
         if KINDS[kind].mapped:
