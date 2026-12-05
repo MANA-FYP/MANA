@@ -6,6 +6,7 @@
     ros2 launch mana_sim world.launch.py detector:=true   # also the object detector on the camera
     ros2 launch mana_sim world.launch.py world:=/path/to/world.sdf   # another world, for a scenario
     ros2 launch mana_sim world.launch.py world:=mana_city   # one of the package's worlds, by name
+    ros2 launch mana_sim world.launch.py world:=mana_city walkers:=true  # people, with boxes
     ros2 launch mana_sim world.launch.py sensors:=false   # no cameras and lidar (no GPU, as in CI)
     ros2 launch mana_sim world.launch.py driver:=true     # steer with cmd_vel, capped by MANA
     ros2 launch mana_sim world.launch.py panel:=true      # the supervisor's panel, localhost:8090
@@ -26,7 +27,9 @@ ros2 run mana_core core_node --ros-args --params-file <mana_sim share>/config/co
 
 import os
 import shutil
+import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -43,6 +46,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from mana_sim.frames import BASE, SENSORS, depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
+from mana_sim.walker_boxes import with_walkers
 from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
 
 
@@ -57,6 +61,21 @@ def bare_world(world: str) -> str:
     with os.fdopen(fd, "w") as out:
         out.write(text)
     path = os.path.join(folder, "mana_route_no_rendering.sdf")
+    os.replace(part, path)
+    return path
+
+
+def with_people(world: str) -> str:
+    """A copy of the world with people walking and a box with each (mana_sim.walker_boxes), in a
+    folder of this user; written as bare_world's."""
+    with open(world) as f:
+        text = with_walkers(f.read())
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, part = tempfile.mkstemp(dir=folder, suffix=".sdf")
+    with os.fdopen(fd, "w") as out:
+        out.write(text)
+    path = os.path.join(folder, "mana_walkers.sdf")
     os.replace(part, path)
     return path
 
@@ -99,6 +118,24 @@ def world_file(world: str, share: str) -> str:
     return named if plain and os.path.isfile(named) else world
 
 
+def world_name(world: str) -> str:
+    """The name inside the world file, which Gazebo's services are under (/world/<name>/...). A
+    world that cannot be read here (one Gazebo finds on its own path) keeps the route's name."""
+    try:
+        found = ET.parse(world).getroot().find("world")
+    except (OSError, ET.ParseError):
+        found = None
+    return found.get("name", "mana_route") if found is not None else "mana_route"
+
+
+def unpause(world: str) -> TimerAction:
+    """The window sometimes starts paused: make sure the simulation runs."""
+    service = f"/world/{world_name(world)}/control"
+    cmd = ["gz", "service", "-s", service, "--reqtype", "gz.msgs.WorldControl"]
+    cmd += ["--reptype", "gz.msgs.Boolean", "--timeout", "3000", "--req", "pause: false"]
+    return TimerAction(period=8.0, actions=[ExecuteProcess(cmd=cmd)])
+
+
 def gazebo(context):
     """Gazebo, with the window or headless. sensors:=false starts it on the world with no cameras
     and no lidar (a machine with no GPU), which is made only then."""
@@ -107,6 +144,11 @@ def gazebo(context):
         share, "worlds", "mana_route.sdf"
     )
     world = world_file(world, share)
+    people = []
+    if LaunchConfiguration("walkers").perform(context) == "true":
+        world = with_people(world)
+        mover = [sys.executable, "-m", "mana_sim.walker_boxes", world]
+        people = [ExecuteProcess(cmd=mover, output="screen")]
     payload_kg = float(LaunchConfiguration("payload_kg").perform(context))
     if payload_kg > 0:
         world = with_payload(world, payload_kg)
@@ -125,7 +167,11 @@ def gazebo(context):
             + os.environ.get("GZ_SIM_RESOURCE_PATH", "")
         )
     return [
-        ExecuteProcess(cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env)
+        ExecuteProcess(
+            cmd=["gz", "sim", "-r", *server, world], output="screen", additional_env=env
+        ),
+        unpause(world),
+        *people,
     ]
 
 
@@ -161,6 +207,12 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "world", default_value="", description="a world file to use instead of the route"
+            ),
+            DeclareLaunchArgument(
+                "walkers",
+                default_value="false",
+                description="true: people walking in the city world (world:=mana_city), each "
+                "with a collision box that walks with them",
             ),
             DeclareLaunchArgument(
                 "weights", default_value="yolo26n.pt", description="the object detector's weights"
@@ -217,28 +269,6 @@ def generate_launch_description():
                 models + os.pathsep + os.environ.get("GZ_SIM_RESOURCE_PATH", ""),
             ),
             OpaqueFunction(function=gazebo),
-            # the window sometimes starts paused: make sure the simulation runs
-            TimerAction(
-                period=8.0,
-                actions=[
-                    ExecuteProcess(
-                        cmd=[
-                            "gz",
-                            "service",
-                            "-s",
-                            "/world/mana_route/control",
-                            "--reqtype",
-                            "gz.msgs.WorldControl",
-                            "--reptype",
-                            "gz.msgs.Boolean",
-                            "--timeout",
-                            "3000",
-                            "--req",
-                            "pause: false",
-                        ],
-                    )
-                ],
-            ),
             # started again if it dies: the drive plugins keep the last command they got, so
             # without the bridge the host cannot stop the chair (#85)
             Node(
