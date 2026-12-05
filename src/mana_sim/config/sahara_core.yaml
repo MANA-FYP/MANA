@@ -5,6 +5,8 @@ mana_core:
     use_sim_time: true
     # ground and obstacle reports from behind are read while it reverses (mana_core/two_way.py)
     rear_sensors: true
+    # SAHARA climbs only backwards: at a step up seen ahead it asks to turn the chair round (#376)
+    climb_reverse: true
     # SAHARA's top speed on wheels (sahara_controller max_linear_speed); the reaction is the
     # simulated chair's, the deceleration the tracks' plugin limit. Neither is measured on SAHARA
     top_mps: 1.0
