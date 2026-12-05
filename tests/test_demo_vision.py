@@ -290,3 +290,41 @@ def test_weights_trained_with_depth_load_as_a_four_channel_model(tmp_path):
     torch.save(UNet(4).state_dict(), tmp_path / "rgbd.pt")
     seg = vision.StairSegmenter.load(f"{tmp_path / 'rgb.pt'},{tmp_path / 'rgbd.pt'}")
     assert seg.channels == [3, 4] and seg.wants_depth
+
+
+# ---- a second detector beside the first (--also-weights, #381)
+
+
+def test_two_boxes_apart_do_not_overlap_and_the_same_box_fully_does():
+    a = Detection("person", 0.9, 0.0, 0.0, 10.0, 20.0)
+    assert vision.box_iou(a, a) == pytest.approx(1.0)
+    b = Detection("person", 0.9, 100.0, 0.0, 110.0, 20.0)
+    assert vision.box_iou(a, b) == 0.0
+
+
+def test_the_second_detectors_people_and_vehicles_are_said_as_the_demos_own():
+    more = [
+        Detection("pedestrian", 0.8, 0.0, 0.0, 10.0, 20.0),
+        Detection("vehicle", 0.7, 30.0, 0.0, 60.0, 20.0),
+        Detection("stairs", 0.6, 70.0, 0.0, 90.0, 20.0),
+    ]
+    out = vision.new_detections([], more)
+    assert [d.label for d in out] == ["person", "car", "stairs"]
+    assert [d.confidence for d in out] == [0.8, 0.7, 0.6]
+
+
+def test_a_box_the_first_detector_already_has_is_not_added_twice():
+    first = [Detection("person", 0.9, 0.0, 0.0, 10.0, 20.0)]
+    # the same person, a little off: left out; a person elsewhere: kept
+    more = [
+        Detection("pedestrian", 0.8, 1.0, 1.0, 11.0, 21.0),
+        Detection("pedestrian", 0.8, 50.0, 0.0, 60.0, 20.0),
+    ]
+    out = vision.new_detections(first, more)
+    assert len(out) == 1 and out[0].x1 == 50.0
+
+
+def test_an_overlapping_box_with_another_label_is_still_added():
+    first = [Detection("person", 0.9, 0.0, 0.0, 10.0, 20.0)]
+    more = [Detection("stairs", 0.8, 0.0, 0.0, 10.0, 20.0)]
+    assert [d.label for d in vision.new_detections(first, more)] == ["stairs"]

@@ -46,6 +46,37 @@ from mana_perception.detection import (  # noqa: E402, F401  (re-exported for th
     to_obstacles,
 )
 
+# The SANPO fine-tune's labels said as the demo's own (--also-weights, #381): people and vehicles
+# then have a typical height (OBSTACLE_HEIGHT_M), so they are obstacles with a distance, and its
+# stairs label already matches the stairs rule's.
+ALSO_SAID_AS = {"pedestrian": "person", "vehicle": "car"}
+
+
+def box_iou(a: Detection, b: Detection) -> float:
+    """How much two boxes overlap: intersection over union, 0 (apart) to 1 (the same box)."""
+    wide = min(a.x2, b.x2) - max(a.x1, b.x1)
+    high = min(a.y2, b.y2) - max(a.y1, b.y1)
+    if wide <= 0.0 or high <= 0.0:
+        return 0.0
+    met = wide * high
+    joint = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - met
+    return met / joint if joint > 0.0 else 0.0
+
+
+def new_detections(first: list, more: list, iou: float = 0.5) -> list:
+    """What a second detector (--also-weights) adds to the first's detections: each of its labels
+    renamed by ALSO_SAID_AS, and a box that overlaps a first box of the same label by at least
+    iou left out, so the same person is not drawn, told and reported twice."""
+    out = []
+    for d in more:
+        label = ALSO_SAID_AS.get(d.label, d.label)
+        d = Detection(label, d.confidence, d.x1, d.y1, d.x2, d.y2)
+        if any(f.label == label and box_iou(f, d) >= iou for f in first):
+            continue
+        out.append(d)
+    return out
+
+
 # StairNet-style classes, in the order the model was trained with. Change it to match the model.
 STAIR_CLASSES = ("level", "to_stairs", "stairs", "to_level")
 
