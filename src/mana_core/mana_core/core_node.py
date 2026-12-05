@@ -210,7 +210,7 @@ class CoreNode(Node):
     def on_obstacle(self, m: ObstacleReport) -> None:
         try:
             report = d.ObstacleReport(
-                self.measured(m), m.trust, d.Source(m.source), m.distance_m, m.label
+                self.measured(m), m.trust, d.Source(m.source), m.distance_m, m.label, m.surface_m
             )
         except ValueError:
             return self.ignore("obstacle report", m)

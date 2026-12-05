@@ -17,8 +17,10 @@ mana_core:
     # lift wall or a door frame that the 3D camera or the lidar sees standing still is stopped for
     # 0.2 m from the front (0.1 m for sensor distance error, as a safety scanner's supplement, and
     # 0.1 m for the unmeasured mount and the core's travel estimate), at no more than 0.15 m/s
-    # within the full 0.8 m margin. People, moving or unknown things and glass keep 0.8 m.
+    # within the full 0.8 m margin. Only a straight face at least 0.6 m long (a wall, the wall
+    # beside a door frame) counts: people, moving or unknown things, poles and glass keep 0.8 m.
     static_clear_m: 0.2
     crawl: 0.15
     static_nearer_m: 0.1
     static_spread_m: 0.3
+    static_surface_m: 0.6

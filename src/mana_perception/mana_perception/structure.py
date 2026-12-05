@@ -340,6 +340,62 @@ def min_height(distance_m: float, settings: Settings = DEFAULTS) -> float:
     return max(settings.min_height_m, settings.noise_per_m2 * distance_m**2)
 
 
+# face_m: how far past the corridor on each side it follows a face, how far past the near face a
+# point still counts towards it, how close to one straight line the face's strips lie, and how high
+# above the ground under the device a point must stand (a ramp rises less over FACE_DEPTH_M)
+FACE_SIDE_M, FACE_DEPTH_M, FACE_TOL_M, FACE_MIN_HEIGHT_M = 1.0, 0.5, 0.05, 0.15
+
+
+def face_m(pts: tuple, distance_m: float, settings: Settings = DEFAULTS) -> float:
+    """How long the straight face is that the near face at distance_m (find's) lies on, across the
+    way: a wall, or the wall beside a door frame, rather than a person, a pole or a box. Each cell_m
+    strip across, out to FACE_SIDE_M past the corridor on each side, gives its nearest point within
+    FACE_DEPTH_M past distance_m; from the corridor's nearest strip, the strips next to one another
+    that one straight line fits within FACE_TOL_M. Its width across, in metres, 0 when none. A
+    person's front is curved and under 0.6 m wide; two people side by side leave a gap between."""
+    st = settings
+    if not math.isfinite(distance_m):
+        return 0.0
+    ahead, left, height = pts[0], pts[1], pts[2]
+    half = st.device_width_m / 2.0 + st.margin_m
+    side = half + FACE_SIDE_M
+    sel = (np.abs(left) <= side) & (ahead >= distance_m - st.bin_m)
+    sel &= (ahead <= distance_m + FACE_DEPTH_M) & (height >= FACE_MIN_HEIGHT_M)
+    sel &= height <= st.clearance_m
+    a, y = ahead[sel], left[sel]
+    strip = ((y + side) / st.cell_m).astype(int)
+    n = math.ceil(2 * side / st.cell_m)
+    near = np.full(n, NAN)
+    for c in np.unique(strip[(strip >= 0) & (strip < n)]):
+        here = a[strip == c]
+        if here.size >= st.min_points:
+            near[c] = _pct(here, 5)
+    centre = -side + (np.arange(n) + 0.5) * st.cell_m
+    inside = np.isfinite(near) & (np.abs(centre) <= half + st.cell_m / 2.0)
+    if not inside.any():
+        return 0.0
+    lo = hi = int(np.flatnonzero(inside)[np.argmin(near[inside])])
+
+    def straight(i: int, j: int) -> bool:
+        if j - i < 2:
+            return True
+        y, d = centre[i : j + 1], near[i : j + 1]
+        k, b = np.polyfit(y, d, 1)
+        return float(np.max(np.abs(d - (k * y + b)))) <= FACE_TOL_M
+
+    grown = True
+    while grown:
+        grown = False
+        if lo > 0 and math.isfinite(near[lo - 1]) and straight(lo - 1, hi):
+            lo, grown = lo - 1, True
+        if hi < n - 1 and math.isfinite(near[hi + 1]) and straight(lo, hi + 1):
+            hi, grown = hi + 1, True
+    # across, from the first to the last point of the face (the strips are only cell_m wide)
+    on = (strip >= lo) & (strip <= hi)
+    on &= a <= near[np.clip(strip, 0, n - 1)] + FACE_TOL_M
+    return float(np.max(y[on]) - np.min(y[on])) if on.any() else 0.0
+
+
 def find(
     depth: np.ndarray,
     cam: Camera,

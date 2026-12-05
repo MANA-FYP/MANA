@@ -194,6 +194,9 @@ class ObstacleReport:
     source: Source
     distance_m: float
     label: str = ""
+    # how long the straight face is that it lies on (a wall), as its 3D sensor measured it; 0 when
+    # not on one or not measured: a person, a pole (mana_msgs ObstacleReport.surface_m)
+    surface_m: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -357,6 +360,9 @@ class Limits:
     # starting off or braking lags: about 0.2 m away at SAHARA's crawl)
     static_nearer_m: float = 0.1
     static_spread_m: float = 0.3
+    # and part of a straight face at least this long (ObstacleReport.surface_m): a wall or the wall
+    # beside a door frame, never a person (under 0.6 m across, and curved) or a pole
+    static_surface_m: float = 0.6
 
 
 def stopping_cap_mps(
@@ -774,9 +780,10 @@ class DecisionCore:
     def _static_sources(self) -> set:
         """The sources whose obstacle is static structure: a wall, a lift wall, a door frame. All
         of: the setting on, with a top speed (else no travel and no tracks); the 3D camera's or the
-        lidar's, labelled as structure (STRUCTURE); steady (_steady); and nothing the detector
-        names within obstacle_slow_m that moves or that the 3D sensors may miss (not STATIONARY: a
-        person, an animal, glass, an unsure "obstacle"). Anything else keeps obstacle_stop_m."""
+        lidar's, labelled as structure (STRUCTURE); part of a long straight face (_on_a_face);
+        steady (_steady); and nothing the detector names within obstacle_slow_m that moves or that
+        the 3D sensors may miss (not STATIONARY: a person, an animal, glass, an unsure "obstacle").
+        Anything else keeps obstacle_stop_m."""
         lim = self.limits
         if not (lim.static_clear_m > 0 and self.mount.top_mps > 0):
             return set()
@@ -792,8 +799,22 @@ class DecisionCore:
             if s in (Source.DEPTH_CAMERA, Source.LIDAR)
             and r.label in STRUCTURE
             and self._ok(r)
+            and self._on_a_face(r)
             and self._steady(s)
         }
+
+    def _on_a_face(self, report: ObstacleReport) -> bool:
+        """Its sensor measured a straight face at least static_surface_m long through it, or the
+        other 3D sensor did at the same distance from the front (within static_nearer_m): a wall
+        seen whole by the lidar is the wall the 3D camera sees only a strip of close up. A person,
+        a pair of legs or a pole is a short face, or none."""
+        lim = self.limits
+        return any(
+            r.surface_m >= lim.static_surface_m
+            and abs(r.distance_m - report.distance_m) <= lim.static_nearer_m
+            for s, r in self.obstacles.items()
+            if s in (Source.DEPTH_CAMERA, Source.LIDAR) and self._ok(r)
+        )
 
     def _steady(self, source: Source) -> bool:
         """Its place along the way (the track _approach_m reads) over the last APPROACH_WINDOW_S:

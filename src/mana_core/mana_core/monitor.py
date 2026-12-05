@@ -273,7 +273,8 @@ class Monitor:
     def _static(self, now: float, speed_limit: float) -> set:
         """The sources whose obstacle the monitor stops for at static_clear_m, by its own reading:
         asked to go no faster than the crawl; the 3D camera's or the lidar's, labelled as
-        structure; at least 3 distances over SPAN_S, none nearer than an earlier one by
+        structure, on a straight face static_surface_m long (its own or the other 3D sensor's at
+        that distance); at least 3 distances over SPAN_S, none nearer than an earlier one by
         more than the device could have driven meanwhile (the fastest speed asked since, braking
         included) plus static_nearer_m; no detector name within obstacle_slow_m that is not
         STATIONARY; no step up in the 3D camera's view (the lidar's wall there is that step).
@@ -301,6 +302,13 @@ class Monitor:
             if (
                 o.source in (Source.DEPTH_CAMERA, Source.LIDAR)
                 and o.label in STRUCTURE
+                and any(  # on a long straight face, as one 3D sensor or the other measured
+                    p.surface_m >= lim.static_surface_m
+                    and abs(self._from_front(p, True) - self._from_front(o, True))
+                    <= lim.static_nearer_m
+                    for p in fresh
+                    if p.source in (Source.DEPTH_CAMERA, Source.LIDAR)
+                )
                 and len(seen) >= 3
                 and seen[-1][0] - seen[0][0] >= SPAN_S
                 and all(

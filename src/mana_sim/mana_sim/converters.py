@@ -115,6 +115,65 @@ def nearest_in_path(
     return None if found is None else (*found, True)
 
 
+def surface_m(
+    ranges: list[float],
+    angle_min: float,
+    angle_increment: float,
+    bearing_rad: float,
+    min_m: float = 0.0,
+    gap_m: float = 0.15,
+    tol_m: float = 0.05,
+    corner_m: float = 0.1,
+) -> float:
+    """How long the straight face is that the echo at bearing_rad lies on: from it, the echoes next
+    to it one by one, while each is within gap_m of the last and all of them lie within tol_m of one
+    straight line (fitted by total least squares). The distance between its two ends, in metres;
+    the longest such face through any echo within corner_m of it, so that the inside of a door jamb
+    is the wall it is set in. A wall, or the wall beside a door frame, is a long face; a person, a
+    pair of legs or a pole is a short one, and a person against a wall stands out of the wall's
+    line. 0 for no echo there."""
+    xy = [
+        (
+            r * math.cos(angle_min + i * angle_increment),
+            r * math.sin(angle_min + i * angle_increment),
+        )
+        if math.isfinite(r) and r >= min_m
+        else None
+        for i, r in enumerate(ranges)
+    ]
+    i = round((bearing_rad - angle_min) / angle_increment)
+    if not 0 <= i < len(xy) or xy[i] is None:
+        return 0.0
+
+    def fits(lo: int, hi: int) -> bool:
+        x = [p[0] for p in xy[lo : hi + 1]]
+        y = [p[1] for p in xy[lo : hi + 1]]
+        mx, my = sum(x) / len(x), sum(y) / len(y)
+        sxx = sum((a - mx) ** 2 for a in x)
+        syy = sum((b - my) ** 2 for b in y)
+        sxy = sum((a - mx) * (b - my) for a, b in zip(x, y, strict=True))
+        theta = 0.5 * math.atan2(2.0 * sxy, sxx - syy)  # the line's direction
+        nx, ny = -math.sin(theta), math.cos(theta)
+        return all(abs((a - mx) * nx + (b - my) * ny) <= tol_m for a, b in zip(x, y, strict=True))
+
+    def next_to(j: int, k: int) -> bool:
+        return 0 <= j < len(xy) and xy[j] is not None and math.dist(xy[j], xy[k]) <= gap_m
+
+    def face(start: int) -> float:
+        lo = hi = start
+        grown = True
+        while grown:
+            grown = False
+            if next_to(lo - 1, lo) and fits(lo - 1, hi):
+                lo, grown = lo - 1, True
+            if next_to(hi + 1, hi) and fits(lo, hi + 1):
+                hi, grown = hi + 1, True
+        return math.dist(xy[lo], xy[hi])
+
+    near = [j for j, p in enumerate(xy) if p is not None and math.dist(p, xy[i]) <= corner_m]
+    return max(face(j) for j in near)
+
+
 def scan_is_level(pitch_rad: float | None, roll_rad: float | None, max_rad: float) -> bool:
     """Whether the lidar's scan plane is level enough for its echoes to be obstacles. A 2D lidar on
     a chair pitched nose down on stairs sweeps a plane that runs into the steps or the floor ahead,
