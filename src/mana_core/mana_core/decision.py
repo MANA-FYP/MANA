@@ -130,6 +130,11 @@ BATTERY_LOW = "Battery low, charge soon"
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
+# Limits.climb_reverse: what is asked at a step up two sensors see ahead (#376)
+ASK_TURN = {
+    Ground.STAIRS_UP: "Stairs ahead. Turn the chair round to climb them backwards",
+    Ground.CURB: "Curb ahead. Turn the chair round to climb it backwards",
+}
 BUMP_SLOW = "Bumped something, slowing down"  # the front met a riser that no sensor saw (D17)
 SOMEONE_NEAR = "Someone may be near"  # sensed by Wi-Fi, not seen; then where, if known
 # a siren or a horn heard (#47): it has no distance, so it only slows; which way, when it is known
@@ -175,6 +180,7 @@ _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensor
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
     "stairs down": tuple(STEPS),
+    "turn round": (Ground.STAIRS_UP, Ground.CURB),
 }
 
 
@@ -195,7 +201,8 @@ def _reach(r: "GroundReport") -> float:
 
 
 EDGE_CLEAR_M = 1.0  # a held edge stop lets go when the ground is measured this far past the edge
-STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches that hold (#97)
+# the stop branches that hold (#97)
+STOPS = ("drop", "obstacle", "lone step", "stairs down", "turn round")
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
 APPROACH_WINDOW_S, APPROACH_SPAN_S, APPROACH_JUMP_M = 1.0, 0.4, 0.5
@@ -367,6 +374,11 @@ class Limits:
     # speed, so it binds only for a lidar obstacle between (tests/test_stopping_cap.py pins it).
     brake_mps2: float = 0.5
     margin_m: float = 0.3
+    # a device that climbs a step up or a curb only backwards, as SAHARA (#376): driving forward,
+    # one that two sensors confirm within step_m stops it and asks to turn the chair round;
+    # reversing at it changes to tracks as ever. It needs a host that reads the sensors behind
+    # while it reverses (two_way.py, core_node's rear_sensors). False: no such rule.
+    climb_reverse: bool = False
 
 
 def stopping_cap_mps(
@@ -583,6 +595,7 @@ class DecisionCore:
         self.user_speed = 1.0
         self.mode = Mode.WHEELS
         self.level_since: float | None = None
+        self.turn_for = Ground.STAIRS_UP  # climb_reverse: what the user is asked to turn for
         self.asking_down = False  # stopped at the top of stairs down, waiting for a yes
         self.down_ok = False  # the user said yes to the stairs down in sight
         self.down_went = False  # and the device went down pitched since that yes
@@ -863,7 +876,10 @@ class DecisionCore:
             ),
             "lone step": self._lone_step_at_edge(lim.edge_m + reach + past["lone step"]),
             "stairs down": self._stairs_down(lim.step_m + past["stairs down"]),
+            "turn round": self._step_to_turn_for(lim.step_m + past["turn round"]) is not None,
         }
+        if seen["turn round"]:
+            self.turn_for = self._step_to_turn_for(lim.step_m + past["turn round"]).ground
         if any(at > now for at in (*self._seen_at.values(), self.down_seen_at, self.asked_at)):
             # the clock went back (a world reset, a bag played again): what was seen is gone
             self._seen_at.clear()
@@ -1312,6 +1328,26 @@ class DecisionCore:
             r.ground == Ground.STAIRS_DOWN and not r.relabelled for r in self._grounds()
         )
 
+    def _looks_behind(self) -> bool:
+        """The reports being decided on are of the way behind (two_way.TwoWayCore); a core that
+        only looks ahead never does."""
+        return False
+
+    def _step_to_turn_for(self, step_m: float) -> GroundReport | None:
+        """With Limits.climb_reverse: a step up or a curb two sensors confirm ahead, which the
+        device climbs only backwards. None while it looks behind (there the "step" branch changes
+        to tracks), pitched on tracks (a flight is no place to turn round), or when a sensor says
+        stairs down (that question comes first)."""
+        if (
+            not self.limits.climb_reverse
+            or self._looks_behind()
+            or (self.mode == Mode.TRACKS and self.tilted)
+            or any(r.ground == Ground.STAIRS_DOWN for r in self._grounds())
+        ):
+            return None
+        step = self._confirmed_step(step_m)
+        return step if step is not None and step.ground in (Ground.STAIRS_UP, Ground.CURB) else None
+
     def _usable_sensors(self) -> set:
         return {SENSOR_OF.get(r.source, r.source) for r in self.ground.values() if self._ok(r)}
 
@@ -1368,8 +1404,8 @@ class DecisionCore:
         stairs down, or tracks that may cross the step, end it: those stops are not held then.
         Nor are a drop once two sensors confirm stairs down there, or a lone step once two
         sensors confirm the step: their own branches stop, ask or change to tracks (#323)."""
-        if self.mount.top_mps <= 0:
-            return
+        if self.mount.top_mps <= 0 or name == "turn round":  # turning on the spot changes what
+            return  # is ahead: no edge is held for it
         if seen:
             near = [
                 r.distance_m
@@ -1798,6 +1834,11 @@ class DecisionCore:
                     "tipping",  # below the stairs-down question and the way down: they come first
                     self._tipping,
                     self._tip,
+                ),
+                branch(  # climb_reverse (#376): above manual and "step": it is not climbed forward
+                    "turn round",
+                    lambda: self._held("turn round"),
+                    lambda: self._stop(ASK_TURN[self.turn_for]),
                 ),
                 branch(
                     "manual",

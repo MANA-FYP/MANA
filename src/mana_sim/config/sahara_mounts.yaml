@@ -21,3 +21,16 @@ chair:  # from the model's collision boxes
   rear_tracks_m: 0.92  # in Stair mode on level floor the tracks reach this far back
   width_m: 0.75
   stair_lean_rad: 0.80  # in Stair mode on level floor the body leans back this far (about 46 deg)
+  # in Stair mode base_link's origin is this far against the ground under the tracks (from the
+  # model's track boxes; Gazebo on level floor: -0.206)
+  stair_origin_m: -0.206
+# depth_node's settings for the rear 3D camera in Stair mode (mana_sim/sahara_depth_node.py). Its
+# height and tilt there follow from its mount and the two numbers above: 0.55 m above the ground
+# under the tracks, 80 degrees down, and 0.5 m behind the tracks' end. In Drive mode both 3D
+# cameras are read with their mounts above and depth_node's own range. The front 3D camera has no
+# Stair settings: there it looks 11 degrees up (docs/sahara-chair.md).
+rear_depth_stair:
+  min_range_m: -0.3  # it looks almost straight down: ground is seen from a little under it
+  max_range_m: 3.0
+  # nothing lower than a stair riser is an obstacle there: it is the steps themselves
+  min_obstacle_m: 0.25

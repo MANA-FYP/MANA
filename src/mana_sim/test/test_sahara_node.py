@@ -9,7 +9,7 @@ from mana_core.decision import Mode
 from mana_sim.sahara_node import SaharaNode
 from rclpy.parameter import Parameter
 
-from mana_msgs.msg import DriveRequest
+from mana_msgs.msg import DriveRequest, GroundReport
 from mana_sim import sahara
 
 MOUNTS = str(Path(__file__).resolve().parents[1] / "config" / "sahara_mounts.yaml")
@@ -151,6 +151,38 @@ def test_with_mode_map_false_the_host_takes_the_mode_that_was_sent():
             node.on_command(Twist(linear=Vector3(x=-0.15)))
             node.tick()
         assert modes == []  # the mode map sends nothing
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+@pytest.mark.parametrize(
+    "stair_settings, share, passed",
+    [
+        (False, 0.0, True),  # Drive mode: the reader's own settings are right
+        (False, 1.0, False),  # a plain depth_node would read the leaning camera as in Drive mode
+        (True, 1.0, True),  # sahara_depth_node reads Stair mode with its own
+        (True, 0.5, False),  # the arms on the way between the modes: nothing holds
+    ],
+)
+def test_the_rear_3d_camera_in_stair_mode_passes_only_when_its_reader_has_stair_settings(
+    stair_settings, share, passed
+):
+    rclpy.init()
+    node = SaharaNode(
+        parameter_overrides=[
+            Parameter("mounts", value=MOUNTS),
+            Parameter("rear_stair_settings", value=stair_settings),
+        ]
+    )
+    try:
+        node.share = share
+        seen = []
+        node.ground.publish = seen.append
+        node.on_rear_ground(
+            GroundReport(source=GroundReport.DEPTH_CAMERA, ground=GroundReport.DROP)
+        )
+        assert [m.behind for m in seen] == ([True] if passed else [])
     finally:
         node.destroy_node()
         rclpy.shutdown()

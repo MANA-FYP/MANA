@@ -22,6 +22,7 @@ MANA simulation: SAHARA uses /cmd_vel, /odom, /tf and /clock.
 import os
 
 import xacro
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
@@ -49,6 +50,8 @@ def launch_setup(context):
     bring = get_package_share_directory("sahara_bringup")
     mounts = arg("mounts") or os.path.join(share, "config", "sahara_mounts.yaml")
     config = sahara.load(mounts)
+    with open(os.path.join(share, "config", "sahara_core.yaml")) as f:  # the core's own setting
+        climbs = yaml.safe_load(f)["mana_core"]["ros__parameters"].get("climb_reverse", False)
     world = arg("world")
     if not os.path.isabs(world):
         world = os.path.join(share, "worlds", world)
@@ -133,6 +136,7 @@ def launch_setup(context):
                 "mounts": mounts,
                 "drive": drive,
                 "follow_driver": arg("follow_driver") == "true",
+                "rear_stair_settings": True,  # the rear reader is sahara_depth_node
                 **sim,
             }
         ],
@@ -155,11 +159,12 @@ def launch_setup(context):
         ],
     )
     rear = Node(
-        package="mana_perception",
-        executable="depth_node",
+        package="mana_sim",
+        executable="sahara_depth_node",
         name="mana_depth_ground_rear",
         output="screen",
-        # the same reader; the SAHARA node marks its reports as seen behind and passes them on.
+        # the same reader, with a second set of settings for Stair mode (sahara_depth_node); the
+        # SAHARA node marks its reports as seen behind and passes them on.
         # Which way is open is only asked about the way ahead
         remappings=[
             ("depth/image", "rear/depth/image"),
@@ -172,6 +177,8 @@ def launch_setup(context):
         parameters=[
             {
                 **sahara.depth_settings(config, "rear_depth_link"),
+                **sahara.rear_stair_settings(config),
+                "climb_reverse": climbs,
                 "floor_noise_per_m2": 0.0,
                 "switch_s": 4.0,
                 **sim,
