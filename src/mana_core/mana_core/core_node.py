@@ -215,7 +215,8 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("obstacle report", m)
         topic = "rear obstacle" if m.behind else "obstacle"
-        self.record(topic, m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
+        if m.label not in d.STILL_LABELS or math.isfinite(m.distance_m):  # not "nothing beside"
+            self.record(topic, m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
         self.take("obstacle", report, m.behind)
 
     def record(

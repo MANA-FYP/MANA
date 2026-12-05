@@ -30,6 +30,7 @@ from mana_core.decision import (
     PositionReport,
     Priority,
     Source,
+    obstacle_key,
 )
 
 STAIRS_TILT_RAD = 0.2  # about 11 degrees: steeper than any accessible ramp (1:12, about 0.08 rad)
@@ -49,7 +50,10 @@ class BaselineController:
         self.ground[report.source] = report
 
     def on_obstacle(self, report: ObstacleReport) -> None:
-        self.obstacles[report.source] = report
+        # as the core keeps them: the lidar's report ahead and its beside or behind one, sent one
+        # after the other each scan, the second at an infinite distance when there is nothing
+        # (review of #395, A: the second replaced the first and the baseline drove on)
+        self.obstacles[obstacle_key(report)] = report
 
     def on_motion(self, report: MotionReport) -> None:
         self.motion = report
