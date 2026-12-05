@@ -19,3 +19,16 @@ mana_core:
     switch_s: 4.0  # the arms take about 3.5 s to change mode: keep equal to depth_node's
     ground_sensors: 2  # a camera and a 3D camera, each way
     depth_required: true
+    # close approach to static structure (mana_core decision.CloseApproach): a wall, a lift wall
+    # or a door frame that the 3D camera and the lidar both see as a long, tall, straight face
+    # standing still is stopped for 0.2 m from the front (0.1 m for sensor distance error, as a
+    # safety scanner's supplement, and 0.1 m for the unmeasured mount), at no more than 0.15 m/s
+    # within the full 0.8 m margin. Only with odometry and a detector running (SAHARA's launch
+    # starts none: until one runs, the full 0.8 m holds everywhere). People, moving or unknown
+    # things, lying people, low furniture, poles and glass keep 0.8 m.
+    static_clear_m: 0.2
+    crawl: 0.15
+    static_nearer_m: 0.1
+    static_spread_m: 0.15
+    static_surface_m: 0.6
+    lidar_min_m: 0.3  # the lidar's minimum range (sahara_sensors.urdf.xacro)

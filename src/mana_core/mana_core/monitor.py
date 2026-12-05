@@ -22,6 +22,7 @@ from mana_core.decision import (
     PASSING,
     SENSOR_OF,
     STILL_LABELS,
+    CloseApproach,
     Command,
     Ground,
     GroundReport,
@@ -72,6 +73,8 @@ class Monitor:
         self.asked_at = -math.inf
         self.now = math.nan  # the time of the last check; no clock until the first
         self.overrides = 0
+        # close approach to static structure: the core's rule, its own copy (decision.py)
+        self.close = CloseApproach(self.lim, self.mount)
 
     # ---- inputs: the latest report per source (a late, older one is dropped)
 
@@ -91,7 +94,14 @@ class Monitor:
         self._keep(self.ground, report.source, report)
 
     def on_obstacle(self, report: ObstacleReport) -> None:
+        self.close.on_obstacle(report, self._from_front(report, body=True))
         self._keep(self.obstacles, obstacle_key(report), report)
+
+    def on_detector_frame(self, report: ObstacleReport) -> None:
+        self.close.on_frame(report, self._from_front(report, body=True))
+
+    def on_odometry(self, stamp: float, speed_mps: float, turn_rad_s: float = 0.0) -> None:
+        self.close.on_odometry(stamp, speed_mps, turn_rad_s)
 
     def on_link(self, report: LinkReport) -> None:
         self._keep(self.links, report.link, report)
@@ -261,6 +271,26 @@ class Monitor:
             return lim.slow, "no alert link"
         return TOP, None
 
+    def _stop_reason_near_structure(self, now: float, speed_limit: float) -> str | None:
+        """_stop_reason with static structure (CloseApproach, as the core) left to its own, shorter
+        stop distance: static_clear_m plus the travel at the speed asked, no more than the core's,
+        and only when asked for no more than the crawl; and a close face lost from sight holds."""
+        if self.close.blind is not None:
+            return "a close face went out of sight"
+        if speed_limit > self.lim.crawl and self.close.let_go(now):
+            return "faster than the crawl just after a held face was let go"
+        static = self.close.credited if speed_limit <= self.lim.crawl else set()
+        held = self.obstacles
+        self.obstacles = {s: o for s, o in held.items() if s not in static}
+        try:
+            why = self._stop_reason(now, speed_limit)
+        finally:
+            self.obstacles = held
+        near = self.lim.static_clear_m + self.mount.travel_m(min(speed_limit, TOP))
+        if why is None and static and self.close.front_m(now) <= near:  # by odometry
+            return "static structure within its stop distance"
+        return why
+
     def check(self, now: float, stop: bool, speed_limit: float, asking: bool = False) -> Verdict:
         """The core's output, or a more cautious one with the reason it was changed. asking: the
         output is the question at the top of stairs down, which a yes may then answer."""
@@ -268,12 +298,21 @@ class Monitor:
             self.said_yes = self.foot_ok = False
             self.stairs_seen = self.yes_seen = self.asked_at = -math.inf
         self.now, self.asking = now, asking
+        g = self.ground.get(Source.DEPTH_CAMERA)  # how far it measured the ground, from the front
+        ahead = min(self.mount.ahead_of_sensor(Source.DEPTH_CAMERA, m, False) for m in Mode)
+        level = g is not None and self._fresh(g, now) and g.ground in (Ground.FLAT, Ground.RAMP)
+        if level:  # as the core
+            self.close.update(now, (g.stamp, g.seen_to_m - ahead, g.clear_m - ahead))
+        else:
+            self.close.update(now)
+        if stop:  # as the core: the crawl after a face let go counts from moving
+            self.close.stopped(now)
         if asking:
             self.asked_at = now
         if stop:  # a stop is as cautious as it gets, whatever speed comes with it
             self._track(now)
             return Verdict(True, speed_limit)
-        if why := self._stop_reason(now, speed_limit):
+        if why := self._stop_reason_near_structure(now, speed_limit):
             return self._override(True, 0.0, why)
         if not speed_limit >= 0.0:  # negative or NaN
             return self._override(True, 0.0, "no valid speed limit")

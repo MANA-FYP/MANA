@@ -1,7 +1,7 @@
 # MANA on the SAHARA chair with its driver gated (launch/sahara_campus.launch.py), on top of what
 # launch/sahara.launch.py gives it: the sensors' mounts are config/sahara_mounts.yaml, the core's
 # settings config/sahara_core.yaml and sahara.core_mount, the 3D camera readers' sahara.depth_settings.
-# Only what this launch adds is here. Sensors: urdf/sahara_mana.urdf.xacro.
+# Only what this launch adds is here. Sensors: urdf/sahara_campus.urdf.xacro.
 mana_core:
   ros__parameters:
     surround: true  # an obstacle stop holds until the all-round view reports the path clear
@@ -39,6 +39,6 @@ mana_gate:
     surround_rear_right_pose: [-0.42, -0.33, 1.0, -2.3562, 0.75]
     surround_front_low_pose: [0.765, 0.0, 0.30, 0.0, 0.9]
     surround_rear_low_pose: [-0.40, 0.0, 0.95, 3.1416, 0.9]
-    # behind in Stair mode: [x, z] of the backrest's 3D camera and lidar (urdf/sahara_mana.urdf.xacro)
+    # behind in Stair mode: [x, z] of the backrest's 3D camera and lidar (urdf/sahara_campus.urdf.xacro)
     stair_rear_camera_xz: [-0.36, 1.40]
     stair_rear_lidar_xz: [-0.42, 1.23]

@@ -210,6 +210,10 @@ class SaharaNode(Node):
         r.header = m.header
         r.distance_m, r.bearing_rad, passage = found
         r.label = NARROW_PASSAGE if passage else ""
+        # how long a straight face it lies on: a wall rather than a person (core: static_clear_m)
+        r.surface_m = conv.surface_m(
+            m.ranges, m.angle_min, m.angle_increment, r.bearing_rad, m.range_min
+        )
         self.obstacle.publish(r)
 
     def tick(self) -> None:

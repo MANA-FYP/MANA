@@ -219,17 +219,20 @@ class CoreLink:
         self.mw.core.drop_stop_m = lambda source=None: drop + (0.0 if source is None else ahead)
 
 
-def connect(mw):
+def connect(mw, view=None):
     """Join mw to core_node over ROS 2, in a thread of its own. Returns (the link, what stops
-    it). Its context is its own, so the sim source's can shut down while a last frame is read."""
+    it). Its context is its own, so the sim source's can shut down while a last frame is read.
+    view, when given, is kept up to date with which faults are on (the simulation's latched
+    `fault_state`), for the dashboard (#381)."""
     import rclpy
     from rcl_interfaces.srv import GetParameters
     from rclpy.context import Context
     from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
     from rclpy.parameter import parameter_value_to_python
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
     from rclpy.signals import SignalHandlerOptions
     from rosgraph_msgs.msg import Clock
+    from std_msgs.msg import String
 
     from mana_msgs import msg
 
@@ -260,6 +263,13 @@ def connect(mw):
     )
     node.create_subscription(msg.DriveRequest, "drive_request", link.on_drive, 10)
     node.create_subscription(msg.UserMessage, "user_message", lambda m: link.said.append(m), 10)
+    if view is not None:  # which faults are on, as fault_node last said (latched)
+        node.create_subscription(
+            String,
+            "fault_state",
+            lambda m: view.__setitem__("faults", m.data),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
     client = node.create_client(GetParameters, "mana_core/get_parameters")
     names = [f.name for kind in (d.Limits, d.Mount) for f in fields(kind)]
     known: dict = {}
@@ -300,10 +310,14 @@ def connect(mw):
 def attach(app) -> None:
     """Join this server to core_node from its start to the end of its shutdown."""
     running: list = []
+    # the dashboard's view of the simulation: the badge, and which faults are on ("none" until
+    # fault_node says). The server puts it in each snapshot (server.broadcast) as "sim".
+    view = {"faults": "none"}
+    app["sim_view"] = view
 
     async def start(app) -> None:
         try:
-            running.append(connect(app["mw"])[1])
+            running.append(connect(app["mw"], view)[1])
         except ImportError as e:
             raise SystemExit(
                 f"--source sim needs the built workspace: source install/setup.bash ({e})"

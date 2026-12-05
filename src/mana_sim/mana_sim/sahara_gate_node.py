@@ -127,7 +127,7 @@ class SaharaGate(RobotGate):
         self.flight_pub = pub(String, "flight", 10)
         self.asked_pub = pub(Twist, "asked", 10)
         self.ground_pub = pub(GroundReport, "ground", 10)  # the kept camera's (flight_witness)
-        # behind in Stair mode (urdf/sahara_mana.urdf.xacro): [x, z] of the backrest's 3D camera
+        # behind in Stair mode (urdf/sahara_campus.urdf.xacro): [x, z] of the backrest's 3D camera
         # and of its lidar on the chassis; where the core takes reports from behind from
         self.stair_rear = {
             "camera": tuple(p("stair_rear_camera_xz", [-0.36, 1.40]).value),

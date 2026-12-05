@@ -68,6 +68,7 @@ setup(
             "sahara_node = mana_sim.sahara_node:main",
             "sahara_depth_node = mana_sim.sahara_depth_node:main",
             "sahara_runner = mana_sim.sahara_runner:main",
+            "game_node = mana_sim.game_node:main",
         ]
     },
 )

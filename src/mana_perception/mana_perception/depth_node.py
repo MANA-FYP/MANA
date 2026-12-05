@@ -272,12 +272,12 @@ class DepthNode(Node):
             self.rate_now(now),
         )
         roll = self.roll_now(now)
-        pts = found = None
+        pts = structure.way_points(image, self.cam, pitch, roll)  # once, for all that reads them
+        found = None
         if self.ground_before:
             # the ground up to what stands in the path (dp.ground_before); not under an overhang.
             # Off by default: the ground report then goes out before the obstacle reading, as
             # always (komail0's review of #371)
-            pts = structure.way_points(image, self.cam, pitch, roll)
             found = structure.find(image, self.cam, self.structure, pitch, roll, pts=pts)
             face = found.distance_m if found is not None and found.label != "overhang" else math.inf
             r = dp.ground_before(r, face, self.settings)
@@ -289,13 +289,15 @@ class DepthNode(Node):
             step_height_m=r.step_height_m,
             seen_to_m=r.seen_to_m,
         )
+        # the device's whole width seen clear, not the ground through a narrower gap (core:
+        # a held face let go)
+        msg.clear_m = structure.clear_m(pts, self.structure)
         msg.header.frame_id = m.header.frame_id
         stamped = m.header.stamp.sec or m.header.stamp.nanosec
         # a frame stamped 0 (1970) would make the core drop every report as stale
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
-        if pts is None:
-            pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
+        if not self.ground_before:
             found = structure.find(image, self.cam, self.structure, pitch, roll, pts=pts)
         # low things on the floor out to the side corridors: they block a corridor as anything
         # standing does, once seen in 3 of the last 5 frames (floor_hazard.Persist)
@@ -332,6 +334,8 @@ class DepthNode(Node):
                 bearing_rad=float(found.bearing_rad),
             )
             block.header = msg.header
+            # the straight face it lies on: a wall rather than a person (core: static_clear_m)
+            block.surface_m = structure.face_m(pts, found.distance_m, self.structure, self.cam)
             self.obstacle.publish(block)
         if r.ground in (dp.STAIRS_UP, dp.STAIRS_DOWN):  # log only, after the reports that matter
             try:

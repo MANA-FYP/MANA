@@ -1,5 +1,5 @@
-"""The SAHARA chair's all-round cameras as mounted (urdf/sahara_mana.urdf.xacro) and as the gate is
-told they are (config/sahara_mana.yaml), and the launch's bridged cameras: the three must agree.
+"""The SAHARA chair's all-round cameras as mounted (urdf/sahara_campus.urdf.xacro) and as the gate
+is told they are (config/sahara_mana.yaml), and the launch's bridged cameras: the three must agree.
 The other sensors are urdf/sahara_sensors.urdf.xacro's, from config/sahara_mounts.yaml."""
 
 import ast
@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 PKG = Path(__file__).resolve().parents[1]
-XACRO = (PKG / "urdf" / "sahara_mana.urdf.xacro").read_text()
+XACRO = (PKG / "urdf" / "sahara_campus.urdf.xacro").read_text()
 CONF = yaml.safe_load((PKG / "config" / "sahara_mana.yaml").read_text())
 GATE = CONF["mana_gate"]["ros__parameters"]
 MOUNTS = yaml.safe_load((PKG / "config" / "sahara_mounts.yaml").read_text())["sensors"]
@@ -154,3 +154,15 @@ def test_the_rear_reader_is_sahara_depth_node_with_stair_mode_s_settings():
     assert '"rear_stair_settings": True' in text
     gate = (PKG / "mana_sim" / "sahara_gate_node.py").read_text()
     assert "mana_depth_ground_rear" not in gate
+
+
+def test_the_core_reads_sahara_s_odometry_and_the_detector_s_frames_directly():
+    """#398: the close approach needs how far the chair really went (core_node's odom) and the
+    detector's frames (detector_frame), which go to the core as they are, not through the gate."""
+    text = (PKG / "launch" / "sahara_campus.launch.py").read_text()
+    core = text[text.index('executable="core_node"') :]
+    core = core[: core.index("return [")]
+    assert '("odom", "/sahara/odom")' in core
+    assert "detector_frame" not in text  # not remapped: the detector's and the core's own name
+    gate = (PKG / "mana_sim" / "sahara_gate_node.py").read_text()
+    assert "detector_frame" not in gate

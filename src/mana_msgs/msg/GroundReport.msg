@@ -24,3 +24,8 @@ float32 seen_to_m       # how far ahead ground was measured, from the sensor; Na
 
 bool behind             # true: seen behind the device (distances go backwards from the sensor),
                         # read while it reverses (core_node rear_sensors); false: ahead
+
+# 3D camera: how far ahead, from the sensor, the device's whole width is seen clear, every strip
+# across it seen through and nothing standing in it (mana_perception structure.clear_m); 0 when
+# not measured. Ground seen_to_m reads through a gap narrower than the device; this does not
+float32 clear_m

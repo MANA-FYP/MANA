@@ -375,6 +375,127 @@ def min_height(distance_m: float, settings: Settings = DEFAULTS) -> float:
     return max(settings.min_height_m, settings.noise_per_m2 * distance_m**2)
 
 
+# face_m: how far past the corridor on each side it follows a face, how far past the near face a
+# point still counts towards it, how close to one straight line the face's strips lie, and how high
+# above the ground under the device a point must stand (a ramp rises less over FACE_DEPTH_M)
+FACE_SIDE_M, FACE_DEPTH_M, FACE_TOL_M, FACE_MIN_HEIGHT_M = 1.0, 0.5, 0.05, 0.15
+# and how high a strip's face must reach: well above a person lying down (0.35 m), a bed (0.6 m)
+# or a cabinet or counter (about 1.0 m). A camera that cannot see that high there (SAHARA's, 1.2 m
+# up and tilted 0.6 rad down, sees a wall up to 1.2 - 0.127 x at x metres) needs the face to reach
+# the top of its view instead: a cabinet 1.0 m high then counts only from 1.2 m off, and keeps
+# the full margin nearer
+FACE_TOP_M = 1.2
+
+
+def view_top_m(cam: Camera, distance_m: float) -> float:
+    """How high above the ground the top of the camera's view is, distance_m ahead of it."""
+    return cam.height_m - distance_m * math.tan(cam.pitch_rad - math.atan(cam.cy / cam.fy))
+
+
+def face_m(
+    pts: tuple, distance_m: float, settings: Settings = DEFAULTS, cam: Camera | None = None
+) -> float:
+    """How long the straight face is that the near face at distance_m (find's) lies on, across the
+    way: a wall, or the wall beside a door frame, rather than a person, a pole or a box. Each cell_m
+    strip across, out to FACE_SIDE_M past the corridor on each side, gives its nearest point within
+    FACE_DEPTH_M past distance_m, and counts if its face reaches FACE_TOP_M, or with cam the top of
+    the camera's view there (view_top_m, within FACE_TOL_M) when that is lower; from the corridor's
+    nearest strip, the strips next to one another that one straight line fits within FACE_TOL_M.
+    Its width across, in metres, 0 when none. A person's front is curved and under 0.6 m wide; two
+    people side by side leave a gap between; a person lying down, a bed or a cabinet is too low."""
+    st = settings
+    if not math.isfinite(distance_m):
+        return 0.0
+    ahead, left, height = pts[0], pts[1], pts[2]
+    half = st.device_width_m / 2.0 + st.margin_m
+    side = half + FACE_SIDE_M
+    sel = (np.abs(left) <= side) & (ahead >= distance_m - st.bin_m)
+    sel &= (ahead <= distance_m + FACE_DEPTH_M) & (height >= FACE_MIN_HEIGHT_M)
+    sel &= height <= st.clearance_m
+    a, y, h = ahead[sel], left[sel], height[sel]
+    top = FACE_TOP_M if cam is None else min(FACE_TOP_M, view_top_m(cam, distance_m) - FACE_TOL_M)
+    strip = ((y + side) / st.cell_m).astype(int)
+    n = math.ceil(2 * side / st.cell_m)
+    near = np.full(n, NAN)
+    for c in np.unique(strip[(strip >= 0) & (strip < n)]):
+        here = strip == c
+        if np.count_nonzero(here) < st.min_points:
+            continue
+        d = _pct(a[here], 5)
+        on = here & (a <= d + FACE_TOL_M)  # the face: its points near the strip's nearest
+        if float(np.max(h[on])) >= top:
+            near[c] = d
+    centre = -side + (np.arange(n) + 0.5) * st.cell_m
+    inside = np.isfinite(near) & (np.abs(centre) <= half + st.cell_m / 2.0)
+    if not inside.any():
+        return 0.0
+    lo = hi = int(np.flatnonzero(inside)[np.argmin(near[inside])])
+
+    def straight(i: int, j: int) -> bool:
+        if j - i < 2:
+            return True
+        y, d = centre[i : j + 1], near[i : j + 1]
+        k, b = np.polyfit(y, d, 1)
+        return float(np.max(np.abs(d - (k * y + b)))) <= FACE_TOL_M
+
+    grown = True
+    while grown:
+        grown = False
+        if lo > 0 and math.isfinite(near[lo - 1]) and straight(lo - 1, hi):
+            lo, grown = lo - 1, True
+        if hi < n - 1 and math.isfinite(near[hi + 1]) and straight(lo, hi + 1):
+            hi, grown = hi + 1, True
+    # across, from the first to the last point of the face (the strips are only cell_m wide)
+    on = (strip >= lo) & (strip <= hi)
+    on &= a <= near[np.clip(strip, 0, n - 1)] + FACE_TOL_M
+    return float(np.max(y[on]) - np.min(y[on])) if on.any() else 0.0
+
+
+# clear_m: the planes across the way it looks at, this far apart, the strips across the device's
+# width each must be seen through at every plane, and how far past the device's front it looks:
+# the core lets a held face go with the width seen clear 0.5 m past it (decision.BLIND_CLEAR_M),
+# and holds a face up to obstacle_stop_m and release_m off (0.9 m on SAHARA). At 1.0 m, a face
+# lost 0.65 to 0.9 m off held the chair until it backed off (review of #398)
+CLEAR_STEP_M, CLEAR_STRIP_M, CLEAR_REACH_M = 0.05, 0.05, 1.5
+CLEAR_RAYS = 8000  # the most rays it follows: every so many when there are more
+
+
+def clear_m(pts: tuple, settings: Settings = DEFAULTS) -> float:
+    """How far ahead of the camera the device's whole swept width (device_width_m, no margins) is
+    seen clear, from its front (body_m) out to CLEAR_REACH_M past it. At each plane across the way,
+    CLEAR_STEP_M apart, every CLEAR_STRIP_M strip of the width needs min_points rays that cross the
+    plane in it and go on past it, and nothing may stand in the width (above min_height, below
+    clearance_m) up to there. A strip no ray goes through (out of view, hidden behind something, or
+    no reading: a door leaf too close to read) is not clear. The distance to the first plane that
+    is not, from the camera: body_m when the first is not. Unlike depth.Reading.seen_to_m, the
+    median of a strip down the middle, ground seen through a gap narrower than the device does not
+    count (review of #398: a lift door open 0.5 to 0.7 m read as level ground to 3 m)."""
+    st = settings
+    ahead, left, height = pts[0], pts[1], pts[2]
+    half, front = st.device_width_m / 2.0, st.body_m
+    if front <= 0.0:
+        return 0.0  # the planes would start at the camera: nothing can be seen through there
+    noise = np.maximum(st.min_height_m, st.noise_per_m2 * ahead**2)
+    stand = (np.abs(left) <= half) & (ahead >= front) & (height > noise)
+    stand &= height <= st.clearance_m
+    block = float(ahead[stand].min()) if stand.any() else math.inf
+    rays = (ahead > front) & (np.abs(left) * front <= half * ahead)  # may cross the width
+    stride = max(1, int(np.count_nonzero(rays)) // CLEAR_RAYS)  # every so many, for the time
+    ahead, slope = ahead[rays][::stride], (left[rays] / ahead[rays])[::stride]
+    n = math.ceil(2.0 * half / CLEAR_STRIP_M - 1e-9)
+    planes = front + CLEAR_STEP_M * np.arange(math.ceil(CLEAR_REACH_M / CLEAR_STEP_M - 1e-9))
+    planes = planes[planes < block]
+    y = planes[:, None] * slope[None, :]  # where each ray crosses each plane
+    on = (ahead[None, :] > planes[:, None] + CLEAR_STEP_M) & (np.abs(y) <= half)  # and goes on
+    strip = np.minimum(np.floor((y + half) / CLEAR_STRIP_M).astype(int), n - 1)
+    cell = (np.arange(planes.size)[:, None] * n + strip)[on]
+    seen = np.bincount(cell, minlength=planes.size * n).reshape(planes.size, n).min(axis=1)
+    short = np.flatnonzero(seen < st.min_points)
+    if short.size:
+        return float(planes[short[0]])
+    return min(block, front + CLEAR_REACH_M)
+
+
 def find(
     depth: np.ndarray,
     cam: Camera,

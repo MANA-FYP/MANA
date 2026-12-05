@@ -1,4 +1,4 @@
-"""The SAHARA chair with MANA in Gazebo: its world, the chair (urdf/sahara_mana.urdf.xacro:
+"""The SAHARA chair with MANA in Gazebo: its world, the chair (urdf/sahara_campus.urdf.xacro:
 urdf/sahara_sensors.urdf.xacro and the all-round view), its controllers and controller node, and
 MANA in the loop: launch/sahara.launch.py's readers, SAHARA node (its mode left to the gate) and
 core with rear_sensors, and the SAHARA gate between the driver and the chair.
@@ -94,7 +94,7 @@ def bridge_args() -> list[str]:
         "/sahara/track_left/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
         "/sahara/track_right/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
     ]
-    out += [  # behind in Stair mode (urdf/sahara_mana.urdf.xacro)
+    out += [  # behind in Stair mode (urdf/sahara_campus.urdf.xacro)
         "/stair_rear/depth@sensor_msgs/msg/Image[gz.msgs.Image",
         "/stair_rear/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
         "/stair_rear/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
@@ -159,7 +159,7 @@ def setup(context):
     world = world_file(a["world"], models)
     x, y, z, yaw = start_pose(a["world"], a["start"], a)
     robot = xacro.process_file(
-        os.path.join(share, "urdf", "sahara_mana.urdf.xacro"),
+        os.path.join(share, "urdf", "sahara_campus.urdf.xacro"),
         mappings={
             "sim_mode": "gazebo",
             "controllers": os.path.join(bring, "config", "controllers.yaml"),
@@ -455,7 +455,8 @@ def mana_nodes(
             params,
             sensors,
         ],
-        remappings=[("cmd_vel", asked)],
+        # odom: how far the chair really went, for the close approach (#398)
+        remappings=[("cmd_vel", asked), ("odom", "/sahara/odom")],
     )
     return [core_node, *readers, stair_rear, host, *classifiers, gate]
 

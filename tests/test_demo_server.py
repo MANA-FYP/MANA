@@ -814,3 +814,57 @@ def test_an_obstacle_within_the_stop_distance_or_without_a_distance_is_told_at_o
     far = vision.Obstacle("chair", 0.9, 2.0, 0.0)
     unknown = vision.Obstacle("something", 0.9, float("nan"), 0.0)
     assert server.persistent(live, [close, far, unknown], stop) == [close, unknown]  # first frame
+
+
+# ---- a second detector beside the first, and the simulation on the dashboard (#381)
+
+
+class AlsoDetector:
+    """A second detector (--also-weights): the same person again, and stairs of its own."""
+
+    def detect(self, jpeg):
+        from demo.vision import Detection
+
+        return (
+            [
+                Detection("pedestrian", 0.8, 11.0, 6.0, 31.0, 46.0),  # PersonDetector box again
+                Detection("stairs", 0.7, 40.0, 5.0, 60.0, 45.0),
+            ],
+            64,
+            48,
+        )
+
+
+def test_a_second_detector_adds_only_its_new_boxes():
+    async def go(client, phone, dash):
+        await phone.send_bytes(b"\x01" + jpeg())
+        snap = await snapshot_where(dash, lambda s: s["frame"]["boxes"])
+        labels = sorted(b["label"] for b in snap["frame"]["boxes"])
+        assert labels == ["person", "stairs"]  # the person seen twice is drawn once
+        assert snap["models"]["second detector"]
+
+    run(with_clients(go, detector=PersonDetector(), also_detector=AlsoDetector()))
+
+
+def test_the_dashboard_is_told_it_is_the_simulation_and_which_faults_are_on():
+    async def go():
+        app = build_app()
+        app["sim_view"] = {"faults": "gps dropout"}  # as demo.ros_core keeps it
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            dash = await client.ws_connect("/ws/dashboard")
+            snap = await snapshot_where(dash, lambda s: "sim" in s)
+            assert snap["sim"] == {"faults": "gps dropout"}
+        finally:
+            await client.close()
+
+    run(go())
+
+
+def test_without_the_simulation_the_snapshot_says_nothing_of_it():
+    async def go(client, phone, dash):
+        snap = await snapshot_where(dash, lambda s: True)
+        assert "sim" not in snap and not snap["models"]["second detector"]
+
+    run(with_clients(go))

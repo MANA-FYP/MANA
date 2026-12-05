@@ -9,7 +9,7 @@ readers, SAHARA node (motion, the rear readers' reports marked `behind`, the lid
 `rear_sensors`, and #394's SAHARA host (`sahara.SaharaHost`, in the SAHARA node with `drive`), the
 last gate before the chair: the core's stop and speed limit, the chair's speeds, the watchdog, the
 way a request was decided for, the wheels held until stair mode is in, no turn on a flight. It adds
-the all-round view (`urdf/sahara_mana.urdf.xacro`: eight 3D cameras round the chassis) and the SAHARA
+the all-round view (`urdf/sahara_campus.urdf.xacro`: eight 3D cameras round the chassis) and the SAHARA
 gate (`mana_sim/sahara_gate_node.py`) in front of the host: the all-round view, the walkers, the
 swept turns and edges, and the flight plan, which sends the chair's mode (the SAHARA node's
 `mode_map` is false and the host follows the mode sent). Driver -> `/cmd_vel_driver` -> gate ->
@@ -105,7 +105,7 @@ until `drive` at the foot.
 ## Sensors added to the chair
 
 `urdf/sahara_sensors.urdf.xacro`'s (front and rear camera and 3D camera, lidar, GPS; the delivered
-IMU), and the all-round view's, on the chassis (`base_link`) in `urdf/sahara_mana.urdf.xacro`:
+IMU), and the all-round view's, on the chassis (`base_link`) in `urdf/sahara_campus.urdf.xacro`:
 
 | 3D cameras | Where | |
 |---|---|---|
