@@ -35,11 +35,10 @@ ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=room_305 with
 | `shadow` | `false` | with `with_mana:=false`: MANA still runs, its gate writing to `/mana_shadow/sahara/cmd_vel` and `/mana_shadow/sahara/mode`, not followed |
 | `headless` | `true` | Gazebo server only |
 | `traffic` | `true` | campus5: the moving cars and cyclist |
-| `rate` | `15` | the RGB-D cameras' frame rate |
 | `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself |
 | `torch_path` | | a folder of Python packages with torch, for the classifiers only |
 | `mounts` | | where the sensors sit; empty: `config/sahara_mounts.yaml` |
-| `detector_weights` | | object detector (YOLO) on the front camera, reports on `/mana_front/obstacle` |
+| `detector_weights` | | object detector (YOLO) on the front camera, reports on `/mana_detector/obstacle`; the gate passes them on to `/obstacle` (below) |
 | `glass_weights` | | glass segmentation weights for the detector (glass doors and walls) |
 
 ## Topics
@@ -81,11 +80,11 @@ forward (letting go pauses it; backing away before the climb ends it):
 | `back` | reverse slowly until the rear wheels touch the first riser |
 | `deploy` | stair mode, creeping back against the riser while the arms move |
 | `climb` | up the flight backwards at up to 0.15 m/s; no turning while the chassis is pitched |
-| `top` | the tracks lie flat on the landing and the chair has gone 0.4 m on: drive mode |
+| `top` | the tracks lie flat on the landing and the chair has gone 0.8 m on (or stood still 1.5 s): drive mode |
 | `face` | turn round again, the front the way the driver was going |
 | `deploy down` | after the yes, at the top: stair mode |
 | `descend` | down the flight front first at up to 0.15 m/s, no turning while pitched |
-| `foot` | level again and 0.4 m on: drive mode |
+| `foot` | level again and 0.8 m on (or stood still 1.5 s): drive mode |
 
 The user may also choose the tracks: `UserCommand` `TRACKS` on `/user_command` (the core's manual
 mode: "Manual mode" on TRACKS) puts the chair in stair mode (phase `manual tracks`) and passes the
@@ -95,8 +94,12 @@ brings the wheels back, `AUTOMATIC` MANA's own decisions.
 While the chair goes backwards (`back` to `top`) MANA looks the way it goes: the gate asks the chair
 to go back on `/sahara/asked`, so the core reads the sensors behind (`rear_sensors`), the host
 applies a request only for the way it was decided for (`DriveRequest.behind`), and the all-round
-view is turned round. The rear 3D camera is read in drive mode only (the SAHARA node,
-`sahara.rear_depth_reads`); the gate tells both 3D camera readers their height in stair mode. A navigator that drives the chair
+view is turned round and reported with `behind` set, to the core's memory of the way behind (the
+gate reports for the way the core looks: also while the driver backs up on the wheels). The rear
+3D camera's reader is `sahara_depth_node` with Stair mode's settings of its own
+(`rear_stair_settings`), so the SAHARA node passes its reports on in drive mode and in stair mode,
+never while the arms move (`sahara.rear_depth_reads`); the gate tells the front 3D camera's reader
+its height in stair mode. A navigator that drives the chair
 up a flight brings it to the foot facing the flight and then sends forward on `/cmd_vel_driver`
 until `/sahara/flight` is back to `drive` on the landing; down, to the top edge facing down, answers
 the question with `YES` on `/user_command` (the user's answer in a real chair) and sends forward
@@ -117,9 +120,17 @@ There is no rider in the model: nothing stands for the rider's legs in front of 
 
 ## What the gate checks besides the core
 
-- A detector report reaches the core only when a 3D source (a 3D camera reader or the all-round
-  view) also has something in the path within 1 m; glass always (the 3D cameras see through it).
+- A detector report reaches the core only while the chair goes forwards, and then only when a
+  3D source (the 3D camera reader the chair travels towards or the all-round view, in the last
+  0.5 s) also has something in the path within 1 m; glass always (the 3D cameras see through it).
   A detector alone mistook the corridor floor for a bed and stopped the chair in Gazebo.
+- Behind in stair mode atop a flight (`climb` once on the flight, and `top`; backwards, the arms
+  all down): a 3D camera on the backrest's top (`/stair_rear/depth`, read by
+  `mana_depth_stair_rear` as it sits then, 0.51 m above the landing, 0.2 rad down) and a lidar
+  on the backrest, level in that posture (`/stair_rear/scan`). The gate sends their obstacles to
+  the core as `Source.STAIR_REAR`, behind, measured from the chair's end; of the two sensors'
+  fresh reports, the nearer. In any other posture they look at the floor or the sky and are not
+  read.
 - People walking (all-round view, `surround.Tracker`): a cluster counts as a walker once it has
   walked 0.15 m; its velocity is a line fit over the last second (one leg's swing is not a turn);
   clusters in the shadow of something nearer are dropped. A walker is checked against the move the
