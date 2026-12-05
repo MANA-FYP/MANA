@@ -29,6 +29,7 @@ from dataclasses import fields, replace
 
 import rclpy
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -130,6 +131,8 @@ class CoreNode(Node):
         self.create_subscription(PresenceReport, "presence", self.on_presence, 10)
         self.create_subscription(SoundReport, "sound", self.on_sound, 10)
         self.create_subscription(HealthReport, "health", self.on_health, 10)
+        # the host's odometry: how far it really went, for the close approach (CloseApproach)
+        self.create_subscription(Odometry, "odom", self.on_odometry, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         if self.two_way:
             self.way_asked = False
@@ -210,7 +213,13 @@ class CoreNode(Node):
     def on_obstacle(self, m: ObstacleReport) -> None:
         try:
             report = d.ObstacleReport(
-                self.measured(m), m.trust, d.Source(m.source), m.distance_m, m.label, m.surface_m
+                self.measured(m),
+                m.trust,
+                d.Source(m.source),
+                m.distance_m,
+                m.label,
+                m.surface_m,
+                m.bearing_rad,
             )
         except ValueError:
             return self.ignore("obstacle report", m)
@@ -303,6 +312,11 @@ class CoreNode(Node):
         report = d.MotionReport(self.measured(m), m.trust, m.pitch_rad, m.roll_rad, m.wheel_slip)
         self.core.on_motion(report)
         self.monitor.on_motion(report)
+
+    def on_odometry(self, m: Odometry) -> None:
+        stamp, speed, turn = self.measured(m), m.twist.twist.linear.x, m.twist.twist.angular.z
+        self.core.on_odometry(stamp, speed, turn)
+        self.monitor.on_odometry(stamp, speed, turn)
 
     def on_position(self, m: PositionReport) -> None:
         try:

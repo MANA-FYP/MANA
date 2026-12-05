@@ -165,6 +165,15 @@ def surface_m(
     def length(run: tuple[int, int]) -> float:
         return math.hypot(x[run[1]] - x[run[0]], y[run[1]] - y[run[0]])
 
+    def on_line(run: tuple[int, int]) -> bool:
+        """The echo itself lies within tol_m of the run's line: round a jamb's corner, not from a
+        leg or a person standing in front of a wall onto the wall."""
+        lo, hi = run
+        px, py = x[lo : hi + 1] - x[lo : hi + 1].mean(), y[lo : hi + 1] - y[lo : hi + 1].mean()
+        theta = 0.5 * math.atan2(2.0 * (px @ py), px @ px - py @ py)
+        ex, ey = x[i] - x[lo : hi + 1].mean(), y[i] - y[lo : hi + 1].mean()
+        return abs(ey * math.cos(theta) - ex * math.sin(theta)) <= tol_m
+
     def within(j: int) -> bool:
         return 0 <= j < n and ok[j] and math.hypot(x[j] - x[i], y[j] - y[i]) <= corner_m
 
@@ -174,7 +183,8 @@ def surface_m(
         while within(j + step):
             j += step
         ends.append(j)
-    return max(length(face(j)) for j in (i, *ends))
+    runs = [face(j) for j in (i, *ends)]
+    return max(length(run) for run in runs if run[0] <= i <= run[1] or on_line(run))
 
 
 def scan_is_level(pitch_rad: float | None, roll_rad: float | None, max_rad: float) -> bool:

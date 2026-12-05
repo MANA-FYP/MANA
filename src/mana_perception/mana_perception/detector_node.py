@@ -39,6 +39,8 @@ Parameters:
                   "litter", where their box meets the floor
 """
 
+import math
+
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -117,17 +119,25 @@ class DetectorNode(Node):
             obstacles = [*obstacles, pane]
         floor = self.on_floor(image, m.width, m.height, fy, hfov)
         obstacles = sorted([*obstacles, *floor], key=lambda o: o.distance_m)
-        if not obstacles:
-            return
-        nearest = obstacles[0]
         light = detection.camera_trust_factor(detection.brightness(image))
-        msg = ObstacleReport(
-            trust=float(nearest.confidence * light),
-            source=ObstacleReport.DETECTOR,
-            label=nearest.label,
-            distance_m=float(nearest.distance_m),
-            bearing_rad=float(nearest.bearing_rad),
-        )
+        if not obstacles:
+            # a frame looked at with nothing found: no label, no distance. The core takes it as
+            # the detector looking (its close approach needs one); nothing stops or slows for it
+            msg = ObstacleReport(
+                trust=float(light),
+                source=ObstacleReport.DETECTOR,
+                distance_m=math.inf,
+                bearing_rad=math.nan,
+            )
+        else:
+            nearest = obstacles[0]
+            msg = ObstacleReport(
+                trust=float(nearest.confidence * light),
+                source=ObstacleReport.DETECTOR,
+                label=nearest.label,
+                distance_m=float(nearest.distance_m),
+                bearing_rad=float(nearest.bearing_rad),
+            )
         msg.header.frame_id = m.header.frame_id
         stamped = m.header.stamp.sec or m.header.stamp.nanosec
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()

@@ -28,6 +28,7 @@ from dataclasses import replace
 from mana_core.decision import (
     SOMEONE_NEAR,
     SOUND_NAMES,
+    CloseApproach,
     Command,
     DecisionCore,
     MotionReport,
@@ -64,6 +65,13 @@ def mirrored(m: MotionReport) -> MotionReport:
     return replace(m, pitch_rad=-m.pitch_rad, roll_rad=-m.roll_rad)
 
 
+def _behind(limits, mount) -> CloseApproach:
+    """The close approach of the way behind: odometry's forward is away from what it sees."""
+    close = CloseApproach(limits, mount)
+    close.sign = -1.0
+    return close
+
+
 class _TwoWay:
     VIEW: tuple[str, ...] = ()  # the attributes each way has its own of
     SHARED: tuple[str, ...] = ()  # and the device's. Every attribute is in one of the two (a test)
@@ -98,6 +106,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "ground",
         "ground_own",
         "obstacles",
+        "close",  # each way's close approach (CloseApproach)
         "tracks",
         "_latch",
         "_edge",
@@ -157,6 +166,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
             com_left_m=-self.mount.com_left_m,
         )
         self._start(rear)
+        self._other["close"] = _behind(self.limits, rear)
         self._left_at = 0.0  # travelled_m when the way not driven was left
         self._kept_at = -math.inf  # when the device was last nose down for the way not driven
 
@@ -170,6 +180,10 @@ class TwoWayCore(_TwoWay, DecisionCore):
 
     def on_motion(self, report) -> None:
         super().on_motion(mirrored(report) if self.behind else report)
+
+    def on_odometry(self, stamp: float, speed_mps: float, turn_rad_s: float = 0.0) -> None:
+        for close in (self.close, self._other["close"]):  # both ways keep their places
+            close.on_odometry(stamp, speed_mps, turn_rad_s)
 
     def on_command(self, command, trust: float) -> None:
         super().on_command(command, trust)
@@ -215,7 +229,7 @@ class TwoWayMonitor(_TwoWay, Monitor):
         "mount",
         "ground",
         "obstacles",
-        "places",  # the distances each way's sensors read, for close approach (Monitor._static)
+        "close",  # each way's close approach (CloseApproach)
         "said_yes",
         "foot_ok",
         "stairs_seen",
@@ -223,11 +237,12 @@ class TwoWayMonitor(_TwoWay, Monitor):
         "asking",
         "asked_at",
     )
-    SHARED = ("lim", "links", "user_stop", "manual", "motion", "now", "overrides", "asked")
+    SHARED = ("lim", "links", "user_stop", "manual", "motion", "now", "overrides")
 
     def __init__(self, limits=None, mount=None, rear_mount=None):
         super().__init__(limits, mount)
         self._start(rear_mount or self.mount)
+        self._other["close"] = _behind(self.lim, rear_mount or self.mount)
         self._kept_at = -math.inf  # as the core's
 
     def on_ground(self, report, behind: bool = False) -> None:
@@ -240,6 +255,10 @@ class TwoWayMonitor(_TwoWay, Monitor):
 
     def on_motion(self, report) -> None:
         super().on_motion(mirrored(report) if self.behind else report)
+
+    def on_odometry(self, stamp: float, speed_mps: float, turn_rad_s: float = 0.0) -> None:
+        for close in (self.close, self._other["close"]):  # both ways keep their places
+            close.on_odometry(stamp, speed_mps, turn_rad_s)
 
     def on_command(self, command, trust: float) -> None:
         super().on_command(command, trust)

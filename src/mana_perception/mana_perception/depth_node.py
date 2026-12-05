@@ -307,7 +307,7 @@ class DepthNode(Node):
             )
             block.header = msg.header
             # the straight face it lies on: a wall rather than a person (core: static_clear_m)
-            block.surface_m = structure.face_m(pts, found.distance_m, self.structure)
+            block.surface_m = structure.face_m(pts, found.distance_m, self.structure, self.cam)
             self.obstacle.publish(block)
         if r.ground in (dp.STAIRS_UP, dp.STAIRS_DOWN):  # log only, after the reports that matter
             try:

@@ -17,13 +17,11 @@ are. It is a last check, not a second controller.
 
 import math
 from dataclasses import dataclass
-from itertools import combinations
 
 from mana_core.decision import (
     NARROW_PASSAGE,
     SENSOR_OF,
-    STATIONARY,
-    STRUCTURE,
+    CloseApproach,
     Command,
     Ground,
     GroundReport,
@@ -40,8 +38,6 @@ LIDAR_ON_STEPS_M = (
     0.3  # as in the core: a lidar "obstacle" at the foot of a step the 3D camera sees
 )
 TOP = 1.0
-# as the core's approach trend: a thing's distances over the last WINDOW_S, spanning SPAN_S
-WINDOW_S, SPAN_S = 1.0, 0.4
 
 
 @dataclass(frozen=True)
@@ -75,10 +71,8 @@ class Monitor:
         self.asked_at = -math.inf
         self.now = math.nan  # the time of the last check; no clock until the first
         self.overrides = 0
-        # close approach to static structure (_static): each source's recent distances from the
-        # front, and the speeds asked recently, (stamp, value)
-        self.places: dict[Source, list[tuple[float, float]]] = {}
-        self.asked: list[tuple[float, float]] = []
+        # close approach to static structure: the core's rule, its own copy (decision.py)
+        self.close = CloseApproach(self.lim, self.mount)
 
     # ---- inputs: the latest report per source (a late, older one is dropped)
 
@@ -98,13 +92,13 @@ class Monitor:
         self._keep(self.ground, report.source, report)
 
     def on_obstacle(self, report: ObstacleReport) -> None:
+        self.close.on_obstacle(report, self._from_front(report, body=True))
+        if report.source == Source.DETECTOR and not math.isfinite(report.distance_m):
+            return  # a frame with nothing found: the detector is looking, for the close approach
         self._keep(self.obstacles, report.source, report)
-        seen = self.places.setdefault(report.source, [])
-        if (seen and report.stamp <= seen[-1][0]) or not math.isfinite(report.distance_m):
-            seen.clear()  # late, the clock went back, or nothing: what it was is not known
-        if math.isfinite(report.distance_m):
-            seen.append((report.stamp, self._from_front(report, body=True)))
-        seen[:] = [p for p in seen if p[0] >= report.stamp - WINDOW_S]
+
+    def on_odometry(self, stamp: float, speed_mps: float, turn_rad_s: float = 0.0) -> None:
+        self.close.on_odometry(stamp, speed_mps, turn_rad_s)
 
     def on_link(self, report: LinkReport) -> None:
         self._keep(self.links, report.link, report)
@@ -270,59 +264,13 @@ class Monitor:
             return lim.slow, "no alert link"
         return TOP, None
 
-    def _static(self, now: float, speed_limit: float) -> set:
-        """The sources whose obstacle the monitor stops for at static_clear_m, by its own reading:
-        asked to go no faster than the crawl; the 3D camera's or the lidar's, labelled as
-        structure, on a straight face static_surface_m long (its own or the other 3D sensor's at
-        that distance); at least 3 distances over SPAN_S, none nearer than an earlier one by
-        more than the device could have driven meanwhile (the fastest speed asked since, braking
-        included) plus static_nearer_m; no detector name within obstacle_slow_m that is not
-        STATIONARY; no step up in the 3D camera's view (the lidar's wall there is that step).
-        A thing coming at the device, which the core may have taken for static, is stopped for at
-        obstacle_stop_m."""
-        lim, top = self.lim, self.mount.top_mps
-        if not (lim.static_clear_m > 0 and top > 0 and speed_limit <= lim.crawl):
-            return set()
-        fresh = [o for o in self.obstacles.values() if self._fresh(o, now)]
-        if any(
-            o.source == Source.DETECTOR
-            and o.label not in STATIONARY
-            and self._from_front(o, body=True) <= lim.obstacle_slow_m
-            for o in fresh
-        ) or any(
-            g.source == Source.DEPTH_CAMERA and g.ground in (Ground.STAIRS_UP, Ground.CURB)
-            for g in self.ground.values()
-            if self._fresh(g, now)
-        ):
-            return set()
-        fastest = top * max(v for _, v in self.asked)
-        static = set()
-        for o in fresh:
-            seen = [p for p in self.places.get(o.source, ()) if p[0] >= now - WINDOW_S]
-            if (
-                o.source in (Source.DEPTH_CAMERA, Source.LIDAR)
-                and o.label in STRUCTURE
-                and any(  # on a long straight face, as one 3D sensor or the other measured
-                    p.surface_m >= lim.static_surface_m
-                    and abs(self._from_front(p, True) - self._from_front(o, True))
-                    <= lim.static_nearer_m
-                    for p in fresh
-                    if p.source in (Source.DEPTH_CAMERA, Source.LIDAR)
-                )
-                and len(seen) >= 3
-                and seen[-1][0] - seen[0][0] >= SPAN_S
-                and all(
-                    a - b <= fastest * (tb - ta) + lim.static_nearer_m
-                    for (ta, a), (tb, b) in combinations(seen, 2)
-                )
-            ):
-                static.add(o.source)
-        return static
-
     def _stop_reason_near_structure(self, now: float, speed_limit: float) -> str | None:
-        """_stop_reason with static structure (_static) left to its own, shorter stop distance:
-        static_clear_m plus the travel at the speed asked, no more than the core's."""
-        static = self._static(now, speed_limit)
+        """_stop_reason with static structure (CloseApproach, as the core) left to its own, shorter
+        stop distance: static_clear_m plus the travel at the speed asked, no more than the core's,
+        and only when asked for no more than the crawl; and a close face lost from sight holds."""
+        if self.close.blind is not None:
+            return "a close face went out of sight"
+        static = self.close.credited if speed_limit <= self.lim.crawl else set()
         held = self.obstacles
         self.obstacles = {s: o for s, o in held.items() if s not in static}
         try:
@@ -330,7 +278,7 @@ class Monitor:
         finally:
             self.obstacles = held
         near = self.lim.static_clear_m + self.mount.travel_m(min(speed_limit, TOP))
-        if why is None and any(self._from_front(held[s], body=True) <= near for s in static):
+        if why is None and static and self.close.front_m(now) <= near:  # by odometry
             return "static structure within its stop distance"
         return why
 
@@ -341,10 +289,7 @@ class Monitor:
             self.said_yes = self.foot_ok = False
             self.stairs_seen = self.yes_seen = self.asked_at = -math.inf
         self.now, self.asking = now, asking
-        # the speeds asked while a distance in the window was read, and for a stop's length before
-        keep_s = WINDOW_S + self.mount.stop_s(TOP)
-        self.asked = [p for p in self.asked if now - keep_s <= p[0] <= now]
-        self.asked.append((now, 0.0 if stop or not speed_limit >= 0.0 else min(speed_limit, TOP)))
+        self.close.update(now)  # the core's rule, every check, the core's stops too
         if asking:
             self.asked_at = now
         if stop:  # a stop is as cautious as it gets, whatever speed comes with it
