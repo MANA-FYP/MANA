@@ -63,9 +63,18 @@ function render(s) {
     chip("Detector " + (m.detector ? "on" : "off"), m.detector ? "" : "off") +
     chip("Voice model " + (m.speech ? "on" : "off"), m.speech ? "" : "off") +
     chip("Stairs model " + (m.classifier ? "on" : "off"), m.classifier ? "" : "off") +
-    chip("Depth model " + (m.depth ? "on" : "off"), m.depth ? "" : "off") +
-    (sim ? chip("Faults: " + (sim.faults || "none"), sim.faults && sim.faults !== "none" ? "bad" : "off") : "");
-  if (chips !== chipsKey) { chipsKey = chips; $("chips").innerHTML = chips; }
+    chip("Depth model " + (m.depth ? "on" : "off"), m.depth ? "" : "off");
+  const faultText = sim ? "Faults: " + (sim.faults || "none") : "";
+  if (chips + faultText !== chipsKey) {
+    chipsKey = chips + faultText;
+    $("chips").innerHTML = chips;
+    if (sim) {  // fault_state's text comes from the ROS graph: set as text, never parsed as HTML
+      const faults = document.createElement("span");
+      faults.className = "chip " + (sim.faults && sim.faults !== "none" ? "bad" : "off");
+      faults.textContent = faultText;
+      $("chips").appendChild(faults);
+    }
+  }
 
   updateTiles($("inputs"), s.sensors);
   const rtt = s.latency && s.latency.phone_rtt_ms;

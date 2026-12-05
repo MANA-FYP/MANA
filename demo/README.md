@@ -275,16 +275,17 @@ A model file that is not there is said plainly and left out. The dashboard shows
 (`fault_state`, for example `ros2 service call /set_fault ...`).
 
 `--also-weights` runs the second detector on the same frame and adds only its new boxes: a box
-that overlaps a first box of the same label (IoU at least 0.5) is left out, and its SANPO labels
-are said as the demo's own (pedestrian as person, vehicle as car), so they are obstacles with a
-typical height. Each frame then costs both detectors' time.
-
-Its stairs and poles reach `core_node` too, under the thresholds chosen for YOLOE: stairs at 0.3
-(`STAIRS_CONFIDENCE`) become the camera's stairs report, and poles at 0.4 are obstacles
-(`ON_THE_FLOOR`). These thresholds were not checked for this model. On SANPO's near objects the
-fine-tuned YOLO26n has a stairs precision of 0.16 at 0.3, and a pole precision of 0.45 at 0.3
-(`docs/results.md`, scored at 640), so expect more false stairs and poles than with `--weights`
-alone.
+that overlaps a first box of the same label (IoU at least 0.5) is left out. The thresholds chosen
+for YOLOE do not hold for this model, so it has its own (`vision.ALSO_REPORTED`), from its
+precision on SANPO's near objects in `docs/results.md` (scored at 640). A class reaches
+`core_node` only from a confidence at which at least half its boxes were right: people (precision
+0.85 at 0.3) as person, vehicles (0.81 at 0.3) and poles (0.58 at 0.5; 0.45 at 0.3 is too low).
+Riders are reported as people and SANPO's broad "obstacle" as an obstacle on the floor, from 0.5;
+they are not scored there, and a wrong one can only slow or stop the chair. A vehicle's distance
+is from a bicycle's height (1.1 m), the smallest vehicle, so it errs nearer. Everything else is
+drawn as "(shown only)" and never reported. Its stairs above all (precision 0.16 at 0.3): a false
+stairs report would agree with a step the 3D camera sees, and the core would take a lone step,
+where the chair stops, for stairs to climb. Each frame costs both detectors' time.
 
 The rates are set for a CPU-only laptop: `frame_ms:=250` (four frames a second asked for),
 `depth_size:=224` (the server's own default is 266) and `threads:=3` (OMP_NUM_THREADS for the
@@ -580,7 +581,7 @@ The server starts without any model and says which ones are missing.
 |---|---|---|
 | Object detector (COCO) | `pip install ultralytics`, then `--weights yolo26n.pt` (or `yolo26s.pt`, slower and finds more) | the 80 COCO classes: person, chair, bottle, laptop and so on; obstacles get an **estimated** distance |
 | Open-vocabulary detector | `python -m demo.build_detector` once, with internet, then `--weights yoloe-26n-mana.pt --imgsz 480` | YOLOE-26 told to look for the 52 objects listed in `demo/build_detector.py`, such as doors, stairs, poles, walking sticks, fire extinguishers and what is left on the floor (a mop, a bucket, a plastic bag, a cable). The ones that stand on the floor and have no typical height (`ON_THE_FLOOR` in `demo/server.py`) are obstacles at the distance the depth gives, else where their box meets the floor. The nano model at 480 is about twice as fast on a laptop CPU as the small one (`--base yoloe-26s-seg.pt --out yoloe-26s-mana.pt`), which finds more small objects |
-| A second detector beside the first | the SANPO fine-tune from the release `models-yolo26-sanpo-gpu640`, then `--also-weights yolo26s_best.pt` | run on the same frame as `--weights`, only its new boxes added: a box overlapping a first box of the same label (IoU 0.5) is left out, and its labels are said as the demo's own (pedestrian as person, vehicle as car). Each frame costs both detectors' time (#381) |
+| A second detector beside the first | the SANPO fine-tune from the release `models-yolo26-sanpo-gpu640`, then `--also-weights yolo26n_best.pt` | run on the same frame as `--weights`, only its new boxes added: a box overlapping a first box of the same label (IoU 0.5) is left out. Only its people, riders, vehicles, poles and obstacles reach the core, from its own thresholds; its stairs and doors are shown only. Each frame costs both detectors' time (#381) |
 | Offline voice commands | `pip install vosk`, download a small English model, `--vosk-model <folder>` | the ten command words, offline, and the phrases: "mark this place", "where is the destination", "floor two" (or "second floor", "ground floor", "basement"), which sets the floor on the indoor screen. In a sentence only "stop" acts, so "where do I go" does not start the device; that holds for the browser's recogniser too. Vosk's numbers in `docs/results.md` (#185) were measured with a grammar of the ten words; for the phrases the demo's grammar has 48 entries, so its false activations may differ until it is measured again. A floor said is taken as true, whoever says it: the microphone cannot tell the user from a bystander, and the stairs or lift count in progress starts again from it. On Speech Commands it also takes other words for commands, such as "two" for "go" (docs/results.md, #46) |
 | Offline voice commands, trained | `pip install torch torchaudio`, train with `tools/train_commands.py` (or use a trained `model.pt`), then `--kws <model.pt>` | the ten command words with BC-ResNet, which also knows "some other word" and "silence" (#46); `--kws-threshold` is the least probability acted on (0.9), and `--kws-stop-threshold` a lower one for "stop" alone, as a missed stop is the unsafe case (0.7, chosen on the validation list as a stream for the 100-epoch model, the release `models-kws8-gpu100`: `docs/results.md`; at 10 dB about 1 in 65 other words is then heard as "stop" and stops the device; at 0 dB it misses 25 of 411 stops (6.1%), against 9 (2.2%) for stop at any probability, and 0.3 is for the 5-epoch model; never above `--kws-threshold`) |
 | Stairs classifier | `pip install onnxruntime`, `--stairs-model <file.onnx>` | level or stairs from the camera. **A trained model is not included**: train one on StairNet with `tools/train_ground.py` (#38). |

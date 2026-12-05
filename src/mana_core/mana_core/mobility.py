@@ -17,7 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 
-from mana_core.decision import ASK_DOWN, DecisionCore, Mode
+from mana_core.decision import ASK_DOWN, UNSURE, DecisionCore, Mode
 
 
 class State(Enum):
@@ -91,7 +91,7 @@ def read(core: DecisionCore) -> State:
         return State.IDLE
     if rule in ("someone near",) or d.reason.startswith("Obstacle ahead"):
         return State.OBSTACLE
-    if d.reason.startswith(("Possible step ahead", "Stairs down ahead", "Drop ahead")):
+    if d.reason.startswith(("Possible step ahead", "Stairs down ahead", "Drop ahead", UNSURE)):
         return State.APPROACH
     return State.FLOOR
 

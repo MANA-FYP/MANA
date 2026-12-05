@@ -494,6 +494,10 @@ class CoreNode(Node):
             behind=behind,
             # something beside or behind is in the way of a turn or a reverse: no escape either
             still=dec.stop and self.controller == "mana" and self.core.still(),
+            # the user's own choices, for a driver that changes them for a while (go_to)
+            automatic=self.core.automatic,
+            user_mode=int(getattr(self.core, "user_mode", 0)),
+            user_speed=float(getattr(self.core, "user_speed", 1.0)),
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)

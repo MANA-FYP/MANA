@@ -39,7 +39,7 @@ destinations:
   lift_4: {level: 3, x: 10.0, y: 16.7, z: 11.25, yaw: 1.571, kind: "lift door"}
   lift_5: {level: 4, x: 10.0, y: 16.7, z: 14.85, yaw: 1.571, kind: "lift door"}
   lift_roof: {level: 5, x: 10.0, y: 16.7, z: 18.45, yaw: 1.571, kind: "lift door"}
-  lobby: {level: 0, x: 20.5, y: 10.0, z: 0.45, yaw: 1.571, kind: "lobby"}
+  lobby: {level: 0, x: 20.5, y: 9.0, z: 0.45, yaw: 1.571, kind: "lobby"}
   plaza: {level: 0, x: 40.0, y: 1.5, z: 0.15, yaw: 0.0, kind: "plaza"}
   roof: {level: 5, x: 24.0, y: 21.0, z: 18.45, yaw: 0.0, kind: "roof"}
   room_101: {level: 0, x: 5.2, y: 13.4, z: 0.45, yaw: -1.571, kind: "classroom"}

@@ -134,6 +134,7 @@ BATTERY_LOW = "Battery low, charge soon"
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
+UNSURE = "Uncertain ground ahead, slowing down"  # a drop that one cue alone says, far enough off
 # Limits.climb_reverse: what is asked at a step up two sensors see ahead (#376)
 ASK_TURN = {
     Ground.STAIRS_UP: "Stairs ahead. Turn the chair round to climb them backwards",
@@ -170,6 +171,9 @@ BESIDE = "beside"
 BEHIND = "behind"
 STILL_LABELS = (BESIDE, BEHIND)
 STILL_REASONS = ("Obstacle beside, stopping", "Obstacle behind, stopping")
+# the label of a SURROUND report of someone or something moving into the path (mana_sim
+# robot_gate's walker meeting): stopped for as any obstacle, and never taken for static structure
+WALKER = "walker"
 
 
 def obstacle_key(report) -> object:
@@ -254,6 +258,10 @@ class GroundReport:
     step_height_m: float = math.nan
     seen_to_m: float = math.nan  # how far ahead ground was measured; NaN when unknown
     relabelled: bool = False  # a drop the core takes for the stairs after a yes; never a sensor's
+    # a drop only one cue says (the phone's monocular depth) is not confirmed: a walker is stopped
+    # for it unconfirmed_margin_m past their own reach (_sure_stop_m), and farther out it slows with
+    # "Uncertain ground ahead"
+    confirmed: bool = True
     # the 3D camera's: how far ahead the device's whole width is seen clear (structure.clear_m)
     clear_m: float = math.nan
 
@@ -344,6 +352,12 @@ class Limits:
     obstacle_stop_m: float = 0.8
     obstacle_slow_m: float = 2.0
     step_m: float = 2.0  # react to a step, ramp or drop this close
+    # a drop one cue alone says stops a walker this far beyond their own reach (walker_reach_m plus
+    # the travel at the speed): later than a confirmed drop, never inside the reach. The guarantee
+    # is on the REPORTED distance and the phone's monocular depth is off by 10-15 per cent (0.3 m
+    # at 2.5 m), so the margin must cover that error: 0.4 m. Set it from the conformal margin for
+    # depth DROP error (#297) once the lab has numbers.
+    unconfirmed_margin_m: float = 0.4
     level_rad: float = 0.05  # about 3 degrees of tilt counts as level
     level_hold_s: float = 2.0  # level this long before going back to wheels
     # on tracks for a step or a curb, the chair stays on them this long after a sensor last
@@ -906,6 +920,7 @@ class DecisionCore:
         g = self.ground.get(Source.DEPTH_CAMERA)
         level = self._ok(g) and g.ground in (Ground.FLAT, Ground.RAMP)
         static = self.close.update(self.now, (g.stamp, g.seen_to_m, g.clear_m) if level else None)
+        static = static | self._surround_static()
         with self._obstacles_only(set(self.obstacles) - static):
             if self._obstacle_within(self.obstacle_stop_m() + past_m, self.moving_speed):
                 return True
@@ -913,13 +928,22 @@ class DecisionCore:
         near = bool(static) and self.close.front_m(self.now) <= self.static_stop_m() + past_m
         return near or self.close.blind is not None
 
+    def _surround_static(self) -> set:
+        """{Source.SURROUND} when the all-round view's report is the face the 3D sensors agreed on
+        (CloseApproach.surround_is_face), else none: it keeps the full margin."""
+        r = self.obstacles.get(Source.SURROUND)
+        ok = (
+            r is not None and self._ok(r) and self.close.surround_is_face(r, r.distance_m, self.now)
+        )
+        return {Source.SURROUND} if ok else set()
+
     def _cap_near_structure(self) -> None:
         """The stopping-distance cap for all but static structure, then the crawl: static structure
         within the full stop distance at the speed about to be sent caps it at `crawl`. Said as
         CLOSE_TO_WALL only in place of a plain reason (PLAIN): a change of mode, which a host acts
         on, is kept. Only ever lowers the speed."""
         lim = self.limits
-        static = self.close.credited
+        static = self.close.credited | self._surround_static()
         with self._obstacles_only(set(self.obstacles) - static):
             self._cap_to_stop_in_time()
         d = self.decision
@@ -1299,8 +1323,12 @@ class DecisionCore:
         it: the classifier's stairs never make a pit a flight (#342)."""
         confirmed = self._stairs_down() or self._descending()
         edge_m = self.limits.edge_m if edge_m is None else edge_m
+        sure_m = self._sure_stop_m(edge_m)
         return any(
-            (r.distance_m <= edge_m or (self.mount.unknown_drop_stops and math.isnan(r.distance_m)))
+            (
+                r.distance_m <= (edge_m if r.confirmed else sure_m)
+                or (self.mount.unknown_drop_stops and math.isnan(r.distance_m))
+            )
             and (
                 r.ground == Ground.DROP
                 or (r.ground == Ground.STAIRS_DOWN and not confirmed and not self._the_flight(r))
@@ -1308,6 +1336,15 @@ class DecisionCore:
             )
             for r in self._grounds()
         )
+
+    def _sure_stop_m(self, edge_m: float) -> float:
+        """Where a drop that one cue alone says stops a walker: the walker's reach and the travel
+        at the speed (edge_m less the edge's own margin, which the walker's reach replaces) plus
+        unconfirmed_margin_m, so never inside the device's own reach. Farther out it slows
+        (_slow_reason). The chair (no walker reach) stops as for a confirmed drop."""
+        if self.mount.walker_reach_m <= 0.0:
+            return edge_m
+        return min(edge_m, edge_m - self.limits.edge_m + self.limits.unconfirmed_margin_m)
 
     def _no_riser(self, report: GroundReport) -> bool:
         """The 3D camera's own stairs down with a step deeper than riser_max_m. mana_perception's
@@ -1801,12 +1838,20 @@ class DecisionCore:
         if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
             beside = any(r.label == CLOSE_BESIDE for r in self.obstacles.values() if self._ok(r))
             return BESIDE_SLOW if beside else PASSAGE_SLOW
-        near = [
-            r for r in self._grounds() if not r.distance_m > lim.step_m
-        ]  # unknown distance counts
-        for kind, reason in ((Ground.DROP, "Drop ahead"), (Ground.RAMP, "Ramp ahead")):
-            if any(r.ground == kind for r in near):
-                return f"{reason}, slowing down"
+        grounds = self._grounds()
+        near = [r for r in grounds if not r.distance_m > lim.step_m]  # unknown distance counts
+        if any(r.ground == Ground.DROP and r.confirmed for r in near):
+            return "Drop ahead, slowing down"
+        # an unconfirmed drop warns from as far as a confirmed one would have stopped the device
+        reach = lim.edge_m + self.mount.travel_m(self.moving_speed) + self.mount.walker_reach_m
+        warn_m = max(lim.step_m, reach)
+        if any(
+            r.ground == Ground.DROP and not r.confirmed and not r.distance_m > warn_m
+            for r in grounds
+        ):
+            return UNSURE
+        if any(r.ground == Ground.RAMP for r in near):
+            return "Ramp ahead, slowing down"
         if any(r.ground in STEPS for r in near):
             return "Possible step ahead, slowing down"
         if self._bump():  # felt, not seen: only slower, and below every stop (D17)
@@ -2358,6 +2403,30 @@ class CloseApproach:
         """A stop was sent: the crawl after a face let go counts from when the device moves."""
         if self.let_go(now):
             self.released_at = now
+
+    def surround_is_face(self, r: ObstacleReport, front_m: float, now: float) -> bool:
+        """Whether an all-round view's report (Source.SURROUND, front_m from the front) is the
+        face credited now: at its place along the way within AGREE_M, by odometry, and on its
+        side across within AGREE_SIDE_M. Its bearing is from the device's own point (Mount), its
+        distance from the front. Only an unlabelled report or one of structure (WALL_LABELS): a
+        walker coming into the path (WALKER), anything beside or behind (STILL_LABELS) or beside
+        the way (PASSING) keeps the full margin. The SURROUND sees the same wall as the two 3D
+        sensors from the same front; counted apart, it stopped SAHARA 0.8 m off it."""
+        odo = self.odometer(now)
+        if (
+            r.source != Source.SURROUND
+            or r.label not in ("", *WALL_LABELS)
+            or not self.credited
+            or self.watch is None
+            or self.agreed is None
+            or odo is None
+        ):
+            return False
+        across = (front_m + self.mount.sensor_m(Source.SURROUND)) * math.tan(r.bearing_rad)
+        return (
+            abs(odo + front_m - self.watch[0]) <= AGREE_M  # False for NaN
+            and abs(across - self.agreed[2]) <= AGREE_SIDE_M
+        )
 
     def front_m(self, now: float) -> float:
         """How far the static face is from the front now, by odometry: inf when there is none."""

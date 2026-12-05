@@ -840,7 +840,8 @@ def test_a_second_detector_adds_only_its_new_boxes():
         await phone.send_bytes(b"\x01" + jpeg())
         snap = await snapshot_where(dash, lambda s: s["frame"]["boxes"])
         labels = sorted(b["label"] for b in snap["frame"]["boxes"])
-        assert labels == ["person", "stairs"]  # the person seen twice is drawn once
+        # the person seen twice is drawn once; its stairs are drawn, never reported
+        assert labels == ["person", "stairs (shown only)"]
         assert snap["models"]["second detector"]
 
     run(with_clients(go, detector=PersonDetector(), also_detector=AlsoDetector()))
@@ -868,3 +869,111 @@ def test_without_the_simulation_the_snapshot_says_nothing_of_it():
         assert "sim" not in snap and not snap["models"]["second detector"]
 
     run(with_clients(go))
+
+
+# ---- what the second detector may send the core (review of #404)
+
+
+class NothingDetector:
+    def detect(self, jpeg):
+        return [], 64, 48
+
+
+class SecondDetector:
+    """A second detector (--also-weights) that finds what it is given."""
+
+    def __init__(self, *found):
+        self.found = list(found)
+
+    def detect(self, jpeg):
+        return self.found, 64, 48
+
+
+def test_the_second_detectors_stairs_do_not_turn_a_lone_step_into_a_change_to_tracks():
+    """A false stairs box from the SANPO fine-tune (stairs precision 0.16 at 0.3) must not agree
+    with the 3D camera's lone step: the chair stops, it does not change to tracks."""
+    from mana_core.decision import STEP_STOP, Ground, GroundReport, Source
+
+    from demo import server
+    from demo.vision import Detection
+
+    stairs = Detection("stairs", 0.99, 10.0, 20.0, 54.0, 47.0)
+    app = build_app(detector=NothingDetector(), also_detector=SecondDetector(stairs))
+    mw = app["mw"]
+    now = mw.clock()
+    for _ in range(5):
+        server.analyse(app, jpeg(), now)
+    assert Source.DETECTOR not in mw.core.ground  # drawn, never the camera's ground report
+    assert [b["label"] for b in app["frame"]["boxes"]] == ["stairs (shown only)"]
+    mw.core.on_ground(GroundReport(now, 1.0, Source.DEPTH_CAMERA, Ground.CURB, 0.3))
+    d = mw.core.tick(now)
+    assert (d.stop, d.reason) == (True, STEP_STOP)
+
+
+def test_a_rider_from_the_second_detector_is_reported_as_a_person():
+    from demo import server, vision
+    from demo.vision import Detection
+
+    app = build_app()
+    box = (20.0, 4.0, 40.0, 44.0)
+    rider = vision.new_detections([], [Detection("rider", 0.8, *box)])
+    person = [Detection("person", 0.8, *box)]
+    now = app["mw"].clock()
+    assert [d.label for d in rider] == ["person"]
+    got = server.obstacles(app, rider, 64, 48, now)
+    assert len(got) == 1 and got == server.obstacles(app, person, 64, 48, now)
+
+
+def test_a_vehicle_of_unknown_kind_is_never_placed_farther_than_its_smallest_kind_would_be():
+    from demo import server, vision
+    from demo.vision import Detection
+
+    app = build_app()
+    box = (20.0, 10.0, 44.0, 30.0)
+    now = app["mw"].clock()
+    vehicle = vision.new_detections([], [Detection("vehicle", 0.8, *box)])
+    (got,) = server.obstacles(app, vehicle, 64, 48, now)
+    for kind in ("bicycle", "motorcycle", "car", "bus", "truck"):
+        (sized,) = server.obstacles(app, [Detection(kind, 0.8, *box)], 64, 48, now)
+        assert got.distance_m <= sized.distance_m
+
+
+def test_the_second_detector_reports_only_its_classes_precise_enough_on_sanpo():
+    from demo import vision
+    from demo.vision import Detection
+
+    more = [
+        Detection("pole", 0.45, 0.0, 0.0, 4.0, 40.0),  # precision 0.45 at 0.3: shown only
+        Detection("pole", 0.6, 10.0, 0.0, 14.0, 40.0),  # 0.58 at 0.5: reported
+        Detection("opening-door", 0.9, 20.0, 0.0, 30.0, 40.0),
+        Detection("stairs", 0.99, 30.0, 20.0, 60.0, 40.0),
+        Detection("pedestrian", 0.35, 40.0, 0.0, 50.0, 40.0),
+        Detection("obstacle", 0.6, 50.0, 20.0, 60.0, 40.0),
+    ]
+    assert [d.label for d in vision.new_detections([], more)] == [
+        "pole (shown only)", "pole", "opening-door (shown only)", "stairs (shown only)",
+        "person", "obstacle",
+    ]  # fmt: skip
+
+
+def test_a_generic_obstacle_from_the_second_detector_stands_on_the_floor():
+    import math
+
+    from demo import server
+    from demo.vision import Detection
+
+    app = build_app()
+    pitch = math.radians(30.0)
+    app["mw"].gravity = (0.0, 9.81 * math.cos(pitch), 9.81 * math.sin(pitch))
+    ob = server.on_the_floor(app, Detection("obstacle", 0.6, 20.0, 20.0, 40.0, 40.0), 64, 48, None)
+    assert ob is not None and ob.label == "obstacle" and ob.distance_m > 0.0
+
+
+def test_the_faults_chip_is_set_as_text_not_parsed_as_html():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "demo" / "web" / "dashboard.js").read_text(
+        encoding="utf-8"
+    )
+    assert 'chip("Faults' not in js  # chip() builds HTML from its text
+    assert "faults.textContent" in js

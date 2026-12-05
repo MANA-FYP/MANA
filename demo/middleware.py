@@ -1317,6 +1317,7 @@ class Middleware:
         distance_m: float = math.nan,
         now: float | None = None,
         step_height_m: float = math.nan,
+        confirmed: bool = True,
         send: bool = True,
     ) -> None:
         """send=False: a report held back (the server's depth hold) still counts for the edge
@@ -1330,7 +1331,9 @@ class Middleware:
             ground, distance_m, trust = kept
         if not send:
             return
-        self.core.on_ground(GroundReport(now, trust, source, ground, distance_m, step_height_m))
+        self.core.on_ground(
+            GroundReport(now, trust, source, ground, distance_m, step_height_m, confirmed=confirmed)
+        )
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 
     def _edge(
