@@ -92,6 +92,11 @@ opening is found (the door's leaf hides the wall from inside a room) the chair g
 place it has. Only what the chair is off across the door's line is made up: it does not back
 for a place it is already past, nor step at a slant towards the door's wall (MANA held both).
 
+**Out of a room with no room to turn round.** At room 105's place the open door's leaf ends
+0.7 m from the point the chair turns about, and its corners swing 0.78 m: MANA's gate holds
+the turn round to the door both ways. The chair then turns back as it came in and backs out
+through the door along its line, and turns in the corridor.
+
 **The localisation** (AMCL on the level's map) is within 0.1 m while Nav2 drives (measured
 against Gazebo's pose). It lags a turn on the spot: 0.2 m and 0.16 rad out after one, 1.2 m
 after three. So go_to makes its own short moves by odometry from where the localisation had
@@ -144,9 +149,12 @@ landing):
    holds a backing chair for what is behind it too (0.96 m off at the lowest speed, by its
    settings), and on a
    landing 2.5 m deep with the flight's line 0.9 m from the side wall no move onto the line is
-   left. It waits for MANA's rule for coming close to walls at a crawl. No flight has been
-   taken through go_to with MANA in Gazebo yet.
-2. Up a flight: onto the flight's line, nose to it, MANA's own choice given back (`AUTOMATIC`),
+   left. It waits for MANA's rule for coming close to walls at a crawl. One flight has been
+   climbed in Gazebo by MANA's gate with go_to saying go on (5 Dec, ground floor to the half
+   landing, the chair started on the landing nose to the flight); the move on the half landing
+   to the second flight has not been made.
+2. Up a flight: onto the flight's line, nose to it (a chair whose tracks are 0.15 m clear of
+   the side wall and the spine keeps the line it stands on), MANA's own choice given back (`AUTOMATIC`),
    and slowly forward, no nearer than 0.45 m. MANA says "Stairs ahead, changing to tracks" and
    its gate takes the flight (round, back to the first riser, tracks, up, wheels 0.8 m past the
    top, round again) while go_to only says go on. Where MANA lets the chair go right up to the
@@ -167,7 +175,9 @@ itself. When a goal cannot be reached, go_to drives that level junction by junct
 that fails is left out of the graph and the route found again: through classrooms B and C round
 a cable across the corridor between their doors, by the stairs when the lift is blocked. When
 nothing is left it says so ("There is no way to corridor east 4 (c42@3-c46@3 blocked)") and
-stays where it is.
+stays where it is. A junction itself is a point to pass, not a place to stand: with something
+lying on it (the world's clutter has a 5 cm stack of paper 0.2 m from one; MANA's floor finder
+puts it in the costmap, and a goal there has no valid path) the next point is the goal.
 
 ## What had to change in the campus5 world for this chair
 
