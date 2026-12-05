@@ -309,7 +309,7 @@ def test_the_second_detectors_people_and_vehicles_are_said_as_the_demos_own():
         Detection("stairs", 0.6, 70.0, 0.0, 90.0, 20.0),
     ]
     out = vision.new_detections([], more)
-    assert [d.label for d in out] == ["person", "car", "stairs"]
+    assert [d.label for d in out] == ["person", "vehicle", "stairs (shown only)"]
     assert [d.confidence for d in out] == [0.8, 0.7, 0.6]
 
 
@@ -327,4 +327,4 @@ def test_a_box_the_first_detector_already_has_is_not_added_twice():
 def test_an_overlapping_box_with_another_label_is_still_added():
     first = [Detection("person", 0.9, 0.0, 0.0, 10.0, 20.0)]
     more = [Detection("stairs", 0.8, 0.0, 0.0, 10.0, 20.0)]
-    assert [d.label for d in vision.new_detections(first, more)] == ["stairs"]
+    assert [d.label for d in vision.new_detections(first, more)] == ["stairs (shown only)"]
