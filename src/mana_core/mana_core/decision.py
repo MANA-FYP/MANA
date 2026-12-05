@@ -34,6 +34,9 @@ class Source(IntEnum):
     LIDAR = 2
     CLASSIFIER = 3  # the ground classifier that runs on the camera image
     DETECTOR = 4  # the object detector that runs on the camera image
+    # all round the footprint: a host's 3D cameras on each side and its lidar, fused by its adapter
+    # (mana_sim robot_gate_node). Its distances are from the device's front already
+    SURROUND = 5
 
 
 # The physical sensor behind each source. The classifier and the detector look at the camera's
@@ -138,6 +141,19 @@ TIP_SLOW = "Tilting, slowing down"
 # the label of a return beside the device, outside its swept width but within a hand of it (a door
 # jamb 0.1 m from the chair): it slows the device and never stops it
 NARROW_PASSAGE = "narrow passage"
+# a return alongside the device, between its back and its front, within a hand of its side (a
+# person the device is passing): only SURROUND sees there. It slows the device and never stops it,
+# as a narrow passage does; what would be touched is the adapter's to hold (mana_sim surround.hold).
+# Not BESIDE below, which is in the way of a turn and stops the device
+CLOSE_BESIDE = "close beside"
+PASSING = (NARROW_PASSAGE, CLOSE_BESIDE)  # beside the path: slow for, never stop
+BESIDE_SLOW = "Something close beside, slowing down"
+PASSAGE_SLOW = "Narrow passage, slowing down"
+DROP_REASONS = (
+    "Stairs down ahead, stopping",
+    "Drop ahead, stopping: ground sensors not available",
+    "Drop ahead, stopping",
+)
 # the labels of an obstacle the device would meet turning or reversing, or of a person walking into
 # its side: it stops the device as any obstacle does, and the stop also holds the turn on the spot
 # and the reverse a host allows after a stop (DriveRequest.still). The simulated chair's two lidars
@@ -433,6 +449,10 @@ class Mount:
 
     front_wheels_m: float = 0.0
     front_tracks_m: float = 0.0
+    # the host sees all round its footprint (Source.SURROUND: 3D cameras on its sides, front
+    # corners, back and low at the front, and its lidar): an obstacle stop then holds until that
+    # view, which covers the front camera's blind zone, reports the path clear (_update_latch)
+    surround: bool = False
     camera_m: float = 0.0  # the camera, and the classifier and detector that run on its image
     depth_camera_m: float = 0.0
     lidar_m: float = 0.0
@@ -537,6 +557,8 @@ class Mount:
             Source.CAMERA: self.camera_m,
             Source.DEPTH_CAMERA: self.depth_camera_m,
             Source.LIDAR: self.lidar_m,
+            # measured from the front that meets an obstacle already
+            Source.SURROUND: max(self.front_wheels_m, self.front_tracks_m),
         }[SENSOR_OF.get(source, source)]
 
     def front_m(self, mode: Mode, switching: bool, body: bool = False) -> float:
@@ -641,6 +663,7 @@ class DecisionCore:
         self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
+        self._obstacle_seen_at = -math.inf  # _update_obstacle_latch
         self.tree = self._build()
 
     # ---- inputs: the latest report per source wins; one older than it, arriving late, does not
@@ -781,9 +804,7 @@ class DecisionCore:
         return any(
             r.distance_m <= distance_m + self._approach_m(key, speed_limit)
             for key, r in self.obstacles.items()
-            if self._ok(r)
-            and (passage or r.label != NARROW_PASSAGE)
-            and not self._lidar_on_steps(r)
+            if self._ok(r) and (passage or r.label not in PASSING) and not self._lidar_on_steps(r)
         )
 
     def _lidar_on_steps(self, report: ObstacleReport) -> bool:
@@ -1094,7 +1115,7 @@ class DecisionCore:
         hazards = [
             (r.stamp, r.distance_m)
             for r in self.obstacles.values()
-            if self._ok(r) and r.label != NARROW_PASSAGE and not self._lidar_on_steps(r)
+            if self._ok(r) and r.label not in PASSING and not self._lidar_on_steps(r)
         ]
         wheels = self.decision.mode == Mode.WHEELS
         hazards += [
@@ -1336,13 +1357,22 @@ class DecisionCore:
     def _drop_reason(self) -> str:
         """Stairs down that stop the device are called stairs, not a drop, when no sensor sees a
         drop: in Gazebo, the 3D camera alone read the campus flight as stairs down, step 0.17 m,
-        and the user heard "Drop ahead" at the top of a staircase they could see."""
+        and the user heard "Drop ahead" at the top of a staircase they could see.
+        A drop is kept while the stop holds: at a 0.2 m ledge, turning on the spot, the 3D camera's
+        reading went from a drop to stairs down and back several times a second, and so did the
+        reason (Gazebo, mws2, 4 Dec). Stairs down are never kept against a drop."""
         kinds = {r.ground for r in self.ground.values() if self._ok(r)}  # as the sensors said
         if Ground.STAIRS_DOWN in kinds and Ground.DROP not in kinds:
-            return "Stairs down ahead, stopping"
-        if "drop" in self._latch and not self._latch["drop"] <= self._usable_sensors():
-            return "Drop ahead, stopping: ground sensors not available"
-        return "Drop ahead, stopping"
+            fresh = DROP_REASONS[0]
+        elif "drop" in self._latch and not self._latch["drop"] <= self._usable_sensors():
+            return DROP_REASONS[1]  # the sensors that saw it are gone: said as it happens
+        else:
+            fresh = DROP_REASONS[2]
+        if self._was_stop and self.decision.reason == DROP_REASONS[2]:
+            # a drop is not taken back for stairs down while the stop holds; stairs down always
+            # give way to a drop (komail0's review of #371: a drop must not be called stairs)
+            return DROP_REASONS[2]
+        return fresh
 
     def _lone_step_at_edge(self, edge_m: float | None = None) -> bool:
         """A step up or a curb measured within edge_m that no second sensor confirms, as when the
@@ -1440,6 +1470,32 @@ class DecisionCore:
             elif name in self._latch and self._latch[name] <= self._usable_sensors():
                 del self._latch[name]
             self._update_edge(name, seen[name], kinds)
+        self._update_obstacle_latch(seen["obstacle"])
+
+    def _update_obstacle_latch(self, seen: bool) -> None:
+        """With an all-round view (Mount.surround), an obstacle stop holds past hold_s until that
+        view gives a fresh, trusted report of a clear path. A person the robot met lay on the floor
+        just in front of it, under the front 3D camera's view and the lidar's plane; their reports
+        cleared and the stop was let go four times with the person touching the robot (Gazebo,
+        mws2, 4 Dec). A surround report gone stale or missing never lets the robot drive on."""
+        if not self.mount.surround:
+            return
+        if seen:
+            self._latch["obstacle"] = {Source.SURROUND}
+            self._obstacle_seen_at = self.now
+            return
+        r = self.obstacles.get(Source.SURROUND)
+        if (
+            "obstacle" in self._latch
+            and r is not None
+            and self._ok(r)
+            and r.stamp > self._obstacle_seen_at  # a clear view from after it was last seen
+            and (
+                r.label in PASSING
+                or r.distance_m > self.obstacle_stop_m() + self.limits.release_m  # NaN never is
+            )
+        ):
+            del self._latch["obstacle"]
 
     def _update_edge(self, name: str, seen: bool, kinds: tuple) -> None:
         """A stop also holds where its edge is, as travelled_m plus the hazard's distance, until
@@ -1703,7 +1759,8 @@ class DecisionCore:
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
         if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
-            return "Narrow passage, slowing down"
+            beside = any(r.label == CLOSE_BESIDE for r in self.obstacles.values() if self._ok(r))
+            return BESIDE_SLOW if beside else PASSAGE_SLOW
         near = [
             r for r in self._grounds() if not r.distance_m > lim.step_m
         ]  # unknown distance counts
