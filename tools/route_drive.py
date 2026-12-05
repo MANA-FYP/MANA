@@ -46,6 +46,8 @@ REVERSE_M = 1.5
 REVERSE_MPS = 0.15
 SETTLE_S = 6.0  # after the stop is seen: show it holds against Nav2 before cancelling
 CRUISE_MPS = 0.12  # for the leg's time budget: 30% of top speed, minus turns and planning
+STALL_S = 45.0  # cancel a leg the chair has not moved 0.3 m in this long (sim time)
+LEG_WALL_S = 720.0  # and never spend more real time than this on one leg
 
 
 class RouteDrive(Node):
@@ -168,8 +170,20 @@ class RouteDrive(Node):
             return record
         result = handle.get_result_async()
         said_at = None
+        stalled = None
+        moved_at, moved_from = self.now_s(), self.pose
+        leg_wall = time.time()
         while self.now_s() - start_t < budget and not result.done():
             rclpy.spin_once(self, timeout_sec=0.1)
+            if self.pose and moved_from:
+                if math.hypot(self.pose[1] - moved_from[1], self.pose[2] - moved_from[2]) > 0.3:
+                    moved_at, moved_from = self.now_s(), self.pose
+                elif self.now_s() - moved_at > STALL_S:
+                    stalled = f"no progress for {STALL_S:.0f} s"
+                    break
+            if time.time() - leg_wall > LEG_WALL_S:
+                stalled = f"over {LEG_WALL_S:.0f} wall seconds"
+                break
             if leg.expect and said_at is None:
                 for t, text in self.messages:
                     if any(text.startswith(e) for e in leg.expect):
@@ -199,7 +213,7 @@ class RouteDrive(Node):
         else:
             cancel = handle.cancel_goal_async()
             rclpy.spin_until_future_complete(self, cancel, timeout_sec=10.0)
-            record["nav_status"] = f"timed out after {budget:.0f} s"
+            record["nav_status"] = stalled or f"timed out after {budget:.0f} s"
             record["reached"] = False
             self.back_away(0.8)
         record["ended_at"] = round(self.now_s(), 2)
