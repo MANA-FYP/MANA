@@ -91,6 +91,7 @@ class RobotGate(Node):
         self.request, self.request_at = None, 0.0
         self.tilt = None  # (pitch, roll, time) from the IMU
         self.sent = (0.0, 0.0)  # the last command the robot was sent
+        self.turn_walker = -math.inf  # when a turn asked last swung the robot into a walker's way
         self.out = self.create_publisher(Twist, "cmd_vel_out", 10)
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
         self.motion = self.create_publisher(MotionReport, "motion", 10)
@@ -232,6 +233,8 @@ class RobotGate(Node):
         fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
         motion = sr.walker_check(self.driver if fresh else (0.0, 0.0))
         if pose is not None and motion is not None:
+            if sr.turn_meets_walker(self.tracker.moving(), pose, self.fp, motion[1], self.sst):
+                self.turn_walker = now
             ahead = sr.meeting(self.tracker.moving(), pose, self.fp, *motion, self.sst)
             if ahead < found.distance_m or (found.label and ahead <= self.sst.ahead_max_m):
                 found = sr.Report(ahead, 0.0, "")  # a walker coming into the path
@@ -266,6 +269,8 @@ class RobotGate(Node):
                 # a frozen camera took the side protection away unseen: komail0's review of #371)
                 fwd, turn, why = 0.0, 0.0, f"held: {self.view_why or 'all-round view not fresh'}"
 
+        if turn and 0.0 <= now - self.turn_walker <= self.max_age_s:
+            turn, why = 0.0, why or "turn held: a person coming"  # surround.turn_meets_walker
         self.sent = (fwd, turn)
         self.out.publish(Twist(linear=Vector3(x=fwd), angular=Vector3(z=turn)))
         self.note.publish(String(data=why))

@@ -405,3 +405,13 @@ def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:
     if abs(fwd) < 1e-3 and abs(turn) < 1e-3:
         return None
     return fwd, turn
+
+
+def turn_meets_walker(
+    walkers: list, pose: tuple[float, float, float], fp: Footprint, turn: float, st: Settings
+) -> bool:
+    """Whether turning on the spot (the turn asked) swings the robot into a walker's way. A stop
+    holds the forward speed, not the turn: in Gazebo (the SAHARA chair, campus corridor, 5 Dec) a
+    stopped chair turned its front corner into the walkers' lane and a person walking along it
+    met the corner. Such a turn is held (robot_gate_node)."""
+    return bool(turn) and meeting(walkers, pose, fp, 0.0, turn, st) == 0.0
