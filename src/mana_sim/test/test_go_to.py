@@ -54,6 +54,7 @@ class Sim(Robot):
         self.nav_from_lost = False  # a Nav2 goal given while it had the chair elsewhere
         self.asked_v = 0.0  # the driver's last forward speed (MANA looks the way it asks)
         self.held_s = 0.0  # in all, the chair's own drive asked to go and MANA held it
+        self.papers = []  # (level, x, y): a thing on the floor; no Nav2 goal with it underfoot
         self.nav_swings = False  # facing away from its way, Nav2 swings the chair at a wall
         self.swung = 0
         self.no_left_turn = False  # the gate holds a turn to the left (a thing beside the chair)
@@ -453,6 +454,10 @@ class Sim(Robot):
         if self._lost():  # its planner starts from where the localisation has the chair
             self.nav_from_lost, self.nav = True, "failed"  # "Start occupied"
             return
+        for level, px, py in self.papers:  # the goal's footprint in its costmap's lethal cells
+            if level == self.level and abs(px - x) < 0.9 and abs(py - y) < 0.45:
+                self.nav = "failed"  # "no valid path found"
+                return
         in_corridor = WALLS[0] < self.y < WALLS[1]
         off = wrap(math.atan2(y - self.y, x - self.x) - self.yaw)
         if self.nav_swings and in_corridor and abs(off) > 1.0 and abs(x - self.x) > 1.0:
@@ -709,6 +714,20 @@ def test_a_turn_the_gate_holds_is_made_the_other_way_round():
     sim.yaw = 1.0  # ...and from here to the left, which is held
     assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45) and safe(sim)
     assert go.reroutes == 0 and sim.t < 120 and sim.turned > 3.0  # the long way round
+
+
+def test_junction_by_junction_a_junction_with_something_lying_on_it_is_passed():
+    """Gazebo, t14: the ground floor driven junction by junction, a stack of paper (5 cm, the
+    world's clutter) 0.2 m from the junction before room 104's. MANA's floor finder had put it
+    in Nav2's costmap, the goal on that junction had "no valid path", and the piece before it
+    was given up as blocked: no way to room 104. A junction is a point to pass, not a place to
+    stand: the next one is the goal."""
+    go, sim = trip("room 104", pose=(21.2, 16.5, 0.0))
+    go.stepwise.add(0)
+    c27 = GRAPH.nodes["c27@0"]
+    sim.papers = [(0, c27.x + 0.26, c27.y - 0.05)]
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "room_104") and safe(sim)
+    assert go.reroutes == 0 and not go.blocked
 
 
 def test_the_way_on_is_towards_the_next_point_of_the_route():

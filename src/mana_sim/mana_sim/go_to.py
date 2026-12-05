@@ -455,7 +455,7 @@ class GoTo:
         r, pivot = self.robot, self.profile.pivot_m
         steps = leg.level in self.stepwise
         nodes, hops = leg.nodes, leg.hops
-        i = 0
+        i, passed = 0, None  # passed: a junction Nav2 had no way to, left out for the next
         while i < len(nodes):
             if hops[i] == "door":
                 yield from self._through(leg, i, nxt)
@@ -508,7 +508,19 @@ class GoTo:
             self._frame = None  # the localisation is in charge
             here = r.pose()
             if not (here and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m):
-                yield from self._nav(leg, (gx, gy), way, j if steps else None, nodes[i:j])
+                try:
+                    yield from self._nav(leg, (gx, gy), way, j if steps else None, nodes[i:j])
+                except Blocked as b:
+                    # junction by junction: a junction is a point to pass, not a place to
+                    # stand. Something lying on it (in Nav2's costmap by MANA's floor finder)
+                    # leaves no goal there: on to the next point, round the thing. No way to
+                    # that one either: it is the piece before the junction that is blocked
+                    on = j + 1 < len(nodes) and hops[j + 1] != "door"
+                    if passed is not None or not (steps and node.kind == "junction" and on):
+                        raise passed or b from None
+                    passed, i = b, j + 1
+                    continue
+                passed = None
                 here = r.pose()
             if here is not None:  # the last step and the turn: go_to's own moves
                 want = here[2] if yaw is None else yaw
