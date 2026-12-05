@@ -470,3 +470,19 @@ reads nose up as negative pitch (REP 103, as the Gazebo IMU reports it); the scr
 **Looked at and not done:** stopping for a siren (a false trigger would stop a chair in the street, and the stops are the ones the sensors can place); steering away from the sound (no bearing from one microphone, and the source may be behind the hazard); letting silence speed the chair up (sound alone never raises a speed). A bearing is in the message for a microphone array later.
 
 **Checked:** `tools/verify_tree.py` has a siren layer and an invariant, "a siren heard changes nothing but to slow down" (same stop, mode and never a higher speed than the same inputs without it). `tools/sound_hazards.py --rule` gives the false-trigger rate of the floors on the saved scores of UrbanSound8K (docs/results.md).
+
+## D19. A chair that climbs only backwards asks to be turned round at a step (#376)
+
+**Chosen:** the core's limit `climb_reverse`, off by default and on in `config/sahara_core.yaml`. On, a step up or a curb that two sensors confirm within `step_m` ahead stops the chair and says "Stairs ahead. Turn the chair round to climb them backwards" (or the curb's words). The chair may turn on the spot, as after any stop (D3). While it is asked to reverse, the core reads the sensors behind (`two_way.py`) and its rules for a step are as before: tracks for a step two sensors agree on, stops and slow-downs from what is behind. SAHARA's host changes into Stair mode once the rear wheels stand against the first step, as SAHARA's own climb does.
+
+**Why:** SAHARA climbs stairs backwards only. Changing to tracks for a step ahead does nothing there, and driving on would put the front wheels on the step.
+
+| Option | Problem |
+|---|---|
+| The chair turns itself round | MANA does not steer SAHARA; the room to turn is not measured |
+| Reverse the sign in the host: drive at the stairs, climb when told | The rule would live in one host, and the user would hear nothing |
+| **Stop and ask the user to turn** | The user has to do the turn |
+
+It is not asked while looking behind, not on tracks on a slope (a flight is no place to turn), and not when a sensor reports stairs down (that question comes first). One sensor alone slows or stops as before.
+
+**Limits:** shown in Gazebo only, with a stand-in for both cameras' ground classifiers. The core does not check that there is room to turn. Needs `rear_sensors`: core_node refuses `climb_reverse` without it.
