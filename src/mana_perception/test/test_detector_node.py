@@ -30,7 +30,12 @@ class FixedDetector:
         return list(self.boxes)
 
 
-# a person 1.7 m tall, 250 px high, left of centre: 500 * 1.7 / 250 = 3.4 m away
+# the boxes below are drawn as a level camera 0.75 m up sees them (SCENE): a box whose bottom is
+# in the picture stands where that bottom meets the floor (detection.to_obstacles ground), and
+# with this mount that agrees with the person's height
+SCENE = (0.748, 0.0)  # camera height m, tilt rad
+# a person 1.7 m tall, 250 px high, left of centre: 500 * 1.7 / 250 = 3.4 m away; its bottom,
+# 110 rows below the centre, meets the floor 0.748 * 500 / 110 = 3.4 m away too
 NEAR = detection.Detection("person", 0.8, 100, 100, 180, 350)
 # a person 125 px high on the right: 6.8 m away
 FAR = detection.Detection("person", 0.9, 500, 100, 540, 225)
@@ -47,13 +52,22 @@ def ros():
 
 
 def run(
-    boxes, encoding="bgr8", seconds=3.0, bgr=(200, 200, 255), glass_model=None, want=1, path=None
+    boxes,
+    encoding="bgr8",
+    seconds=3.0,
+    bgr=(200, 200, 255),
+    glass_model=None,
+    want=1,
+    path=None,
+    mount=SCENE,
 ):
     """path: the node's path_half_m; None (the default here) sends obstacles beside the path too,
-    as these tests place people left and right to check the bearing and the distance."""
+    as these tests place people left and right to check the bearing and the distance. mount: the
+    camera's height and tilt, the node's camera_height_m and camera_pitch_rad."""
     fake = FixedDetector(boxes)
     node = DetectorNode(detector=fake, glass_model=glass_model)
     node.path_half_m = path
+    node.camera_height_m, node.camera_pitch_rad = mount
     probe = rclpy.create_node("probe")
     reports = []
     probe.create_subscription(ObstacleReport, "obstacle", reports.append, 10)
@@ -130,7 +144,7 @@ def glass_ahead(image):
 
 
 def test_glass_in_the_path_is_an_obstacle_where_it_meets_the_floor(ros):
-    reports, _ = run([FAR], glass_model=glass_ahead, want=4, seconds=6.0)
+    reports, _ = run([FAR], glass_model=glass_ahead, want=4, seconds=6.0, mount=(1.0, 0.3))
     labels = [r.label for r in reports]
     assert "glass" in labels and labels.index("glass") >= 2  # not before its third frame
     g = reports[labels.index("glass")]

@@ -1,0 +1,80 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="sahara_gazebo" params="controllers">
+
+    <!-- ros2_control -->
+    <gazebo>
+      <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>${controllers}</parameters>
+      </plugin>
+    </gazebo>
+
+    <!-- Crawler tracks: the contact surface of each track link moves along the link's +X axis
+         (the straight run of the zig-zag chain), commanded in m/s on the given topic. -->
+    <xacro:macro name="sahara_track" params="side">
+      <gazebo reference="track_${side}_joint">
+        <preserveFixedJoint>true</preserveFixedJoint>
+      </gazebo>
+      <gazebo reference="track_${side}_link">
+        <mu1>1.2</mu1>
+        <mu2>1.2</mu2>
+      </gazebo>
+      <xacro:macro name="sahara_sprocket" params="end">
+        <!-- the belt is a steel chain: where it wraps round the ends its links hook onto stair nosings,
+             which a plain friction contact only approximates with a high coefficient -->
+        <gazebo reference="track_${side}_${end}_sprocket_link">
+          <mu1>2.0</mu1>
+          <mu2>2.0</mu2>
+        </gazebo>
+      </xacro:macro>
+      <xacro:sahara_sprocket end="front"/>
+      <xacro:sahara_sprocket end="rear"/>
+      <gazebo>
+        <plugin filename="gz-sim-track-controller-system" name="gz::sim::systems::TrackController">
+          <link>track_${side}_link</link>
+          <velocity_topic>/sahara/track_${side}/cmd_vel</velocity_topic>
+          <min_velocity>-0.4</min_velocity>
+          <max_velocity>0.4</max_velocity>
+          <min_acceleration>-1.0</min_acceleration>
+          <max_acceleration>1.0</max_acceleration>
+        </plugin>
+      </gazebo>
+    </xacro:macro>
+    <xacro:sahara_track side="left"/>
+    <xacro:sahara_track side="right"/>
+
+    <!-- tyre / cushion friction -->
+    <xacro:macro name="sahara_tyre" params="link">
+      <gazebo reference="${link}">
+        <mu1>1.0</mu1>
+        <mu2>1.0</mu2>
+      </gazebo>
+    </xacro:macro>
+    <xacro:sahara_tyre link="front_wheel_left_link"/>
+    <xacro:sahara_tyre link="front_wheel_right_link"/>
+    <xacro:sahara_tyre link="rear_wheel_left_link"/>
+    <xacro:sahara_tyre link="rear_wheel_right_link"/>
+
+    <!-- IMU on the chassis: lets you watch the chair pitch while climbing -->
+    <gazebo reference="base_link">
+      <sensor name="sahara_imu" type="imu">
+        <always_on>true</always_on>
+        <update_rate>100</update_rate>
+        <topic>/sahara/imu</topic>
+        <gz_frame_id>base_link</gz_frame_id>
+      </sensor>
+    </gazebo>
+
+    <!-- ground-truth odometry (wheel odometry is meaningless on stairs) -->
+    <gazebo>
+      <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+        <odom_frame>odom</odom_frame>
+        <robot_base_frame>base_footprint</robot_base_frame>
+        <odom_topic>/sahara/odom</odom_topic>
+        <tf_topic>/sahara/odom/tf</tf_topic>
+        <dimensions>3</dimensions>
+        <odom_publish_frequency>50</odom_publish_frequency>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+</robot>

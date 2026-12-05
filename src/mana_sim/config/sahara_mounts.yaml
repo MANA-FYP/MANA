@@ -1,0 +1,23 @@
+# Where MANA's sensors sit on the SAHARA wheelchair, and how far the chair reaches.
+# Read by urdf/sahara_sensors.urdf.xacro and launch/sahara.launch.py, so this is the one place to
+# change once the real chair is measured.
+#
+# ASSUMED, NOT MEASURED: no sensor has been mounted on a real SAHARA yet. The numbers were chosen
+# in simulation so that no sensor looks into the chair itself.
+#
+# From base_link in Drive mode: its origin is on the floor under the middle of the chair.
+# x forward, y left, z up, in metres. pitch in radians, positive looks down. yaw in radians,
+# 3.14159265 looks behind the chair. Front frames have the names mana_chair's have.
+sensors:
+  camera_link: {xyz: [0.45, 0.0, 1.25], pitch: 0.3, yaw: 0.0}
+  depth_link: {xyz: [0.45, 0.0, 1.20], pitch: 0.6, yaw: 0.0}
+  lidar_link: {xyz: [0.80, 0.0, 0.30], pitch: 0.0, yaw: 0.0}
+  gps_link: {xyz: [-0.30, 0.0, 1.70], pitch: 0.0, yaw: 0.0}
+  rear_camera_link: {xyz: [-0.45, 0.0, 1.60], pitch: 0.3, yaw: 3.14159265}
+  rear_depth_link: {xyz: [-0.45, 0.0, 1.55], pitch: 0.6, yaw: 3.14159265}
+chair:  # from the model's collision boxes
+  front_m: 0.74        # the footrest, ahead of base_link
+  rear_m: 0.46         # the back of the tracks and wheels in Drive mode, behind base_link
+  rear_tracks_m: 0.92  # in Stair mode on level floor the tracks reach this far back
+  width_m: 0.75
+  stair_lean_rad: 0.80  # in Stair mode on level floor the body leans back this far (about 46 deg)

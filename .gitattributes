@@ -3,6 +3,7 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.png binary
+*.wav binary
 *.jpg binary
 *.pt binary
 *.onnx binary

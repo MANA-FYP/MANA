@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<!--
+  SAHARA stair-climbing electric wheelchair.
+
+  Arguments
+    sim_mode      gazebo | mock | none
+                  gazebo : ros2_control through gz_ros2_control + Gazebo plugins (tracks, odometry, IMU)
+                  mock   : ros2_control with mock hardware (RViz-only demo, no physics)
+                  none   : plain kinematic model (joint_state_publisher_gui)
+    controllers   path to the ros2_control controller YAML (used by gz_ros2_control)
+-->
+<robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="sim_mode" default="none"/>
+  <xacro:arg name="controllers" default=""/>
+
+  <xacro:include filename="$(find sahara_description)/urdf/sahara_body.xacro"/>
+  <xacro:include filename="$(find sahara_description)/urdf/sahara_ros2_control.xacro"/>
+  <xacro:include filename="$(find sahara_description)/urdf/sahara_gazebo.xacro"/>
+
+  <xacro:sahara_body/>
+
+  <xacro:if value="${'$(arg sim_mode)' != 'none'}">
+    <xacro:sahara_ros2_control sim_mode="$(arg sim_mode)"/>
+  </xacro:if>
+  <xacro:if value="${'$(arg sim_mode)' == 'gazebo'}">
+    <xacro:sahara_gazebo controllers="$(arg controllers)"/>
+  </xacro:if>
+</robot>

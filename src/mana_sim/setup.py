@@ -32,6 +32,7 @@ setup(
             "share/" + package_name + "/config",
             glob("config/*.yaml") + glob("config/*.rviz") + glob("config/*.xml"),
         ),
+        ("share/" + package_name + "/config/campus5", glob("config/campus5/*")),
         ("share/" + package_name + "/web", glob("web/*.html")),
         *tree("models", "models"),
     ],
@@ -63,6 +64,7 @@ setup(
             "hil_bridge = mana_sim.hil_bridge:main",
             "level_frame_node = mana_sim.level_frame_node:main",
             "robot_gate = mana_sim.robot_gate_node:main",
+            "sahara_node = mana_sim.sahara_node:main",
         ]
     },
 )
