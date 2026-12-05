@@ -71,3 +71,13 @@ def test_every_camera_stays_above_the_floor_in_stair_mode():
     g = sv.posture(pts, GATE["stair_pitch_rad"], GATE["stair_origin_m"])
     low = {n: round(float(h), 2) for n, h in zip(cams, g[:, 2], strict=True) if h < 0.15}
     assert not low
+
+
+def test_the_core_brakes_as_sahara_does():
+    """b14n (campus5, 5 Dec): with decel_mps2 1.0 the core stopped the chair for things 1.8 m off
+    at full speed; SAHARA on its wheels stands still within 0.04 m from 1 m/s (Gazebo, measured).
+    The stop distance at top speed is the reaction's travel and the braking: well under a metre."""
+    core = yaml.safe_load((PKG / "config" / "sahara_core.yaml").read_text())["mana_core"]
+    p = core["ros__parameters"]
+    v = p["top_mps"]
+    assert v * p["reaction_s"] + v * v / (2.0 * p["decel_mps2"]) < 0.6

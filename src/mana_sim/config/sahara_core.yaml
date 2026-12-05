@@ -5,11 +5,15 @@ mana_core:
     use_sim_time: true
     # ground and obstacle reports from behind are read while it reverses (mana_core/two_way.py)
     rear_sensors: true
-    # SAHARA's top speed on wheels (sahara_controller max_linear_speed); the reaction is the
-    # simulated chair's, the deceleration the tracks' plugin limit. Neither is measured on SAHARA
+    # SAHARA's top speed on wheels (sahara_controller max_linear_speed). Braking measured in
+    # Gazebo (stairs.sdf's open floor, the controller sent 0, 2 runs each): from 0.98 and 1.00 m/s
+    # it stood still within 0.04 m, slowing 0.06 to 0.07 s after the 0; from 0.5 m/s within
+    # 0.03 m. That is 12 m/s2: decel_mps2 is set below it. On the tracks (0.15 m/s at most) the
+    # plugin's limit of 1 m/s2 brakes within 0.011 m. reaction_s is MANA's loop (3D camera frame,
+    # core and gate ticks at 10 to 20 Hz, the controller's 0.07 s), not measured as a whole
     top_mps: 1.0
     reaction_s: 0.5
-    decel_mps2: 1.0
+    decel_mps2: 10.0
     switch_s: 4.0  # the arms take about 3.5 s to change mode: keep equal to depth_node's
     ground_sensors: 2  # a camera and a 3D camera, each way
     depth_required: true
