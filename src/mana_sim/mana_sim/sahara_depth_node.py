@@ -60,6 +60,7 @@ class SaharaDepthNode(DepthNode):
         height = p("stair_camera_height_m", 0.552)
         pitch = p("stair_camera_pitch_rad", 1.4)
         self.shift_m = p("stair_shift_m", 0.975)
+        self.tip_m = p("stair_tip_m", 1.425)
         self.offset_rad = p("stair_pitch_offset_rad", -0.8)
         low = p("stair_min_range_m", -0.3)
         high = p("stair_max_range_m", 3.0)
@@ -88,6 +89,7 @@ class SaharaDepthNode(DepthNode):
         self.drop_came = False  # the drop being read was read away from the blind zone first
         self.level_since = None  # the chair has been level since (now_s), for drop_came
         self.travelled_m, self.position = 0.0, None  # along the path, from odom
+        self.odom_at = math.nan  # the last odometry message's time
         self.top_at_m = math.nan  # travelled_m where the last riser read lies: the top nosing
         self.ground = _Out(self.ground, self.correct_ground)
         self.obstacle = _Out(self.obstacle, self.correct_obstacle)
@@ -117,12 +119,22 @@ class SaharaDepthNode(DepthNode):
 
     def on_odom(self, m: Odometry) -> None:
         """How far the chair has gone, along its path, whichever way: where the top is is told
-        by the last riser read, then the way travelled since."""
+        by the last riser read, then the way travelled since. A step further than the chair can
+        go between two messages (its top speed, and ODOM_JUMP_M) is a jump, not travel: a reset,
+        or a slip near the top. It is not counted, and where the top is is forgotten, so that a
+        drop there is sent as one (#401 review)."""
         super().on_odom(m)
         here = (m.pose.pose.position.x, m.pose.pose.position.y)
+        stamp = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        at = stamp if stamp > 0.0 else self.now_s()
         if self.position is not None:
-            self.travelled_m += math.dist(self.position, here)
-        self.position = here
+            step = math.dist(self.position, here)
+            top = sahara.TRACKS_TOP if self.stair else sahara.WHEELS_TOP
+            if not step <= top * max(0.0, at - self.odom_at) + sahara.ODOM_JUMP_M:
+                self.top_at_m = math.nan
+            else:
+                self.travelled_m += step
+        self.position, self.odom_at = here, at
 
     def now_s(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
@@ -155,6 +167,7 @@ class SaharaDepthNode(DepthNode):
                 m.seen_to_m,
                 self.slope,
                 self.travelled_m - self.top_at_m,
+                self.tip_m,
             )
         ):
             m.ground, m.trust = GroundReport.UNKNOWN, 0.0
