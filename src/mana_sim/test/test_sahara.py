@@ -57,7 +57,38 @@ def test_stair_mode_s_lean_is_not_a_slope():
     assert not sahara.arms_moving(sahara.climb_share(-0.001))
     assert not sahara.arms_moving(sahara.climb_share(2.0))
     assert sahara.rear_depth_reads(0.0) and not sahara.rear_depth_reads(0.5)
-    assert not sahara.rear_depth_reads(1.0)
+    assert sahara.rear_depth_reads(1.0)  # with Stair mode's settings (sahara_depth_node)
+
+
+def test_the_rear_depth_camera_in_stair_mode_follows_from_its_mount_and_the_lean():
+    ahead, height, pitch = sahara.stair_camera(CONFIG, "rear_depth_link")
+    assert (ahead, height, pitch) == pytest.approx((-1.425, 0.551, 1.4), abs=0.002)
+    params = sahara.rear_stair_settings(CONFIG)
+    assert params["stair_shift_m"] == pytest.approx(0.975, abs=0.002)
+    assert params["stair_reach_m"] == pytest.approx(1.425, abs=0.002)
+    assert params["stair_pitch_offset_rad"] == -CONFIG["chair"]["stair_lean_rad"]
+    assert params["stair_min_obstacle_m"] > 0.2  # a riser of the stairs is no obstacle there
+    # the front one looks up there: it has no Stair settings
+    assert sahara.stair_camera(CONFIG, "depth_link")[2] < 0.0
+
+
+@pytest.mark.parametrize(
+    "drop, distance, seen, slope, hidden",
+    [
+        (0.5, 0.0, 2.5, -0.55, True),  # the landing under the camera, near the top of the flight
+        (1.4, 0.0, 2.5, -0.55, False),  # deeper than the landing can be below the nosings' line
+        (0.5, 0.3, 2.5, -0.55, False),  # seen further on, not in the blind zone
+        (0.5, 0.0, 0.5, -0.55, False),  # no ground running on past it
+        (0.1, 0.0, 2.5, 0.0, False),  # on level ground
+        (0.1, 0.0, 2.5, -0.2, False),  # on a ramp
+        (0.5, 0.0, 2.5, 0.55, False),  # nose up the other way: going down
+        (math.nan, 0.0, 2.5, -0.55, False),  # of unknown depth
+    ],
+)
+def test_only_the_landing_at_the_top_of_a_flight_is_not_told_as_a_drop(
+    drop, distance, seen, slope, hidden
+):
+    assert sahara.landing_under_camera(drop, distance, seen, slope, 1.425) is hidden
 
 
 def update(modes, times, request, command, speed, slope=0.0):

@@ -155,11 +155,12 @@ def launch_setup(context):
         ],
     )
     rear = Node(
-        package="mana_perception",
-        executable="depth_node",
+        package="mana_sim",
+        executable="sahara_depth_node",
         name="mana_depth_ground_rear",
         output="screen",
-        # the same reader; the SAHARA node marks its reports as seen behind and passes them on.
+        # the same reader, with a second set of settings for Stair mode (sahara_depth_node); the
+        # SAHARA node marks its reports as seen behind and passes them on.
         # Which way is open is only asked about the way ahead
         remappings=[
             ("depth/image", "rear/depth/image"),
@@ -172,6 +173,7 @@ def launch_setup(context):
         parameters=[
             {
                 **sahara.depth_settings(config, "rear_depth_link"),
+                **sahara.rear_stair_settings(config),
                 "floor_noise_per_m2": 0.0,
                 "switch_s": 4.0,
                 **sim,
