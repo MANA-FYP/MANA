@@ -277,6 +277,8 @@ class Monitor:
         and only when asked for no more than the crawl; and a close face lost from sight holds."""
         if self.close.blind is not None:
             return "a close face went out of sight"
+        if speed_limit > self.lim.crawl and self.close.let_go(now):
+            return "faster than the crawl just after a held face was let go"
         static = self.close.credited if speed_limit <= self.lim.crawl else set()
         held = self.obstacles
         self.obstacles = {s: o for s, o in held.items() if s not in static}
@@ -299,7 +301,12 @@ class Monitor:
         g = self.ground.get(Source.DEPTH_CAMERA)  # how far it measured the ground, from the front
         ahead = min(self.mount.ahead_of_sensor(Source.DEPTH_CAMERA, m, False) for m in Mode)
         level = g is not None and self._fresh(g, now) and g.ground in (Ground.FLAT, Ground.RAMP)
-        self.close.update(now, (g.stamp, g.seen_to_m - ahead) if level else None)  # as the core
+        if level:  # as the core
+            self.close.update(now, (g.stamp, g.seen_to_m - ahead, g.clear_m - ahead))
+        else:
+            self.close.update(now)
+        if stop:  # as the core: the crawl after a face let go counts from moving
+            self.close.stopped(now)
         if asking:
             self.asked_at = now
         if stop:  # a stop is as cautious as it gets, whatever speed comes with it

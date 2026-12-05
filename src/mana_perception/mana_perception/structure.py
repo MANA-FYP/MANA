@@ -416,6 +416,48 @@ def face_m(
     return float(np.max(y[on]) - np.min(y[on])) if on.any() else 0.0
 
 
+# clear_m: the planes across the way it looks at, this far apart, the strips across the device's
+# width each must be seen through at every plane, and how far past the device's front it looks
+CLEAR_STEP_M, CLEAR_STRIP_M, CLEAR_REACH_M = 0.05, 0.05, 1.0
+CLEAR_RAYS = 8000  # the most rays it follows: every so many when there are more
+
+
+def clear_m(pts: tuple, settings: Settings = DEFAULTS) -> float:
+    """How far ahead of the camera the device's whole swept width (device_width_m, no margins) is
+    seen clear, from its front (body_m) out to CLEAR_REACH_M past it. At each plane across the way,
+    CLEAR_STEP_M apart, every CLEAR_STRIP_M strip of the width needs min_points rays that cross the
+    plane in it and go on past it, and nothing may stand in the width (above min_height, below
+    clearance_m) up to there. A strip no ray goes through (out of view, hidden behind something, or
+    no reading: a door leaf too close to read) is not clear. The distance to the first plane that
+    is not, from the camera: body_m when the first is not. Unlike depth.Reading.seen_to_m, the
+    median of a strip down the middle, ground seen through a gap narrower than the device does not
+    count (review of #398: a lift door open 0.5 to 0.7 m read as level ground to 3 m)."""
+    st = settings
+    ahead, left, height = pts[0], pts[1], pts[2]
+    half, front = st.device_width_m / 2.0, st.body_m
+    if front <= 0.0:
+        return 0.0  # the planes would start at the camera: nothing can be seen through there
+    noise = np.maximum(st.min_height_m, st.noise_per_m2 * ahead**2)
+    stand = (np.abs(left) <= half) & (ahead >= front) & (height > noise)
+    stand &= height <= st.clearance_m
+    block = float(ahead[stand].min()) if stand.any() else math.inf
+    rays = (ahead > front) & (np.abs(left) * front <= half * ahead)  # may cross the width
+    stride = max(1, int(np.count_nonzero(rays)) // CLEAR_RAYS)  # every so many, for the time
+    ahead, slope = ahead[rays][::stride], (left[rays] / ahead[rays])[::stride]
+    n = math.ceil(2.0 * half / CLEAR_STRIP_M - 1e-9)
+    planes = front + CLEAR_STEP_M * np.arange(math.ceil(CLEAR_REACH_M / CLEAR_STEP_M - 1e-9))
+    planes = planes[planes < block]
+    y = planes[:, None] * slope[None, :]  # where each ray crosses each plane
+    on = (ahead[None, :] > planes[:, None] + CLEAR_STEP_M) & (np.abs(y) <= half)  # and goes on
+    strip = np.minimum(np.floor((y + half) / CLEAR_STRIP_M).astype(int), n - 1)
+    cell = (np.arange(planes.size)[:, None] * n + strip)[on]
+    seen = np.bincount(cell, minlength=planes.size * n).reshape(planes.size, n).min(axis=1)
+    short = np.flatnonzero(seen < st.min_points)
+    if short.size:
+        return float(planes[short[0]])
+    return min(block, front + CLEAR_REACH_M)
+
+
 def find(
     depth: np.ndarray,
     cam: Camera,

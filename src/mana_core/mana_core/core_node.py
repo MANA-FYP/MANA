@@ -198,6 +198,7 @@ class CoreNode(Node):
                 m.distance_m,
                 m.step_height_m,
                 m.seen_to_m if m.seen_to_m > 0 else math.nan,  # 0 is a sender that never set it
+                clear_m=m.clear_m if m.clear_m > 0 else math.nan,
             )
         except ValueError:
             return self.ignore("ground report", m)

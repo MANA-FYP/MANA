@@ -259,12 +259,16 @@ class DepthNode(Node):
             step_height_m=r.step_height_m,
             seen_to_m=r.seen_to_m,
         )
+        roll = self.roll_now(now)
+        pts = structure.way_points(image, self.cam, pitch, roll)  # once, for all that reads them
+        # the device's whole width seen clear, not the ground through a narrower gap (core:
+        # a held face let go)
+        msg.clear_m = structure.clear_m(pts, self.structure)
         msg.header.frame_id = m.header.frame_id
         stamped = m.header.stamp.sec or m.header.stamp.nanosec
         # a frame stamped 0 (1970) would make the core drop every report as stale
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
-        roll = self.roll_now(now)
         # low things on the floor out to the side corridors: they block a corridor as anything
         # standing does, once seen in 3 of the last 5 frames (floor_hazard.Persist)
         # as far out as the furthest corridor lanes() looks at: a cable seen only part of the way
@@ -277,7 +281,6 @@ class DepthNode(Node):
             self.publish_cloud(a, y, b, msg.header.stamp)
         turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9, self.stopped)
         low_pts = None if seen is None else (a, y)
-        pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
         w = structure.lanes(
             image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned, pts=pts
         )
