@@ -80,12 +80,41 @@ def test_the_chair_is_found_from_the_stairwells_walls(true):
         assert abs(math.atan2(math.sin(fix[2] - yaw), math.cos(fix[2] - yaw))) < 0.02
 
 
+SAHARA_LIDAR = dict(mount=(0.775, 0.0, 0.0), rays=480, fov=math.radians(240))  # ahead of it
+RISER_2 = [((0.3, 12.4 - 0.28), (2.06, 12.4 - 0.28))]  # 0.22 m up, over the first step
+
+
+@pytest.mark.parametrize(
+    "true, sees_along",
+    [
+        ((2.0, 13.9, -math.pi / 2), False),  # in through the door (Gazebo, t14: no fix at all)
+        ((1.18, 13.4, -math.pi / 2), False),  # nose to the up flight
+        ((1.18, 8.3, math.pi / 2), False),  # the half landing, nose to the flight come up
+        ((1.18, 8.3, -math.pi / 2), True),  # and to its end wall
+        ((2.3, 8.3, 0.0), True),
+    ],
+)
+def test_a_lidar_that_looks_ahead_places_the_chair_by_the_walls_it_sees(true, sees_along):
+    """Where no end wall is in sight the place along the stairwell is not said (None): the
+    side walls still place the chair across and give its heading."""
+    room = walls(BOX, extra=RISER_2 + SPINE)
+    x, y, yaw = true
+    for seed in range(4):
+        _a, pts = scan(room, x, y, yaw, noise=0.01, seed=seed, **SAHARA_LIDAR)
+        fix = box_fix(pts, (x + 0.1, y - 0.1, yaw + 0.05), BOX)
+        assert fix is not None and abs(fix[0] - x) < 0.04
+        assert abs(math.atan2(math.sin(fix[2] - yaw), math.cos(fix[2] - yaw))) < 0.02
+        assert (fix[1] is not None) == sees_along
+        assert fix[1] is None or abs(fix[1] - y) < 0.04
+
+
 def test_no_fix_from_too_little():
     _a, pts = scan(walls(BOX), 2.0, 13.0, 0.3, range_max=0.5)  # nothing within range
     assert box_fix(pts, (2.0, 13.0, 0.3), BOX) is None
-    # a lidar that sees one wall only: a line fixes one coordinate, not both
+    # a lidar that sees one wall only: a line fixes one coordinate, the other is not said
     _a, pts = scan([((0.3, 6.3), (3.925, 6.3))], 2.0, 8.0, -math.pi / 2, fov=1.0)
-    assert box_fix(pts, (2.0, 8.0, -math.pi / 2), BOX) is None
+    fix = box_fix(pts, (2.0, 8.0, -math.pi / 2), BOX)
+    assert fix[0] is None and abs(fix[1] - 8.0) < 0.04
 
 
 # the lift, seen from its stop in the corridor (floor_graph.yaml): the door's panel 1.775 m

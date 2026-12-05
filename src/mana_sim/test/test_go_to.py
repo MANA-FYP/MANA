@@ -18,6 +18,7 @@ BACK_Y = LIFT["stop"]["y"] + LIFT["back_m"]  # the cabin's back wall
 OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = 12.0, 4.0, 1.5, 3.0
 WALLS = (15.0, 18.0)  # the corridor's two walls: a room or the stairwell is behind a door in one
 DOORS = {n.x for n in GRAPH.nodes.values() if n.kind == "door"} | {STAIRS["stop"]["x"]}
+UPSTAIRS = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, -math.pi / 2)
 SPEED = ("slower", "faster")  # the user's speed with MANA, a step: left out of the lists below
 
 
@@ -46,6 +47,7 @@ class Sim(Robot):
         self.loc_off = (0.0, 0.0)  # and its place this far out, everywhere
         self.landing_walls = False  # MANA stops the chair 0.94 m before a stairwell's wall
         self.lone_step = False  # backing to a flight, MANA takes its first riser for a lone step
+        self.no_end_walls = False  # the lidar sees neither end wall of the stairwell
         self.two_way = False  # MANA stops a backing chair 0.94 m before what is behind it
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
@@ -499,7 +501,8 @@ class Sim(Robot):
         assert math.hypot(gx - self.x, gy - self.y) < 0.6 and abs(wrap(gyaw - self.yaw)) < 0.35
         if self.tracks or self._flight() is not None or not self._in_stairwell():
             return None
-        return self.x, self.y, self.yaw
+        # no_end_walls: the lidar looks ahead only and sees neither end wall of the stairwell
+        return self.x, (None if self.no_end_walls else self.y), self.yaw
 
     def say(self, text, urgent=False):
         self.said.append(text)
@@ -773,6 +776,19 @@ def test_up_the_stairs_as_manas_gate_takes_each_flight():
     names = [name for _t, name in sim.commands if name not in SPEED]
     assert names == ["wheels", "automatic", "wheels", "automatic", "wheels", "automatic"]
     assert go.level == 1 and sim.phase == "drive" and sim.manual is None
+
+
+@pytest.mark.parametrize("goal, level, pose", [("room 205", 0, LOBBY), ("lobby", 1, UPSTAIRS)])
+def test_the_stairwells_end_walls_out_of_sight_the_chair_keeps_its_place_along_by_odometry(
+    goal, level, pose
+):
+    """Gazebo, run t14: nose to the flight the SAHARA lidar (ahead of the chair, 240 degrees)
+    sees the side walls and the risers, not the wall behind it: "I cannot find my place in
+    the stairwell". The walls it does see place it across and give its heading."""
+    go, sim = trip(goal, level=level, pose=pose, use=("stairs",), gate=True, auto_yes=True)
+    sim.no_end_walls = True
+    assert run(go, sim) == "arrived" and safe(sim)
+    assert go.reroutes == 0 and sim.flight_log
 
 
 def test_in_the_stairwell_manas_user_speed_is_at_its_lowest_and_put_back_after():

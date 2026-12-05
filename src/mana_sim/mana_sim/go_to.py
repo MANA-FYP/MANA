@@ -138,7 +138,7 @@ class Robot:
         it, between near_m and far_m ahead and half_width_m either side; None: no one wall."""
         return None
 
-    def box_fix(self, box: list[float], guess: tuple) -> tuple[float, float, float] | None:
+    def box_fix(self, box: list[float], guess: tuple) -> tuple | None:  # x or y None: not seen
         """Where the chair is in a room with straight walls (the stairwell), from the lidar and
         a guess (x, y, yaw); None: not to be told now."""
         raise NotImplementedError
@@ -893,12 +893,13 @@ class GoTo:
             self.robot.command("yes")
 
     def _fix(self, c: dict, tries: int = 20):
-        """Place the chair from the stairwell's walls (level, on wheels)."""
+        """Place the chair from the stairwell's walls (level, on wheels). Along or across the
+        stairwell where no wall is in the lidar's sight, it stays where the odometry has it."""
         for _ in range(tries):
             guess = self._here() or self.robot.pose()
             fix = self.robot.box_fix(c["box"], guess) if guess is not None else None
             if fix is not None:
-                self._place(*fix)
+                self._place(*(g if v is None else v for v, g in zip(fix, guess, strict=True)))
                 return True
             yield
         return False

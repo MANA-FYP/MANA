@@ -103,8 +103,10 @@ def box_fix(points, guess, box, search_m: float = 0.6, search_rad: float = 0.35)
     """The chair's (x, y, yaw) in a room whose walls are the rectangle box = [x0, x1, y0, y1],
     from the lidar's points and a guess good to search_m and search_rad (the odometry). The
     heading is the one that makes the points fall into the straightest lines along x and y; the
-    position, the one that puts most points on the four walls. None: too few points on walls
-    to say (a flight's risers and an open door are in the scan too, so the walls must win)."""
+    position, the one that puts most points on the walls. x or y is None where neither wall
+    across that way is in the scan (a lidar that looks ahead, nose to a flight, sees the side
+    walls and not the end wall behind it); None: too few points on any wall to say (a flight's
+    risers and an open door are in the scan too, so the walls must win)."""
     pts = points[np.isfinite(points).all(axis=1)]
     if len(pts) < 40:
         return None
@@ -141,6 +143,8 @@ def box_fix(points, guess, box, search_m: float = 0.6, search_rad: float = 0.35)
 
     x, nx = along(px, x0, x1, gx)
     y, ny = along(py, y0, y1, gy)
-    if x is None or y is None or nx < 15 or ny < 10:
+    x = x if nx >= 15 else None
+    y = y if ny >= 10 else None
+    if x is None and y is None:
         return None
     return x, y, math.atan2(math.sin(yaw), math.cos(yaw))
