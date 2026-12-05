@@ -190,6 +190,9 @@ class Way:
     right_m: float
     left_shift_m: float = 0.0
     right_shift_m: float = 0.0
+    # a move looked at, on either side, went into a corridor whose floor was not seen: with no move
+    # found, a way round may still be there (floor_hazard.label)
+    round_unseen: bool = False
 
 
 SHIFT_STEP_M = 0.1  # the moves looked at
@@ -319,15 +322,18 @@ def lanes(
     steps = max(1, round(width / SHIFT_STEP_M))
     step = width / steps
 
+    unseen = []  # moves whose corridor was not seen (NaN): neither free nor blocked
+
     def moves_with(s: Settings, wide: bool) -> list[float]:
         moves = []
         for side, full in ((1.0, left_m), (-1.0, right_m)):
-            free = [i * step for i in range(1, math.floor(SHIFT_MAX * steps + 1e-9) + 1)]
-            free = [
-                m
-                for m in free
-                if (full if abs(m - width) < 1e-9 and not wide else lane(side * m, s)) == math.inf
-            ]
+            free = []
+            for m in [i * step for i in range(1, math.floor(SHIFT_MAX * steps + 1e-9) + 1)]:
+                d = full if abs(m - width) < 1e-9 and not wide else lane(side * m, s)
+                if d == math.inf:
+                    free.append(m)
+                elif math.isnan(d):
+                    unseen.append(side * m)
             least = most = free[0] if free else 0.0
             for m in free[1:]:  # the free moves from the least on, while free one after another
                 if m - most > width / steps + 1e-9:
@@ -346,7 +352,7 @@ def lanes(
         moves = moves_with(replace(st, margin_m=st.pass_margin_m), True)
     if not any(moves):
         moves = moves_with(st, False)
-    return Way(left_m, ahead_m, right_m, moves[0], moves[1])
+    return Way(left_m, ahead_m, right_m, moves[0], moves[1], bool(unseen))
 
 
 def _pct(a: np.ndarray, q: float) -> float:

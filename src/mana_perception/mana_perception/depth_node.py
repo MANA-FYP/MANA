@@ -304,14 +304,11 @@ class DepthNode(Node):
         self.way.publish(way)
         low = self.floor_seen.see(floor_hazard.nearest(a, y, b, self.floor))
         if low is not None and (found is None or low.distance_m < found.distance_m):
-            # across the whole corridor and no move to either side gets round it: a cable or a
-            # hose across the path, said as such (the stop is the core's, as for anything else)
+            # across the whole corridor, no move to either side gets round it and every move looked
+            # at was seen blocked: a cable or a hose across the path, said as such (the stop is the
+            # core's, as for anything else; floor_hazard.label)
             across = floor_hazard.spans(y[a <= low.distance_m + 0.3], self.floor)
-            label = (
-                floor_hazard.ACROSS
-                if across and not (w.left_shift_m or w.right_shift_m)
-                else floor_hazard.LABEL
-            )
+            label = floor_hazard.label(across, w)
             found = structure.Obstacle(low.distance_m, label, low.height_m, low.bearing_rad)
         if found is not None:  # the core keeps one report per source: the nearer of the two
             block = ObstacleReport(
