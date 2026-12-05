@@ -37,7 +37,14 @@ from std_msgs.msg import Int32, String
 from mana_core import decision as d
 from mana_core import steer, two_way
 from mana_core.baseline import BaselineController
-from mana_core.messages import SAID_AS, Message, MessageQueue, WayTeller, direction
+from mana_core.messages import (
+    SAID_AS,
+    Message,
+    MessageQueue,
+    WayTeller,
+    direction,
+    named_reason,
+)
 from mana_core.mobility import Supervisor
 from mana_core.monitor import Monitor
 from mana_msgs.msg import (
@@ -113,6 +120,7 @@ class CoreNode(Node):
         else:
             self.monitor = Monitor(limits, mount)
         self.last_reason = None
+        self.named = None  # (the core's reason, the reason with a name): tick
         self.held_since = None  # when the slow-down line began to wait for a side (tick)
         path = self.declare_parameter("report_log", "").value
         self.report_log = open(path, "w", buffering=1) if path else None  # noqa: SIM115
@@ -432,6 +440,18 @@ class CoreNode(Node):
                     priority=d.Priority.URGENT,
                 )
                 self.overrides.publish(Int32(data=self.monitor.overrides))
+        # what is in the way by its name, where the detector names it and a range sensor has it
+        # there (messages.named_reason): kept while the reason stays, so the name does not flicker
+        # with the detector's frames. The checks below use the reason as the core gave it
+        said = dec.reason
+        if not behind and self.controller == "mana":
+            said = named_reason(self.core, dec.reason, now.nanoseconds / 1e9)
+            if said != dec.reason:
+                self.named = (dec.reason, said)
+            elif self.named is not None and self.named[0] == dec.reason:
+                said = self.named[1]
+            else:
+                self.named = None
         if behind:  # the words only: the core's own decision and what it asked stay as they are
             if not dec.stop and dec.reason in UNWATCHED and self.core._depth_missing():
                 dec = replace(dec, reason=NOTHING_BEHIND, priority=d.Priority.WARNING)
@@ -440,7 +460,7 @@ class CoreNode(Node):
             mode=int(dec.mode),
             stop=dec.stop,
             speed_limit=dec.speed_limit,
-            reason=dec.reason,
+            reason=said if not behind else dec.reason,
             steer=side,
             steer_m=self.steer.shift if side else 0.0,
             behind=behind,
@@ -459,18 +479,19 @@ class CoreNode(Node):
         # a tick or two, not more: with the corridors flickering between a side and clear, the
         # side was "about to be told" for 2 s and "Obstacle ahead, slowing down" was never said
         # while the decision showed it (game, campus5, cross_r3, 5 Dec)
-        if hold and dec.reason != self.last_reason:
+        if hold and out.reason != self.last_reason:
             self.held_since = self.held_since if self.held_since is not None else seconds
             hold = seconds - self.held_since < STEER_HOLD_S
         else:
             self.held_since = None
-        if dec.reason != self.last_reason and not hold:
+        said = out.reason
+        if said != self.last_reason and not hold:
             speak = dec.priority >= d.Priority.WARNING
             if not (side and dec.reason in STEER_SAYS):  # the steer line says it (on_way)
-                self.queue.push(Message(dec.reason, dec.priority, speak, seconds), seconds)
-            self.last_reason = dec.reason
+                self.queue.push(Message(said, dec.priority, speak, seconds), seconds)
+            self.last_reason = said
             self.get_logger().info(
-                f"t={seconds:.2f} reason={dec.reason!r} stop={dec.stop} "
+                f"t={seconds:.2f} reason={said!r} stop={dec.stop} "
                 f"speed={dec.speed_limit:.2f} mode={dec.mode.name}"
             )
         if self.directions:

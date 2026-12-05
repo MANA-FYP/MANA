@@ -312,6 +312,42 @@ def test_no_move_is_told_to_the_side_where_the_all_round_view_sees_the_thing(ros
     assert steer.LEFT not in sides and not any("move left" in m.text for m in messages)
 
 
+def test_a_person_the_lidar_also_has_is_named_in_the_reason_sent_and_said(ros):
+    """The detector names a person and the lidar has an obstacle where they are: the host's reason
+    and the spoken line say "Person ahead, stopping" (messages.named_reason), as on the game's a1
+    the HUD and the speech said "Obstacle ahead" for a person, a cable and a bottle alike."""
+    from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages, drives = [], []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    seen = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    ground = probe.create_publisher(GroundReport, "ground", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end and not (
+        any(m.text == "Person ahead, stopping" for m in messages) and any(x.stop for x in drives)
+    ):
+        now = core.get_clock().now().to_msg()
+        for source, label in ((ObstacleReport.DETECTOR, "person"), (ObstacleReport.LIDAR, "")):
+            o = ObstacleReport(source=source, distance_m=0.6, label=label, trust=0.9)
+            o.header.stamp = now
+            seen.publish(o)
+        g = GroundReport(source=GroundReport.DEPTH_CAMERA, ground=GroundReport.FLAT, trust=0.9)
+        g.seen_to_m, g.header.stamp = 3.0, now
+        ground.publish(g)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+    stops = [x for x in drives if x.stop]
+    assert stops and stops[-1].reason == "Person ahead, stopping"
+    assert any(m.text == "Person ahead, stopping" for m in messages)
+    assert not any(m.text == "Obstacle ahead, stopping" for m in messages)
+
+
 def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
     """Both side corridors blocked, but the 3D camera found that 0.5 m to the right frees the
     way (WayReport.right_shift_m): the side is told, the host gets it and how far over."""

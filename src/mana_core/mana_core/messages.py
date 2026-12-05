@@ -14,7 +14,7 @@ not URGENT is said after the one before it has finished.
 import math
 from dataclasses import dataclass
 
-from mana_core.decision import BESIDE, PASSING, STEPS, DecisionCore, Ground, Priority
+from mana_core.decision import BESIDE, PASSING, STEPS, DecisionCore, Ground, Priority, Source
 
 DECISION = "decision"
 DIRECTION = "direction"
@@ -200,6 +200,46 @@ def metres(distance_m: float) -> str:
 # Labels said otherwise than they are written. The 3D camera's "narrow opening" is a gap narrower
 # than the device (mana_perception.structure): said as written it sounds like a way through.
 SAID_AS = {"narrow opening": "gap too narrow"}
+
+
+# the obstacle reasons that can carry the name of what is in the way (named_reason)
+NAMEABLE = ("Obstacle ahead, stopping", "Obstacle ahead, slowing down")
+# a detector's thing and a range sensor's obstacle within this of each other are the same thing
+CONFIRM_M = 0.5
+# labels that name no class (the detector's own GENERIC, the 3D camera's labels)
+UNNAMED = frozenset(
+    {"", "obstacle", "wall", "overhang", "narrow opening", "something on the floor"}
+    | {"something low across the path"}
+)
+
+
+def named_reason(core: DecisionCore, reason: str, now: float) -> str:
+    """An obstacle reason with the name of what is in the way, when the object detector names it
+    and a range sensor (3D camera, lidar, all-round view) has an obstacle where it is: "Person
+    ahead, stopping" in place of "Obstacle ahead, stopping". The detector's thing must be the
+    nearest obstacle (within CONFIRM_M), so the name is that of what stops the device. Otherwise,
+    and for any other reason, the reason as it is. A person, a cable and a bottle were all
+    "Obstacle ahead" (game, campus5, 5 Dec). Distances are compared from the device's front."""
+    if reason not in NAMEABLE:
+        return reason
+    lim = core.limits
+    front = {
+        src: core.from_front_m(src, r.distance_m)
+        for src, r in core.obstacles.items()
+        if r.trust >= lim.min_trust
+        and 0.0 <= now - r.stamp <= lim.max_age_s
+        and r.label not in PASSING
+        and math.isfinite(r.distance_m)
+    }
+    seen = core.obstacles.get(Source.DETECTOR)
+    if Source.DETECTOR not in front or seen.label.lower() in UNNAMED:
+        return reason
+    at = front[Source.DETECTOR]
+    ranged = [x for src, x in front.items() if src not in (Source.DETECTOR, Source.CAMERA)]
+    if at > min(front.values()) + CONFIRM_M or not any(abs(x - at) <= CONFIRM_M for x in ranged):
+        return reason
+    name = SAID_AS.get(seen.label, seen.label).removeprefix("floor ")
+    return name[:1].upper() + name[1:] + reason.removeprefix("Obstacle")
 
 
 def direction(core: DecisionCore, now: float) -> Message | None:
