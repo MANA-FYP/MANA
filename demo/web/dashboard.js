@@ -13,6 +13,7 @@ let lastHeard = null;
 let linesKey = "";
 let inputsKey = "";
 let voiceOn = true;   // the spoken message comes from the laptop, not the phone
+let simOn = false;    // --source sim: the SIMULATION badge and the faults chip
 
 function connect() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -41,6 +42,16 @@ function speak(text) {
 }
 
 function render(s) {
+  // the data is from Gazebo, not a phone (--source sim): the badge, and which faults are on
+  const sim = s.sim;
+  if (!!sim !== simOn) {
+    simOn = !!sim;
+    $("simBadge").hidden = !simOn;
+    if (simOn) {
+      setText($("subtitle"), "Live data from the simulation, through the middleware, into the decision layer");
+      setText($("camEmpty"), "Waiting for the simulation camera.");
+    }
+  }
   // header chips: rebuilt only when their text changes
   const active = s.sensors.filter((x) => x.state === "active").length;
   const link = LINK_TEXT[s.link.state] || LINK_TEXT.unknown;
@@ -52,7 +63,8 @@ function render(s) {
     chip("Detector " + (m.detector ? "on" : "off"), m.detector ? "" : "off") +
     chip("Voice model " + (m.speech ? "on" : "off"), m.speech ? "" : "off") +
     chip("Stairs model " + (m.classifier ? "on" : "off"), m.classifier ? "" : "off") +
-    chip("Depth model " + (m.depth ? "on" : "off"), m.depth ? "" : "off");
+    chip("Depth model " + (m.depth ? "on" : "off"), m.depth ? "" : "off") +
+    (sim ? chip("Faults: " + (sim.faults || "none"), sim.faults && sim.faults !== "none" ? "bad" : "off") : "");
   if (chips !== chipsKey) { chipsKey = chips; $("chips").innerHTML = chips; }
 
   updateTiles($("inputs"), s.sensors);

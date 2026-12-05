@@ -15,3 +15,6 @@ string label            # detector class, for example "person"; empty when the t
 float32 distance_m
 float32 bearing_rad     # angle from straight ahead, positive to the left (REP 103)
 bool behind             # true: behind the device, as in GroundReport
+# how long the straight face is that the nearest return lies on (a wall, the wall beside a door
+# frame), as its 3D camera or lidar measured it; 0 when not on one or not measured (a person, a pole)
+float32 surface_m

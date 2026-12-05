@@ -133,12 +133,18 @@ def build_app(
     door_hardware=None,
     floor=None,
     depth_glare=False,
+    also_detector=None,
 ) -> web.Application:
     """key: what a request must carry (demo.access); None for none, as in the tests."""
     checks = [no_cache] if key is None else [access.middleware(key), no_cache]
     app = web.Application(client_max_size=16 * 1024 * 1024, middlewares=checks)
     app["mw"] = mw or Middleware()
     app["detector"], app["classifier"], app["recognizer"] = detector, classifier, recognizer
+    # a second detector run on each frame, its new boxes added (--also-weights, #381), or None
+    app["also_detector"] = also_detector
+    # with --source sim: what the dashboard is told about the simulation (demo.ros_core fills it
+    # in), else None and the snapshot says nothing of it
+    app["sim_view"] = None
     app["listener"] = listener  # sirens and horns on the microphone (demo.sounds), or None
     app["frame_ms"] = frame_ms  # told to the phone: how often to send a camera frame
     app["door_hardware"] = door_hardware  # door parts (vision.Detector) or None
@@ -583,6 +589,9 @@ def analyse(app: web.Application, jpeg: bytes, now: float) -> None:
     if app["detector"] is not None:
         started = mw.clock()
         detections, w, h = app["detector"].detect(jpeg)
+        if app.get("also_detector") is not None:  # a second detector: only its new boxes added
+            more, _, _ = app["also_detector"].detect(jpeg)
+            detections = [*detections, *vision.new_detections(detections, more)]
         if app.get("floor") is not None:  # beside the detector, under labels of its own
             detections = [*detections, *app["floor"].detect(jpeg)]
         mw.latency["detector_ms"] = round((mw.clock() - started) * 1000, 1)
@@ -1250,6 +1259,7 @@ async def evidence(request: web.Request) -> web.Response:
 def models_status(app: web.Application) -> dict:
     return {
         "detector": app["detector"] is not None,
+        "second detector": app["also_detector"] is not None,
         "classifier": app["classifier"] is not None,
         "speech": app["recognizer"] is not None,
         "depth": app["depth_model"] is not None,
@@ -1320,6 +1330,8 @@ async def broadcast(app: web.Application) -> None:
     snap["frame"] = {"seq": app["frame"]["seq"], "w": app["frame"]["w"], "h": app["frame"]["h"],
                      "boxes": app["frame"]["boxes"]}  # fmt: skip
     snap["depth"] = app["depth"].get("view")
+    if app["sim_view"] is not None:  # --source sim: the dashboard shows the badge and the faults
+        snap["sim"] = dict(app["sim_view"])
     state = {"type": "state", "sensors": snap["sensors"], "decision": snap["decision"],
              "link": snap["link"], "position": snap["position"],
              "manual": snap["manual"], "models": snap["models"],
@@ -1400,6 +1412,10 @@ def main(argv=None) -> None:
     p.add_argument("--host", default="127.0.0.1", help="the phone arrives through the USB cable")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--weights", default="yolo26n.pt", help="object detector weights (Ultralytics)")
+    p.add_argument("--also-weights", metavar="MODEL",
+                   help="a second detector run on each frame beside --weights, only its new boxes "
+                        "added: the YOLO26 fine-tuned on SANPO beside the open-vocabulary one "
+                        "(#381). Each frame then costs both detectors' time")  # fmt: skip
     p.add_argument("--imgsz", type=int, default=416, help="detector input size; 640 finds more")
     p.add_argument(
         "--frame-ms",
@@ -1501,6 +1517,9 @@ def main(argv=None) -> None:
     except FileExistsError:
         p.error(f"{a.record} already has a recording: give a new folder")
     detector = None if a.no_detector else vision.Detector.load(a.weights, a.imgsz)
+    also = None
+    if a.also_weights and detector is not None:
+        also = vision.Detector.load(a.also_weights, a.imgsz)
     classifier = vision.GroundClassifier.load(a.stairs_model) if a.stairs_model else None
     if a.stairs_seg:
         classifier = vision.StairSegmenter.load(a.stairs_seg)
@@ -1541,6 +1560,7 @@ def main(argv=None) -> None:
         door_hardware=vision.Detector.load(a.door_hardware, a.imgsz) if a.door_hardware else None,
         glass=vision.GlassSegmenter.load(a.glass_seg) if a.glass_seg else None,
         floor=fh.FloorHazards.load(a.floor_weights) if a.floor_weights else None,
+        also_detector=also,
     )
     if a.record:
         print(f"recording the phone into {a.record}")

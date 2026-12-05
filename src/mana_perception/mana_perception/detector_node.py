@@ -14,6 +14,11 @@ Topics (remap them to the camera's):
   obstacle            mana_msgs/ObstacleReport, source DETECTOR; trust is the detector's confidence
                       times camera_trust_factor of the frame's brightness, as on the phone, so the
                       camera is trusted less in the dark
+  detector_frame      mana_msgs/ObstacleReport, one for every frame looked at: the nearest obstacle
+                      whose name is not a fixed thing (FIXED), or no label and an infinite
+                      distance when there is none; trust as above, or the brightness factor
+                      alone. The core's close approach to walls reads it alone, to know that the
+                      detector is looking and that it names no person nearby (#398)
 
 Parameters:
   weights         Ultralytics weights (default yolo26n.pt, pretrained on COCO). yoloe-26n-mana.pt
@@ -47,6 +52,8 @@ Parameters:
                   "litter", where their box meets the floor
 """
 
+import math
+
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -55,6 +62,10 @@ from sensor_msgs.msg import CameraInfo, Image
 
 from mana_msgs.msg import ObstacleReport
 from mana_perception import detection, floor_hazards, glass
+
+# names of things that never move by themselves, as mana_core's decision.STATIONARY: any other
+# name in a frame keeps the core's full stop distance (detector_frame)
+FIXED = ("wall", "door", "stairs", "pole")
 
 
 class DetectorNode(Node):
@@ -91,6 +102,7 @@ class DetectorNode(Node):
         self.create_subscription(CameraInfo, "camera/camera_info", self.on_info, 10)
         self.create_subscription(Image, "camera/image", self.on_image, 10)
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
+        self.frame = self.create_publisher(ObstacleReport, "detector_frame", 10)
 
     def on_info(self, m: CameraInfo) -> None:
         if m.k[0] > 0 and m.k[4] > 0:
@@ -130,10 +142,11 @@ class DetectorNode(Node):
             obstacles = [*obstacles, pane]
         floor = self.on_floor(image, m.width, m.height, fy, hfov)
         obstacles = sorted([*obstacles, *floor], key=lambda o: o.distance_m)
+        light = detection.camera_trust_factor(detection.brightness(image))
+        self.send_frame(m, now, light, [o for o in obstacles if o.label not in FIXED])
         if not obstacles:
             return
         nearest = obstacles[0]
-        light = detection.camera_trust_factor(detection.brightness(image))
         msg = ObstacleReport(
             trust=float(nearest.confidence * light),
             source=ObstacleReport.DETECTOR,
@@ -145,6 +158,30 @@ class DetectorNode(Node):
         stamped = m.header.stamp.sec or m.header.stamp.nanosec
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.obstacle.publish(msg)
+
+    def send_frame(self, m: Image, now, light: float, named: list) -> None:
+        """detector_frame: this frame was looked at, and the nearest thing in it that is not a
+        fixed thing (a pole or a door nearer must not hide a person behind it), or nothing."""
+        if named:
+            o = named[0]
+            msg = ObstacleReport(
+                trust=float(o.confidence * light),
+                source=ObstacleReport.DETECTOR,
+                label=o.label,
+                distance_m=float(o.distance_m),
+                bearing_rad=float(o.bearing_rad),
+            )
+        else:
+            msg = ObstacleReport(
+                trust=float(light),
+                source=ObstacleReport.DETECTOR,
+                distance_m=math.inf,
+                bearing_rad=math.nan,
+            )
+        msg.header.frame_id = m.header.frame_id
+        stamped = m.header.stamp.sec or m.header.stamp.nanosec
+        msg.header.stamp = m.header.stamp if stamped else now.to_msg()
+        self.frame.publish(msg)
 
     def glass_ahead(self, image, width, height, fy, hfov) -> detection.Obstacle | None:
         """Glass in the path as an obstacle, or None (see mana_perception.glass)."""
