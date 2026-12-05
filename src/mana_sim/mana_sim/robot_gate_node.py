@@ -40,7 +40,7 @@ import math
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist, Vector3
-from mana_core.decision import NARROW_PASSAGE
+from mana_core.decision import NARROW_PASSAGE, WALKER
 from mana_perception.depth import to_metres
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
@@ -245,7 +245,8 @@ class RobotGate(Node):
                 self.turn_walker = now
             ahead = sr.meeting(self.tracker.moving(), pose, self.fp, *motion, self.sst)
             if ahead < found.distance_m or (found.label and ahead <= self.sst.ahead_max_m):
-                found = sr.Report(ahead, 0.0, "")  # a walker coming into the path
+                # a walker coming into the path: never taken for a wall (CloseApproach)
+                found = sr.Report(ahead, 0.0, WALKER)
                 met = True
         self.walker_held = motion if met else None
         r = ObstacleReport()
