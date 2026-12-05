@@ -46,6 +46,7 @@ class Sim(Robot):
         self.loc_off = (0.0, 0.0)  # and its place this far out, everywhere
         self.landing_walls = False  # MANA stops the chair 0.94 m before a stairwell's wall
         self.lone_step = False  # backing to a flight, MANA takes its first riser for a lone step
+        self.two_way = False  # MANA stops a backing chair 0.94 m before what is behind it
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -178,6 +179,8 @@ class Sim(Robot):
             v = w = 0.0
         if self.mana().stop and v > 0:
             v = 0.0
+        if v < 0 and self.two_way and self._wall_behind() < 0.94:
+            v = 0.0  # MANA looks behind a backing chair too ("Obstacle behind, stopping")
         before = self._flight()
         y_was = self.y
         px, py = (
@@ -346,6 +349,14 @@ class Sim(Robot):
         if s < -0.5 and self.height != int(self.height):  # a half landing: its end wall
             out.append((y0 - ny) / s)
         return min(out)
+
+    def _wall_behind(self):
+        """In the corridor, across it: metres from the chair's rear to the wall behind it."""
+        if not (WALLS[0] < self.y < WALLS[1]) or abs(math.sin(self.yaw)) < 0.9:
+            return math.inf
+        if math.sin(self.yaw) > 0:
+            return self.y - self.p.rear_m - WALLS[0]
+        return WALLS[1] - (self.y + self.p.rear_m)
 
     def _riser_near(self):
         """On a landing, the chair's nose or rear within 0.7 m of a flight's first riser."""
@@ -705,6 +716,27 @@ def test_stopped_again_and_again_the_chair_is_never_in_the_doorway_as_the_door_s
         state = run(go, sim, seconds=3000)
         assert not sim.crushed, (every, held, shift, round(sim.t))
         assert state == "arrived" and at(sim, "room_205") and safe(sim), (every, held, shift)
+
+
+def test_a_lift_not_gone_into_is_called_again_from_where_the_chair_stands():
+    """Gazebo, 5 Dec (run t14): the chair gave the doorway up 0.2 m before it and tried to back
+    1 m to its stop in the corridor's middle; MANA, which looks behind a backing chair too,
+    held it ("Obstacle behind, stopping": the far wall 1.3 m behind), and the chair pushed
+    back against that for 35 s before it called again. Not in the doorway, it stays where it
+    is; in it, it backs just clear of the door."""
+    go, sim = trip("room 205", pose=(LIFT["stop"]["x"], LIFT["stop"]["y"], math.pi / 2))
+    sim.two_way = True
+    hold = {}
+
+    def each():  # MANA holds the chair for 14 s just before the doorway, once
+        if "t" not in hold and sim.level == 0 and DOOR_Y - 0.45 < sim.y + sim.p.front_m:
+            hold["t"] = sim.t
+            sim.stops = [(sim.t, sim.t + 14.0, "Obstacle ahead, stopping")]
+
+    assert run(go, sim, each=each) == "arrived" and safe(sim) and at(sim, "room_205")
+    first = next(t for t, text in go.events if text == "The lift is here. Going in")
+    again = next(t for t, text in go.events if text == "Calling the lift again")
+    assert again - first < 20.0 and go.reroutes == 0
 
 
 def test_a_lift_that_does_not_come_is_left_for_the_stairs():

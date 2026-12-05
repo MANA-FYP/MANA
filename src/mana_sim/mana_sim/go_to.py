@@ -634,7 +634,10 @@ class GoTo:
             if here is None:
                 raise Blocked(leg.connector, "I lost my place at the lift")
             self._place(*here)
-            yield from self._to(stop.x, stop.y, yaw)
+            if attempt == 0:
+                yield from self._to(stop.x, stop.y, yaw)
+            else:  # again from where it stands, clear of the door (MANA may not let it back)
+                yield from self._turn(yaw)
             yield from self._square(yaw, c["door_m"])
             self._note("Calling the lift" if attempt == 0 else "Calling the lift again")
             if (yield from self._board(leg.connector, c, stop, leg.level)):
@@ -680,7 +683,9 @@ class GoTo:
         r, p = self.robot, self.profile
         yaw, door = stop.yaw, c["door_m"]
         half = p.half_width_m + 0.08  # the chair's own lane through the doorway
-        if not (yield from self._door_opens(c, level, c["back_m"] - 0.5, half)):
+        # the look through the doorway: as far as the cabin's back wall, from where it stands
+        depth = c["back_m"] - self._along(stop, yaw) - 0.5
+        if not (yield from self._door_opens(c, level, depth, half)):
             raise Blocked(name, "The lift did not come, or its doorway is not clear")
         opened = r.now()
         self._note("The lift is here. Going in")
@@ -693,10 +698,14 @@ class GoTo:
         yield from self._line(*cabin, yaw, p.drive_mps, 30.0, stop=done)
         if rear_in():
             return True
-        # not in: straight back to the stop (no turning round before the door)
-        if self._along(stop, yaw) + p.front_m > door - 0.2:  # the nose is in the doorway
+        # not in. With the nose in the doorway: straight back, just clear of the door (no
+        # turning round before it, and no further: MANA looks behind a backing chair too, and
+        # the corridor's far wall is near). Before the doorway: it stays where it is
+        if back() > 0.0:
             self._note("Not in the lift in time. Backing out")
-        yield from self._line(stop.x, stop.y, yaw, -p.back_mps, 15.0)
+            clear = door - 0.3 - p.front_m
+            to = (stop.x + math.cos(yaw) * clear, stop.y + math.sin(yaw) * clear)
+            yield from self._line(*to, yaw, -p.back_mps, 15.0)
         return False
 
     def _alight(self, c: dict, stop, level: int, reported: float | None):
@@ -746,7 +755,8 @@ class GoTo:
         chair is clear of the door beyond it; back(): metres to back until it is clear on this
         side (0 or less: not in the doorway yet).
 
-        Not into the doorway without time for all of it twice over. In it, on while backing
+        Not into the doorway without time for all of it and a second more, at the speed MANA
+        lets the chair have there (it slows it between the jambs). In it, on while backing
         out would still be in time, but not standing there: held by MANA for 1.5 s, out
         again. At the last moment to back out: back out if MANA is holding
         the chair or the way on would take more than half the time there is; else on, to the
@@ -756,14 +766,21 @@ class GoTo:
         r, p = self.robot, self.profile
         on = [False]  # past the last moment to back out
         held = [None]  # since when MANA has been holding the chair in the doorway
+        was = [(r.now(), fwd())]  # for the speed MANA lets the chair have here
+        pace = [0.6 * v]
 
         def stop() -> bool:
             f, b = fwd(), back()
             if f <= 0.0:
                 return r.mana().stop
+            t0, f0 = was[0]
+            if r.now() - t0 >= 1.0:  # the speed over the last second, never taken as under 0.15
+                pace[0] = max(0.15, min(v, (f0 - f) / (r.now() - t0)))
+                was[0] = (r.now(), f)
+            v_now = pace[0]
             left = shuts - self.door_margin_s - r.now()
-            if b <= 0.0:
-                return b > -0.15 and left < 2.0 * f / v + 1.0
+            if b <= 0.0:  # before the doorway: on only with a second to spare at this pace
+                return left < f / v_now + 1.0
             if on[0]:
                 return False
             held[0] = (held[0] or r.now()) if r.mana().stop else None
@@ -771,7 +788,7 @@ class GoTo:
                 return True  # held in the doorway: out of the door's way, and again later
             if b / p.back_mps < left - 0.3:
                 return False
-            if r.mana().stop or f / v > left / 2.0:
+            if r.mana().stop or f / v_now > left / 2.0:
                 return True
             on[0] = True
             return False
