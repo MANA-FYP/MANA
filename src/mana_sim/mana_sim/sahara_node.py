@@ -141,6 +141,7 @@ class SaharaNode(Node):
             self.asked,
             self.asked_at,
             self.slope if conv.fresh_tilt(self.tilt, now)[0] is not None else math.nan,
+            self.speed,
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)
