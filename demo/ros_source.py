@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import io
 import json
 import math
+import secrets
 import shutil
 import sys
 import threading
@@ -396,10 +398,30 @@ def check(mic: str) -> None:
             raise SystemExit(f"--sim-mic: laptop, off or a 16-bit WAV file: {e}") from None
 
 
+def only(token: str):
+    """Refuse the phone socket to all but the simulation's own phone: what a second phone sent
+    (its camera, its words, its GO button) would reach core_node and drive the chair."""
+    from aiohttp import web
+
+    @web.middleware
+    async def check(request, handler):
+        if request.path == "/ws/phone" and not hmac.compare_digest(
+            request.query.get("sim", "").encode(), token.encode()
+        ):
+            raise web.HTTPForbidden(text="This server's phone is the simulation: no other one.")
+        return await handler(request)
+
+    return check
+
+
 def attach(app, url: str, key: str | None, mic: str, phone: SimPhone | None = None, ros=listen):
-    """Run the simulation's phone beside this server, from its start to its shutdown."""
+    """Run the simulation's phone beside this server, from its start to its shutdown, and let
+    no other phone in."""
     phone = phone or SimPhone()
     running: list = []
+    token = secrets.token_urlsafe(16)  # this run's, known only to the phone below
+    app.middlewares.append(only(token))
+    url = f"{url}{'&' if '?' in url else '?'}sim={token}"
 
     async def start(app) -> None:
         running.append(ros(phone))

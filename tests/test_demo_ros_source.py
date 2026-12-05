@@ -16,6 +16,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 import numpy as np  # noqa: E402
+from aiohttp import WSServerHandshakeError  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer, unused_port  # noqa: E402
 from PIL import Image  # noqa: E402
 
@@ -219,7 +220,7 @@ def state(snap, sid):
     return next(s for s in snap["sensors"] if s["id"] == sid)["state"]
 
 
-async def running(phone, mic, test, key=None, **models):
+async def running(phone, mic, test, key=None, then=None, **models):
     """The real server with the simulation's phone attached, its ROS side replaced by `feed`."""
     port, stopped = unused_port(), []
 
@@ -245,9 +246,26 @@ async def running(phone, mic, test, key=None, **models):
     try:
         dash = await client.ws_connect("/ws/dashboard" + ("" if key is None else f"?k={key}"))
         await test(app, dash)
+        if then is not None:
+            await then(app, client)
     finally:
         await asyncio.wait_for(client.close(), 10)  # its socket does not hold the shutdown
     assert stopped == [True]
+
+
+def test_only_the_simulations_phone_is_let_in():
+    async def online(app, dash):
+        await watch(dash, lambda s: s["phone_online"])  # the simulation's own phone
+
+    async def others(app, client):
+        for address in ("/ws/phone?k=a-test-key", "/ws/phone?k=a-test-key&sim=guessed"):
+            with pytest.raises(WSServerHandshakeError) as refused:
+                await client.ws_connect(address)
+            assert refused.value.status == 403
+        assert len(app["phones"]) == 1
+        await (await client.ws_connect("/ws/dashboard?k=a-test-key")).close()  # as before
+
+    asyncio.run(running(rs.SimPhone(), "off", online, key="a-test-key", then=others))
 
 
 class Ears:
@@ -377,6 +395,7 @@ def started(monkeypatch, tmp_path, *argv):
 def test_the_default_source_is_the_phone_and_nothing_of_the_simulation_runs(monkeypatch, tmp_path):
     monkeypatch.setattr(rs, "attach", lambda *a, **k: pytest.fail("attached"))
     monkeypatch.setattr(rs, "check", lambda *a: pytest.fail("checked"))
+    monkeypatch.setattr("demo.ros_core.attach", lambda *a: pytest.fail("joined core_node"))
     for argv in ((), ("--source", "phone")):
         seen = started(monkeypatch, tmp_path, *argv)
         app = seen["app"]
@@ -386,10 +405,12 @@ def test_the_default_source_is_the_phone_and_nothing_of_the_simulation_runs(monk
 
 
 def test_the_simulation_source_takes_the_simulated_chairs_camera(monkeypatch, tmp_path):
-    attached = []
+    attached, joined = [], []
     monkeypatch.setattr(rs, "check", lambda mic: None)
     monkeypatch.setattr(rs, "attach", lambda app, url, key, mic: attached.append((url, key, mic)))
+    monkeypatch.setattr("demo.ros_core.attach", joined.append)
     app = started(monkeypatch, tmp_path, "--source", "sim", "--port", "8579")["app"]
+    assert joined == [app]  # core_node decides
     assert app["mount"] == dz.Mount(0.98, 68.75)
     assert attached == [("ws://127.0.0.1:8579/ws/phone", "a-test-key", "laptop")]
     given = ("--source", "sim", "--camera-height", "1.25", "--sim-mic", "off", "--https")
