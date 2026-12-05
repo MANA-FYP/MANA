@@ -18,6 +18,8 @@ SENSORS = {
     "camera_link": (0.35, 0.0, 0.65, 0.0, 0.3, 0.0),
     "depth_link": (0.35, 0.0, 0.6, 0.0, 0.6, 0.0),
     "lidar_link": (0.4, 0.0, 0.25, 0.0, 0.0, 0.0),
+    # the rear lidar, looking back: with the front one, all round the chair (allround.py)
+    "lidar_rear_link": (-0.45, 0.0, 0.25, 0.0, 0.0, math.pi),
     "imu_link": (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
     "gps_link": (-0.3, 0.0, 0.75, 0.0, 0.0, 0.0),
 }

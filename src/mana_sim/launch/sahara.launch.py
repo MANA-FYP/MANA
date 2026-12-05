@@ -11,9 +11,12 @@ modes), MANA's position node and the core with rear_sensors on. The cameras' gro
 run only with stairs_weights; without them the core has one ground sensor and waits for the other
 (it needs two to change to Stair mode).
 
-Nothing here drives or stops the chair: command it on /cmd_vel. MANA's stop and speed limit are
-not put on that command yet. Do not run it on the ROS_DOMAIN_ID of the other MANA simulation:
-SAHARA uses /cmd_vel, /odom, /tf and /clock.
+By default nothing here drives or stops the chair: command it on /cmd_vel. MANA's stop and speed
+limit are not put on that command. With drive:=true the SAHARA node is also its host (issue
+#375): sahara_controller follows sahara/cmd_vel, which the node makes from the core's drive
+request, and cmd_vel is what a driver asks (follow_driver:=true). world.launch.py chair:=sahara
+starts this launch that way, in MANA's worlds. Do not run it on the ROS_DOMAIN_ID of the other
+MANA simulation: SAHARA uses /cmd_vel, /odom, /tf and /clock.
 """
 
 import os
@@ -82,6 +85,16 @@ def launch_setup(context):
         arguments=["-topic", "robot_description", "-name", "sahara"]
         + ["-x", arg("x"), "-y", arg("y"), "-z", arg("z"), "-Y", arg("yaw")],
     )
+    drive = arg("drive") == "true"
+    raw = arg("raw_sensors") == "true"  # the sensors come out as *_raw, for fault_node
+    files = (
+        [("sahara_world_bridge", os.path.join(share, "config", "sahara_world_bridge.yaml"))]
+        if raw
+        else [
+            ("sahara_bridge", os.path.join(bring, "config", "gz_bridge.yaml")),
+            ("sahara_sensor_bridge", os.path.join(share, "config", "sahara_bridge.yaml")),
+        ]
+    )
     bridges = [
         Node(
             package="ros_gz_bridge",
@@ -89,11 +102,11 @@ def launch_setup(context):
             name=name,
             output="screen",
             parameters=[{"config_file": path, **sim}],
+            # started again if it dies: the tracks keep the last speed they got (#85)
+            respawn=drive,
+            respawn_delay=0.5,
         )
-        for name, path in (
-            ("sahara_bridge", os.path.join(bring, "config", "gz_bridge.yaml")),
-            ("sahara_sensor_bridge", os.path.join(share, "config", "sahara_bridge.yaml")),
-        )
+        for name, path in files
     ]
     spawners = Node(
         package="controller_manager",
@@ -104,13 +117,26 @@ def launch_setup(context):
         parameters=[sim],
     )
     controller = Node(
-        package="sahara_bringup", executable="sahara_controller", output="screen", parameters=[sim]
+        package="sahara_bringup",
+        executable="sahara_controller",
+        output="screen",
+        parameters=[sim],
+        # driven by MANA's host: nothing a driver says on cmd_vel reaches the chair but through it
+        remappings=[("/cmd_vel", "/sahara/cmd_vel")] if drive else [],
     )
     host = Node(
         package="mana_sim",
         executable="sahara_node",
         output="screen",
-        parameters=[{"mounts": mounts, **sim}],
+        parameters=[
+            {
+                "mounts": mounts,
+                "drive": drive,
+                "follow_driver": arg("follow_driver") == "true",
+                **sim,
+            }
+        ],
+        remappings=[("sahara/imu", "imu")] if raw else [],
     )
     front = Node(
         package="mana_perception",
@@ -211,6 +237,23 @@ def generate_launch_description():
                 "sensors", default_value="true", description="false: no cameras and no lidar"
             ),
             DeclareLaunchArgument("core", default_value="true", description="start the core"),
+            DeclareLaunchArgument(
+                "drive",
+                default_value="false",
+                description="MANA drives the chair: the SAHARA node is its host",
+            ),
+            DeclareLaunchArgument(
+                "follow_driver",
+                default_value="false",
+                description="with drive: follow cmd_vel, capped by MANA; false: reverse at MANA's "
+                "speed limit",
+            ),
+            DeclareLaunchArgument(
+                "raw_sensors",
+                default_value="false",
+                description="the front sensors and the IMU come out as *_raw, for a fault_node "
+                "that the caller starts",
+            ),
             DeclareLaunchArgument(
                 "asked_topic",
                 default_value="cmd_vel",

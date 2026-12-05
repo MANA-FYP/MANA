@@ -51,6 +51,7 @@ class FaultNode(Node):
             ("depth/image_raw", "depth/image", Image, "depth", self.fix_depth),
             ("depth/camera_info_raw", "depth/camera_info", CameraInfo, "depth", None),
             ("scan_raw", "scan", LaserScan, "lidar", self.fix_scan),
+            ("scan_rear_raw", "scan_rear", LaserScan, "lidar", self.fix_scan),
             ("imu_raw", "imu", Imu, "imu", self.fix_imu),
             ("gps/fix_raw", "gps/fix", NavSatFix, "gps", self.fix_gps),
             ("joint_states_raw", "joint_states", JointState, "wheels", self.fix_joints),
@@ -68,7 +69,7 @@ class FaultNode(Node):
 
         # pointcloud_to_laserscan (lidar:=3d) publishes its slice best effort: a reliable
         # subscription gets nothing from it (incompatible QoS), and best effort takes either
-        qos = qos_profile_sensor_data if raw == "scan_raw" else 10
+        qos = qos_profile_sensor_data if raw.startswith("scan") else 10
         self.create_subscription(kind, raw, forward, qos)
 
     def now_s(self) -> float:

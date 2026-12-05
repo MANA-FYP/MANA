@@ -1,0 +1,25 @@
+# gz transport <-> ROS 2 for world.launch.py chair:=sahara (issue #375): SAHARA's own topics
+# (sahara_bringup/config/gz_bridge.yaml) and its sensors (sahara_bridge.yaml) under the names MANA
+# reads, as config/bridge.yaml for the simulated chair. The front sensors and the IMU come out as
+# *_raw, and fault_node passes them on (docs/faults.md). /joint_states is published in ROS by
+# SAHARA's controllers. What goes to SAHARA's wheels and arms goes through its own controller.
+
+# ROS 2 -> Gazebo: SAHARA's controller to its tracks
+- {ros_topic_name: /sahara/track_left/cmd_vel, gz_topic_name: /sahara/track_left/cmd_vel, ros_type_name: std_msgs/msg/Float64, gz_type_name: gz.msgs.Double, direction: ROS_TO_GZ}
+- {ros_topic_name: /sahara/track_right/cmd_vel, gz_topic_name: /sahara/track_right/cmd_vel, ros_type_name: std_msgs/msg/Float64, gz_type_name: gz.msgs.Double, direction: ROS_TO_GZ}
+
+# Gazebo -> ROS 2: the clock, where the chair really is (and odom > base_footprint), the sensors
+- {ros_topic_name: /clock, gz_topic_name: /clock, ros_type_name: rosgraph_msgs/msg/Clock, gz_type_name: gz.msgs.Clock, direction: GZ_TO_ROS}
+- {ros_topic_name: odom, gz_topic_name: /sahara/odom, ros_type_name: nav_msgs/msg/Odometry, gz_type_name: gz.msgs.Odometry, direction: GZ_TO_ROS}
+- {ros_topic_name: /tf, gz_topic_name: /sahara/odom/tf, ros_type_name: tf2_msgs/msg/TFMessage, gz_type_name: gz.msgs.Pose_V, direction: GZ_TO_ROS}
+- {ros_topic_name: imu_raw, gz_topic_name: /sahara/imu, ros_type_name: sensor_msgs/msg/Imu, gz_type_name: gz.msgs.IMU, direction: GZ_TO_ROS}
+- {ros_topic_name: camera/image_raw, gz_topic_name: /camera/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: camera/camera_info_raw, gz_topic_name: /camera/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: depth/image_raw, gz_topic_name: /depth/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: depth/camera_info_raw, gz_topic_name: /depth/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/camera/image, gz_topic_name: /rear/camera/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/camera/camera_info, gz_topic_name: /rear/camera/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/depth/image, gz_topic_name: /rear/depth/image_raw, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS}
+- {ros_topic_name: rear/depth/camera_info, gz_topic_name: /rear/depth/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS}
+- {ros_topic_name: scan_raw, gz_topic_name: /scan_raw, ros_type_name: sensor_msgs/msg/LaserScan, gz_type_name: gz.msgs.LaserScan, direction: GZ_TO_ROS}
+- {ros_topic_name: gps/fix_raw, gz_topic_name: /gps/fix_raw, ros_type_name: sensor_msgs/msg/NavSatFix, gz_type_name: gz.msgs.NavSat, direction: GZ_TO_ROS}

@@ -1,5 +1,5 @@
-"""What MANA's requests mean on the SAHARA wheelchair, and where its sensors are. Pure Python, no
-ROS: sahara_node.py only moves messages.
+"""What MANA's requests mean on the SAHARA wheelchair, how its host drives it, and where its
+sensors are. Pure Python, no ROS: sahara_node.py only moves messages.
 
 The core's WHEELS is SAHARA's Drive mode and TRACKS its Stair mode. SAHARA climbs stairs
 backwards, and its tracks only come onto the first step when they are deployed against it: further
@@ -14,14 +14,28 @@ mode (stairs.sdf, 8 steps, 0.12 m/s: the chassis 14 degrees nose down all the wa
 user's yes the core asks for TRACKS to go down ("Going down the stairs on tracks"), with the chair
 going forward: Stair mode then goes in at once, and until it is in the chair is not to move along
 (wheels_held), whichever way it is asked.
+
+SaharaHost is the host's profile for SAHARA (issue #375). The gate on MANA's request (watchdog,
+stop, speed limit, a driver gone quiet, the hold while the undercarriage changes) is the simulated
+chair's, host.Host; the profile adds SAHARA's speeds and ways, and stands still where SAHARA
+cannot do what is asked.
 """
 
 import math
 
 import yaml
-from mana_core.decision import Mode
+from mana_core.decision import ASK_DOWN, Mode
+from mana_core.two_way import said_behind
+
+from mana_sim.host import WATCHDOG_S, Host
 
 DRIVE, STAIR = "drive", "stair"  # words of SAHARA's /sahara/mode
+WHEELS_TOP = 1.0  # m/s on wheels: sahara_controller's max_linear_speed, sahara_core.yaml's top_mps
+TRACKS_TOP = 0.15  # m/s on tracks: sahara_controller's max_stair_speed
+LEVEL_RAD = 0.1  # a slope under this is level ground (ModeMap, SaharaHost's turn on the tracks)
+# backed this far from a stairs-down edge, the chair's corners (0.83 m from its middle, the front
+# 0.74 m) clear the edge on a turn on the spot
+EDGE_AWAY_M = 0.3
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
 # the core's reasons for TRACKS to climb up (mana_core.decision; "behind" while it looks behind):
@@ -33,6 +47,10 @@ UP_REASONS = tuple(
     for way in ("ahead", "behind")
 )
 DOWN_REASON = "Going down the stairs on tracks"  # the core's TRACKS after the user's yes
+DOWN_REASONS = (ASK_DOWN, said_behind(ASK_DOWN), DOWN_REASON)  # all about stairs down
+# the core's stop or question at a stairs-down edge: the start of one way down
+DOWN_ASKS = (ASK_DOWN, said_behind(ASK_DOWN), "Stairs down ahead, stopping")
+LANDING_M = 0.5  # level this far on the tracks after a flight down: at the next edge, if any
 
 
 def load(path: str) -> dict:
@@ -121,7 +139,7 @@ class ModeMap:
         command_mps: float = 0.03,
         still_mps: float = 0.02,
         against_s: float = 0.7,
-        level_rad: float = 0.1,
+        level_rad: float = LEVEL_RAD,
     ):
         self.command_mps = command_mps  # a command back at least this fast is pushing back
         self.still_mps = still_mps  # and a chair moving back slower than this is not moving
@@ -168,3 +186,150 @@ class ModeMap:
             self.mode = DRIVE
             return DRIVE
         return None
+
+
+def arms_there(chair: str, share: float) -> bool:
+    """Whether the arms have reached the mode SAHARA was told (DRIVE or STAIR)."""
+    return share < ARMS_AT_END if chair == DRIVE else share > 1.0 - ARMS_AT_END
+
+
+class SaharaHost(Host):
+    """drive() is the command for sahara_controller's cmd_vel at this moment.
+
+    The undercarriage that Host follows is the one SAHARA was told (ModeMap), not the one asked
+    for: after the core asks for tracks SAHARA goes on reversing on its wheels, at the tracks'
+    speed, until it is against the step. A change of mode holds the chair still for the arms' time,
+    and until they have arrived. The command is applied only for the way the request was decided
+    for (DriveRequest.behind): a command the other way waits for a request decided for it.
+
+    - SAHARA allows a 0.1 m/s creep while the arms move; this host does not use it. Held still
+      against the first step, the arms push the chair back, and it backs on to it again in Stair
+      mode.
+    - Top speed 1.0 m/s on wheels and 0.15 m/s on tracks. Reversing on wheels is held to the
+      simulated chair's 0.3 m/s: no lidar looks back, and no stop distance is measured at more.
+    - SAHARA does not climb forwards: forward on wheels with tracks asked for, it only turns.
+    - While the core asks for TRACKS and Stair mode is not all in, it only turns (wheels_held),
+      unless it is backing on to a step: from a reason to climb up until the core asks for wheels
+      with no stop, the core may say other things on the way ("Possible step behind, slowing
+      down") and the chair goes on. A wheel slip or a user's choice of tracks away from a step
+      therefore leaves it standing.
+    - From the core's question about stairs down it goes only front first on the tracks, once
+      Stair mode is all in: never on wheels and never backwards, until the core asks for wheels
+      with no stop again.
+    - On the tracks it turns only on level ground: never on a flight, after a stop either, nor
+      while the slope is not known.
+    - At the stairs-down edge after the question, on its wheels, it does not turn on the spot
+      either: a skid-steered SAHARA sweeps its corners over the edge (#394 review).
+    - On the tracks it goes down a slope only after the yes: on a flight after a climb, a request
+      with no stop decided for forward would take it front first down the flight it just climbed,
+      with no yes (#394 review). Down is the way the chair goes with the ground falling that way:
+      forward with the nose down (slope > LEVEL_RAD), backward with it up.
+    - On level tracks at that edge, before going down, a stop holds the turn the same way, until
+      the chair has backed EDGE_AWAY_M: the tracks' corners sweep over the edge too (#401
+      review). At the foot of the flight, once it has gone down, it may turn again; the way down
+      is one question's: a new one, or LANDING_M level on the tracks, holds it at the next edge."""
+
+    top_speed = WHEELS_TOP
+    switch_s = 4.0  # the arms take about 3.5 s: sahara_core.yaml's and depth_node's switch_s
+
+    def __init__(self):
+        super().__init__(Mode.WHEELS)
+        self.down = False  # the core has asked about stairs down, or is taking them
+        self.edge = False  # at a stairs-down edge on wheels: no turn until backed EDGE_AWAY_M
+        self.backed = 0.0  # m backed away from that edge, from the measured speed
+        self.descended = False  # since the question about stairs down, it has been on the way down
+        self.level_m = 0.0  # m on level tracks since the last slope
+        self.said = ""  # the reason of the last request
+        self.last = math.nan  # the time of the last drive()
+        self.climbing = False  # backing on to, or up, a step the core asked for tracks for
+        self.there: str | None = DRIVE  # the mode the arms last arrived in, None on the way
+        self.told = DRIVE  # the mode SAHARA was last told
+
+    def drive(
+        self,
+        request: tuple[int, bool, float, bool, str] | None,
+        received_at: float,
+        now: float,
+        chair: str,
+        share: float,
+        asked: tuple[float, float] | None,
+        asked_at: float,
+        slope: float = math.nan,
+        speed: float = math.nan,
+    ) -> tuple[float, float]:
+        """(forward m/s, turn rad/s). request is (mode, stop, speed_limit, behind, reason) of the
+        last drive request, or None, received at received_at. chair is the mode SAHARA was last
+        told, share how far its arms are into Stair mode (climb_share). asked is (forward, turn)
+        from whoever drives, at asked_at. slope is the ground's (ground_pitch), NaN when not
+        known."""
+        on = Mode.TRACKS if chair == STAIR else Mode.WHEELS
+        if chair != self.told:  # told back before the arms arrived: they are not there either
+            self.told, self.there = chair, None
+        if self.there != chair and arms_there(chair, share):
+            self.there = chair
+        mode, stop, limit, behind, reason = request or (on, True, 0.0, False, "")
+        if reason in DOWN_ASKS and self.said not in DOWN_ASKS:
+            self.descended = False  # asked again: a new edge, after a landing
+        if request is not None:
+            self.said = reason
+        if reason in DOWN_REASONS:
+            self.down, self.climbing = True, False
+        elif reason in UP_REASONS:
+            self.climbing = True
+        elif request is not None and mode == Mode.WHEELS and not stop:
+            self.down = self.climbing = self.descended = False
+        way = -1.0 if behind else 1.0
+        if asked is not None:  # along the way MANA looked: nothing of a command the other way
+            asked = (max(0.0, asked[0] * way), asked[1])
+        gate = None if request is None else (on, stop, limit)
+        c = self.follow(gate, received_at, now, WATCHDOG_S, asked, asked_at, True)
+        forward = c.wheels_mps + c.tracks_mps  # the set that is up has 0
+        turn = c.wheels_turn + c.tracks_turn
+        if on == Mode.TRACKS and not abs(slope) < LEVEL_RAD:
+            turn = 0.0  # a turn on a flight slews the tracks across the nosings
+        forwards_to_a_step = mode == Mode.TRACKS and on == Mode.WHEELS and not behind
+        if self.there != chair:  # the arms are on the way
+            return 0.0, 0.0
+        held = not self.climbing and wheels_held(mode, reason, 1.0 if chair == STAIR else 0.0)
+        dt = now - self.last if 0.0 < now - self.last < 1.0 else 0.0
+        self.last = now
+        if self.down and on != Mode.TRACKS:
+            self.edge, self.backed = True, 0.0
+            return 0.0, 0.0  # at the edge on wheels: not a turn either, its corners sweep over it
+        if on == Mode.TRACKS and abs(slope) < LEVEL_RAD and math.isfinite(speed):
+            self.level_m += abs(speed) * dt
+        else:
+            self.level_m = 0.0
+        if self.level_m >= LANDING_M:
+            self.descended = False  # on a landing, or the floor: the next edge is a new one
+        if on == Mode.TRACKS and self.down and slope > LEVEL_RAD:
+            self.descended = True  # front first, nose down: on the flight
+        if on == Mode.TRACKS and not (self.down and not self.descended):
+            self.edge = False  # not at a stairs-down edge on the tracks
+        elif on == Mode.TRACKS and stop and not self.edge:
+            self.edge, self.backed = True, 0.0  # at the edge before going down, stopped
+        if self.edge:
+            # the turn stays held until the chair has backed away for real: one tick of reverse
+            # asked made the core look behind and end the question with the chair 1 cm from the
+            # edge (#397 review). An unknown speed backs nothing
+            self.backed += max(0.0, -speed) * dt if math.isfinite(speed) else 0.0
+            if self.backed >= EDGE_AWAY_M:
+                self.edge = False
+            else:
+                turn = 0.0
+        not_down_so = self.down and behind
+        # down the slope on the tracks only after the yes; with the slope not known (a quiet
+        # IMU) not forwards either, and backwards only up a step it is climbing (#397 review)
+        unknown = not math.isfinite(slope)
+        downhill = (
+            on == Mode.TRACKS
+            and not self.down
+            and (way * slope > LEVEL_RAD or (unknown and (way > 0 or not self.climbing)))
+        )
+        if held or forwards_to_a_step or not_down_so or downhill:
+            return 0.0, turn  # it may still turn on the spot, as after any stop (D3)
+        if Mode.TRACKS in (mode, on):
+            top = TRACKS_TOP
+        else:
+            top = self.reverse_max if behind else self.top_speed
+        return way * min(forward, top) + 0.0, turn  # + 0.0: no minus zero

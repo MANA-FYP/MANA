@@ -123,6 +123,8 @@ class Spotter:
     (docs/results.md, #46). Unset, stop has the same threshold as every word; it is never higher,
     so stop is never harder to give than the other words."""
 
+    last_phrase = ""  # the server asks after every piece of audio; single words have none
+
     def __init__(
         self,
         score,

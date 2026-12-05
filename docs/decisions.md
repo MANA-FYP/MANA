@@ -71,6 +71,8 @@ MANA stops the chair for a user's STOP, for a drop or stairs down at the edge, f
 
 Why reversing is slow: the chair has no sensor that looks backwards, so a slow reverse leaves the driver time to see what is behind. Turning on the spot near a drop is the open risk; the open test world (#79) and the scored drives (#81) will show whether it needs a rule of its own, such as no turning within `edge_m`.
 
+**Since then:** the simulated chair has a second lidar at its back, and with the front one (270 degrees each) it sees all round (`mana_sim/allround.py`). What a turn or a reverse the driver asks for would meet, and a person walking at the chair's side or back, is sent to the core labelled `beside` or `behind`. The core stops for it as for any obstacle, says where it is, and the drive request carries `still`: the host then holds the turn and the reverse too, until the report is gone for `hold_s`. A stop for something ahead still leaves them, as above. In Gazebo on main, a chair stopped for a person kept turning into them, and reversed into another (city world, review of #390). The reverse stays capped at 0.3 m/s; a drop behind the chair is still not seen (a lidar's plane is above the ground).
+
 ## D4. A step that only one sensor sees (#103)
 
 **Chosen:** a step up or a curb measured within `edge_m` by one trusted sensor, with no second sensor to confirm it, stops the chair ("Step ahead, stopping"). The stop holds in manual mode too, unless the user has chosen tracks, which is how they cross it on purpose. It does not stop a chair already on tracks. A report without a distance, such as the camera alone seeing a picture of stairs, still only slows down.

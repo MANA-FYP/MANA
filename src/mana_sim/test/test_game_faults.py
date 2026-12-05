@@ -87,4 +87,4 @@ def test_c2_r5_passing_a_bottle_0_19_m_off_the_side_slows_the_chair():
     over it (core_node.PASSING_SAYS)."""
     for bx in (1.11, 0.95, 0.75, 0.61, 0.46, 0.29, 0.14, -0.01, -0.14, -0.30):
         r = sr.report(seen(ring(bx, 0.62, 0.05)), GAME_FP)
-        assert r.label in (sr.BESIDE, sr.NARROW_PASSAGE), bx
+        assert r.label in (sr.CLOSE_BESIDE, sr.NARROW_PASSAGE), bx

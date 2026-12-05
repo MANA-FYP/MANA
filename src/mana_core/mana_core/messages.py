@@ -14,7 +14,16 @@ not URGENT is said after the one before it has finished.
 import math
 from dataclasses import dataclass
 
-from mana_core.decision import BESIDE, PASSING, STEPS, DecisionCore, Ground, Priority, Source
+from mana_core.decision import (
+    CLOSE_BESIDE,
+    PASSING,
+    STEPS,
+    STILL_LABELS,
+    DecisionCore,
+    Ground,
+    Priority,
+    Source,
+)
 
 DECISION = "decision"
 DIRECTION = "direction"
@@ -224,11 +233,12 @@ def named_reason(core: DecisionCore, reason: str, now: float) -> str:
         return reason
     lim = core.limits
     front = {
-        src: core.from_front_m(src, r.distance_m)
-        for src, r in core.obstacles.items()
+        r.source: core.from_front_m(r.source, r.distance_m)
+        for r in core.obstacles.values()
         if r.trust >= lim.min_trust
         and 0.0 <= now - r.stamp <= lim.max_age_s
         and r.label not in PASSING
+        and r.label not in STILL_LABELS  # beside or behind: not what is ahead
         and math.isfinite(r.distance_m)
     }
     seen = core.obstacles.get(Source.DETECTOR)
@@ -304,8 +314,12 @@ def direction(core: DecisionCore, now: float) -> Message | None:
     for r in (r for r in core.obstacles.values() if good(r)):
         if r.distance_m > lim.obstacle_slow_m:
             continue
-        if r.label == BESIDE:  # alongside, not ahead: no distance ahead to tell
+        if r.label == CLOSE_BESIDE:  # alongside, not ahead: no distance ahead to tell
             found.append((Priority.WARNING, r.distance_m, "Something close beside."))
+            continue
+        if r.label in STILL_LABELS:  # a place, not a name: never "Beside ahead"
+            if r.distance_m <= lim.obstacle_stop_m:
+                found.append((Priority.URGENT, r.distance_m, f"Stop. Obstacle {r.label}."))
             continue
         label = SAID_AS.get(r.label, r.label or "obstacle").capitalize()
         if r.distance_m <= lim.obstacle_stop_m and r.label not in PASSING:  # it never stops
