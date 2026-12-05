@@ -292,6 +292,8 @@ def mana_nodes(
     asked = f"{pre}/sahara/asked"
     sim = {"use_sim_time": True}
     share = get_package_share_directory("mana_sim")
+    with open(os.path.join(share, "config", "sahara_core.yaml")) as f:  # the core's own setting
+        climbs = yaml.safe_load(f)["mana_core"]["ros__parameters"].get("climb_reverse", False)
     path = os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), torch_path) if p)
     classifiers = [
         Node(
@@ -336,12 +338,20 @@ def mana_nodes(
             parameters=[{**sahara.depth_settings(config, "depth_link"), **reader}, params],
             remappings=[("motion", "/front/motion"), ("odom", "/sahara/odom")],
         ),
-        Node(
-            package="mana_perception",
-            executable="depth_node",
+        Node(  # with Stair mode's settings of its own and the landing rule (#401)
+            package="mana_sim",
+            executable="sahara_depth_node",
             name="mana_depth_ground_rear",
             output="screen",
-            parameters=[{**sahara.depth_settings(config, "rear_depth_link"), **reader}, params],
+            parameters=[
+                {
+                    **sahara.depth_settings(config, "rear_depth_link"),
+                    **sahara.rear_stair_settings(config),
+                    "climb_reverse": climbs,
+                    **reader,
+                },
+                params,
+            ],
             remappings=[
                 ("depth/image", "/rear/depth/image"),
                 ("depth/camera_info", "/rear/depth/camera_info"),
@@ -387,7 +397,14 @@ def mana_nodes(
         executable="sahara_node",
         output="screen",
         parameters=[
-            {"mounts": mounts, "drive": True, "follow_driver": True, "mode_map": False, **sim}
+            {
+                "mounts": mounts,
+                "drive": True,
+                "follow_driver": True,
+                "mode_map": False,
+                "rear_stair_settings": True,  # the rear reader is sahara_depth_node
+                **sim,
+            }
         ],
         remappings=[
             ("odom", "/sahara/odom"),
@@ -397,7 +414,6 @@ def mana_nodes(
         ],
     )
     s = config["sensors"]
-    core = sahara.core_mount(config)
     gate = Node(
         package="mana_sim",
         executable="sahara_gate",
@@ -408,10 +424,6 @@ def mana_nodes(
                 "front_camera_xz": [s["depth_link"]["xyz"][0], s["depth_link"]["xyz"][2]],
                 "rear_camera_xz": [s["rear_depth_link"]["xyz"][0], s["rear_depth_link"]["xyz"][2]],
                 "lidar_pose": [*s["lidar_link"]["xyz"], s["lidar_link"]["yaw"]],
-                # where the core takes a report from behind from (sahara.core_mount)
-                "core_rear_m": core["rear.front_tracks_m"],
-                "core_rear_depth_m": core["rear.depth_camera_m"],
-                "core_rear_lidar_m": core["rear.lidar_m"],
             },
         ],
         remappings=[

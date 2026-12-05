@@ -144,11 +144,11 @@ def test_the_room_to_an_edge_ahead_and_behind_along_the_chair():
     assert sv.room(np.zeros((0, 2)), fp) == (sv.DROP_REACH_M, sv.DROP_REACH_M)
 
 
-def test_a_stair_mode_rear_distance_reaches_the_core_as_the_gap_from_its_rear():
-    """The backrest's lidar, 1.18 m behind base_link in Stair mode, the body to 1.34 m: a wall
-    1.0 m from the lidar is 0.84 m from the body; the core takes a lidar behind as at base_link
-    and its rear 0.92 m back, so it gets 1.76 m (and works out 0.84 m)."""
-    d = sv.stair_rear_to_core(1.0, (-0.42, 1.23), 0.80, -0.206, 1.34, 0.92, 0.0)
+def test_a_stair_mode_rear_distance_reaches_the_core_as_the_gap_from_its_end():
+    """The backrest's lidar, about 1.18 m behind base_link in Stair mode, the body to 1.34 m: a
+    wall 1.0 m from the lidar is about 0.84 m from the body, which is what STAIR_REAR carries."""
+    d = sv.stair_rear_gap(1.0, (-0.42, 1.23), 0.80, -0.206, 1.34)
     behind = -float(sv.posture(np.array([[-0.42, 0.0, 1.23]]), -0.80, -0.206)[0, 0])
-    assert abs((d - 0.92) - (1.0 - (1.34 - behind))) < 1e-9
+    assert abs(d - (1.0 - (1.34 - behind))) < 1e-9
     assert 1.1 < behind < 1.25
+    assert sv.stair_rear_gap(0.05, (-0.42, 1.23), 0.80, -0.206, 1.34) == 0.0  # touching

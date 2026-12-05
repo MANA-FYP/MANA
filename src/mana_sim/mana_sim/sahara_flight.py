@@ -39,6 +39,12 @@ WHEELS, TRACKS = 0, 1  # DriveRequest.mode
 MANUAL_REASON = "Manual mode"
 UP_REASONS = ("Stairs ahead, changing to tracks", "Curb ahead, changing to tracks")
 DOWN_REASON = "Going down the stairs on tracks"
+# the core's question at a step up ahead with climb_reverse (mana_core.decision.ASK_TURN, #401):
+# it stops, and the turn round is the answer
+TURN_REASONS = (
+    "Stairs ahead. Turn the chair round to climb them backwards",
+    "Curb ahead. Turn the chair round to climb it backwards",
+)
 
 DRIVE, TURN, BACK, DEPLOY_UP, CLIMB, TOP, FACE = (
     "drive",
@@ -221,6 +227,8 @@ class Flight:
                     self._go(DEPLOY_DOWN, s)
                 elif reason in UP_REASONS:
                     self._go(TURN, s)
+            if on and reason in TURN_REASONS:  # a stop with it: the turn on the spot is let through
+                self._go(TURN, s)
             if mode == TRACKS and reason == MANUAL_REASON:
                 self._go(MANUAL, s)
                 self.back = False

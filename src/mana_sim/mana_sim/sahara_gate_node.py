@@ -133,17 +133,12 @@ class SaharaGate(RobotGate):
             "camera": tuple(p("stair_rear_camera_xz", [-0.36, 1.40]).value),
             "lidar": tuple(p("stair_rear_lidar_xz", [-0.42, 1.23]).value),
         }
-        self.core_rear = (
-            p("core_rear_m", 0.92).value,
-            {
-                "camera": p("core_rear_depth_m", 0.45).value,
-                "lidar": p("core_rear_lidar_m", 0.0).value,
-            },
-        )
+        self.stair_seen: dict[str, tuple[float, ObstacleReport]] = {}  # each sensor's latest
         self.witness = fw.FlightWitness()
-        names = {"front": "mana_depth_ground", "rear": "mana_depth_ground_rear"}
+        # the front 3D camera's reader only: the rear one is sahara_depth_node, with Stair mode's
+        # settings of its own (#401)
         self.readers = {
-            n: AsyncParameterClient(self, p(f"{n}_reader", names[n]).value) for n in self.rgbd
+            "front": AsyncParameterClient(self, p("front_reader", "mana_depth_ground").value)
         }
         sub = self.create_subscription
         sub(String, "sahara_status", lambda m: setattr(self, "status", m.data), 10)
@@ -237,18 +232,22 @@ class SaharaGate(RobotGate):
         return self.reversed and self.arm > 0.95 and top
 
     def stair_rear_report(self, name: str, m: ObstacleReport) -> None:
-        """A Stair-mode rear sensor's obstacle, to the core as one behind."""
-        core_rear, sensors = self.core_rear
+        """A Stair-mode rear sensor's obstacle, to the core as one behind from their own source
+        (STAIR_REAR, the gap from the chair's end): the nearer of the two sensors' fresh ones, so
+        that one does not take the other's place, nor the rear 3D camera's (#401)."""
         lean, h0 = -self.flight.st.flat_pitch_rad, self.stair_h0
         r = ObstacleReport()
         r.header = m.header
-        r.trust, r.source, r.label, r.bearing_rad = m.trust, m.source, m.label, m.bearing_rad
-        r.distance_m = sv.stair_rear_to_core(
-            m.distance_m, self.stair_rear[name], lean, h0, self.fp_stair.rear_m, core_rear,
-            sensors[name],
-        )  # fmt: skip
+        r.trust, r.label, r.bearing_rad = m.trust, m.label, m.bearing_rad
+        r.source = ObstacleReport.STAIR_REAR
+        r.distance_m = sv.stair_rear_gap(
+            m.distance_m, self.stair_rear[name], lean, h0, self.fp_stair.rear_m
+        )
         r.behind = True
-        self.obstacle.publish(r)
+        now = self.now()
+        self.stair_seen[name] = (now, r)
+        fresh = [o for t, o in self.stair_seen.values() if 0.0 <= now - t <= self.max_age_s]
+        self.obstacle.publish(min(fresh, key=lambda o: o.distance_m))
 
     def on_stair_scan(self, m: LaserScan) -> None:
         if not self.stair_rear_on():
@@ -305,10 +304,11 @@ class SaharaGate(RobotGate):
         return self.arm * self.flight.st.flat_pitch_rad, self.arm * self.stair_h0
 
     def set_heights(self) -> None:
-        """Each 3D camera reader's camera_height_m for the posture (stair mode lowers the front
-        camera and the rear one: the chassis leans back)."""
+        """The front 3D camera reader's camera_height_m for the posture (stair mode lowers it:
+        the chassis leans back)."""
         phi, h0 = self.lean()
-        for n, (x, z) in self.rgbd.items():
+        for n in self.readers:
+            x, z = self.rgbd[n]
             h = round(float(sv.posture(np.array([[x, 0.0, z]]), phi, h0)[0, 2]), 2)
             ready = self.readers[n].services_are_ready()
             if ready and abs(h - self.heights.get(n, math.inf)) >= 0.02:

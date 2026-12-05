@@ -9,6 +9,9 @@ uint8 CLASSIFIER=3        # ground classifier on the camera image
 uint8 DETECTOR=4          # object detector on the camera image
 uint8 SURROUND=5          # all round the footprint: a host's side 3D cameras and lidar, fused by its
                           # adapter; distance_m from the device's front (label "close beside": alongside)
+uint8 STAIR_REAR=6        # behind a stair climber in its climbing posture: the sensors it has for that
+                          # (SAHARA's backrest 3D camera and levelled lidar), fused by its adapter;
+                          # distance_m from the device's end, as SURROUND's
 uint8 source
 
 string label            # detector class, for example "person"; empty when the type is unknown

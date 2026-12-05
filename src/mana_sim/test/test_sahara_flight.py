@@ -309,3 +309,22 @@ def test_turning_round_after_a_climb_with_no_room_is_given_up_and_said():
         )
         t += 0.1
     assert f.phase == fl.DRIVE and p.phase == fl.DRIVE and f.gave_up_at > 0.0
+
+
+def test_the_core_s_question_to_turn_round_turns_the_chair_round():
+    """#401: with climb_reverse the core stops at a step up ahead and asks for the turn round
+    (decision.ASK_TURN); that is when the flight turns, the turn let through after the stop."""
+    from mana_core.decision import ASK_TURN
+
+    assert set(fl.TURN_REASONS) == set(ASK_TURN.values())
+    for reason in fl.TURN_REASONS:
+        c = Chair()
+        ask = (fl.WHEELS, True, reason)
+        p = c.step(request=ask)
+        assert p.phase == fl.TURN and p.forward == 0.0 and p.turn != 0.0, reason
+        run_until(c, fl.BACK, request=ask)
+    # not without the driver going on
+    assert (
+        Chair().step(driver=(0.0, 0.0), request=(fl.WHEELS, True, fl.TURN_REASONS[0])).phase
+        == fl.DRIVE
+    )

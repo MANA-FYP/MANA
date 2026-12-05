@@ -36,6 +36,9 @@ class Source(IntEnum):
     # all round the footprint: a host's 3D cameras on each side and its lidar, fused by its adapter
     # (mana_sim robot_gate_node). Its distances are from the device's front already
     SURROUND = 5
+    # behind a stair climber in its climbing posture (SAHARA's backrest 3D camera and levelled
+    # lidar, fused by mana_sim sahara_gate_node): its distances are from the device's end already
+    STAIR_REAR = 6
 
 
 # The physical sensor behind each source. The classifier and the detector look at the camera's
@@ -512,6 +515,7 @@ class Mount:
             Source.LIDAR: self.lidar_m,
             # measured from the front that meets an obstacle already
             Source.SURROUND: max(self.front_wheels_m, self.front_tracks_m),
+            Source.STAIR_REAR: max(self.front_wheels_m, self.front_tracks_m),
         }[SENSOR_OF.get(source, source)]
 
     def front_m(self, mode: Mode, switching: bool, body: bool = False) -> float:

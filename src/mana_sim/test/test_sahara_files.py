@@ -141,3 +141,16 @@ def test_the_launch_bridges_the_stair_mode_rear_sensors():
     text = (PKG / "launch" / "sahara_campus.launch.py").read_text()
     for topic in ("/stair_rear/depth@", "/stair_rear/camera_info@", "/stair_rear/scan@"):
         assert topic in text
+
+
+def test_the_rear_reader_is_sahara_depth_node_with_stair_mode_s_settings():
+    """#401: the rear 3D camera's reader has Stair mode's settings and the landing rule, and the
+    SAHARA node passes its reports on in Stair mode; the gate sets no height on it."""
+    text = (PKG / "launch" / "sahara_campus.launch.py").read_text()
+    rear = text[text.index('name="mana_depth_ground_rear"') - 200 :]
+    rear = rear[: rear.index("remappings")]
+    assert 'executable="sahara_depth_node"' in rear
+    assert "rear_stair_settings(config)" in rear and '"climb_reverse": climbs' in rear
+    assert '"rear_stair_settings": True' in text
+    gate = (PKG / "mana_sim" / "sahara_gate_node.py").read_text()
+    assert "mana_depth_ground_rear" not in gate
