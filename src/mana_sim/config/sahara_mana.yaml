@@ -39,3 +39,6 @@ mana_gate:
     surround_rear_right_pose: [-0.42, -0.33, 1.0, -2.3562, 0.75]
     surround_front_low_pose: [0.765, 0.0, 0.30, 0.0, 0.9]
     surround_rear_low_pose: [-0.40, 0.0, 0.95, 3.1416, 0.9]
+    # behind in Stair mode: [x, z] of the backrest's 3D camera and lidar (urdf/sahara_mana.urdf.xacro)
+    stair_rear_camera_xz: [-0.36, 1.40]
+    stair_rear_lidar_xz: [-0.42, 1.23]

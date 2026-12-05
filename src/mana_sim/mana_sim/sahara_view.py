@@ -187,3 +187,23 @@ def room(edges: np.ndarray, fp: sr.Footprint) -> tuple[float, float]:
         ahead = min(ahead, float(front.min())) if len(front) else ahead
         behind = min(behind, float(back.min())) if len(back) else behind
     return ahead, behind
+
+
+def stair_rear_to_core(
+    distance_m: float,
+    sensor_xz: tuple[float, float],
+    lean_rad: float,
+    origin_m: float,
+    body_rear_m: float,
+    core_rear_m: float,
+    core_sensor_m: float,
+) -> float:
+    """A distance a Stair-mode rear sensor (mounted at sensor_xz on the chassis) measured behind
+    the chair, as the core takes a report from behind: the core counts the gap from its rear
+    (core_rear_m behind base_link, less core_sensor_m for where it puts that sensor). In Stair
+    mode on level ground (the chassis back lean_rad, its origin origin_m above the ground) the
+    sensor is -x of posture() behind base_link and the chair's body reaches body_rear_m."""
+    x, z = sensor_xz
+    behind = -float(posture(np.array([[x, 0.0, z]]), -lean_rad, origin_m)[0, 0])
+    gap = distance_m - (body_rear_m - behind)
+    return gap + (core_rear_m - core_sensor_m)

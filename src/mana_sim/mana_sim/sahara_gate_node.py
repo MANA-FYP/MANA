@@ -42,6 +42,7 @@ import math
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist, Vector3
+from mana_core.decision import NARROW_PASSAGE
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.parameter import Parameter
@@ -126,6 +127,19 @@ class SaharaGate(RobotGate):
         self.flight_pub = pub(String, "flight", 10)
         self.asked_pub = pub(Twist, "asked", 10)
         self.ground_pub = pub(GroundReport, "ground", 10)  # the kept camera's (flight_witness)
+        # behind in Stair mode (urdf/sahara_mana.urdf.xacro): [x, z] of the backrest's 3D camera
+        # and of its lidar on the chassis; where the core takes reports from behind from
+        self.stair_rear = {
+            "camera": tuple(p("stair_rear_camera_xz", [-0.36, 1.40]).value),
+            "lidar": tuple(p("stair_rear_lidar_xz", [-0.42, 1.23]).value),
+        }
+        self.core_rear = (
+            p("core_rear_m", 0.92).value,
+            {
+                "camera": p("core_rear_depth_m", 0.45).value,
+                "lidar": p("core_rear_lidar_m", 0.0).value,
+            },
+        )
         self.witness = fw.FlightWitness()
         names = {"front": "mana_depth_ground", "rear": "mana_depth_ground_rear"}
         self.readers = {
@@ -139,6 +153,8 @@ class SaharaGate(RobotGate):
         sub(GroundReport, "ground", self.on_ground, 10)
         sub(ObstacleReport, "obstacle", self.on_seen, 10)
         sub(ObstacleReport, "detector", self.on_detector, 10)
+        sub(LaserScan, "stair_rear/scan", self.on_stair_scan, 10)
+        sub(ObstacleReport, "stair_rear/obstacle", self.on_stair_camera, 10)
         self.create_timer(0.5, self.set_heights)
 
     # ---- what the chair is doing
@@ -210,6 +226,63 @@ class SaharaGate(RobotGate):
         seen = [(d, lab) for at, d, lab in self.seen3d.values() if 0.0 <= now - at <= 0.5]
         if sv.detector_confirmed(m.label, m.distance_m, seen):
             self.obstacle.publish(m)
+
+    # ---- behind in Stair mode, atop a flight
+
+    def stair_rear_on(self) -> bool:
+        """The Stair-mode rear sensors count: backing up a flight (once on it) or on its top
+        landing, the arms all down. They look at the floor or the sky in any other posture."""
+        f = self.flight
+        top = f.phase == fl.TOP or (f.phase == fl.CLIMB and f.on_flight)
+        return self.reversed and self.arm > 0.95 and top
+
+    def stair_rear_report(self, name: str, m: ObstacleReport) -> None:
+        """A Stair-mode rear sensor's obstacle, to the core as one behind."""
+        core_rear, sensors = self.core_rear
+        lean, h0 = -self.flight.st.flat_pitch_rad, self.stair_h0
+        r = ObstacleReport()
+        r.header = m.header
+        r.trust, r.source, r.label, r.bearing_rad = m.trust, m.source, m.label, m.bearing_rad
+        r.distance_m = sv.stair_rear_to_core(
+            m.distance_m, self.stair_rear[name], lean, h0, self.fp_stair.rear_m, core_rear,
+            sensors[name],
+        )  # fmt: skip
+        r.behind = True
+        self.obstacle.publish(r)
+
+    def on_stair_scan(self, m: LaserScan) -> None:
+        if not self.stair_rear_on():
+            return
+        ranges = list(m.ranges)
+        found = conv.nearest_in_path(
+            ranges, m.angle_min, m.angle_increment, self.cone_rad, self.obstacle_max_m,
+            m.range_min, self.path_half_m, self.passage_m,
+        )  # fmt: skip
+        if found is None:
+            return
+        d, bearing, passage = found
+        # for the measurement (#398 behind): how long a face the lidar sees round the nearest
+        near = [r for r in ranges if math.isfinite(r) and abs(r - d) < 0.15]
+        face = len(near) * d * abs(m.angle_increment)
+        self.get_logger().info(
+            f"stair rear lidar: nearest {d:.2f} m at {bearing:+.2f} rad, face about {face:.2f} m",
+            throttle_duration_sec=1.0,
+        )
+        r = ObstacleReport(trust=self.obstacle_trust, source=ObstacleReport.LIDAR)
+        r.header = m.header
+        r.distance_m, r.bearing_rad = d, bearing
+        r.label = NARROW_PASSAGE if passage else ""
+        self.stair_rear_report("lidar", r)
+
+    def on_stair_camera(self, m: ObstacleReport) -> None:
+        if not self.stair_rear_on() or not math.isfinite(m.distance_m):
+            return
+        self.get_logger().info(
+            f"stair rear camera: {m.label or 'obstacle'} {m.distance_m:.2f} m at "
+            f"{m.bearing_rad:+.2f} rad",
+            throttle_duration_sec=1.0,
+        )
+        self.stair_rear_report("camera", m)
 
     def on_joints(self, m: JointState) -> None:
         if ARM_JOINT in m.name and self.arm_max > 0.0:

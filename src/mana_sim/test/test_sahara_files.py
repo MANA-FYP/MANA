@@ -103,3 +103,41 @@ def test_the_controller_ramps_its_speed_to_the_limits():
     assert ctrl.ramp(c, 1.0, 0.02) == pytest.approx(0.02)
     free = SimpleNamespace(accel=0.0, decel=0.0, v_out=1.0)
     assert ctrl.ramp(free, 0.0, 0.02) == 0.0
+
+
+def stair_mounts() -> dict:
+    out = {}
+    for m in re.finditer(
+        r'<xacro:mount name="(stair_rear_\w+)" xyz="([^"]+)" rpy="([^"]+)"/>', XACRO
+    ):
+        name, xyz, rpy = m.groups()
+        out[name] = [float(v) for v in xyz.split()] + [_num(v) for v in rpy.split()]
+    return out
+
+
+def test_the_stair_mode_rear_sensors_look_behind_in_the_stair_posture():
+    """The coordinator's gap (5 Dec): at the top of a climb nothing watched behind (the rear
+    cameras look at the floor with the chassis back 0.80 rad). The backrest's 3D camera is 0.51 m
+    above the landing looking 0.2 rad down, the lidar scans level about 0.35 m up; both are where
+    the gate takes them."""
+    import numpy as np
+
+    from mana_sim import sahara_view as sv
+
+    lean, h0 = -GATE["stair_pitch_rad"], GATE["stair_origin_m"]
+    m = stair_mounts()
+    cam, lidar = m["stair_rear_camera_link"], m["stair_rear_lidar_link"]
+    assert GATE["stair_rear_camera_xz"] == [cam[0], cam[2]]
+    assert GATE["stair_rear_lidar_xz"] == [lidar[0], lidar[2]]
+    for (x, _y, z, _r, pitch, yaw), height, down in ((cam, 0.51, 0.2), (lidar, 0.35, 0.0)):
+        g = sv.posture(np.array([[x, 0.0, z]]), -lean, h0)[0]
+        assert abs(g[2] - height) < 0.03 and g[0] < -1.1  # up there, and behind the chair
+        assert abs(math.cos(yaw) + 1.0) < 1e-6  # looking back
+        assert abs((pitch + lean) - down) < 1e-6  # the lean tilts a back-looking sensor down
+        assert -GATE["rear_m"] < x < GATE["front_m"]  # inside the footprint on the wheels
+
+
+def test_the_launch_bridges_the_stair_mode_rear_sensors():
+    text = (PKG / "launch" / "sahara_campus.launch.py").read_text()
+    for topic in ("/stair_rear/depth@", "/stair_rear/camera_info@", "/stair_rear/scan@"):
+        assert topic in text

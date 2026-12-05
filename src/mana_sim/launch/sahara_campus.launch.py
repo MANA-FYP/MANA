@@ -94,6 +94,11 @@ def bridge_args() -> list[str]:
         "/sahara/track_left/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
         "/sahara/track_right/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
     ]
+    out += [  # behind in Stair mode (urdf/sahara_mana.urdf.xacro)
+        "/stair_rear/depth@sensor_msgs/msg/Image[gz.msgs.Image",
+        "/stair_rear/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+        "/stair_rear/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
+    ]
     for n in SURROUND:
         out += [
             f"/surround/{n}/depth@sensor_msgs/msg/Image[gz.msgs.Image",
@@ -348,6 +353,32 @@ def mana_nodes(
             ],
         ),
     ]
+    # behind in Stair mode: the backrest's 3D camera, read as it is in that posture (0.51 m above
+    # the landing, 0.2 rad down); the gate passes its obstacles on while the chair is atop a flight
+    stair_rear = Node(
+        package="mana_perception",
+        executable="depth_node",
+        name="mana_depth_stair_rear",
+        output="screen",
+        parameters=[
+            {
+                "camera_height_m": 0.51,
+                "camera_pitch_rad": 0.2,
+                "body_m": 0.09,  # the backrest's top, 1.34 m behind base_link in Stair mode
+                "device_width_m": config["chair"]["width_m"],
+                **reader,
+            }
+        ],
+        remappings=[
+            ("depth/image", "/stair_rear/depth"),
+            ("depth/camera_info", "/stair_rear/camera_info"),
+            ("motion", "/stair_rear/motion"),  # none: the reader's pitch is the posture's
+            ("ground", "/stair_rear/ground"),
+            ("obstacle", "/stair_rear/obstacle"),
+            ("way", "/stair_rear/way"),
+            ("odom", "/sahara/odom"),
+        ],
+    )
     # motion, the rear readers' reports marked behind, the lidar; and SAHARA's host
     # (sahara.SaharaHost), the last gate before the chair: it follows the SAHARA gate's command
     # (cmd_vel) and the mode the gate's flight sends (mode_map false)
@@ -366,6 +397,7 @@ def mana_nodes(
         ],
     )
     s = config["sensors"]
+    core = sahara.core_mount(config)
     gate = Node(
         package="mana_sim",
         executable="sahara_gate",
@@ -376,6 +408,10 @@ def mana_nodes(
                 "front_camera_xz": [s["depth_link"]["xyz"][0], s["depth_link"]["xyz"][2]],
                 "rear_camera_xz": [s["rear_depth_link"]["xyz"][0], s["rear_depth_link"]["xyz"][2]],
                 "lidar_pose": [*s["lidar_link"]["xyz"], s["lidar_link"]["yaw"]],
+                # where the core takes a report from behind from (sahara.core_mount)
+                "core_rear_m": core["rear.front_tracks_m"],
+                "core_rear_depth_m": core["rear.depth_camera_m"],
+                "core_rear_lidar_m": core["rear.lidar_m"],
             },
         ],
         remappings=[
@@ -388,6 +424,8 @@ def mana_nodes(
             ("detector", "/mana_detector/obstacle"),
             ("motion", "/mana_gate/motion"),  # the core's motion is the SAHARA node's
             ("scan", "/scan"),
+            ("stair_rear/scan", "/stair_rear/scan"),
+            ("stair_rear/obstacle", "/stair_rear/obstacle"),
             ("imu", "/sahara/imu"),
             ("odom", "/sahara/odom"),
             ("joint_states", "/joint_states"),
@@ -395,7 +433,7 @@ def mana_nodes(
     )
     # two ground sensors (the camera and the 3D camera) with the classifiers, as on MANA's chair
     sensors = {"ground_sensors": 2 if weights else 1, "report_log": report_log}
-    core = Node(
+    core_node = Node(
         package="mana_core",
         executable="core_node",
         output="screen",
@@ -407,7 +445,7 @@ def mana_nodes(
         ],
         remappings=[("cmd_vel", asked)],
     )
-    return [core, *readers, host, *classifiers, gate]
+    return [core_node, *readers, stair_rear, host, *classifiers, gate]
 
 
 def generate_launch_description():
