@@ -250,7 +250,11 @@ class FloorGraph:
         g = FloorGraph(dict(self.nodes), {k: list(v) for k, v in self.adj.items()})
         g.add(here)
         on = [n for n in self.nodes.values() if n.level == level]
-        at = [n for n in on if n.name in self.inner and math.hypot(n.x - x, n.y - y) < 0.6]
+        at = [
+            n
+            for n in on
+            if n.name in self.inner and (math.hypot(n.x - x, n.y - y) < 0.6 or self.within(n, x, y))
+        ]
         near = [n for n in self.nearest(level, x, y, 2) if n.name not in cut]
         if at:
             # in a room or on the stairwell's landing: the way on is out through its door
@@ -268,6 +272,11 @@ class FloorGraph:
                 if not self._crosses_blocked(here, self.nodes[goal], blocked):
                     g.join("here", goal)
         return g._legs(g.path("here", goal, blocked, use))
+
+    def within(self, stop: Node, x: float, y: float) -> bool:
+        """(x, y) lies in the room of a connector's stop (the stairwell: on its landing)."""
+        box = self.connectors.get(stop.name.split("@")[0], {}).get("box")
+        return bool(box) and box[0] <= x <= box[1] and box[2] <= y <= box[3]
 
     def _crosses_blocked(self, a: Node, b: Node, blocked) -> bool:
         """A straight drive from a to b on one level would use a blocked corridor piece: its

@@ -86,6 +86,9 @@ def test_a_room_is_entered_and_left_through_the_point_before_its_door(graph):
     up = graph.route(0, 10.0, 16.3, "room_205", use=("stairs",))[0]
     assert [n.name for n in up.nodes[-2:]] == ["c02@0", "stairs@0"] and up.hops[-1] == "door"
     assert graph.nodes["stairs@0"].x == graph.nodes["c02@0"].x
+    # anywhere on that landing the chair is at the stairs: not out to the corridor and in again
+    legs = graph.route(0, 1.2, 13.4, "room_205", use=("stairs",))
+    assert [n.name for n in legs[0].nodes] == ["stairs@0"] and legs[1].kind == "stairs"
 
 
 def test_a_blocked_dead_end_has_no_way(graph):
@@ -125,6 +128,7 @@ def test_the_connectors_match_the_world(graph):
     assert lift["stop"]["y"] + lift["door_m"] == pytest.approx(CORR[1] - 0.125, abs=0.01)
     assert lift["width_m"] == pytest.approx(LIFT_DOOR[1] - LIFT_DOOR[0])
     assert stairs["box"] == list(STAIR)
+    assert stairs["width_m"] == pytest.approx(STAIR_SPINE[0] - STAIR[0])
     a, b = stairs["flights"]
     assert a["foot"] == [pytest.approx((STAIR[0] + STAIR_SPINE[0]) / 2), LANDING_Y]
     assert b["top"] == [pytest.approx((STAIR_SPINE[1] + STAIR[1]) / 2, abs=0.01), LANDING_Y]

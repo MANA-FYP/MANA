@@ -252,7 +252,8 @@ class Sim(Robot):
                     seen = self.sees_up and self.manual is None and level == (i == 0)
                     if seen and facing and near:
                         self.phase, self.taking = "turn", (f, up, wrap(self.yaw + math.pi))
-                        self.astray = self.astray or abs(self.x - fx) > 0.25
+                        # its tracks less than 0.15 m from the wall or the spine
+                        self.astray = self.astray or abs(self.x - fx) > 0.36
                 top = self._top_ahead()
                 if self.phase == "drive" and self.down_ok and top is not None:
                     self.phase, self.phase_t, self.taking = "deploy down", self.t, (top, 0.0, 0.0)
@@ -898,6 +899,25 @@ def test_the_stairwells_end_walls_out_of_sight_the_chair_keeps_its_place_along_b
     sim.no_end_walls = True
     assert run(go, sim) == "arrived" and safe(sim)
     assert go.reroutes == 0 and sim.flight_log
+
+
+def test_on_the_landing_before_a_flight_the_chair_takes_it_on_its_own_line():
+    """A chair standing on the landing, nose to the flight, 0.27 m beside its middle (its
+    tracks clear of the wall and the spine): no move across, no Nav2 goal in the stairwell,
+    and up the flight on the line it stands on."""
+    go, sim = trip("room 205", pose=(1.45, 13.85, -math.pi / 2), use=("stairs",), gate=True)
+    seen = {"x": [], "nav": False}
+
+    def each():
+        if sim.level == 0 and sim.height < 0.5:  # until the half landing
+            seen["nav"] = seen["nav"] or sim.nav == "active"
+            if sim._flight() is not None:
+                seen["x"].append(sim.x)
+
+    assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
+    # (the gate turns round to within 0.05 rad: up to 0.13 m off over the flight)
+    assert seen["x"] and max(abs(x - 1.45) for x in seen["x"]) < 0.13 and not seen["nav"]
+    assert go.reroutes == 0
 
 
 def test_in_the_stairwell_manas_user_speed_is_at_its_lowest_and_put_back_after():

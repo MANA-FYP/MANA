@@ -465,6 +465,10 @@ class GoTo:
             while not steps and j + 1 < len(nodes) and hops[j + 1] != "door":
                 j += 1
             node = nodes[j]
+            here = self._here() or r.pose()
+            if nxt is not None and nxt.kind == "stairs" and j + 1 == len(nodes):
+                if here and self.graph.within(node, here[0], here[1]):
+                    return  # on the stairwell's landing already: the stairs leg lines it up
             yaw = node.yaw
             if j + 1 < len(nodes):  # a doorway next: face it
                 yaw = math.atan2(nodes[j + 1].y - node.y, nodes[j + 1].x - node.x)
@@ -1024,7 +1028,9 @@ class GoTo:
             yield from self._line(hx, to, along, v, 15.0, stop=near)
         yield from self._fix(c, 5)
         hx, hy, hyaw = self._here()
-        if abs(hx - x) > 0.08:
+        # a flight is taken on the line the chair stands on, where its tracks are clear of
+        # the side wall and the spine by 0.15 m; else across to the flight's middle
+        if abs(hx - x) > c.get("width_m", 2 * p.half_width_m + 0.3) / 2 - p.half_width_m - 0.15:
             away = math.pi if x > hx else 0.0  # the rear towards the line
             ok = ok and (yield from self._turn(away))
             # the chair turns about a point ahead of base_link: on past the line by that much
@@ -1093,12 +1099,13 @@ class GoTo:
         sign = -1.0 if p.climbs_backwards else 1.0
         if not (yield from self._to_line(c, fx, fy, yaw)):
             return False
-        if not (yield from self._line(fx, fy - up * p.riser_gap_m, yaw, sign * p.back_mps, 40.0)):
+        own = self._here()[0]  # its own line, from here on
+        if not (yield from self._line(own, fy - up * p.riser_gap_m, yaw, sign * p.back_mps, 40.0)):
             return False
         if not (yield from self._mode(True, sign * p.creep_mps)):
             return False
         length = abs(ty - fy) + p.riser_gap_m + p.park_m
-        ok = yield from self._flight(tx, ty + up * p.park_m, yaw, sign * p.stair_mps, length)
+        ok = yield from self._flight(own, ty + up * p.park_m, yaw, sign * p.stair_mps, length)
         if not ok:
             return False
         return (yield from self._mode(False))
@@ -1121,7 +1128,7 @@ class GoTo:
         yield from self._until(lambda: r.mana().reason.endswith("changing to tracks"), 3.0)
         # forward, slowly: the gate starts a flight only while the driver says go on
         near = fy - up * (p.front_m + p.nose_gap_m)
-        yield from self._line(fx, near, h, 0.12, 20.0, stop=taking)
+        yield from self._line(self._here()[0], near, h, 0.12, 20.0, stop=taking)
         if not taking():
             held = self._held_for_the_ground()
             self._hold()
@@ -1158,7 +1165,8 @@ class GoTo:
             return False
         hy = self._here()[1]
         v = p.drive_mps * 0.4 if (ty - down * p.top_gap_m - hy) * down > 0 else -p.back_mps
-        near = yield from self._line(tx, ty - down * p.top_gap_m, yaw, v, 40.0, stop=self._asked)
+        own = self._here()[0]  # its own line, from here on
+        near = yield from self._line(own, ty - down * p.top_gap_m, yaw, v, 40.0, stop=self._asked)
         if self._asked():  # MANA's question: the yes, then on slowly until the tracks are down
             t0 = r.now()
             while r.on_tracks() is not True and r.now() - t0 < 30.0:
@@ -1170,7 +1178,7 @@ class GoTo:
         elif not near or not (yield from self._mode(True)):
             return False
         length = abs(ty - fy) + p.top_gap_m + p.foot_clear_m
-        ok = yield from self._flight(fx, fy + down * p.foot_clear_m, yaw, p.down_mps, length)
+        ok = yield from self._flight(own, fy + down * p.foot_clear_m, yaw, p.down_mps, length)
         if not ok:
             return False
         return (yield from self._mode(False))
