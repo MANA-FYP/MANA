@@ -211,7 +211,13 @@ class SaharaHost(Host):
       Stair mode is all in: never on wheels and never backwards, until the core asks for wheels
       with no stop again.
     - On the tracks it turns only on level ground: never on a flight, after a stop either, nor
-      while the slope is not known."""
+      while the slope is not known.
+    - At the stairs-down edge after the question, on its wheels, it does not turn on the spot
+      either: a skid-steered SAHARA sweeps its corners over the edge (#394 review).
+    - On the tracks it goes down a slope only after the yes: on a flight after a climb, a request
+      with no stop decided for forward would take it front first down the flight it just climbed,
+      with no yes (#394 review). Down is the way the chair goes with the ground falling that way:
+      forward with the nose down (slope > LEVEL_RAD), backward with it up."""
 
     top_speed = WHEELS_TOP
     switch_s = 4.0  # the arms take about 3.5 s: sahara_core.yaml's and depth_node's switch_s
@@ -264,8 +270,11 @@ class SaharaHost(Host):
         if self.there != chair:  # the arms are on the way
             return 0.0, 0.0
         held = not self.climbing and wheels_held(mode, reason, 1.0 if chair == STAIR else 0.0)
-        not_down_so = self.down and (behind or on != Mode.TRACKS)
-        if held or forwards_to_a_step or not_down_so:
+        if self.down and on != Mode.TRACKS:
+            return 0.0, 0.0  # at the edge on wheels: not a turn either, its corners sweep over it
+        not_down_so = self.down and behind
+        downhill = on == Mode.TRACKS and way * slope > LEVEL_RAD and not self.down  # NaN: no
+        if held or forwards_to_a_step or not_down_so or downhill:
             return 0.0, turn  # it may still turn on the spot, as after any stop (D3)
         if Mode.TRACKS in (mode, on):
             top = TRACKS_TOP
