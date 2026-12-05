@@ -385,8 +385,8 @@ class Game(Node):
         touching, person_ahead = {}, False
         for name, (px, py) in self.people(lvl):
             if g.touches((x, y, h), self.fp, px, py, 0.25):
-                # a walker walking into a chair standing still is not the chair's doing
-                touching[name] = "person" if abs(self.speed) > 0.05 else "walked into"
+                # a walker walking into the chair (standing, or from behind) is not its doing
+                touching[name] = g.contact_kind((x, y, h), self.speed, px, py)
             person_ahead |= g.in_path((x, y, h), px, py)
         for name, (kind, px, py, plvl) in list(self.drops.items()):
             if plvl == lvl and g.touches((x, y, h), self.fp, px, py, g.DROP_RADIUS_M[kind]):

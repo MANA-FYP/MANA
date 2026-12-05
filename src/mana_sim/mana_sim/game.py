@@ -181,6 +181,15 @@ def touches(pose: tuple, fp: Footprint, px: float, py: float, radius: float) -> 
     return math.hypot(ex, ey) < radius
 
 
+def contact_kind(pose: tuple, speed: float, px: float, py: float) -> str:
+    """'person' when the chair (pose x, y, heading; speed m/s, negative backwards) is moving
+    towards a person it touches at (px, py); 'walked into' when it stands still or the person
+    came at it from the other side (a walker overtaking it from behind)."""
+    x, y, h = pose
+    along = (px - x) * math.cos(h) + (py - y) * math.sin(h)
+    return "person" if abs(speed) > 0.05 and speed * along > 0 else "walked into"
+
+
 def in_path(pose: tuple, px: float, py: float, reach: float = 3.5, half: float = 0.8) -> bool:
     """Whether (px, py) is ahead of the chair, within reach m and half m to either side."""
     x, y, h = pose
