@@ -49,6 +49,11 @@ class HostCommand:
 
 
 class Host:
+    # this chair's; a host of another chair has its own (mana_sim.sahara.SaharaHost)
+    top_speed = TOP_SPEED
+    switch_s = SWITCH_S
+    reverse_max = REVERSE_MAX
+
     def __init__(self, mode: int = WHEELS):
         self.mode = mode  # the undercarriage that is down (or going down)
         self._switching_until: float | None = None
@@ -71,7 +76,7 @@ class Host:
             return self.halt()  # a mode this host does not have: stand still, change nothing
         if mode != self.mode:
             self.mode = mode
-            self._switching_until = now + SWITCH_S
+            self._switching_until = now + self.switch_s
         switching = self._switching_until is not None and now < self._switching_until
         if not switching:
             self._switching_until = None
@@ -81,11 +86,12 @@ class Host:
         if switching:
             speed = turn = 0.0  # the slides are moving
         elif driver is None:
-            speed, turn = (0.0 if stop else limit * TOP_SPEED), 0.0
+            speed, turn = (0.0 if stop else limit * self.top_speed), 0.0
         else:
             forward, turn = (v if math.isfinite(v) else 0.0 for v in driver)
-            top = 0.0 if stop else limit * TOP_SPEED  # after a stop: back off or turn, no forward
-            speed = max(-REVERSE_MAX, min(forward, top))
+            # after a stop: back off or turn, no forward
+            top = 0.0 if stop else limit * self.top_speed
+            speed = max(-self.reverse_max, min(forward, top))
             turn = max(-TURN_MAX, min(turn, TURN_MAX))
             if stop and still:
                 speed = turn = 0.0
