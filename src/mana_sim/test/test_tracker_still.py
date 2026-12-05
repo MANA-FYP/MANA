@@ -1,5 +1,7 @@
 """A still thing whose lidar centroid wanders is not a walker (mana_sim.surround.Tracker)."""
 
+import math
+
 import numpy as np
 
 from mana_sim import surround as sr
@@ -55,3 +57,29 @@ def test_a_walker_whose_legs_swing_is_seen_walking_straight():
     assert abs(w.vy) < 0.05 and abs(w.vx - 1.1) < 0.1
     fp = sr.Footprint(0.8, 0.5, 0.371)
     assert sr.meeting([w], (0.0, 0.0, 0.0), fp, 0.0, 0.0) == float("inf")
+
+
+def test_a_wall_piece_beside_the_path_is_not_a_walker_coming_into_it():
+    """Gazebo, campus5, floor 2 corridor, 5 Dec (v12): the chair drove west 0.25 m from the north
+    wall; a 0.6 m piece of it, its visible part sliding with the chair, was tracked at 0.21 m/s
+    along the wall, 0.63 m beside the chair's middle, and its radius reached into the path: the
+    chair was stopped three times for it. Already beside the path, it is the all-round view's
+    report now (close beside), not one coming into it."""
+    fp = sr.Footprint(0.80, 0.50, 0.371)
+    wall = sr.Track(36.99, 17.93, 0.30, 0.0, vx=-0.21, vy=0.0, seen=12)
+    assert sr.meeting([wall], (38.0, 17.3, math.pi), fp, 0.3, 0.0) == math.inf
+    # one walking at the chair along its path still meets it, and one coming across it
+    head_on = sr.Track(35.0, 17.3, 0.2, 0.0, vx=0.8, vy=0.0, seen=12)
+    assert sr.meeting([head_on], (38.0, 17.3, math.pi), fp, 0.3, 0.0) < 2.0
+    across = sr.Track(36.5, 18.6, 0.2, 0.0, vx=0.0, vy=-0.8, seen=12)
+    assert sr.meeting([across], (38.0, 17.3, math.pi), fp, 0.3, 0.0) < 2.0
+
+
+def test_a_walker_counts_once_its_velocity_is_the_line_through_half_a_second():
+    """Gazebo, campus5, floor 2 corridor, 5 Dec (v12): a cluster in a classroom doorway beside
+    the chair, seen 4 scans, its parallax read as 0.44 to 0.55 m/s towards the path: a stop with
+    nobody within 2.9 m. Scan-to-scan speeds do not count; the line fit over window_s / 2 does."""
+    t = sr.Tracker()
+    for k in range(4):  # 0.3 s, 0.165 m: a thing that seems to come at 0.55 m/s
+        t.update(k * 0.1, np.array([[35.63, 18.07 - 0.055 * k]]))
+    assert t.moving() == []
