@@ -57,6 +57,7 @@ class Sim(Robot):
         self.papers = []  # (level, x, y): a thing on the floor; no Nav2 goal with it underfoot
         self.nav_swings = False  # facing away from its way, Nav2 swings the chair at a wall
         self.swung = 0
+        self.tight = None  # (x, y, r): the gate holds every turn of a chair turning within r
         self.no_left_turn = False  # the gate holds a turn to the left (a thing beside the chair)
         self.nav_fails_at_walls = False  # facing a corridor wall, MANA holding: Nav2 gives up
         self.two_way = False  # MANA stops a backing chair 0.94 m before what is behind it
@@ -193,6 +194,11 @@ class Sim(Robot):
         asked = self.asked_v = v
         if self.no_left_turn and w > 0:
             w = 0.0
+        if self.tight is not None:  # a corner would touch the thing beside the chair
+            px = self.x + math.cos(self.yaw) * self.p.pivot_m - self.tight[0]
+            py = self.y + math.sin(self.yaw) * self.p.pivot_m - self.tight[1]
+            if math.hypot(px, py) < self.tight[2]:
+                w = 0.0
         if self.mana().stop and v > 0:
             v = 0.0
         if v < 0 and self.two_way and self._wall_behind() < 0.94:
@@ -618,6 +624,27 @@ def test_leaving_a_room_the_chair_turns_round_itself():
     (told,) = sim.relocalised
     assert math.hypot(told[1] - told[4], told[2] - told[5]) < 0.05 and abs(told[3] - told[6]) < 0.05
     assert WALLS[0] < told[2] < WALLS[1]
+
+
+def test_with_no_room_to_turn_round_in_a_room_the_chair_goes_out_rear_first():
+    """Gazebo, t16: at its place in room 105 the open door's leaf ends 0.7 m from the point
+    the chair turns about (its corners swing 0.78 m). MANA's gate held the turn round to the
+    door both ways ("turn held: a corner would touch") and the chair stood in the room. It
+    goes out as it came in, its back to the door, and turns in the corridor."""
+    room = GRAPH.nodes["room_205"]
+    go, sim = trip("lift 2", level=1, pose=(room.x, room.y, -math.pi / 2))
+    sim.tight = (room.x - 0.6, room.y + 0.3, 0.9)
+    seen = {"low": room.y, "y": room.y, "out": None}
+
+    def each():
+        seen["low"] = min(seen["low"], sim.y)
+        if seen["y"] < WALLS[0] <= sim.y:  # through the door's wall
+            seen["out"] = math.sin(sim.yaw)
+        seen["y"] = sim.y
+
+    assert run(go, sim, each=each) == "arrived" and at(sim, "lift_2", 0.45) and safe(sim)
+    assert go.reroutes == 0 and seen["out"] is not None and seen["out"] < -0.98
+    assert seen["low"] > room.y - 0.05  # and not on into the room, nose first, to get round
 
 
 def test_nav2_is_given_its_goal_once_the_localisation_has_taken_the_place_told():

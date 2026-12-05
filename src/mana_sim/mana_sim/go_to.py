@@ -522,7 +522,10 @@ class GoTo:
                     continue
                 passed = None
                 here = r.pose()
-            if here is not None:  # the last step and the turn: go_to's own moves
+            door_next = j + 1 < len(nodes) and hops[j + 1] == "door"
+            if here is not None and not (door_next and i == j and i == 0 and near):
+                # the last step and the turn: go_to's own moves (starting at a room's place
+                # they are the door hop's: it may have to leave rear first)
                 want = here[2] if yaw is None else yaw
                 off = math.hypot(here[0] - node.x, here[1] - node.y)
                 if off > 0.12 or abs(wrap(want - here[2])) >= 0.1:
@@ -636,10 +639,17 @@ class GoTo:
         if last_hop and nxt is not None and nxt.kind == "stairs":
             self._hold()  # into the stairwell: MANA sees the stairs from its door
         yaw = math.atan2(b.y - a.y, b.x - a.x)
-        yield from self._onto(a, yaw)
-        yield from self._at_door(a, yaw)
+        head, v = yaw, self.profile.drive_mps * 0.6
+        if (yield from self._onto(a, yaw)):
+            yield from self._at_door(a, yaw)
+        else:
+            # no room to turn round here (a door's leaf or furniture beside the chair: MANA's
+            # gate holds the turn both ways). Out as it came in, its back to the door
+            head, v = wrap(yaw + math.pi), -self.profile.back_mps
+            if not (yield from self._turn(head)):
+                raise Blocked(leg.edges[i], self._blocked_words(leg))
         last, at, held = r.now(), self._here(), None
-        for _ in self._line(b.x, b.y, yaw, self.profile.drive_mps * 0.6, 600.0):
+        for _ in self._line(b.x, b.y, head, v, 600.0):
             here = self._here()
             if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
                 at, last = here, r.now()
@@ -659,7 +669,7 @@ class GoTo:
             end = self._stairs_yaw(nxt)
         else:
             self._release()  # out of the stairwell
-        if end is not None and last_hop:
+        if end is not None and last_hop and head == yaw:
             yield from self._turn(end)
 
     def _onto(self, a, yaw: float):
