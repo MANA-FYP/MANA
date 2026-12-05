@@ -183,7 +183,12 @@ global_costmap:
       resolution: 0.05
       track_unknown_space: true
       footprint: "[[0.74, 0.375], [0.74, -0.375], [-0.46, -0.375], [-0.46, 0.375]]"
-      plugins: ["static_layer", "obstacle_layer", "floor_layer", "inflation_layer"]
+      # no scan layer here: the one-plane lidar always strikes a rising ramp a couple of
+      # metres ahead and paints a wall across it, and standing at the foot no new rays
+      # come to clear it, so every plan up a ramp is refused. The static map already holds
+      # what that lidar could map, ramps free; the local costmap keeps the scan (it clears
+      # as the chair moves) and MANA stays the protection for what no map holds (#382)
+      plugins: ["static_layer", "floor_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
