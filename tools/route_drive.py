@@ -47,7 +47,9 @@ REVERSE_MPS = 0.15
 SETTLE_S = 6.0  # after the stop is seen: show it holds against Nav2 before cancelling
 CRUISE_MPS = 0.12  # for the leg's time budget: 30% of top speed, minus turns and planning
 STALL_S = 45.0  # cancel a leg the chair has not moved 0.3 m in this long (sim time)
-LEG_WALL_S = 720.0  # and never spend more real time than this on one leg
+# and never more real time than this on one leg: insurance only, the stall check catches a
+# wedged leg, and a 33 m leg at a 0.14 real-time factor honestly needs 20 wall minutes
+LEG_WALL_S = 2400.0
 
 
 class RouteDrive(Node):

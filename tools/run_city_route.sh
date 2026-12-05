@@ -13,6 +13,15 @@ LEGS=("$@")
 mkdir -p "runs/$OUT"
 python3 -m mana_sim.city --start street > /tmp/city382.sdf
 
+down() {
+  # killing the launch is not enough: a launch that dies mid-teardown orphans its nodes, and
+  # a second odometry or tf publisher tears Nav2's tf tree apart (seen on this route)
+  pkill -f "gz sim.*sahara_" 2>/dev/null
+  pkill -f "ros2 launch mana_sim" 2>/dev/null
+  pkill -f "install/mana_sim/lib|install/mana_perception/lib|install/mana_core/lib|install/sahara_bringup/lib" 2>/dev/null
+  pkill -f "ros_gz_bridge|robot_state_publisher|static_transform_publisher" 2>/dev/null
+}
+
 up() {
   ros2 launch mana_sim world.launch.py world:=/tmp/city382.sdf chair:=sahara driver:=true headless:=true > "runs/$OUT/world.log" 2>&1 &
   W=$!
@@ -33,8 +42,8 @@ for try in 1 2 3; do
   if up; then ok=0; break; fi
   echo "bring-up try $try failed; relaunching" >> "runs/$OUT/world.log"
   kill $W 2>/dev/null
-  pkill -f "gz sim.*sahara_" 2>/dev/null
-  pkill -f "ros2 launch mana_sim" 2>/dev/null
+  sleep 2
+  down
   sleep 8
 done
 if [ $ok -ne 0 ]; then echo "BRINGUP FAILED after 3 tries"; exit 2; fi
@@ -51,6 +60,5 @@ R=$?
 echo "runner exit $R"
 kill $E $N $C $W 2>/dev/null
 sleep 4
-pkill -f "gz sim.*sahara_" 2>/dev/null
-pkill -f "ros2 launch mana_sim" 2>/dev/null
+down
 exit 0
