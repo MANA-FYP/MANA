@@ -306,7 +306,7 @@ class Tracker:
                 if d < d_best:
                     best, d_best = t, d
             if best is None:
-                self.tracks.append(Track(x, y, r, now, x0=x, y0=y))
+                self.tracks.append(Track(x, y, r, now, x0=x, y0=y, path=[(now, x, y)]))
                 continue
             free.remove(best)
             dt = now - best.at
@@ -337,6 +337,11 @@ class Tracker:
             t
             for t in self.tracks
             if t.seen >= self.st.min_seen
+            # the velocity of the line fit only (update): from scan to scan a doorway's edge,
+            # its parallax changing as the robot passed, "came" at 0.44 m/s towards the path
+            # (Gazebo, campus5, 5 Dec)
+            and len(t.path) > 1
+            and t.path[-1][0] - t.path[0][0] >= self.st.window_s / 2
             and math.hypot(t.vx, t.vy) >= self.st.min_mps
             and not math.hypot(t.x - t.x0, t.y - t.y0) < self.st.min_walked_m
         ]
@@ -354,11 +359,23 @@ def meeting(
     """How far the robot goes (its front, m) before a walker, keeping their velocity, comes into
     its path (the footprint and side_m each side, their radius around them), with the robot going
     on at this forward speed and turn from pose (x, y, yaw in the walkers' frame); inf when none
-    does within horizon_s. 0 for one coming into a standing robot."""
+    does within horizon_s. 0 for one coming into a standing robot.
+
+    One already that near is not coming into the path: what is there now is the all-round view's
+    report (in the path, or close beside). A piece of wall 0.25 m beside the chair, its visible
+    part sliding along with it, was a "walker" whose radius reached into the path, and the chair
+    was stopped for it again and again (Gazebo, campus5, 5 Dec)."""
     ts = ts or TrackSettings()
     if not walkers:
         return math.inf
     x0, y0, yaw0 = pose
+    c, s = math.cos(yaw0), math.sin(yaw0)
+
+    def near(w: Track, px: float, py: float) -> bool:
+        body = np.array([[c * px + s * py, -s * px + c * py]])
+        return bool(gap(body, fp)[0] <= w.radius + st.side_m)
+
+    walkers = [w for w in walkers if not near(w, w.x - x0, w.y - y0)]
     steps = max(1, round(ts.horizon_s / ts.step_s))
     for k in range(steps + 1):
         t = k * ts.step_s
