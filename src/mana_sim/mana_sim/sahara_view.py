@@ -163,5 +163,12 @@ def turn_meets_walker(
     """Whether turning on the spot (the turn asked) swings the chair into a walker's way. The
     core's stop holds the chair's forward speed, not its turn: in Gazebo (campus5, floor 2
     corridor, 5 Dec) the chair, stopped, turned its front corner into the walkers' lane and a
-    person walking along it met the corner. Such a turn is held."""
-    return bool(turn) and sr.meeting(walkers, pose, fp, 0.0, turn, st) == 0.0
+    person walking along it met the corner. Such a turn is held, for a walker that comes into the
+    swept footprint within TURN_HORIZON_S only: followed 4 s on, a turn on the spot met some
+    walker or other most of the time (b14n, campus5, 5 Dec: "turn held: a person coming" twice
+    with nobody near), and a turn of 1 s swings a corner no more than 0.3 m."""
+    ts = sr.TrackSettings(horizon_s=TURN_HORIZON_S)
+    return bool(turn) and sr.meeting(walkers, pose, fp, 0.0, turn, st, ts) == 0.0
+
+
+TURN_HORIZON_S = 1.0

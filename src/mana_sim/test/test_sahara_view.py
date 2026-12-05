@@ -131,3 +131,6 @@ def test_a_turn_on_the_spot_into_a_walkers_way_is_held():
     assert not sv.turn_meets_walker([walker], pose, fp, 0.0, sr.Settings())
     far = sr.Track(31.4, 15.5, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)  # the lane further off
     assert not sv.turn_meets_walker([far], pose, fp, 0.3, sr.Settings())
+    # one 3 m off, coming: not within the second a turn takes (b14n: turns held with nobody near)
+    later = sr.Track(33.5, 16.25, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)
+    assert not sv.turn_meets_walker([later], pose, fp, 0.3, sr.Settings())
