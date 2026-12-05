@@ -76,15 +76,18 @@ def test_the_rear_depth_camera_in_stair_mode_follows_from_its_mount_and_the_lean
     "drop, distance, seen, slope, hidden",
     [
         (0.5, 0.0, 2.5, -0.55, True),  # the landing under the camera, near the top of the flight
-        (1.4, 0.0, 2.5, -0.55, False),  # deeper than the landing can be below the nosings' line
+        (0.92, 0.0, 2.5, -0.55, True),  # as far as it can be below the nosings' line there
+        (0.94, 0.0, 2.5, -0.55, False),  # just deeper than that
+        (1.0, 0.0, 2.5, -0.55, False),  # the route's drop
         (0.5, 0.3, 2.5, -0.55, False),  # seen further on, not in the blind zone
-        (0.5, 0.0, 0.5, -0.55, False),  # no ground running on past it
-        (0.2, 0.0, 0.93, -0.227, True),  # the platform of a curb being backed onto (Gazebo)
-        (0.5, 0.0, 0.93, -0.227, False),  # deeper than that pitch can put a level platform
+        (0.5, 0.0, 0.99, -0.55, False),  # ground not running on a metre past it
+        (0.23, 0.0, 0.93, -0.227, False),  # the platform of a curb being backed onto: a drop
+        (0.2, 0.0, 2.5, -0.28, False),  # pitched just less than on a flight
         (0.1, 0.0, 2.5, 0.0, False),  # on level ground
-        (0.1, 0.0, 2.5, -0.12, False),  # on a gentle ramp
         (0.5, 0.0, 2.5, 0.55, False),  # nose up the other way: going down
         (math.nan, 0.0, 2.5, -0.55, False),  # of unknown depth
+        (0.2, 0.0, 2.5, math.nan, False),  # on an unknown slope
+        (0.2, 0.0, math.nan, -0.55, False),  # with no ground measured past it
     ],
 )
 def test_only_the_landing_at_the_top_of_a_flight_is_not_told_as_a_drop(

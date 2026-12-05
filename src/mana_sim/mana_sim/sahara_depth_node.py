@@ -8,12 +8,13 @@ the tracks' end (sahara.stair_camera, from config/sahara_mounts.yaml). There thi
   pitch;
 - gives distances as from where the camera is in Drive mode, which is what the core is told;
 - takes nothing lower than a stair riser for an obstacle: it is the steps;
-- sends a drop that may be the landing under the camera at the top of a flight as unknown
-  (sahara.landing_under_camera).
+- with climb_reverse on (the core's setting), sends a drop that may be the landing under the
+  camera at the top of a flight as unknown (sahara.landing_under_camera), unless it came into
+  view from further off. Off, every drop is sent.
 While the arms are on the way between the modes it reads nothing. In Drive mode it is depth_node.
 
-Parameters: depth_node's (Drive mode), and stair_* from sahara.rear_stair_settings. It also reads
-joint_states, for how far into Stair mode the arms are.
+Parameters: depth_node's (Drive mode), stair_* from sahara.rear_stair_settings, and climb_reverse.
+It also reads joint_states, for how far into Stair mode the arms are.
 """
 
 import copy
@@ -56,6 +57,7 @@ class SaharaDepthNode(DepthNode):
         low = p("stair_min_range_m", -0.3)
         high = p("stair_max_range_m", 3.0)
         obstacle = p("stair_min_obstacle_m", 0.25)
+        self.climbs_backwards = self.declare_parameter("climb_reverse", False).value
         drive = (self.height_m, self.pitch_rad, self.settings, self.structure, self.floor)
         stair = (
             height,
@@ -75,6 +77,7 @@ class SaharaDepthNode(DepthNode):
         self.stair = False
         self.share = 0.0  # of Stair mode, from the rear arm
         self.slope = 0.0  # the last frame was read with
+        self.drop_came = False  # the drop being read was read away from the blind zone first
         self.ground = _Out(self.ground, self.correct_ground)
         self.obstacle = _Out(self.obstacle, self.correct_obstacle)
         self.create_subscription(JointState, "joint_states", self.on_joints, 10)
@@ -91,6 +94,7 @@ class SaharaDepthNode(DepthNode):
         self.hold.last, self.hold.after_climb = None, False
         self.rate.seen.clear()
         self.flight.down_at_s = -math.inf
+        self.drop_came = False
         self.floor_seen, self.floor_wide = Persist(), Persist()
 
     def on_joints(self, m: JointState) -> None:
@@ -116,8 +120,19 @@ class SaharaDepthNode(DepthNode):
     def correct_ground(self, m: GroundReport) -> None:
         if not self.stair:
             return
-        if m.ground == GroundReport.DROP and sahara.landing_under_camera(
-            m.step_height_m, m.distance_m, m.seen_to_m, self.slope, self.reach_m
+        if m.ground == GroundReport.DROP:
+            # a drop that came into view from further off stays one, whatever it reads like once
+            # it is under the camera
+            self.drop_came = self.drop_came or m.distance_m != 0.0
+        elif m.ground != GroundReport.UNKNOWN:
+            self.drop_came = False
+        if (
+            self.climbs_backwards
+            and not self.drop_came
+            and m.ground == GroundReport.DROP
+            and sahara.landing_under_camera(
+                m.step_height_m, m.distance_m, m.seen_to_m, self.slope, self.reach_m
+            )
         ):
             m.ground, m.trust = GroundReport.UNKNOWN, 0.0
             m.distance_m = m.step_height_m = math.nan
