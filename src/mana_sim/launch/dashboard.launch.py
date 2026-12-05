@@ -46,7 +46,7 @@ MODEL_FLAGS = (
 )
 ARGUMENTS = (
     "python", "models", "weights", "also_weights", "kws", "vosk", "sounds",
-    "depth", "door_signs", "imgsz", "frame_ms", "sim_mic", "port",
+    "depth", "depth_size", "door_signs", "imgsz", "frame_ms", "sim_mic", "port", "threads",
 )  # fmt: skip
 
 
@@ -89,7 +89,7 @@ def server_command(root: Path, models: Path, values: dict) -> tuple[list[str], l
         else:
             cmd += [flag, str(found)]
     if values["depth"] == "true":
-        cmd.append("--depth")
+        cmd += ["--depth", "--depth-size", values["depth_size"]]
     if values["door_signs"] == "true":
         cmd.append("--door-signs")
     return cmd, missing
@@ -101,9 +101,13 @@ def start_server(context):
     if root is None:
         raise RuntimeError("demo/server.py not found above this workspace: build in the MANA repo")
     cmd, missing = server_command(root, Path(values["models"]).expanduser(), values)
+    # on a CPU-only laptop every model otherwise starts one thread per hardware thread, and the
+    # models, Gazebo and the nodes together starve the server's own loop (demo/README.md)
+    threads = values["threads"]
+    env = {"OMP_NUM_THREADS": threads} if threads not in ("", "0") else None
     return [
         *(LogInfo(msg=f"dashboard: running without {m}: the file is not there") for m in missing),
-        ExecuteProcess(cmd=cmd, cwd=str(root), output="screen"),
+        ExecuteProcess(cmd=cmd, cwd=str(root), output="screen", additional_env=env),
     ]
 
 
@@ -165,6 +169,12 @@ def generate_launch_description():
                 "depth", default_value="true", description="depth from the camera image (--depth)"
             ),
             DeclareLaunchArgument(
+                "depth_size",
+                default_value="224",
+                description="the depth model's input size: the server's own default is 266, "
+                "224 costs about 30 percent less on a CPU-only laptop",
+            ),
+            DeclareLaunchArgument(
                 "door_signs",
                 default_value="true",
                 description="read PUSH or PULL on a door seen (--door-signs)",
@@ -183,6 +193,12 @@ def generate_launch_description():
                 description="the microphone for command words and sirens: laptop, off, or a WAV",
             ),  # fmt: skip
             DeclareLaunchArgument("port", default_value="8000", description="the server's port"),
+            DeclareLaunchArgument(
+                "threads",
+                default_value="3",
+                description="OMP_NUM_THREADS for the server's models, so they leave Gazebo and "
+                "the nodes their share of a small CPU; 0: leave it alone",
+            ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(share, "launch", "world.launch.py")),
                 launch_arguments={

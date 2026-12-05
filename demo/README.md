@@ -253,6 +253,52 @@ was not there is sent again when it comes. The server publishes no drive request
 - The server's own screen lines that are not decisions (a door's sign, the link, a sensor going
   off) are still its own.
 
+### One command: the dashboard with the fine-tuned models (#381)
+
+```bash
+source install/setup.bash
+ros2 launch mana_sim dashboard.launch.py          # then open the dashboard address it prints
+ros2 launch mana_sim dashboard.launch.py world:=mana_city walkers:=true headless:=false
+```
+
+One launch starts Gazebo, `core_node` on the chair's parameters, and the server with
+`--source sim` and the team's models, looked for under `models:=` (default `~/mana_models`):
+the open-vocabulary detector told MANA's classes (`weights:=yoloe-26n-mana.pt`, from
+`demo.build_detector`), beside it YOLO26 fine-tuned on SANPO (`also_weights:=yolo26n_best.pt`,
+the release `models-yolo26-sanpo-gpu640`; `yolo26s_best.pt` finds more and costs three times the
+time), the trained command words (`kws:=kws8-gpu100/model.pt`, the release `models-kws8-gpu100`),
+the camera depth (`depth:=true`), door signs (`door_signs:=true`) and sirens and horns from an
+EfficientAT checkout (`sounds:=~/EfficientAT`). The server's python is `python:=python3`: give a
+virtualenv's when the model packages live there, as `ros2 launch` itself runs on the system's.
+A model file that is not there is said plainly and left out. The dashboard shows a
+**SIMULATION** badge, and a chip with the faults switched on the simulation's own fault switch
+(`fault_state`, for example `ros2 service call /set_fault ...`).
+
+`--also-weights` runs the second detector on the same frame and adds only its new boxes: a box
+that overlaps a first box of the same label (IoU at least 0.5) is left out, and its SANPO labels
+are said as the demo's own (pedestrian as person, vehicle as car), so they are obstacles with a
+typical height. Each frame then costs both detectors' time.
+
+The rates are set for a CPU-only laptop: `frame_ms:=250` (four frames a second asked for),
+`depth_size:=224` (the server's own default is 266) and `threads:=3` (OMP_NUM_THREADS for the
+server's models, which otherwise each start one thread per hardware thread and starve the
+server's own loop). Measured on this 4-core, 8-thread laptop with no GPU, 5 Dec 2026, with the
+whole profile running (Gazebo `mana_city` with walkers, every node, both detectors, depth, kws,
+sounds, door signs, headless):
+
+- one frame alone (mean of 8, `imgsz` 480, idle laptop): yoloe-26n-mana 67 ms, yolo26n_best
+  55 ms, yolo26s_best 149 ms;
+- under the full profile: both detectors together 971 ms a frame, the depth 1,291 ms a frame on
+  its own worker, the camera shown at 2.3 frames a second (the simulation itself runs well below
+  real time here), the dashboard's snapshots at 3.7 a second;
+- the done-when, with `tools/sim_dashboard_latency.py --seconds 130`: 17 changed decisions, each
+  shown within 1 s of its `drive_request`; mean 0.185 s, worst 0.767 s.
+
+With the heavier choices first tried (yolo26s_best, depth 266, no thread cap) and other work on
+the laptop, the snapshots slowed to 0.6 a second and the worst decision took 2.99 s to show;
+that is why these are the defaults. The probe times every changed `drive_request` until the
+dashboard socket carries that decision; the page renders each snapshot as it comes.
+
 ## The phone screen
 
 Eight tiles in two columns, then Automatic and Manual, and the STOP and GO buttons. Tapping an
@@ -522,6 +568,7 @@ The server starts without any model and says which ones are missing.
 |---|---|---|
 | Object detector (COCO) | `pip install ultralytics`, then `--weights yolo26n.pt` (or `yolo26s.pt`, slower and finds more) | the 80 COCO classes: person, chair, bottle, laptop and so on; obstacles get an **estimated** distance |
 | Open-vocabulary detector | `python -m demo.build_detector` once, with internet, then `--weights yoloe-26n-mana.pt --imgsz 480` | YOLOE-26 told to look for the 52 objects listed in `demo/build_detector.py`, such as doors, stairs, poles, walking sticks, fire extinguishers and what is left on the floor (a mop, a bucket, a plastic bag, a cable). The ones that stand on the floor and have no typical height (`ON_THE_FLOOR` in `demo/server.py`) are obstacles at the distance the depth gives, else where their box meets the floor. The nano model at 480 is about twice as fast on a laptop CPU as the small one (`--base yoloe-26s-seg.pt --out yoloe-26s-mana.pt`), which finds more small objects |
+| A second detector beside the first | the SANPO fine-tune from the release `models-yolo26-sanpo-gpu640`, then `--also-weights yolo26s_best.pt` | run on the same frame as `--weights`, only its new boxes added: a box overlapping a first box of the same label (IoU 0.5) is left out, and its labels are said as the demo's own (pedestrian as person, vehicle as car). Each frame costs both detectors' time (#381) |
 | Offline voice commands | `pip install vosk`, download a small English model, `--vosk-model <folder>` | the ten command words, offline, and the phrases: "mark this place", "where is the destination", "floor two" (or "second floor", "ground floor", "basement"), which sets the floor on the indoor screen. In a sentence only "stop" acts, so "where do I go" does not start the device; that holds for the browser's recogniser too. Vosk's numbers in `docs/results.md` (#185) were measured with a grammar of the ten words; for the phrases the demo's grammar has 48 entries, so its false activations may differ until it is measured again. A floor said is taken as true, whoever says it: the microphone cannot tell the user from a bystander, and the stairs or lift count in progress starts again from it. On Speech Commands it also takes other words for commands, such as "two" for "go" (docs/results.md, #46) |
 | Offline voice commands, trained | `pip install torch torchaudio`, train with `tools/train_commands.py` (or use a trained `model.pt`), then `--kws <model.pt>` | the ten command words with BC-ResNet, which also knows "some other word" and "silence" (#46); `--kws-threshold` is the least probability acted on (0.9), and `--kws-stop-threshold` a lower one for "stop" alone, as a missed stop is the unsafe case (0.7, chosen on the validation list as a stream for the 100-epoch model, the release `models-kws8-gpu100`: `docs/results.md`; at 10 dB about 1 in 65 other words is then heard as "stop" and stops the device; at 0 dB it misses 25 of 411 stops (6.1%), against 9 (2.2%) for stop at any probability, and 0.3 is for the 5-epoch model; never above `--kws-threshold`) |
 | Stairs classifier | `pip install onnxruntime`, `--stairs-model <file.onnx>` | level or stairs from the camera. **A trained model is not included**: train one on StairNet with `tools/train_ground.py` (#38). |

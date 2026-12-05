@@ -25,11 +25,13 @@ def values(**override):
         "vosk": "",
         "sounds": "",
         "depth": "true",
+        "depth_size": "224",
         "door_signs": "true",
         "imgsz": "480",
         "frame_ms": "250",
         "sim_mic": "laptop",
         "port": "8000",
+        "threads": "3",
     }
     given.update(override)
     return given
