@@ -18,7 +18,7 @@ Now a lidar at each end of the chair (model.sdf), 270 degrees each, sees all rou
 - swept(): whether the footprint, carried along a turn or a reverse that is asked for, comes within
   margin_m of a return it is not already that near;
 - report(): the one obstacle the core is told of for a scan (it keeps one per source); a return
-  inside the footprint is always one, at 0 m.
+  inside the footprint beside the seat is always one, at 0 m.
 
 A meeting is told as an obstacle as far off as the chair's front goes before it, so the core's own
 stop distance decides, as for anything ahead; standing, that is 0. Beside or behind the chair, or in
@@ -41,6 +41,10 @@ HALF_M = 0.41  # half the width over the wheels (walker_boxes.CHAIR_HALF)
 LIDAR_TO_FRONT_M = FRONT_M - SENSORS["lidar_link"][0]
 # over the seat, between the two lidars: a return there is the chair or its rider, not an obstacle
 SEAT = (SENSORS["lidar_rear_link"][0], SENSORS["lidar_link"][0], 0.2)  # x from, x to, half width
+# the wheels, lifted 0.35 m on tracks, reach 0.03 m over the lidars' plane: their returns are the
+# chair. In Gazebo (the route's stairs) they stopped it for good as "Obstacle beside" once it was on
+# tracks. Centre (x, |y|) of each and half its length and width, with a margin
+WHEELS = (0.32, 0.35, 0.2, 0.07)
 
 
 @dataclass(frozen=True)
@@ -73,14 +77,18 @@ def points(
     ranges, angle_min: float, increment: float, range_min: float, range_max: float, frame: str
 ) -> tuple[np.ndarray, np.ndarray]:
     """(xy, ranges) of a scan's usable returns, in scan order, in the chair's frame, from the
-    lidar on `frame` (frames.SENSORS). Not finite, out of range or over the seat: left out."""
+    lidar on `frame` (frames.SENSORS). Not finite, out of range, over the seat or on a wheel:
+    left out."""
     x0, y0, _z, _r, _p, yaw = SENSORS[frame]
     r = np.asarray(ranges, dtype=float)
     a = angle_min + increment * np.arange(len(r)) + yaw
     ok = np.isfinite(r) & (r >= range_min) & (r <= range_max)
     xy = np.stack([x0 + r[ok] * np.cos(a[ok]), y0 + r[ok] * np.sin(a[ok])], axis=1)
     seat = (xy[:, 0] > SEAT[0]) & (xy[:, 0] < SEAT[1]) & (np.abs(xy[:, 1]) < SEAT[2])
-    return xy[~seat], r[ok][~seat]
+    wx, wy, hx, hy = WHEELS
+    wheel = (np.abs(np.abs(xy[:, 0]) - wx) <= hx) & (np.abs(np.abs(xy[:, 1]) - wy) <= hy)
+    own = seat | wheel
+    return xy[~own], r[ok][~own]
 
 
 def gap(xy: np.ndarray) -> np.ndarray:
@@ -88,6 +96,11 @@ def gap(xy: np.ndarray) -> np.ndarray:
     dx = np.maximum(0.0, np.abs(xy[:, 0]) - FRONT_M)
     dy = np.maximum(0.0, np.abs(xy[:, 1]) - HALF_M)
     return np.hypot(dx, dy)
+
+
+def _beside_the_seat(xy: np.ndarray) -> np.ndarray:
+    """Points inside the footprint between the two lidars (the seat itself is left out already)."""
+    return (gap(xy) <= 0.0) & (xy[:, 0] >= SEAT[0]) & (xy[:, 0] <= SEAT[1])
 
 
 def _moved(t: float, forward: float, turn: float) -> tuple[float, float, float]:
@@ -280,9 +293,11 @@ def report(
     met = meeting(walkers, pose, forward, turn, st)
     if met is not None:
         found.append((max(0.0, forward) * met[0], 0.0, met[1]))
-    if len(xy) and np.any(gap(xy) <= 0.0):
-        # inside the footprint at the lidars' height (the seat is left out): a person against the
-        # chair, or walking through the drawn one in Gazebo. Nothing still is ever there
+    if len(xy) and np.any(_beside_the_seat(xy)):
+        # inside the footprint at the lidars' height, beside the seat: a person against the
+        # chair's side, or walking through the drawn one in Gazebo. Only there: ahead of the front
+        # lidar the tracks' ends reach under the first risers at the foot of a flight, which the
+        # band and the core's step rules read
         found.append((0.0, 0.0, BESIDE))
     if driven and (turn != 0.0 or forward < 0.0) and swept(xy, forward, turn, st):
         found.append((0.0, 0.0, BEHIND if forward < 0.0 and abs(turn) < 0.2 else BESIDE))

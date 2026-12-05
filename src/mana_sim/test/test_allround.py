@@ -185,6 +185,36 @@ def test_someone_against_the_chairs_side_holds_it_while_they_are_there():
     assert got is None
 
 
+def test_stairs_reaching_in_between_the_tracks_are_not_someone_beside():
+    """At the foot of a flight the tracks' ends reach under it, and the risers at the lidars'
+    height are inside the footprint ahead: the band and the core's step rules read them (in
+    Gazebo the route's stairs held the chair there for good when they counted)."""
+    risers = [((0.8 + 0.3 * k, -1.0), (0.8 + 0.3 * k, 1.0)) for k in range(6)]
+    got, _ = Chair().scan(0.0, (0.0, 0.0, 0.0), 0.36, walls=risers)
+    assert got is not None and got[2] == ""
+
+
+def test_the_wheels_lifted_on_tracks_are_the_chair_not_someone_beside():
+    """On tracks the wheels rise into the lidars' plane, inside the footprint beside the seat: in
+    Gazebo the chair stopped for them for good ("Obstacle beside") on the route's stairs."""
+
+    def wheel(x, y):  # the slice of a wheel 0.03 m under its top: 0.18 m long, 0.06 m wide
+        a, b, c, d = (
+            (x - 0.09, y - 0.03),
+            (x + 0.09, y - 0.03),
+            (x + 0.09, y + 0.03),
+            (x - 0.09, y + 0.03),
+        )
+        return [(a, b), (b, c), (c, d), (d, a)]
+
+    chair = Chair()
+    for k in range(10):
+        dx = 0.036 * k
+        sides = [s for x in (0.32, -0.32) for y in (0.35, -0.35) for s in wheel(x + dx, y)]
+        got, dec = chair.scan(0.1 * k, (dx, 0.0, 0.0), 0.36, walls=sides)
+    assert got is None and not dec.stop
+
+
 def test_the_seat_between_the_lidars_is_never_a_return():
     # the rear lidar looking forward (pi from its own straight ahead): 0.31 and 0.5 m are over the
     # seat, 2 m is past the chair's front
