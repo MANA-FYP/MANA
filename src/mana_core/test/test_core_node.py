@@ -431,3 +431,39 @@ def test_a_person_the_lidar_also_has_is_not_named_something_on_the_floor(ros):
     report(ObstacleReport.DETECTOR, 2.4, "person")
     assert name() == "person"
     core.destroy_node()
+
+
+def test_going_round_at_the_slow_speed_says_why_not_level_ground(ros):
+    """Game, campus5, 5 Dec (a_r2, c2_r2): level ground, the 3D camera's corridors blocked ahead
+    and open to the right: the core sent 30 % with the reason "Level ground" (core log t=45.20,
+    reason='Level ground' speed=0.30). The reason sent is the one that sets the speed."""
+    from mana_msgs.msg import WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    drives = []
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    ground = probe.create_publisher(GroundReport, "ground", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end and not any(r.steer == DriveRequest.STEER_RIGHT for r in drives):
+        stamp = core.get_clock().now().to_msg()
+        for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA):
+            flat = GroundReport(source=source, ground=GroundReport.FLAT, trust=0.9)
+            flat.header.stamp = stamp
+            ground.publish(flat)
+        r = WayReport(trust=0.9, left_m=1.0, ahead_m=0.85, right_m=float("inf"))
+        r.header.stamp = stamp
+        way.publish(r)
+        executor.spin_once(timeout_sec=0.05)
+    tree = core.core.decision.reason  # the tree's own decision, at full speed
+    for node in (core, probe):
+        node.destroy_node()
+    assert tree == "Level ground"
+    going_round = [r for r in drives if r.steer == DriveRequest.STEER_RIGHT]
+    assert going_round and all(
+        r.speed_limit == pytest.approx(0.3) and r.reason == "Obstacle ahead, slowing down"
+        for r in going_round
+    )

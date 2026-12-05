@@ -397,7 +397,14 @@ class CoreNode(Node):
         # move over before the obstacle stop (only ever lower: a stop stays a stop, the stop
         # distances stay the tree's, and the monitor below still checks the result)
         if side and not dec.stop and dec.speed_limit > self.core.limits.slow:
-            dec = replace(dec, speed_limit=self.core.limits.slow)
+            # with the reason that sets the speed: going round what is ahead, which the steer
+            # line says (not "Level ground" at 30 %: game, campus5, 5 Dec)
+            dec = replace(
+                dec,
+                speed_limit=self.core.limits.slow,
+                reason=next(iter(STEER_SAYS)),
+                priority=max(dec.priority, d.Priority.WARNING),
+            )
             self.core.on_override(dec.stop, dec.speed_limit)  # the travel counts from it
         if self.controller == "mana":
             asking = dec.reason == d.ASK_DOWN
