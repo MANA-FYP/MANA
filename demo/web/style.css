@@ -102,6 +102,12 @@ body {
 .chip.off { background: #f1f5f9; color: var(--muted); border-color: var(--border); }
 .chip.bad { background: rgba(220, 38, 38, 0.1); color: #991b1b; border-color: rgba(220, 38, 38, 0.3); }
 
+/* the data is from Gazebo, not a phone (--source sim, #381): said where it cannot be missed */
+.sim-badge {
+  font-size: 0.45em; font-weight: 800; letter-spacing: 0.12em; padding: 0.3em 0.8em;
+  border-radius: 0.4em; vertical-align: middle; background: #f97316; color: #fff;
+}
+
 .card {
   background: rgba(255, 255, 255, 0.95);
   border: 1px solid var(--border);
