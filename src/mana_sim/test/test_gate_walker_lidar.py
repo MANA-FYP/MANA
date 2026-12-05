@@ -190,3 +190,59 @@ def test_the_crossing_walker_is_not_touched_with_the_core_and_the_chair_braking(
         closest = min(closest, gap(pose, walker))
     assert stopped, "the core never stopped the chair"
     assert closest > 0.0, f"the walker touched the chair (gap {closest:.2f} m)"
+
+
+def test_a_person_coming_slowly_is_no_walker_but_gets_the_full_obstacle_stop(node):
+    """A person coming head-on down the path at 0.3 m/s is under TrackSettings.min_mps (0.4 m/s),
+    so not a walker (a wall's end "walked" 0.32 m/s, b14n). They are still the lidar's obstacle in
+    the path: the core stops the chair at its full obstacle stop distance from the reported
+    distance, as for someone standing, and they stop once it stands (the game's people wait)."""
+    from mana_core.decision import DecisionCore, Ground, GroundReport, MotionReport, Mount, Source
+    from mana_core.decision import ObstacleReport as Seen
+
+    mount = Mount(
+        front_wheels_m=FRONT,
+        front_tracks_m=FRONT,
+        camera_m=FRONT,
+        depth_camera_m=FRONT,
+        lidar_m=LIDAR_X,
+        top_mps=1.0,
+        reaction_s=0.5,
+        decel_mps2=3.0,
+    )
+    core = DecisionCore(mount=mount)
+    t0 = node.now() - 10.0
+    pose, person, v = (0.0, 0.0, 0.0), (5.0, 0.0), 0.6
+    allowed, told, walkers, first_stop = [], 0, 0, None
+    for k in range(80):  # 8 s at 0.1 s
+        t = t0 + 0.1 * k
+        node.on_driver(Twist(linear=Vector3(x=0.6), angular=Vector3(z=0.0)))
+        d = core.decision
+        node.on_request(DriveRequest(mode=0, stop=d.stop, speed_limit=d.speed_limit))
+        node.on_odom(odom(t, *pose))
+        node.on_scan(scan(t, pose, person))
+        walkers += len(node.tracker.moving())
+        for r in node.obstacle.sent[told:]:
+            if r.source == ObstacleReport.LIDAR:
+                core.on_obstacle(Seen(t, 0.9, Source.LIDAR, r.distance_m, r.label))
+        told = len(node.obstacle.sent)
+        core.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=3.0))
+        core.on_motion(MotionReport(t, 0.9))
+        core.tick(t)
+        if core.decision.stop and first_stop is None:
+            seen = [r for r in core.obstacles.values() if r.source == Source.LIDAR]
+            first_stop = (seen[0].distance_m, core.obstacle_stop_m())
+        allowed.append((t, 0.0 if core.decision.stop else 0.6 * min(1.0, d.speed_limit)))
+        late = [a for at, a in allowed if at <= t - mount.reaction_s]
+        target = late[-1] if late else 0.6
+        v = max(target, v - mount.decel_mps2 * 0.1) if target < v else target
+        pose = (pose[0] + v * 0.1, pose[1], pose[2])
+        if v > 0.0:  # they wait once the chair stands
+            person = (person[0] - 0.03, person[1])
+    assert walkers == 0, "a person at 0.3 m/s was taken for a walker"
+    assert first_stop is not None, "the core never stopped the chair"
+    distance, stop_m = first_stop
+    # the stop came at the full obstacle stop distance (one 0.1 s scan of closing at most late)
+    assert distance >= stop_m - 0.09
+    gap_m = person[0] - pose[0] - FRONT - WALKER_R
+    assert gap_m > 0.3, f"the chair stood {gap_m:.2f} m from the person"
