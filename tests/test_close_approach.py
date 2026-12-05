@@ -1,30 +1,38 @@
-"""Close approach to static structure (Limits.static_clear_m): a device may crawl up to a wall, a
-lift wall or a door frame that its 3D sensors see standing still, and keeps the full
-obstacle_stop_m from people, moving things, unknown things, what only the camera sees, and glass.
+"""Close approach to static structure (Limits.static_clear_m, decision.CloseApproach): SAHARA may
+crawl up to a wall, a lift wall or a door frame that its 3D camera and its lidar both see as a long,
+tall, straight face standing still, and keeps the full obstacle_stop_m from everything else.
 
 SAHARA held 0.96 m off a wall at its lowest speed (0.8 m + its travel while stopping): on a 2.5 m
-landing it had almost no legal move. The chair here is a small physical model: it does what it was
-sent after reaction_s, changing speed at decel_mps2, so the tests do not trust the core's own
-estimate of how far it went."""
+landing it had almost no legal move. The scenes here run closed loop with SAHARA's own mount
+(sahara_mounts.yaml, sahara_core.yaml): the lidar 0.06 m ahead of the footrest with its 0.3 m
+minimum range, the 3D camera 1.2 m up and tilted down, the readers the nodes run (structure.find
+and face_m, converters.nearest_in_path and surface_m) on rendered depth images and ray-cast scans,
+the core and the monitor as core_node runs them, and a chair that does what it was sent after its
+reaction time, changing speed at its deceleration, with odometry from its real speed."""
 
 import math
 import re
 import sys
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 from mana_core.decision import (
     CLOSE_TO_WALL,
+    NARROW_PASSAGE,
+    CloseApproach,
     Command,
+    Decision,
     DecisionCore,
     Ground,
     GroundReport,
     Limits,
+    Mode,
     MotionReport,
     Mount,
     ObstacleReport,
+    Priority,
     Source,
 )
 from mana_core.monitor import Monitor
@@ -33,39 +41,97 @@ from mana_core.two_way import TwoWayCore, TwoWayMonitor
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "mana_perception"))
 sys.path.insert(0, str(ROOT / "src" / "mana_sim"))
+from mana_perception import depth as dp  # noqa: E402
 from mana_perception import structure as st  # noqa: E402
 from mana_perception import synthetic as syn  # noqa: E402
 from mana_sim import converters as conv  # noqa: E402
+from mana_sim import sahara  # noqa: E402
 
 DT = 0.1  # the sensors report and the core decides at 10 Hz
-LONG = 2.0  # a wall's straight face, as the lidar measures it (ObstacleReport.surface_m)
+CONFIG = sahara.load(str(ROOT / "src" / "mana_sim" / "config" / "sahara_mounts.yaml"))
+CORE_YAML = (ROOT / "src" / "mana_sim" / "config" / "sahara_core.yaml").read_text()
 
 
-def sahara(keys) -> dict:
-    """These parameters as SAHARA's core runs with them (sahara_core.yaml)."""
-    text = (ROOT / "src" / "mana_sim" / "config" / "sahara_core.yaml").read_text()
-    return {k: float(re.search(rf"^\s*{k}:\s*([\d.]+)", text, re.M)[1]) for k in keys}
+def yaml_values(names) -> dict:
+    """The numbers sahara_core.yaml sets among these names."""
+    found = {k: re.search(rf"^\s*{k}:\s*([-\d.]+)", CORE_YAML, re.M) for k in names}
+    return {k: float(m[1]) for k, m in found.items() if m}
 
 
-# SAHARA's top speed, reaction and deceleration, whatever the yaml says (1.0 m/s2 on main; 1.5
-# measured in the campus simulation): the tests hold for both
-MOUNT = Mount(**sahara(("top_mps", "reaction_s", "decel_mps2")))
+def sahara_mount(**changes) -> Mount:
+    """SAHARA's core Mount, as sahara.launch.py gives it: ends and sensors from sahara_mounts.yaml,
+    speeds, reaction, deceleration and the lidar's minimum range from sahara_core.yaml."""
+    front = {k: v for k, v in sahara.core_mount(CONFIG).items() if not k.startswith("rear.")}
+    values = yaml_values(("top_mps", "reaction_s", "decel_mps2", "switch_s", "lidar_min_m"))
+    return replace(Mount(**front, **values, ground_sensors=2, depth_required=True), **changes)
 
 
 def sahara_limits() -> Limits:
-    """The Limits SAHARA's core runs with: those set in sahara_core.yaml, defaults for the rest."""
-    keys = ("static_clear_m", "crawl", "static_nearer_m", "static_spread_m", "static_surface_m")
-    return Limits(**sahara(keys))
+    names = ("static_clear_m", "crawl", "static_nearer_m", "static_spread_m", "static_surface_m")
+    return Limits(**yaml_values(names))
+
+
+MOUNT = sahara_mount()
+FRONT = MOUNT.front_wheels_m  # the footrest, ahead of base_link
+LIDAR_X, LIDAR_Z = MOUNT.lidar_m, CONFIG["sensors"]["lidar_link"]["xyz"][2]
+LIDAR_MIN = MOUNT.lidar_min_m
+DEPTH = CONFIG["sensors"]["depth_link"]
+CAM = dp.Camera.from_fov(320, 240, 1.2, DEPTH["xyz"][2], DEPTH["pitch"])  # sahara_sensors.urdf
+SETTINGS = st.Settings(
+    **{
+        k: v
+        for k, v in sahara.depth_settings(CONFIG, "depth_link").items()
+        if k in ("body_m", "device_width_m")
+    }
+)
+HALF = CONFIG["chair"]["width_m"] / 2.0 + 0.05  # sahara_node's lidar_half_m
+
+
+@dataclass
+class Thing:
+    """Boxes (x0, x1, y0, y1, z0, z1) in the world (x along the way, y left, z up) and, for the
+    lidar, circles ((x, y), r) where a body is round at its height. moves(t): how far it has come
+    towards the chair by time t."""
+
+    boxes: list
+    circles: list = field(default_factory=list)
+    moves: object = None
+    appears_s: float = 0.0  # not there before this
+
+    def at(self, t: float) -> tuple[list, list]:
+        if t < self.appears_s:
+            return [], []
+        dx = self.moves(t) if self.moves else 0.0
+        boxes = [(x0 - dx, x1 - dx, y0, y1, z0, z1) for x0, x1, y0, y1, z0, z1 in self.boxes]
+        return boxes, [((x - dx, y), r) for (x, y), r in self.circles]
+
+
+def wall(x, top=2.5):
+    return Thing([(x, x + 0.2, -3.0, 3.0, 0.0, top)])
+
+
+def person(x, y=0.0):
+    """Standing: a box 0.44 m wide, 0.25 m deep for the 3D camera, a round torso for the lidar."""
+    return Thing(
+        [(x, x + 0.25, y - 0.22, y + 0.22, 0.0, 1.75)],
+        [((x + 0.12, y + dy), 0.12) for dy in (-0.11, 0.0, 0.11)],
+    )
+
+
+def merged(*things) -> Thing:
+    return Thing([b for t in things for b in t.boxes], [c for t in things for c in t.circles])
 
 
 class Chair:
-    """Drives along a line towards things at fixed places (or moving ones): x is its front."""
+    """Its front at x; does what it was sent after reaction_s, changing speed at decel_mps2."""
 
-    def __init__(self, mount: Mount = MOUNT):
-        self.mount, self.x, self.v, self.sent = mount, 0.0, 0.0, []  # sent: (t, m/s)
+    def __init__(self, x: float, mount: Mount = MOUNT, still: bool = False):
+        self.mount, self.x, self.v, self.sent, self.still = mount, x, 0.0, [], still
 
     def step(self, t: float, stop: bool, speed_limit: float) -> None:
         self.sent.append((t, 0.0 if stop else speed_limit * self.mount.top_mps))
+        if self.still:  # the host does not move it (nobody pushing the joystick)
+            return
         due = [v for at, v in self.sent if at <= t - self.mount.reaction_s]
         want = due[-1] if due else 0.0
         dv = self.mount.decel_mps2 * DT
@@ -73,260 +139,25 @@ class Chair:
         self.x += self.v * DT
 
 
-def level(core, t: float, behind: bool = False) -> None:
-    for src in (Source.CAMERA, Source.DEPTH_CAMERA):
-        g = GroundReport(t, 0.9, src, Ground.FLAT, math.nan, seen_to_m=3.0)
-        core.on_ground(g, behind) if behind else core.on_ground(g)
-    core.on_motion(MotionReport(t, 0.9))
+def segments(boxes, z):
+    """A box's sides where the lidar's level plane at height z cuts it."""
+    out = []
+    for x0, x1, y0, y1, z0, z1 in boxes:
+        if z0 <= z <= z1:
+            out += [((x0, y0), (x0, y1)), ((x1, y0), (x1, y1))]
+            out += [((x0, y0), (x1, y0)), ((x0, y1), (x1, y1))]
+    return out
 
 
-def drive(
-    limits: Limits,
-    things,
-    seconds: float = 25.0,
-    manual_speed: float | None = None,
-    core=None,
-    monitor=None,
-    behind: bool = False,
-):
-    """Runs the core and the monitor as core_node does (the monitor's output is what the chair is
-    sent) towards `things`: (source, label, place[, surface]) with place a number or a function of
-    time, surface the straight face it lies on (0: none). Returns the chair, the decisions and the
-    monitor's overrides."""
-    core = core or DecisionCore(limits, MOUNT)
-    monitor = monitor or Monitor(limits, MOUNT)
-    chair = Chair()
-    if manual_speed is not None:
-        for _ in range(4):
-            core.on_command(Command.SPEED_UP, 1.0)  # manual, at full speed
-        core.user_speed = manual_speed
-    decisions, overrides = [], 0
-    t = 100.0
-    for _ in range(int(seconds / DT)):
-        t += DT
-        for who in (core, monitor):
-            level(who, t, behind)
-            for source, label, place, *face in things:
-                at = place(t) if callable(place) else place
-                r = ObstacleReport(t, 0.9, source, at - chair.x, label, *face)
-                who.on_obstacle(r, behind) if behind else who.on_obstacle(r)
-        d = core.tick(t)
-        v = monitor.check(t, d.stop, d.speed_limit)
-        if v.overridden:
-            overrides += 1
-            core.on_override(v.stop, v.speed_limit)
-        assert not (d.stop and not v.stop)  # the monitor never releases a stop of the core's
-        decisions.append(d)
-        chair.step(t, v.stop, v.speed_limit)
-    return chair, decisions, overrides
-
-
-WALL = [(Source.DEPTH_CAMERA, "wall", 3.0, 0.9), (Source.LIDAR, "", 3.0, LONG)]
-
-
-def test_sahara_crawls_to_about_0_2_m_of_a_wall_with_its_own_reason():
-    lim = sahara_limits()
-    assert lim.static_clear_m == pytest.approx(0.2) and lim.crawl == pytest.approx(0.15)
-    chair, decisions, overrides = drive(lim, WALL)
-    gap = 3.0 - chair.x
-    assert 0.12 <= gap <= 0.3, gap  # it stands about static_clear_m off the wall
-    assert decisions[-1].stop and decisions[-1].reason == "Obstacle ahead, stopping"
-    assert any(d.reason == CLOSE_TO_WALL and d.speed_limit <= lim.crawl for d in decisions)
-    assert overrides == 0  # the monitor agrees with a healthy core all the way in
-
-
-def test_without_the_setting_it_stops_as_before():
-    chair, decisions, overrides = drive(Limits(), WALL)
-    assert 3.0 - chair.x >= 0.75  # obstacle_stop_m 0.8 from the front, as on main
-    assert decisions[-1].stop and overrides == 0
-    assert not any(d.reason == CLOSE_TO_WALL for d in decisions)
-
-
-def test_with_no_top_speed_nothing_is_static_and_the_full_margin_holds():
-    c = DecisionCore(sahara_limits(), Mount())  # the phone and the scripted world: no tracks
-    for i in range(20):
-        t = 100.0 + i * DT
-        level(c, t)
-        c.on_obstacle(ObstacleReport(t, 0.9, Source.LIDAR, 0.6, "", LONG))
-        d = c.tick(t)
-    assert d.stop
-
-
-@pytest.mark.parametrize(
-    "extra",
-    [
-        # the camera names a person, its distance a rough one (from the box's height): a metre
-        # off from the wall, so its own stop does not decide
-        (Source.DETECTOR, "person", 4.0),
-        (Source.DETECTOR, "obstacle", 4.0),  # an unsure detection: could be a person
-        (Source.DETECTOR, "glass", 4.0),  # a glass pane: the 3D camera sees through it
-        (Source.DEPTH_CAMERA, "obstacle", 3.0),  # free-standing, not a wall: a person standing
-    ],
-)
-def test_a_person_or_anything_not_static_structure_keeps_the_full_margin(extra):
-    lim = sahara_limits()
-    things = [extra, *(w for w in WALL if w[0] != extra[0])]
-    chair, decisions, _ = drive(lim, things)
-    assert 3.0 - chair.x >= 0.75
-    assert decisions[-1].stop
-
-
-def test_what_only_the_detector_sees_keeps_the_full_margin():
-    chair, decisions, _ = drive(sahara_limits(), [(Source.DETECTOR, "wall", 3.0)])
-    assert 3.0 - chair.x >= 0.75 and decisions[-1].stop
-
-
-def test_a_lidar_wall_with_a_person_in_front_seen_by_the_3d_camera_stops_for_the_person():
-    things = [(Source.LIDAR, "", 3.0, LONG), (Source.DEPTH_CAMERA, "obstacle", 2.5)]
-    chair, _, _ = drive(sahara_limits(), things)
-    assert 2.5 - chair.x >= 0.75
-
-
-def test_a_static_thing_that_starts_moving_gets_the_full_margin_at_once():
-    lim = sahara_limits()
-    start = {}
-
-    def place(t):  # still until the chair has crawled within 0.6 m, then comes at 0.5 m/s
-        if "t" not in start and core.obstacles.get(Source.LIDAR) is not None:
-            if core.obstacles[Source.LIDAR].distance_m < 0.6:
-                start["t"] = t
-        return 3.0 - 0.5 * (t - start["t"]) if "t" in start else 3.0
-
-    core = DecisionCore(lim, MOUNT)
-    things = [(Source.LIDAR, "", place, LONG), (Source.DEPTH_CAMERA, "wall", place, 0.9)]
-    _, decisions, _ = drive(lim, things, seconds=20.0, core=core)
-    began = int(round((start["t"] - 100.0) / DT)) - 1
-    assert not decisions[began].stop  # it was crawling in
-    # stopped once it read 0.15 m nearer than still (static_nearer_m 0.1, depth noise): 0.3 s
-    assert any(d.stop for d in decisions[began : began + 4])
-
-
-def test_a_static_thing_that_jumps_nearer_gets_the_full_margin_at_that_report():
-    lim = sahara_limits()
-    core = DecisionCore(lim, MOUNT)
-    jumped = {}
-
-    def place(t):  # a door swung 0.2 m towards the chair between two reports
-        if "t" not in jumped and core.obstacles.get(Source.LIDAR) is not None:
-            if core.obstacles[Source.LIDAR].distance_m < 0.6:
-                jumped["t"] = t
-        return 2.8 if "t" in jumped else 3.0
-
-    things = [(Source.LIDAR, "", place, LONG), (Source.DEPTH_CAMERA, "wall", place, 0.9)]
-    _, decisions, _ = drive(lim, things, seconds=20.0, core=core)
-    at = int(round((jumped["t"] - 100.0) / DT)) - 1
-    assert not decisions[at - 1].stop and decisions[at].stop
-
-
-def test_the_monitor_stops_a_thing_coming_at_the_device_when_the_core_calls_it_static():
-    lim = sahara_limits()
-    m = Monitor(lim, MOUNT)
-    for i in range(10):  # crawling at 0.15 m/s to a wall, into the full margin (0.89 m): passed
-        t = 100.0 + i * DT
-        level(m, t)
-        m.on_obstacle(ObstacleReport(t, 0.9, Source.LIDAR, 1.0 - 0.015 * i, "", LONG))
-        assert not m.check(t, False, lim.crawl).stop
-    for i in range(10, 13):  # then it comes at 0.5 m/s: the core (wrongly) still says crawl
-        t = 100.0 + i * DT
-        level(m, t)
-        m.on_obstacle(ObstacleReport(t, 0.9, Source.LIDAR, 0.865 - 0.065 * (i - 9), "", LONG))
-        v = m.check(t, False, lim.crawl)
-    assert v.stop and v.overridden  # at 0.67 m, well before static structure's 0.29 m
-
-
-def test_the_monitor_gives_no_clearance_above_crawl_or_without_the_setting():
-    for lim, speed in ((sahara_limits(), 0.3), (Limits(), 0.15)):
-        m = Monitor(lim, MOUNT)
-        for i in range(10):
-            t = 100.0 + i * DT
-            level(m, t)
-            m.on_obstacle(ObstacleReport(t, 0.9, Source.DEPTH_CAMERA, 0.5, "wall", LONG))
-            v = m.check(t, False, speed)
-        assert v.stop
-
-
-def test_at_higher_speed_the_static_stop_still_covers_braking():
-    # in manual at full speed, with the crawl cap off (crawl 1.0): the stop distance is the
-    # clearance plus the travel at the speed the chair goes, so it still stands clear of the wall
-    lim = replace(sahara_limits(), crawl=1.0)
-    chair, decisions, _ = drive(lim, [(Source.LIDAR, "", 6.0, LONG)], manual_speed=1.0)
-    assert 6.0 - chair.x >= 0.1
-    assert decisions[-1].stop
-    c = DecisionCore(lim, MOUNT)
-    assert c.static_stop_m() == pytest.approx(lim.static_clear_m + MOUNT.travel_m(lim.crawl))
-
-
-def test_in_manual_at_full_speed_the_crawl_cap_slows_it_well_before_the_wall():
-    lim = sahara_limits()
-    chair, decisions, overrides = drive(lim, [(Source.LIDAR, "", 6.0, LONG)], manual_speed=1.0)
-    assert 0.12 <= 6.0 - chair.x <= 0.3
-    assert any(d.reason == CLOSE_TO_WALL for d in decisions) and overrides == 0
-
-
-def test_looking_behind_uses_the_same_rule():
-    lim = sahara_limits()
-    core, monitor = TwoWayCore(lim, MOUNT, MOUNT), TwoWayMonitor(lim, MOUNT, MOUNT)
-    core.look(True)
-    monitor.look(True)
-    chair, decisions, overrides = drive(lim, WALL, core=core, monitor=monitor, behind=True)
-    assert 0.12 <= 3.0 - chair.x <= 0.3
-    assert decisions[-1].stop
-    assert overrides == 0
-    # and a person behind keeps the full margin
-    core, monitor = TwoWayCore(lim, MOUNT, MOUNT), TwoWayMonitor(lim, MOUNT, MOUNT)
-    core.look(True)
-    monitor.look(True)
-    things = [*WALL, (Source.DETECTOR, "person", 4.0)]
-    chair, _, _ = drive(lim, things, core=core, monitor=monitor, behind=True)
-    assert 3.0 - chair.x >= 0.75
-
-
-def test_the_defaults_are_off():
-    lim = Limits()
-    assert lim.static_clear_m == 0.0
-    c = DecisionCore(lim, MOUNT)
-    assert c.static_stop_m() == c.obstacle_stop_m()
-
-
-# ---- shape: only a long straight face (a wall, the wall beside a door frame) is structure
-
-
-@pytest.mark.parametrize(
-    "things",
-    [
-        # a person standing still, missed by the detector, seen by the lidar alone: a short face
-        [(Source.LIDAR, "", 3.0, 0.35)],
-        # and by the 3D camera as a narrow opening (beside a wall) with no long face either
-        [(Source.LIDAR, "", 3.0, 0.35), (Source.DEPTH_CAMERA, "narrow opening", 3.0, 0.4)],
-        # the 3D camera's strip of face alone, with no long face from either sensor
-        [(Source.DEPTH_CAMERA, "wall", 3.0, 0.4)],
-        # a long face, but further off than the short one in the path (a person before a wall)
-        [(Source.LIDAR, "", 3.0, 0.35), (Source.DEPTH_CAMERA, "wall", 3.3, 0.9)],
-    ],
-)
-def test_a_still_thing_that_is_not_part_of_a_long_face_keeps_the_full_margin(things):
-    chair, decisions, overrides = drive(sahara_limits(), things)
-    assert 3.0 - chair.x >= 0.75
-    assert decisions[-1].stop and overrides == 0
-
-
-def test_close_up_the_3d_cameras_strip_of_a_wall_is_the_lidars_long_face():
-    # the 3D camera sees less of the wall the nearer it comes; the lidar sees all of it, at the
-    # same distance from the front
-    things = [(Source.DEPTH_CAMERA, "wall", 3.0, 0.3), (Source.LIDAR, "", 3.0, LONG)]
-    chair, _, overrides = drive(sahara_limits(), things)
-    assert 0.12 <= 3.0 - chair.x <= 0.3 and overrides == 0
-
-
-def scan(segments=(), circles=(), n=180):
-    """A 180 degree lidar scan (as SAHARA's: 1 degree steps) of line segments ((x0, y0), (x1, y1))
-    and circles ((x, y), radius), x ahead, y left of the lidar."""
+def scan(segs=(), circles=(), n=180, min_m=0.0):
+    """A 180 degree lidar scan (SAHARA's: 180 samples) of line segments ((x0, y0), (x1, y1)) and
+    circles ((x, y), r) in the lidar's frame; no echo nearer than min_m (Gazebo's range min)."""
     angle_min, inc = -math.pi / 2, math.pi / (n - 1)
     ranges = []
     for i in range(n):
         dx, dy = math.cos(angle_min + i * inc), math.sin(angle_min + i * inc)
         best = math.inf
-        for (x0, y0), (x1, y1) in segments:
+        for (x0, y0), (x1, y1) in segs:
             ex, ey = x1 - x0, y1 - y0
             den = dx * ey - dy * ex
             if abs(den) < 1e-12:
@@ -340,8 +171,420 @@ def scan(segments=(), circles=(), n=180):
             disc = b * b - (cx * cx + cy * cy - r * r)
             if disc >= 0 and b - math.sqrt(disc) > 0:
                 best = min(best, b - math.sqrt(disc))
-        ranges.append(round(best, 2) if math.isfinite(best) else math.inf)  # 1 cm, as Gazebo's
+        ok = math.isfinite(best) and best >= min_m
+        ranges.append(round(best, 2) if ok else math.inf)  # 1 cm steps, as Gazebo's
     return ranges, angle_min, inc
+
+
+def lidar_report(t, boxes, circles, base_x):
+    """What sahara_node sends for this scan (on_scan), with its surface_m."""
+    lx = base_x + LIDAR_X
+    segs = [((a - lx, b), (c - lx, e)) for (a, b), (c, e) in segments(boxes, LIDAR_Z)]
+    ranges, a0, inc = scan(segs, [((x - lx, y), r) for (x, y), r in circles], min_m=LIDAR_MIN)
+    found = conv.nearest_in_path(ranges, a0, inc, 0.6, 4.0, LIDAR_MIN, HALF, 0.25)
+    if found is None:
+        return None
+    d, bearing, passage = found
+    label = NARROW_PASSAGE if passage else ""
+    face = conv.surface_m(ranges, a0, inc, bearing, LIDAR_MIN)
+    return ObstacleReport(t, 0.9, Source.LIDAR, d, label, face, bearing)
+
+
+def depth_report(t, boxes, base_x):
+    """What depth_node sends for this frame: structure.find and its face_m."""
+    cx = base_x + DEPTH["xyz"][0]
+    image = syn.render_boxes(
+        [(x0 - cx, x1 - cx, y0, y1, z0, z1) for x0, x1, y0, y1, z0, z1 in boxes],
+        CAM,
+        rows=240,
+        cols=320,
+    )
+    pts = st.way_points(image, CAM)
+    found = st.find(image, CAM, SETTINGS, pts=pts)
+    if found is None:
+        return None
+    face = st.face_m(pts, found.distance_m, SETTINGS, CAM)
+    return ObstacleReport(
+        t, 0.9, Source.DEPTH_CAMERA, found.distance_m, found.label, face, found.bearing_rad
+    )
+
+
+@dataclass
+class Run:
+    gaps: list  # the chair's front to the nearest thing, each tick
+    decisions: list
+    overrides: int
+    stops: list  # what the chair was sent: a stop, each tick
+
+    @property
+    def least(self) -> float:
+        return min(self.gaps)
+
+    @property
+    def first_stop(self) -> float:
+        """How far off the nearest thing was when the chair was first sent a stop within 2 m."""
+        return next((g for g, s in zip(self.gaps, self.stops, strict=True) if s and g < 2.0), 0.0)
+
+    @property
+    def last(self) -> float:
+        return self.gaps[-1]
+
+
+def nearest_gap(boxes, x):
+    ahead = [b[0] - x for b in boxes if b[2] < HALF and b[3] > -HALF and b[1] > x]
+    return min(ahead, default=math.inf)
+
+
+def drive(
+    things,
+    limits=None,
+    mount=MOUNT,
+    start=2.6,
+    seconds=14.0,
+    depth="on",  # "on", "dead" (nothing from it), "blind" (ground but no obstacle)
+    detector="live",  # "live", "quiet" (no frames), or a callable t -> (label, trust) or None
+    still=False,
+    manual_speed=None,
+    core=None,
+    monitor=None,
+    depth_off_below=None,  # the 3D camera stops reading obstacles once the gap is below this
+    stop_until=None,  # the user's stop holds until then
+):
+    """Runs the scene closed loop as core_node runs the core and the monitor; the monitor's output
+    is what the chair is sent. Things stand `start` metres past the chair's front at first."""
+    limits = limits or sahara_limits()
+    core = core or DecisionCore(limits, mount)
+    monitor = monitor or Monitor(limits, mount)
+    chair = Chair(0.0, mount, still)
+    dx = start - min(b[0] for t in things for b in t.boxes)  # the nearest `start` ahead
+    things = [
+        Thing(
+            [(a + dx, b + dx, *rest) for a, b, *rest in t.boxes],
+            [((x + dx, y), r) for (x, y), r in t.circles],
+            t.moves,
+            t.appears_s,
+        )
+        for t in things
+    ]
+    if stop_until is not None:
+        for who in (core, monitor):
+            who.on_command(Command.STOP, 1.0)
+    if manual_speed is not None:
+        core.on_command(Command.SPEED_UP, 1.0)  # manual
+        core.user_speed = manual_speed
+    gaps, decisions, overrides, stops = [], [], 0, []
+    t = 100.0
+    for _ in range(int(seconds / DT)):
+        t += DT
+        if stop_until is not None and abs(t - stop_until) < DT / 2:
+            for who in (core, monitor):
+                who.on_command(Command.GO, 1.0)
+        boxes, circles = [], []
+        for th in things:
+            b, c = th.at(t)
+            boxes += b
+            circles += c
+        base = chair.x - FRONT
+        gap = nearest_gap(boxes, chair.x)
+        reports = [lidar_report(t, boxes, circles, base)]
+        if depth == "on" and not (depth_off_below and gap < depth_off_below):
+            reports.append(depth_report(t, boxes, base))
+        if detector == "live":
+            reports.append(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
+        elif callable(detector):
+            seen = detector(t)
+            if seen is not None:
+                label, trust = seen  # "": a frame looked at with nothing found
+                d = gap + FRONT - MOUNT.camera_m if label else math.inf
+                reports.append(ObstacleReport(t, trust, Source.DETECTOR, d, label, 0.0, 0.0))
+        for who in (core, monitor):
+            sources = [Source.CAMERA] + ([Source.DEPTH_CAMERA] if depth != "dead" else [])
+            for src in sources:
+                who.on_ground(GroundReport(t, 0.9, src, Ground.FLAT, math.nan, seen_to_m=3.0))
+            who.on_motion(MotionReport(t, 0.9))
+            who.on_odometry(t, chair.v)
+            for r in reports:
+                if r is not None:
+                    who.on_obstacle(r)
+        d = core.tick(t)
+        v = monitor.check(t, d.stop, d.speed_limit)
+        if v.overridden:
+            overrides += 1
+            core.on_override(v.stop, v.speed_limit)
+        assert not (d.stop and not v.stop)  # the monitor never releases a stop of the core's
+        decisions.append(d)
+        stops.append(v.stop)
+        chair.step(t, v.stop, v.speed_limit)
+        gaps.append(nearest_gap(boxes, chair.x))
+    return Run(gaps, decisions, overrides, stops)
+
+
+FULL = 0.7  # at least this far off: the full margin held (main: 0.78 to 0.9 m in these scenes)
+
+
+# ---- the close approach works where it should
+
+
+@pytest.mark.parametrize("decel", [None, 1.5])  # sahara_core.yaml's, and the campus sim's measure
+def test_sahara_crawls_to_about_0_2_m_of_a_wall_both_sensors_see(decel):
+    mount = MOUNT if decel is None else replace(MOUNT, decel_mps2=decel)
+    run = drive([wall(0.0)], mount=mount)
+    assert 0.12 <= run.last <= 0.3, run.last
+    assert run.decisions[-1].stop and run.decisions[-1].reason == "Obstacle ahead, stopping"
+    assert any(d.reason == CLOSE_TO_WALL for d in run.decisions)
+    assert run.overrides == 0
+
+
+def test_a_door_frame_too_narrow_to_pass_keeps_the_full_margin():
+    # cut: SAHARA's 3D camera sees too little of the wall beside a 0.66 m opening (its view is
+    # 1.2 rad wide) to measure a 0.6 m face, and a face is not taken from the lidar alone
+    frame = Thing([(0.0, 0.2, -3.0, -0.33, 0.0, 2.5), (0.0, 0.2, 0.33, 3.0, 0.0, 2.5)])
+    run = drive([frame])
+    assert run.least >= FULL, run.least
+
+
+def test_on_a_landing_with_stairs_up_in_view_core_and_monitor_agree():
+    # the reviewer's landing: a wall 0.5 m off, the 3D camera reading stairs up further on
+    limits = sahara_limits()
+    core, monitor = DecisionCore(limits, MOUNT), Monitor(limits, MOUNT)
+    for who in (core, monitor):
+        who.on_ground(GroundReport(100.0, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_UP, 2.6, 0.17))
+    run = drive([wall(0.0)], core=core, monitor=monitor, seconds=10.0)
+    assert run.overrides == 0
+
+
+# ---- and keeps the full margin everywhere else
+
+
+@pytest.mark.parametrize("depth", ["dead", "blind"])
+def test_a_wall_the_lidar_alone_sees_keeps_the_full_margin(depth):
+    run = drive([wall(0.0)], depth=depth)
+    assert run.least >= FULL, run.least
+
+
+@pytest.mark.parametrize("decel", [None, 1.5])
+def test_a_person_lying_across_the_path_keeps_the_full_margin(decel):
+    mount = MOUNT if decel is None else replace(MOUNT, decel_mps2=decel)
+    body = Thing([(0.0, 0.35, -0.85, 0.85, 0.0, 0.35)])
+    run = drive([body], mount=mount)
+    assert run.least >= FULL, run.least
+
+
+def test_a_low_flat_thing_a_cabinet_or_a_car_side_keeps_the_full_margin():
+    run = drive([Thing([(0.0, 0.5, -0.45, 0.45, 0.0, 1.0)])])
+    assert run.least >= FULL, run.least
+
+
+@pytest.mark.parametrize("detector", ["live", "quiet"])
+def test_two_people_shoulder_to_shoulder_keep_the_full_margin(detector):
+    pair = merged(person(0.0, -0.23), person(0.0, 0.23))
+    named = (lambda t: ("person", 0.9)) if detector == "live" else "quiet"
+    run = drive([pair], detector=named)
+    assert run.least >= FULL, run.least
+
+
+@pytest.mark.parametrize("before", [0.08, 0.1])
+@pytest.mark.parametrize("depth", ["on", "dead"])
+def test_a_leg_or_a_person_just_before_a_wall_keeps_the_full_margin(before, depth):
+    leg = Thing([(-before - 0.12, -before, -0.06, 0.06, 0.0, 0.9)], [((-before - 0.06, 0.0), 0.06)])
+    run = drive([wall(0.0), leg], depth=depth)
+    assert run.least >= FULL, run.least
+    run = drive([wall(0.0), Thing(person(-before - 0.25).boxes, person(-before - 0.25).circles)])
+    assert run.least >= FULL, run.least
+
+
+def test_without_a_detector_running_the_full_margin_holds():
+    run = drive([wall(0.0)], detector="quiet")  # SAHARA as launched
+    assert run.least >= FULL, run.least
+
+
+def test_a_person_the_detector_named_keeps_the_full_margin_after_its_frames_stop():
+    run = drive([wall(0.0)], detector=lambda t: ("person", 0.9) if t < 105.0 else None)
+    assert run.least >= FULL, run.least
+
+
+def until(run: Run, t: float) -> float:
+    """The least gap before time t."""
+    return min(run.gaps[: int(round((t - 100.0) / DT))])
+
+
+def test_a_person_named_at_low_trust_still_keeps_the_full_margin():
+    # trust 0.45 (confidence 0.55 in dim light), then frames with nothing found: VETO_S after
+    run = drive([wall(0.0)], detector=lambda t: ("person", 0.45) if t < 104.0 else ("", 0.9))
+    assert until(run, 108.9) >= FULL, until(run, 108.9)
+
+
+def test_a_person_named_once_keeps_the_full_margin_for_veto_s():
+    # named once 1.9 m off, then the detector looking and finding nothing
+    run = drive(
+        [wall(0.0)], detector=lambda t: ("person", 0.9) if 102.8 <= t < 102.9 else ("", 0.9)
+    )
+    assert until(run, 107.7) >= FULL, until(run, 107.7)
+
+
+DOOR = Thing([(0.0, 0.05, -1.5, 1.5, 0.0, 2.0)], appears_s=102.0)
+
+
+def test_a_long_face_that_appears_in_front_of_a_stopped_chair_keeps_the_full_margin():
+    # a door shut or a cart pushed 0.55 m in front of a chair held by its user, who then says go
+    run = drive([DOOR], start=0.55, stop_until=104.0, seconds=10.0)
+    assert run.least >= 0.5, run.least
+
+
+@pytest.mark.parametrize("mps", [0.1, 0.2, 0.25])
+def test_a_long_face_coming_at_a_chair_that_stands_still_keeps_the_full_margin(mps):
+    cart = Thing([(0.0, 0.5, -1.5, 1.5, 0.0, 2.0)], moves=lambda t: mps * (t - 100.0))
+    run = drive([cart], still=True, seconds=2.0 / mps + 2.0)
+    first = next(g for g, d in zip(run.gaps, run.decisions, strict=True) if d.stop and g < 2.0)
+    assert first >= 0.85, first
+
+
+def test_a_close_face_lost_by_both_sensors_holds_the_stop():
+    # crawling in, the 3D camera stops reading the wall inside the lidar's blind zone
+    run = drive([wall(0.0)], depth_off_below=0.33)
+    assert run.least > 0.1, run.least
+    assert all(d.stop for d in run.decisions[-20:])
+
+
+def test_at_full_manual_speed_it_never_hits_and_never_releases_towards_the_wall():
+    run = drive([wall(0.0)], start=6.0, manual_speed=1.0, seconds=16.0)
+    assert run.least >= 0.12, run.least
+    assert run.overrides == 0
+
+
+def test_looking_behind_with_no_lidar_there_keeps_the_full_margin():
+    rear = replace(MOUNT, lidar_m=0.0)
+    limits = sahara_limits()
+    core, monitor = TwoWayCore(limits, MOUNT, rear), TwoWayMonitor(limits, MOUNT, rear)
+    core.look(True)
+    monitor.look(True)
+    # only the 3D camera looks behind (sahara.core_mount: no rear lidar): a wall there is never
+    # agreed by two sensors
+    reports = []
+    for i in range(40):
+        t = 100.0 + i * DT
+        for who in (core, monitor):
+            who.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT), True)
+            who.on_ground(GroundReport(t, 0.9, Source.CAMERA, Ground.FLAT), True)
+            who.on_motion(MotionReport(t, 0.9))
+            who.on_odometry(t, 0.0)
+            who.on_obstacle(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
+            who.on_obstacle(
+                ObstacleReport(t, 0.9, Source.DEPTH_CAMERA, 1.0, "wall", 2.0, 0.0), True
+            )
+        reports.append(core.tick(t))
+    assert not core.close.credited and reports[-1].stop
+
+
+def test_the_defaults_are_off_and_stop_as_main():
+    run = drive([wall(0.0)], limits=Limits())
+    assert run.least >= 0.75 and run.decisions[-1].stop
+    assert not any(d.reason == CLOSE_TO_WALL for d in run.decisions)
+    assert Limits().static_clear_m == 0.0
+
+
+def test_the_crawl_keeps_a_reason_a_host_acts_on():
+    core = DecisionCore(sahara_limits(), MOUNT)
+    core.now = 100.0
+    core.close.credited = {Source.DEPTH_CAMERA}
+    core.obstacles[Source.DEPTH_CAMERA] = ObstacleReport(100.0, 0.9, Source.DEPTH_CAMERA, 0.6)
+    for mode, reason, said in (
+        (Mode.TRACKS, "Going down the stairs on tracks", "Going down the stairs on tracks"),
+        (Mode.WHEELS, "Level ground", CLOSE_TO_WALL),
+    ):
+        core.mode = mode
+        core.decision = Decision(mode, False, 0.3, reason, Priority.WARNING)
+        core._cap_near_structure()
+        assert (core.decision.speed_limit, core.decision.reason) == (core.limits.crawl, said)
+
+
+# ---- the monitor checks with the same rule: each part of it is needed (mutation checks)
+
+
+class Broken(DecisionCore):
+    """A core whose tree always says go at the crawl: only the monitor can stop."""
+
+    def tick(self, now):
+        super().tick(now)
+        self.decision = Decision(Mode.WHEELS, False, self.limits.crawl, "Level ground", 0)
+        return self.decision
+
+
+LYING = Thing([(0.0, 0.35, -0.85, 0.85, 0.0, 0.35)])
+MUTATIONS = {  # the monitor's CloseApproach part made to let everything by: a scene it guards
+    "_ready": (lambda self, now: True, dict(things=[wall(0.0)], detector="quiet")),
+    "_agree": (lambda self, d, li: True, dict(things=[LYING])),
+    "_steady": (
+        lambda self, s, now: True,
+        dict(things=[Thing([(0.0, 0.5, -1.5, 1.5, 0.0, 2.0)], moves=lambda t: 0.2 * (t - 100.0))]),
+    ),
+    "_from_afar": (lambda self, s: True, dict(things=[DOOR], start=0.55, stop_until=104.0)),
+    "_update_blind": (
+        lambda self, now, credited: None,
+        dict(things=[wall(0.0)], depth_off_below=0.33),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", MUTATIONS)
+def test_each_part_of_the_monitors_rule_is_needed(name, monkeypatch):
+    permissive, scene = MUTATIONS[name]
+    scene = dict(scene)
+    things = scene.pop("things")
+    limits = sahara_limits()
+    scene.setdefault("seconds", 22.0)  # at the crawl all the way
+    kept = drive(things, core=Broken(limits, MOUNT), monitor=Monitor(limits, MOUNT), **scene)
+    monkeypatch.setattr(CloseApproach, name, permissive)
+    lost = drive(things, core=Broken(limits, MOUNT), monitor=Monitor(limits, MOUNT), **scene)
+    monkeypatch.undo()
+    # with the part, the monitor stops the chair further off (first, or at the closest)
+    gained = max(kept.first_stop - lost.first_stop, kept.least - lost.least)
+    assert gained > 0.1, (name, kept.first_stop, lost.first_stop, kept.least, lost.least)
+
+
+def test_each_way_keeps_its_own_close_approach_in_the_monitor():
+    class Shared(TwoWayMonitor):  # the mutation: one close approach for both ways
+        VIEW = tuple(v for v in TwoWayMonitor.VIEW if v != "close")
+        SHARED = (*TwoWayMonitor.SHARED, "close")
+
+        def __init__(self, *args):
+            super().__init__(*args)
+            del self._other["close"]
+
+        def on_odometry(self, *args):
+            self.close.on_odometry(*args)
+
+    limits = sahara_limits()
+
+    def backing(monitor) -> bool:
+        """A wall agreed 0.4 m ahead, then backing towards a long low "wall" 0.4 m behind that
+        only the rear 3D camera sees: the monitor, asked for the crawl, stops or not."""
+        verdict = None
+        for i in range(30):
+            t = 100.0 + i * DT
+            if i == 20:
+                monitor.look(True)
+            for behind in (False, True):
+                monitor.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT), behind)
+            monitor.on_odometry(t, 1.0 if i < 16 else 0.0)
+            monitor.on_obstacle(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
+            far = max(0.4, 2.0 - 0.1 * i)  # a wall come to from afar, 0.4 m ahead from 1.6 s
+            ahead = [(Source.LIDAR, "")] + ([(Source.DEPTH_CAMERA, "wall")] if i < 20 else [])
+            for src, label in ahead:
+                raw = far + MOUNT.ahead_of_sensor(src, Mode.WHEELS, False, True)
+                monitor.on_obstacle(ObstacleReport(t, 0.9, src, raw, label, 2.0, 0.0))
+            if i >= 20:
+                raw = 0.4 + MOUNT.ahead_of_sensor(Source.DEPTH_CAMERA, Mode.WHEELS, False, True)
+                r = ObstacleReport(t, 0.9, Source.DEPTH_CAMERA, raw, "wall", 2.0, 0.0)
+                monitor.on_obstacle(r, True)
+            verdict = monitor.check(t, False, limits.crawl)
+        return verdict.stop
+
+    assert backing(TwoWayMonitor(limits, MOUNT, replace(MOUNT, lidar_m=0.0)))
+    assert not backing(Shared(limits, MOUNT, replace(MOUNT, lidar_m=0.0)))
+
+
+# ---- each sensor's face length
 
 
 def face_ahead(ranges, angle_min, inc):
@@ -350,14 +593,12 @@ def face_ahead(ranges, angle_min, inc):
 
 
 def body(x, y=0.0):
-    """A person seen at lidar height from the front: a torso about 0.45 m by 0.25 m."""
     return [((x + 0.12, y + dy), 0.12) for dy in (-0.11, 0.0, 0.11)]
 
 
-LIDAR_SCENES = {  # name: (segments, circles, a long face)
+LIDAR_SCENES = {  # name: (segments, circles, a long face), in the lidar's frame
     "wall": ([((0.5, -3.0), (0.5, 3.0))], [], True),
     "wall at an angle": ([((0.4, -1.5), (1.2, 1.5))], [], True),
-    # a doorway 0.7 m wide too narrow for the chair, jambs 0.1 m deep: the wall beside it
     "door frame": (
         [((0.5, -3.0), (0.5, -0.35)), ((0.5, -0.35), (0.6, -0.35))]
         + [((0.5, 0.35), (0.5, 3.0)), ((0.5, 0.35), (0.6, 0.35))]
@@ -367,47 +608,40 @@ LIDAR_SCENES = {  # name: (segments, circles, a long face)
     ),
     "person": ([((3.0, -3.0), (3.0, 3.0))], body(0.5), False),
     "person against a wall": ([((0.8, -3.0), (0.8, 3.0))], body(0.55), False),
+    "person 0.1 m before a wall": ([((0.85, -3.0), (0.85, 3.0))], body(0.5), False),
+    "leg 0.08 m before a wall": ([((0.7, -3.0), (0.7, 3.0))], [((0.56, 0.0), 0.06)], False),
     "two legs": ([((3.0, -3.0), (3.0, 3.0))], [((0.5, -0.1), 0.06), ((0.5, 0.1), 0.06)], False),
     "pole": ([((3.0, -3.0), (3.0, 3.0))], [((0.5, 0.0), 0.05)], False),
-    "two people side by side": (
-        [((3.0, -3.0), (3.0, 3.0))],
-        body(0.5, -0.3) + body(0.5, 0.3),
-        False,
-    ),
 }
 
 
 @pytest.mark.parametrize("name", LIDAR_SCENES)
 def test_the_lidar_tells_a_long_straight_face_from_a_person_legs_or_a_pole(name):
-    segments, circles, long = LIDAR_SCENES[name]
-    face = face_ahead(*scan(segments, circles))
+    segs, circles, long = LIDAR_SCENES[name]
+    face = face_ahead(*scan(segs, circles))
     assert (face >= 0.6) == long, (name, face)
 
 
-W = 3.0
-DEPTH_SCENES = {  # name: (boxes, a long face), in the frame of the 3D camera's test mount
-    "wall": ([(1.5, 1.6, -W, W, 0.0, 2.5)], True),
-    "door frame": ([(1.5, 1.6, -W, -0.35, 0.0, 2.5), (1.5, 1.6, 0.35, W, 0.0, 2.5)], True),
-    "person": ([(1.5, 1.75, -0.22, 0.22, 0.0, 1.75)], False),
+DEPTH_SCENES = {  # name: (boxes from SAHARA's 3D camera, a long face)
+    "wall": ([(1.0, 1.1, -3.0, 3.0, 0.0, 2.5)], True),
+    # too little of the wall beside it in view: see the closed loop door frame test
+    "door frame": ([(1.0, 1.1, -3.0, -0.35, 0.0, 2.5), (1.0, 1.1, 0.35, 3.0, 0.0, 2.5)], False),
+    "person": ([(1.0, 1.25, -0.22, 0.22, 0.0, 1.75)], False),
     "person before a wall": (
-        [(1.5, 1.75, -0.22, 0.22, 0.0, 1.75), (2.0, 2.1, -W, W, 0, 2.5)],
+        [(1.0, 1.25, -0.22, 0.22, 0.0, 1.75), (1.5, 1.6, -3.0, 3.0, 0, 2.5)],
         False,
     ),
-    "two people side by side": (
-        [(1.5, 1.75, -0.6, -0.2, 0.0, 1.75), (1.5, 1.75, 0.2, 0.6, 0.0, 1.75)],
-        False,
-    ),
+    "lying person": ([(1.0, 1.35, -0.85, 0.85, 0.0, 0.35)], False),
+    "cabinet 1.0 m high": ([(1.0, 1.5, -0.45, 0.45, 0.0, 1.0)], False),
 }
 
 
 @pytest.mark.parametrize("name", DEPTH_SCENES)
-def test_the_3d_camera_tells_a_long_straight_face_from_a_person(name):
+def test_the_3d_camera_tells_a_long_tall_straight_face_from_a_person_or_low_things(name):
     boxes, long = DEPTH_SCENES[name]
-    image = syn.render_boxes(boxes)
-    pts = st.way_points(image, syn.CAMERA)
-    found = st.find(image, syn.CAMERA, pts=pts)
-    face = st.face_m(pts, found.distance_m)
-    assert (face >= 0.6) == long, (name, found, face)
-    noisy = syn.noisy(image, np.random.default_rng(3))
-    pts = st.way_points(noisy, syn.CAMERA)
-    assert (st.face_m(pts, st.find(noisy, syn.CAMERA, pts=pts).distance_m) >= 0.6) == long
+    image = syn.render_boxes(boxes, CAM, rows=240, cols=320)
+    for frame in (image, syn.noisy(image, np.random.default_rng(3))):
+        pts = st.way_points(frame, CAM)
+        found = st.find(frame, CAM, SETTINGS, pts=pts)
+        face = st.face_m(pts, found.distance_m, SETTINGS, CAM)
+        assert (face >= 0.6) == long, (name, found, face)

@@ -100,10 +100,16 @@ def test_the_nearest_obstacle_in_a_frame_reaches_the_core_from_the_detector(ros)
     )
 
 
+def nothing_found(reports) -> bool:
+    """Only the frames looked at with nothing found: no label, no distance (the core's close
+    approach takes them as the detector looking; nothing stops or slows for them)."""
+    return bool(reports) and all(r.label == "" and not math.isfinite(r.distance_m) for r in reports)
+
+
 def test_labels_without_a_height_are_not_obstacles(ros):
     reports, fake = run([DOOR], seconds=1.0)
     assert fake.frames, "the detector never saw a frame"
-    assert reports == []
+    assert nothing_found(reports)
 
 
 def test_the_bearing_follows_the_camera_field_of_view(ros):
@@ -155,4 +161,4 @@ def test_only_an_obstacle_in_the_path_is_sent_not_a_nearer_one_beside_it(ros):
     reports, _ = run([NEAR, ahead], path=0.7)
     assert reports and reports[0].distance_m == pytest.approx(6.8, abs=0.01)
     reports, _ = run([NEAR], path=0.7, seconds=1.0)
-    assert reports == []
+    assert nothing_found(reports)
