@@ -1,0 +1,126 @@
+"""The gate node without the all-round view (the SAHARA chair's config: no surround cameras), a
+walker crossing the robot's way: the game's cross_r4 recording (Gazebo, campus5 plaza, 5 Dec).
+The chair drove west at 0.6 m/s; a walker crossed its way northwards at x 12 at 1.3 m/s. MANA
+said "Level ground" until the walker was 0.7 m from the chair's centre, then "Drop ahead" for
+under a second. Here the same motion is replayed through the node's callbacks: odometry and lidar
+scans as the chair's lidar (0.70 m ahead of base_link) would see the walker. ROS 2 (rclpy), no
+Gazebo."""
+
+import math
+
+import pytest
+import rclpy
+from geometry_msgs.msg import Twist, Vector3
+from mana_sim.robot_gate_node import RobotGate
+from nav_msgs.msg import Odometry
+from rclpy.parameter import Parameter
+from sensor_msgs.msg import LaserScan
+
+from mana_msgs.msg import DriveRequest, ObstacleReport
+
+FRONT, REAR, WIDTH, LIDAR_X = 0.70, 0.79, 0.75, 0.70  # robot_gate_sahara.yaml, the game's
+WALKER_R = 0.25
+BEAMS, STEP = 360, 2 * math.pi / 360
+
+
+class Sink:
+    def __init__(self):
+        self.sent = []
+
+    def publish(self, m):
+        self.sent.append(m)
+
+
+@pytest.fixture
+def node():
+    rclpy.init()
+    n = RobotGate(
+        parameter_overrides=[
+            Parameter("device_width_m", value=WIDTH),
+            Parameter("front_m", value=FRONT),
+            Parameter("rear_m", value=REAR),
+            Parameter("lidar_pose", value=[LIDAR_X, 0.0, 0.30, 0.0]),
+        ]
+    )
+    n.obstacle, n.out, n.note = Sink(), Sink(), Sink()
+    yield n
+    n.destroy_node()
+    rclpy.shutdown()
+
+
+def stamp(msg, t):
+    msg.header.stamp.sec = int(t)
+    msg.header.stamp.nanosec = int((t - int(t)) * 1e9)
+
+
+def odom(t, x, y, yaw):
+    m = Odometry()
+    stamp(m, t)
+    m.pose.pose.position.x, m.pose.pose.position.y = x, y
+    m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    return m
+
+
+def scan(t, pose, walker):
+    """The lidar's ranges to a walker (a circle) from where the lidar is."""
+    x, y, yaw = pose
+    lx, ly = x + LIDAR_X * math.cos(yaw), y + LIDAR_X * math.sin(yaw)
+    ranges = []
+    for i in range(BEAMS):
+        a = yaw - math.pi + i * STEP
+        dx, dy = math.cos(a), math.sin(a)
+        ox, oy = walker[0] - lx, walker[1] - ly
+        along = ox * dx + oy * dy
+        miss2 = ox * ox + oy * oy - along * along
+        hit = along - math.sqrt(WALKER_R**2 - miss2) if miss2 < WALKER_R**2 and along > 0 else None
+        ranges.append(hit if hit is not None else math.inf)
+    m = LaserScan(angle_min=-math.pi, angle_increment=STEP, range_min=0.1, range_max=12.0)
+    m.ranges = ranges
+    stamp(m, t)
+    return m
+
+
+def lateral(pose, p):
+    """How far p is to the left of the robot's centre line, and how far ahead of its centre."""
+    x, y, yaw = pose
+    dx, dy = p[0] - x, p[1] - y
+    return -math.sin(yaw) * dx + math.cos(yaw) * dy, math.cos(yaw) * dx + math.sin(yaw) * dy
+
+
+def test_a_walker_crossing_the_way_is_reported_before_they_are_in_the_path(node):
+    t0 = node.now() - 10.0
+    pose, walker = (14.0, -1.67, -3.097), (12.0, -4.6)  # cross_r4 at rec 11 s
+    first = None  # (walker's side offset, distance from the chair's centre) at the first report
+    for k in range(45):  # 4.5 s at 0.1 s
+        t = t0 + 0.1 * k
+        node.on_driver(Twist(linear=Vector3(x=0.6), angular=Vector3(z=0.0)))
+        node.on_request(DriveRequest(mode=0, stop=False, speed_limit=1.0))
+        node.on_odom(odom(t, *pose))
+        node.on_scan(scan(t, pose, walker))
+        reports = [r for r in node.obstacle.sent if r.source == ObstacleReport.LIDAR]
+        if reports and first is None:
+            side, _ = lateral(pose, walker)
+            first = (abs(side), math.dist(pose[:2], walker), reports[-1].distance_m)
+        if first is None:  # the chair drives on until told
+            pose = (pose[0] + 0.06 * math.cos(pose[2]), pose[1] + 0.06 * math.sin(pose[2]), pose[2])
+        walker = (walker[0], walker[1] + 0.13)
+    assert first is not None, "the crossing walker was never reported"
+    side, centre, distance = first
+    # told while the walker was still beside the path (half the width, their radius, a margin),
+    # and not 0.7 m from the chair's centre as in the recording
+    assert side > WIDTH / 2 + WALKER_R + 0.1 and centre > 1.5
+    assert distance < 2.0  # near enough for the core to slow down and stop in time
+
+
+def test_a_walker_going_away_from_the_way_is_not_reported(node):
+    t0 = node.now() - 10.0
+    pose, walker = (14.0, -1.67, -3.097), (12.0, -0.8)  # past the path, walking on north
+    for k in range(30):
+        t = t0 + 0.1 * k
+        node.on_driver(Twist(linear=Vector3(x=0.6), angular=Vector3(z=0.0)))
+        node.on_request(DriveRequest(mode=0, stop=False, speed_limit=1.0))
+        node.on_odom(odom(t, *pose))
+        node.on_scan(scan(t, pose, walker))
+        pose = (pose[0] + 0.06 * math.cos(pose[2]), pose[1] + 0.06 * math.sin(pose[2]), pose[2])
+        walker = (walker[0], walker[1] + 0.13)
+    assert [r for r in node.obstacle.sent if r.source == ObstacleReport.LIDAR] == []

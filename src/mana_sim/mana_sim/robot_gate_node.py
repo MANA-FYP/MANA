@@ -131,6 +131,8 @@ class RobotGate(Node):
         self.tracker = sr.Tracker()
         self.odom: list[tuple[float, float, float, float]] = []  # (t, x, y, yaw), by time
         self.solid = (-math.inf, np.zeros((0, 2)))  # (time, ground-plane points of solid things)
+        # the walkers are followed from the lidar and the odometry, with or without the cameras
+        self.create_subscription(Odometry, "odom", self.on_odom, 20)
         if not self.surround:
             return
         prefix = p("surround_prefix", "/surround").value
@@ -147,7 +149,6 @@ class RobotGate(Node):
             self.create_subscription(
                 CameraInfo, f"{prefix}/{name}/camera_info", lambda m, n=name: self.on_info(n, m), 1
             )
-        self.create_subscription(Odometry, "odom", self.on_odom, 20)
         self.create_timer(1.0 / p("surround_hz", 10.0).value, self.report)
 
     def on_info(self, name: str, m: CameraInfo) -> None:
@@ -300,8 +301,7 @@ class RobotGate(Node):
         pitch, roll = conv.fresh_tilt(self.tilt, self.now())
         if not conv.scan_is_level(pitch, roll, self.scan_max_tilt_rad):
             return
-        if self.surround:
-            self.track(m)
+        self.track(m)
         found = conv.nearest_in_path(
             list(m.ranges),
             m.angle_min,
@@ -312,6 +312,8 @@ class RobotGate(Node):
             self.path_half_m,
             self.passage_m,
         )
+        if not self.surround:
+            found = self.walker_ahead(_stamp(m) or self.now(), found)
         if found is None:
             return
         r = ObstacleReport()
@@ -320,6 +322,29 @@ class RobotGate(Node):
         r.distance_m, r.bearing_rad, passage = found
         r.label = NARROW_PASSAGE if passage else ""
         self.obstacle.publish(r)
+
+    def walker_ahead(self, t: float, found):
+        """Without the all-round view, the lidar's report also tells of a walker coming into the
+        robot's path (surround.meeting, at the driver's asked speed), as from the lidar: on the
+        SAHARA chair a walker crossing its way at 1.3 m/s was in no report till 0.7 m from its
+        centre, and then the 3D camera read them as "Drop ahead" (Gazebo, campus5 plaza, 5 Dec).
+        A turn that swings the robot into a walker's way is held, as with the view (tick)."""
+        pose = self.pose_at(t)
+        now = self.now()
+        fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
+        motion = sr.walker_check(self.driver if fresh else (0.0, 0.0))
+        if pose is None or motion is None:
+            return found
+        walkers = self.tracker.moving()
+        if sr.turn_meets_walker(walkers, pose, self.fp, motion[1], self.sst):
+            self.turn_walker = now
+        ahead = sr.meeting(walkers, pose, self.fp, *motion, self.sst)
+        if not math.isfinite(ahead):
+            return found
+        ahead += max(0.0, self.fp.front_m - self.lidar_mount.x)  # from the front to the lidar's
+        if found is None or ahead < found[0]:
+            return ahead, 0.0, False
+        return found
 
     def track(self, m: LaserScan) -> None:
         """The scan into the all-round view (as points) and the walker tracker (in the odometry
