@@ -30,10 +30,12 @@ Parameters:
   glass_weights   the glass model (mana_perception.glass, tools/train_glass_seg.py --arch
                   pretrained); empty for none (default). Glass in the middle third for 3 frames
                   in a row is an obstacle labelled "glass", where it meets the floor
-  camera_height_m the camera's height above the floor, for that distance and for where a box's
-                  bottom edge meets the floor (detection.to_obstacles ground; default 1.0, the
+  camera_height_m the camera's height above the floor, for that distance (default 1.0, the
                   simulated chair's)
   camera_pitch_rad how far the camera looks below level (default 0.3, the simulated chair's)
+  floor_contact   true: a box whose bottom edge is in the frame is as far as where that edge
+                  meets the floor, from camera_height_m and camera_pitch_rad (detection.to_obstacles
+                  ground); false (default): from the box's size
   floor_weights   the cable and litter model (mana_perception.floor_hazards, from
                   tools/floor_hazards.py); empty for none (default). Its detections over their
                   class's confidence in the path become obstacles labelled "floor cable" or
@@ -62,6 +64,7 @@ class DetectorNode(Node):
         glass_weights = self.declare_parameter("glass_weights", "").value
         self.camera_height_m = self.declare_parameter("camera_height_m", 1.0).value
         self.camera_pitch_rad = self.declare_parameter("camera_pitch_rad", 0.3).value
+        self.floor_contact = self.declare_parameter("floor_contact", False).value
         floor_weights = self.declare_parameter("floor_weights", "").value
         self.floor = floor_model or (
             floor_hazards.FloorHazards.load(floor_weights) if floor_weights else None
@@ -111,7 +114,9 @@ class DetectorNode(Node):
         fx, fy = self.info.k[0], self.info.k[4]
         hfov = detection.hfov_from(fx, m.width)
         cy = self.info.k[5] if self.info.k[5] > 0 else m.height / 2.0
-        ground = (fy, cy, self.camera_height_m, self.camera_pitch_rad)
+        ground = None
+        if self.floor_contact:
+            ground = (fy, cy, self.camera_height_m, self.camera_pitch_rad)
         obstacles = detection.to_obstacles(
             found, m.width, m.height, fy, self.min_confidence, hfov, self.path_half_m, ground
         )

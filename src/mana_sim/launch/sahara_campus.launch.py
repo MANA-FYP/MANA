@@ -245,6 +245,7 @@ def detector(config: dict, weights: str, glass: str, torch_path: str) -> list:
     cam = config["sensors"]["camera_link"]
     prm = {"use_sim_time": True, "weights": weights, "rate_hz": 5.0, "glass_weights": glass}
     prm.update(camera_height_m=cam["xyz"][2], camera_pitch_rad=cam["pitch"], path_half_m=0.62)
+    prm["floor_contact"] = True  # a person cut by the frame's top is where their feet are
     return [
         Node(
             package="mana_perception",
