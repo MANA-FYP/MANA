@@ -70,6 +70,24 @@ def free(d, within: float = WAY_OPEN_M) -> bool:
     return d is None or d >= within  # NaN compares False: a side not seen is not open
 
 
+def close_side(left, right, shifts, distance_m: float, bearing_rad: float):
+    """The all-round view's nearest thing (Source.SURROUND, from the front, bearing positive to the
+    left) closes the side it is on: that corridor reads it, and no move to that side is offered.
+    The front 3D camera saw past a bottle 0.9 m ahead and 0.2 m left of the line ahead, said
+    "move left a little" while the robot's own front-low camera had it, and the robot turned
+    into it and back for 220 s (Gazebo, mws2, 5 Dec). Nothing within STEER_M, or no bearing:
+    nothing changes. Returns (left, right, shifts)."""
+    if not (distance_m < STEER_M) or not math.isfinite(bearing_rad) or bearing_rad == 0.0:
+        return left, right, shifts
+
+    def nearer(x):
+        return distance_m if x is None or math.isnan(x) or x > distance_m else x
+
+    if bearing_rad > 0:
+        return nearer(left), right, (0.0, shifts[1])
+    return left, nearer(right), (shifts[0], 0.0)
+
+
 def move_text(side: int, what: str = "", still: bool = False) -> str:
     """ "Chair ahead, move left a little.", or without a name "Obstacle ahead, ...", or the repeat
     "Chair still ahead, ..."."""

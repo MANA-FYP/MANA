@@ -279,6 +279,39 @@ def test_with_the_way_ahead_blocked_the_user_is_told_which_side_to_move_to(ros):
     assert steer_seen == {DriveRequest.STEER_RIGHT}
 
 
+def test_no_move_is_told_to_the_side_where_the_all_round_view_sees_the_thing(ros):
+    """The 3D camera's corridors open to the left only (with a move that clears what it sees),
+    while the all-round view has something 0.9 m ahead and 0.25 rad to the left: "move left a
+    little" is never told (steer.close_side)."""
+    from mana_core import steer
+    from mana_msgs.msg import ObstacleReport, WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages = []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    seen = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    sides = set()
+    end = time.monotonic() + 3.0
+    while time.monotonic() < end:
+        now = core.get_clock().now().to_msg()
+        o = ObstacleReport(source=ObstacleReport.SURROUND, distance_m=0.9, bearing_rad=0.25)
+        o.trust, o.header.stamp = 0.9, now
+        seen.publish(o)
+        r = WayReport(trust=0.9, left_m=float("inf"), ahead_m=1.2, right_m=2.4, left_shift_m=0.79)
+        r.header.stamp = now
+        way.publish(r)
+        executor.spin_once(timeout_sec=0.05)
+        sides.add(core.steer.side)
+    for node in (core, probe):
+        node.destroy_node()
+    assert core.surround_seen is not None
+    assert steer.LEFT not in sides and not any("move left" in m.text for m in messages)
+
+
 def test_a_move_of_less_than_a_corridor_is_told_and_given_to_the_host(ros):
     """Both side corridors blocked, but the 3D camera found that 0.5 m to the right frees the
     way (WayReport.right_shift_m): the side is told, the host gets it and how far over."""

@@ -142,6 +142,8 @@ class CoreNode(Node):
             quiet_under_stop=self.declare_parameter("steer_quiet_under_stop", False).value
         )
         self.create_subscription(WayReport, "way", self.on_way, 10)
+        # the all-round view's last report ahead (stamp, from the front, bearing): steer.close_side
+        self.surround_seen = None
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
         # how many outputs the monitor has made more cautious so far (0 for a healthy tree)
@@ -216,6 +218,13 @@ class CoreNode(Node):
             )
         except ValueError:
             return self.ignore("obstacle report", m)
+        if (
+            report.source == d.Source.SURROUND
+            and not m.behind
+            and m.trust >= self.core.limits.min_trust
+        ):
+            ahead = self.core.from_front_m(d.Source.SURROUND, m.distance_m)
+            self.surround_seen = (report.stamp, ahead, m.bearing_rad)
         topic = "rear obstacle" if m.behind else "obstacle"
         self.record(topic, m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
         self.take("obstacle", report, m.behind)
@@ -256,6 +265,8 @@ class CoreNode(Node):
         left, ahead, right = (self.core.from_front_m(d.Source.DEPTH_CAMERA, x) for x in lanes)
         before = self.steer.side
         shifts = (m.left_shift_m, m.right_shift_m)  # sideways: the same from the front
+        if self.surround_seen is not None and now - self.surround_seen[0] <= 1.0:
+            left, right, shifts = steer.close_side(left, right, shifts, *self.surround_seen[1:])
         what = self.ahead_name(now)
         stopped = self.core.decision.stop
         if said := self.steer.on_frame(

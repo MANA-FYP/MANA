@@ -5,7 +5,7 @@ import math
 
 from mana_core.decision import Priority
 from mana_core.messages import NOTICE, Message, MessageQueue
-from mana_core.steer import GO_AHEAD, LEFT, RIGHT, SteerGuide, move_text
+from mana_core.steer import GO_AHEAD, LEFT, RIGHT, SteerGuide, close_side, move_text
 
 inf, nan = math.inf, math.nan
 HZ = 0.1  # the 3D camera's frames, 10 a second
@@ -283,3 +283,26 @@ def test_by_default_the_guide_speaks_as_before_whatever_the_stop():
     of main (komail0's review of #371: no behaviour change for other hosts)."""
     frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 30
     assert play_stopped(SteerGuide(), frames, [True] * 40) == play(SteerGuide(), frames)
+
+
+def test_a_thing_the_all_round_view_sees_on_one_side_closes_that_side():
+    """The mws2 case: the front 3D camera sees the left corridor open and a move left that clears
+    what it sees (0.79 m), the right corridor has litter at 2.4 m; the robot's front-low camera has
+    a bottle 0.9 m ahead, 0.25 rad to the left. Left is closed, and with the right not open
+    either, no side is told."""
+    left, right, shifts = close_side(math.inf, 2.4, (0.79, 0.0), 0.9, 0.25)
+    assert (left, right, shifts) == (0.9, 2.4, (0.0, 0.0))
+    g = SteerGuide()
+    for i in range(3):
+        g.on_frame(left, 1.2, right, float(i), None, "", shifts)
+    assert g.side != LEFT
+    # on the right it closes the right, and a nearer thing already there stays
+    assert close_side(math.inf, 0.5, (0.79, 0.3), 0.9, -0.25) == (math.inf, 0.5, (0.79, 0.0))
+    assert close_side(math.nan, None, (0.0, 0.0), 0.9, -0.25)[1] == 0.9
+
+
+def test_the_all_round_view_changes_nothing_when_far_or_without_a_bearing():
+    assert close_side(math.inf, math.inf, (0.5, 0.5), 3.0, 0.3) == (math.inf, math.inf, (0.5, 0.5))
+    assert close_side(1.0, 1.0, (0.5, 0.5), 0.9, math.nan) == (1.0, 1.0, (0.5, 0.5))
+    assert close_side(1.0, 1.0, (0.5, 0.5), 0.9, 0.0) == (1.0, 1.0, (0.5, 0.5))
+    assert close_side(1.0, 1.0, (0.5, 0.5), math.nan, 0.3) == (1.0, 1.0, (0.5, 0.5))
