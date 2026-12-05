@@ -529,6 +529,9 @@ started by this launch. `test/test_urdf.py` compares the Xacro numbers with `fra
   (`--headless-rendering`) they run on the CPU in WSL, so the real-time factor drops a little.
 - The simulated GPS gives no covariance, so the error in `position` is the fixed 1.5 m.
 - The lidars are single planes 63 cm above the ground: they do not see the curb, a low step or a drop.
+- With `lidar:=3d` the sides are not all covered: the 3D lidar's cut (`config/level_scan.yaml`) is
+  the front 180 degrees, so at 0.5 m out from the centre line the front sees only from x 0.4 on and
+  the rear lidar only to x 0.05.
 
 ## Tests
 

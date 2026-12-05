@@ -507,4 +507,5 @@ def test_the_world_bridge_gives_sahara_s_topics_mana_s_names():
     # what fault_node relays comes out raw, as the simulated chair's does (config/bridge.yaml)
     chair = {b["ros_topic_name"] for b in bridge(ROOT / "config" / "bridge.yaml").values()}
     raw = {n for n in names.values() if n.endswith("_raw")}
-    assert raw == {n for n in chair if n.endswith("_raw")} - {"joint_states_raw"}
+    # less the rear lidar: SAHARA has none (mana_chair's, allround.py)
+    assert raw == {n for n in chair if n.endswith("_raw")} - {"joint_states_raw", "scan_rear_raw"}
