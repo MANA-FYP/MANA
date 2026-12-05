@@ -337,6 +337,19 @@ class GoTo:
             yield
         return bool(done())
 
+    def _stood(self, seconds: float):
+        """A stop() for a move: MANA has held the chair for this long without a break."""
+        since = [None]
+
+        def held() -> bool:
+            if not self.robot.mana().stop:
+                since[0] = None
+                return False
+            since[0] = self.robot.now() if since[0] is None else since[0]
+            return self.robot.now() - since[0] >= seconds
+
+        return held
+
     def _hold(self) -> None:
         """In a stairwell the choice of wheels or tracks is go_to's, held with MANA as the
         user's (UserCommand WHEELS: MANA's manual mode, on wheels). MANA's stops and its
@@ -442,8 +455,13 @@ class GoTo:
                 # after go_to's own moves the localisation is told where they left the chair
                 # (where it had the chair before them, and the odometry since): it lags turns
                 # on the spot, 0.2 m after one and 1.2 m after three (Gazebo, 5 Dec)
-                r.relocalise(*self._here())
+                # and Nav2 is given no goal before it has taken that place: its planner starts
+                # from where the localisation has the chair (Gazebo, t14: 5.6 m away 0.8 s
+                # after it was told, "Start occupied")
+                told = self._here()
+                r.relocalise(*told)
                 yield from self._until(lambda: False, 0.5)
+                yield from self._until(lambda at=told: self._agrees(r.pose(), at), 10.0)
             self._frame = None  # the localisation is in charge
             here = r.pose()
             if not (here and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m):
@@ -469,6 +487,14 @@ class GoTo:
                     yield from self._to(node.x, node.y, want)
             i = j + 1
 
+    @staticmethod
+    def _agrees(pose: tuple | None, told: tuple) -> bool:
+        return (
+            pose is not None
+            and math.hypot(pose[0] - told[0], pose[1] - told[1]) < 0.3
+            and abs(wrap(pose[2] - told[2])) < 0.3
+        )
+
     def _nav(self, leg: Leg, xy: tuple, yaw: float | None, step: int | None, via=()):
         """A Nav2 goal, given again after a stop of MANA's; Blocked when Nav2 cannot do it.
         Standing a step short of the goal (MANA holding the chair before a wall, the controller
@@ -493,13 +519,10 @@ class GoTo:
                     r.nav_cancel()
                     return
                 elif r.now() - since > self.stuck_s and r.mana().stop and turns < 4:
-                    way = self._way_on(here, via, xy)
-                    if abs(wrap(way - here[2])) > 0.3:
+                    if self._off_the_way(here, via, xy):
                         r.nav_cancel()
                         turns, turned = turns + 1, True
-                        self._place(*here)
-                        yield from self._turn(way)
-                        self._frame = None
+                        yield from self._face_the_way(here, via, xy)
                         break
                     since = r.now()
                 yield
@@ -509,6 +532,13 @@ class GoTo:
                 return
             # not reached: a stop of MANA's (someone in the way) is waited out and the goal
             # given again; a way Nav2 cannot find or follow is blocked
+            here = r.pose()
+            if r.mana().stop and turns < 4 and here and self._off_the_way(here, via, xy):
+                # held before something that is not on its way (the wall it faces after a
+                # door): that stop is not over by waiting
+                turns += 1
+                yield from self._face_the_way(here, via, xy)
+                continue
             tries += 1
             gone = tries > self.nav_retries
             if not gone and r.mana().stop:
@@ -517,6 +547,15 @@ class GoTo:
             if gone:
                 raise Blocked(self._piece(leg, step), self._blocked_words(leg))
             yield from self._until(lambda: False, 2.0)  # the costmaps catch up
+
+    def _off_the_way(self, here: tuple, via, goal: tuple) -> bool:
+        return abs(wrap(self._way_on(here, via, goal) - here[2])) > 0.3
+
+    def _face_the_way(self, here: tuple, via, goal: tuple):
+        """go_to's own turn on the spot, along the way on (MANA lets a stopped chair turn)."""
+        self._place(*here)
+        yield from self._turn(self._way_on(here, via, goal))
+        self._frame = None
 
     @staticmethod
     def _way_on(here: tuple, via, goal: tuple) -> float:
@@ -554,7 +593,7 @@ class GoTo:
         if last_hop and nxt is not None and nxt.kind == "stairs":
             self._hold()  # into the stairwell: MANA sees the stairs from its door
         yaw = math.atan2(b.y - a.y, b.x - a.x)
-        yield from self._to(a.x, a.y, yaw)  # onto the door's line, facing along it
+        yield from self._onto(a, yaw)
         yield from self._at_door(a, yaw)
         last, at, held = r.now(), self._here(), None
         for _ in self._line(b.x, b.y, yaw, self.profile.drive_mps * 0.6, 600.0):
@@ -580,6 +619,19 @@ class GoTo:
         if end is not None and last_hop:
             yield from self._turn(end)
 
+    def _onto(self, a, yaw: float):
+        """Onto the door's line through a, facing along it. Only what the chair is off across
+        the line is made up; along it, it starts from where it is (no step back for a place
+        the chair is already past, no slanted step towards the door's wall: MANA holds both)."""
+        p = self.profile
+        hx, hy, hyaw = self._here()
+        c, s = math.cos(yaw), math.sin(yaw)
+        px, py = hx + math.cos(hyaw) * p.pivot_m - a.x, hy + math.sin(hyaw) * p.pivot_m - a.y
+        if abs(-px * s + py * c) <= 0.08:  # the point it turns about is on the line
+            return (yield from self._turn(yaw))
+        along = px * c + py * s - p.pivot_m
+        return (yield from self._to(a.x + along * c, a.y + along * s, yaw))
+
     def _at_door(self, a, yaw: float):
         """Before a door, onto the line through the middle of the opening the lidar finds in
         the wall ahead, square to that wall: the localisation's own place for the chair can be
@@ -598,7 +650,7 @@ class GoTo:
             along = (hx - a.x) * c + (hy - a.y) * s
             # the opening's middle is `left` to the chair's left: the chair that far right of it
             self._place(a.x + along * c + left * s, a.y + along * s - left * c, wrap(yaw + turn))
-            yield from self._to(a.x, a.y, yaw)
+            yield from self._onto(a, yaw)
 
     def _piece(self, leg: Leg, step: int | None) -> str:
         """What to leave out after a drive failed: the corridor piece being driven; from where
@@ -822,7 +874,9 @@ class GoTo:
     def _to(self, x: float, y: float, yaw: float, near: float = 0.1):
         """A short move on wheels to a pose (by odometry): round, straight, round. The chair
         turns about a point pivot_m ahead of base_link: that point is taken to where the last
-        turn leaves base_link on (x, y), forwards or, when it lies behind, backwards."""
+        turn leaves base_link on (x, y), forwards or, when it lies behind, backwards. Where MANA
+        holds the chair on the way (a wall within its stop distance ahead, or behind a backing
+        chair), that is as near as it goes: the move is not insisted on."""
         p = self.profile
         hx, hy, hyaw = self._here()
         px, py = x + math.cos(yaw) * p.pivot_m, y + math.sin(yaw) * p.pivot_m
@@ -835,7 +889,7 @@ class GoTo:
                 face, v = wrap(face + math.pi), -p.back_mps
             yield from self._turn(face)
             bx, by = px - math.cos(face) * p.pivot_m, py - math.sin(face) * p.pivot_m
-            yield from self._line(bx, by, face, v, 20.0)
+            yield from self._line(bx, by, face, v, 20.0, stop=self._stood(self.near_s))
         return (yield from self._turn(yaw))
 
     # ---- the stairs

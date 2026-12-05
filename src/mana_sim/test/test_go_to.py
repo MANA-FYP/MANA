@@ -48,6 +48,13 @@ class Sim(Robot):
         self.landing_walls = False  # MANA stops the chair 0.94 m before a stairwell's wall
         self.lone_step = False  # backing to a flight, MANA takes its first riser for a lone step
         self.no_end_walls = False  # the lidar sees neither end wall of the stairwell
+        self.loc_lost = False  # after the chair's own turns the localisation has it elsewhere,
+        self.loc_lag_s = 2.0  # until told its place, which it takes this long to take
+        self.loc_told_at = None
+        self.nav_from_lost = False  # a Nav2 goal given while it had the chair elsewhere
+        self.asked_v = 0.0  # the driver's last forward speed (MANA looks the way it asks)
+        self.held_s = 0.0  # in all, the chair's own drive asked to go and MANA held it
+        self.nav_fails_at_walls = False  # facing a corridor wall, MANA holding: Nav2 gives up
         self.two_way = False  # MANA stops a backing chair 0.94 m before what is behind it
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
@@ -179,10 +186,13 @@ class Sim(Robot):
             v, w = self._gate_flight(v, w, dt)
         if self.switch_until is not None:
             v = w = 0.0
+        asked = self.asked_v = v
         if self.mana().stop and v > 0:
             v = 0.0
         if v < 0 and self.two_way and self._wall_behind() < 0.94:
             v = 0.0  # MANA looks behind a backing chair too ("Obstacle behind, stopping")
+        if asked and not v and self.phase == "drive":
+            self.held_s += dt  # asked to go by its driver, held by MANA
         before = self._flight()
         y_was = self.y
         px, py = (
@@ -294,7 +304,15 @@ class Sim(Robot):
     def flight(self):
         return self.phase
 
+    def _lost(self):
+        """The localisation has the chair elsewhere (Gazebo, t14: 5.6 m off after the turns in
+        the stairwell, and for 0.8 s after it was told the place)."""
+        told = self.loc_told_at is not None and self.t >= self.loc_told_at + self.loc_lag_s
+        return self.loc_lost and self.turned > 1.0 and not told
+
     def pose(self):
+        if self._lost():
+            return self.x + 0.12, self.y - 5.6, wrap(self.yaw + 3.0)
         near_lift = abs(self.x - LIFT["stop"]["x"]) < 3.0 and self.level == 0
         x, y = self.x + self.loc_off[0], self.y + self.loc_off[1]
         return x, y, wrap(self.yaw + (self.yaw_off if near_lift else 0.0))
@@ -346,14 +364,19 @@ class Sim(Robot):
             out.append((x1 - nx) / c)
         if c < -0.5:
             out.append((x0 - nx) / c)
-        if s > 0.5 and abs(self.x - STAIRS["stop"]["x"]) > 0.3:
+        on_line = abs(self.x - STAIRS["stop"]["x"]) < 0.13 and abs(c) < 0.1
+        if s > 0.5 and not on_line:  # its lane (0.84 m) is not all in the 1.1 m door
             out.append((y1 - ny) / s)
         if s < -0.5 and self.height != int(self.height):  # a half landing: its end wall
             out.append((y0 - ny) / s)
         return min(out)
 
     def _wall_behind(self):
-        """In the corridor, across it: metres from the chair's rear to the wall behind it."""
+        """In the corridor, across it: metres from the chair's rear to the wall behind it. On
+        the stairwell's landing, its back to the door: to that wall (Gazebo, t14: held 0.33 m
+        from it, the door open behind the chair)."""
+        if self._in_stairwell() and math.sin(self.yaw) < -0.9 and self._flight() is None:
+            return STAIRS["box"][3] - (self.y + self.p.rear_m)
         if not (WALLS[0] < self.y < WALLS[1]) or abs(math.sin(self.yaw)) < 0.9:
             return math.inf
         if math.sin(self.yaw) > 0:
@@ -382,6 +405,8 @@ class Sim(Robot):
                 return Mana(True, "Step ahead, stopping", self.tracks)
         if self.lone_step and not self.tracks and self.manual != "tracks" and self._riser_near():
             return Mana(True, "Step ahead, stopping", self.tracks)
+        if self.two_way and self.asked_v < 0 and self._wall_behind() < 0.94:
+            return Mana(True, "Obstacle behind, stopping", self.tracks)
         backing = self.phase in ("back", "deploy", "climb", "top")  # MANA looks behind then
         if self.landing_walls and not backing and self._stairwell_wall_ahead() < 0.94:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # at its lowest user speed
@@ -419,6 +444,13 @@ class Sim(Robot):
 
     def nav_start(self, x, y, yaw):
         self.goal, self.nav = (x, y, yaw), "active"
+        if self._lost():  # its planner starts from where the localisation has the chair
+            self.nav_from_lost, self.nav = True, "failed"  # "Start occupied"
+            return
+        in_corridor = WALLS[0] < self.y < WALLS[1]
+        if self.nav_fails_at_walls and in_corridor and abs(math.sin(self.yaw)) > 0.7:
+            self.wedged, self.nav = True, "failed"  # MANA holds the chair before the wall
+            return
         if yaw is not None and WALLS[0] < y < WALLS[1] and abs(math.sin(yaw)) > 0.7:
             # from the corridor's middle the nose is 0.7 m from the wall (or door) it faces: MANA
             # holds the chair there, and Nav2 stood short of such a goal for 25 s (Gazebo, 5 Dec)
@@ -453,6 +485,7 @@ class Sim(Robot):
             self.nav = "failed"
 
     def relocalise(self, x, y, yaw):
+        self.loc_told_at = self.t
         self.relocalised.append((round(self.t, 1), x, y, yaw, self.x, self.y, self.yaw))
 
     def set_level(self, level, x, y, yaw):
@@ -560,6 +593,39 @@ def test_leaving_a_room_the_chair_turns_round_itself():
     (told,) = sim.relocalised
     assert math.hypot(told[1] - told[4], told[2] - told[5]) < 0.05 and abs(told[3] - told[6]) < 0.05
     assert WALLS[0] < told[2] < WALLS[1]
+
+
+def test_nav2_is_given_its_goal_once_the_localisation_has_taken_the_place_told():
+    """Gazebo, t14: out of the stairwell the localisation still had the chair 5.6 m away 0.8 s
+    after it was told the place; Nav2 planned from there ("Start occupied") and the way was
+    waited on for 90 s and given up."""
+    room = GRAPH.nodes["room_205"]
+    go, sim = trip("lift 2", level=1, pose=(room.x, room.y, -math.pi / 2))
+    sim.loc_lost = True
+    assert run(go, sim) == "arrived" and at(sim, "lift_2", 0.45) and safe(sim)
+    assert not sim.nav_from_lost and go.reroutes == 0
+
+
+def test_held_before_a_wall_it_faces_the_chair_is_turned_along_its_way_for_nav2():
+    """A Nav2 goal that fails while MANA holds the chair is given again once the stop is over.
+    A stop for the wall the chair faces is not over by waiting: go_to turns the chair along
+    its way (MANA lets a stopped chair turn) and gives the goal again."""
+    room = GRAPH.nodes["room_205"]
+    go, sim = trip("lift 2", level=1, pose=(room.x, room.y, -math.pi / 2))
+    sim.nav_fails_at_walls = True
+    assert run(go, sim) == "arrived" and at(sim, "lift_2", 0.45) and safe(sim)
+    assert go.reroutes == 0 and not any(text.startswith("Waiting") for text in sim.said)
+
+
+def test_out_of_the_stairwell_no_move_is_tried_that_mana_does_not_allow():
+    """Gazebo, t14: on the landing 0.19 m past its place, nose to the flights, go_to backed for
+    the place (MANA: obstacle behind, 20 s), turned and went for the door's line at a slant
+    (MANA: the wall beside the door, 110 s). The chair turns where it is and goes out."""
+    stop = STAIRS["stop"]
+    go, sim = trip("room 104", pose=(stop["x"] + 0.01, stop["y"] + 0.19, -math.pi / 2))
+    sim.landing_walls = sim.two_way = True
+    assert run(go, sim) == "arrived" and at(sim, "room_104") and safe(sim)
+    assert go.reroutes == 0 and sim.held_s < 8.0
 
 
 @pytest.mark.parametrize("goal", ["room 101", "lift 1", "room 305", "room 204 by stairs"])
