@@ -2197,8 +2197,9 @@ class CloseApproach:
             return
         if r.source not in (Source.DEPTH_CAMERA, Source.LIDAR):
             return
-        if r.label in STILL_LABELS or (not math.isfinite(front_m) and r.label):
-            # beside or behind the device (kept apart, obstacle_key), or a labelled report
+        if r.label in STILL_LABELS + PASSING or (not math.isfinite(front_m) and r.label):
+            # beside or behind the device (kept apart, obstacle_key), beside the way (a jamb a hand
+            # off, which would otherwise count as the held face still seen), or a labelled report
             # clearing another of the sender's: not this track
             return
         seen = self.seen.setdefault(r.source, [])

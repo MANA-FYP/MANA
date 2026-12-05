@@ -452,8 +452,11 @@ def face_m(
 
 
 # clear_m: the planes across the way it looks at, this far apart, the strips across the device's
-# width each must be seen through at every plane, and how far past the device's front it looks
-CLEAR_STEP_M, CLEAR_STRIP_M, CLEAR_REACH_M = 0.05, 0.05, 1.0
+# width each must be seen through at every plane, and how far past the device's front it looks:
+# the core lets a held face go with the width seen clear 0.5 m past it (decision.BLIND_CLEAR_M),
+# and holds a face up to obstacle_stop_m and release_m off (0.9 m on SAHARA). At 1.0 m, a face
+# lost 0.65 to 0.9 m off held the chair until it backed off (review of #398)
+CLEAR_STEP_M, CLEAR_STRIP_M, CLEAR_REACH_M = 0.05, 0.05, 1.5
 CLEAR_RAYS = 8000  # the most rays it follows: every so many when there are more
 
 

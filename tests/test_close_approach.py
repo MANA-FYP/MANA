@@ -21,6 +21,7 @@ import pytest
 from mana_core.decision import (
     BACK_UP,
     BLIND_CLEAR_M,
+    CLOSE_BESIDE,
     CLOSE_TO_WALL,
     NARROW_PASSAGE,
     RELEASE_CRAWL_S,
@@ -857,6 +858,28 @@ def test_a_lift_door_open_less_than_the_chair_is_wide_keeps_it_held(width):
         assert max(limits_after(run, go, 1.0)) <= sahara_limits().crawl  # the crawl at first
 
 
+@pytest.mark.parametrize("at", [102.2, 102.9])
+def test_a_lift_door_that_opens_while_the_chair_is_still_well_off_lets_it_go(at):
+    # fourth review of #398: crawling in from 0.9 m, the door opens 0.83 or 0.71 m off. The width
+    # must be seen clear 0.5 m past it; clear_m looked only 1.0 m past the front, and the chair
+    # was held until it backed off
+    door = Thing(wall(0.0).boxes, goes_s=at)
+    run = drive([door], start=0.9, seconds=12.0, real_ground=True)
+    assert any(d.reason == BACK_UP for d in run.decisions)  # lost, held, then let go
+    assert not run.decisions[-1].stop, run.decisions[-1].reason
+
+
+def test_a_lift_door_that_opens_too_narrow_while_the_chair_is_still_well_off_keeps_it_held():
+    shut, leaves = slit(0.6)
+    run = drive(
+        [Thing(shut.boxes, goes_s=102.9), Thing(leaves.boxes, appears_s=102.9)],
+        start=0.9,
+        seconds=12.0,
+        real_ground=True,
+    )
+    assert run.decisions[-1].stop and run.least > 0.1, (run.decisions[-1].reason, run.least)
+
+
 def test_after_a_held_face_is_let_go_the_chair_crawls_for_a_second():
     door = Thing(wall(0.0).boxes, goes_s=112.0)
     run = drive([door], depth_off_below=0.33, seconds=20.0, real_ground=True)
@@ -880,6 +903,16 @@ def test_the_lidar_seeing_anything_in_the_way_before_the_ground_seen_past_keeps_
     beside = replace(edge, label=NARROW_PASSAGE)  # a jamb beside the way, a hand from the chair
     c.on_obstacle(beside, 0.5)
     assert c._seen_past(100.0, ground, 0.2)
+
+
+@pytest.mark.parametrize("label", [NARROW_PASSAGE, CLOSE_BESIDE, "beside", "behind"])
+def test_a_report_beside_the_way_does_not_count_as_the_held_face_still_seen(label):
+    c = CloseApproach(sahara_limits(), MOUNT)
+    c.on_odometry(100.0, 0.0)
+    c.watch = (0.2, 0.0)
+    c.on_obstacle(ObstacleReport(100.0, 0.9, Source.LIDAR, 0.45, label, 0.0, 1.2), 0.2)
+    c.update(100.0)
+    assert c.blind == 0.2  # held: a jamb a hand off the way is not the face ahead
 
 
 @pytest.mark.parametrize("back", [5.0, 10.0, 60.0])
