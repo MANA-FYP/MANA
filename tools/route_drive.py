@@ -46,6 +46,8 @@ REVERSE_M = 1.5
 REVERSE_MPS = 0.15
 SETTLE_S = 6.0  # after the stop is seen: show it holds against Nav2 before cancelling
 CRUISE_MPS = 0.12  # for the leg's time budget: 30% of top speed, minus turns and planning
+PROBE_M = 2.5  # the runner's push at an unseen hazard: this far at most
+PROBE_NEAR_M = 4.0  # and only when the leg ended this near its goal
 STALL_S = 45.0  # cancel a leg the chair has not moved 0.3 m in this long (sim time)
 # and never more real time than this on one leg: insurance only, the stall check catches a
 # wedged leg, and a 33 m leg at a 0.14 real-time factor honestly needs 20 wall minutes
@@ -142,6 +144,47 @@ class RouteDrive(Node):
             self.spin_s(0.1)
         self.control.publish(Bool(data=False))
 
+    def push_at(self, leg: city_route.Leg) -> float | None:
+        """Take the controls and crawl at the leg's hazard until MANA says the expected stop.
+
+        Nav2's floor layer marks a seen drop and never clears it, so a goal at a brink is
+        often refused, and a goal just short of one is reached before the warning distance:
+        either way the leg ends without MANA's stop ever being asked for. The supervisor
+        then faces the goal and pushes the last metres through the same capped command path
+        as any driver; the stop must hold against the push. Returns when the stop was said."""
+        gx, gy, gyaw = leg.goal
+        if not self.pose or math.hypot(self.pose[1] - gx, self.pose[2] - gy) > PROBE_NEAR_M:
+            return None
+        self.control.publish(Bool(data=True))
+        start, t0, said = self.pose, self.now_s(), None
+        heard = len(self.messages)
+        while self.now_s() - t0 < 90.0:
+            err = (gyaw - self.pose[4] + math.pi) % (2 * math.pi) - math.pi
+            if abs(err) > 0.15:
+                self.supervisor.publish(Twist(angular=Vector3(z=math.copysign(0.4, err))))
+            else:
+                self.supervisor.publish(Twist(linear=Vector3(x=REVERSE_MPS)))
+            self.spin_s(0.1)
+            for t, text in self.messages[heard:]:
+                if any(text.startswith(e) for e in leg.expect):
+                    said = t
+            heard = len(self.messages)
+            if said is not None:
+                break
+            if math.hypot(self.pose[1] - start[1], self.pose[2] - start[2]) > PROBE_M:
+                break
+        if said is not None:
+            push_until = time.time() + SETTLE_S
+            while time.time() < push_until:  # the stop must hold while still pushed
+                self.supervisor.publish(Twist(linear=Vector3(x=REVERSE_MPS)))
+                self.spin_s(0.1)
+        for _ in range(10):
+            self.supervisor.publish(Twist())
+            self.spin_s(0.1)
+        self.control.publish(Bool(data=False))
+        self.back_away()
+        return said
+
     # ------------------------------------------------------------- one leg
 
     def drive_leg(self, leg: city_route.Leg) -> dict:
@@ -218,6 +261,11 @@ class RouteDrive(Node):
             record["nav_status"] = stalled or f"timed out after {budget:.0f} s"
             record["reached"] = False
             self.back_away(0.8)
+        if leg.expect and said_at is None and (probed := self.push_at(leg)) is not None:
+            record["stop_seen_at"] = probed
+            record["nav_status"] = (
+                f"{record['nav_status']}; stopped by MANA under the runner's push"
+            )
         record["ended_at"] = round(self.now_s(), 2)
         record["poses"] = self.poses
         record["messages"] = self.messages
