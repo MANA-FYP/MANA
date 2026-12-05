@@ -76,3 +76,15 @@ def test_d_r5_a_walker_coming_head_on_beside_the_path_keeps_the_stop():
     asked = sr.walker_check((0.6, 0.0))
     ahead = sr.meeting(tracker.moving(), pose, GAME_FP, *asked, sr.DEFAULTS)
     assert ahead < 0.5
+
+
+def test_c2_r5_passing_a_bottle_0_19_m_off_the_side_slows_the_chair():
+    """c2_r5, 13.5 to 18.0 s: after going round a bottle (0.05 m round, lower than the game's
+    lidar at 0.30 m) the chair passed it at 0.60 m/s under "Way clear, go ahead.", its side 0.19 m
+    from the bottle (0.62 m off its centre line), from 1.11 m ahead to 0.30 m behind its centre.
+    No sensor of the game's gate sees there; the all-round view has it close beside or just ahead
+    of the front on every one of those poses, and the core slows (PASSING), and says no go-ahead
+    over it (core_node.PASSING_SAYS)."""
+    for bx in (1.11, 0.95, 0.75, 0.61, 0.46, 0.29, 0.14, -0.01, -0.14, -0.30):
+        r = sr.report(seen(ring(bx, 0.62, 0.05)), GAME_FP)
+        assert r.label in (sr.BESIDE, sr.NARROW_PASSAGE), bx
