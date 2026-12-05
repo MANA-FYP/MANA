@@ -107,7 +107,7 @@ def test_a_clear_way_and_a_parallel_pass_are_left_alone():
 # ---- walkers
 
 
-def walk(tracker, start, v, steps=6, dt=0.1, t0=0.0):
+def walk(tracker, start, v, steps=9, dt=0.1, t0=0.0):  # 0.8 s: TrackSettings.counted_s
     for k in range(steps):
         t = t0 + k * dt
         tracker.update(t, person(start[0] + v[0] * t, start[1] + v[1] * t, n=12))
@@ -116,9 +116,9 @@ def walk(tracker, start, v, steps=6, dt=0.1, t0=0.0):
 
 def test_a_walker_is_followed_with_their_speed_and_a_wall_is_not_a_walker():
     tr = sr.Tracker()
-    walk(tr, (2.0, 2.0), (0.0, -0.4))
+    walk(tr, (2.0, 2.0), (0.0, -0.5))
     (w,) = tr.moving()
-    assert (w.vx, w.vy) == pytest.approx((0.0, -0.4), abs=0.02)
+    assert (w.vx, w.vy) == pytest.approx((0.0, -0.5), abs=0.02)
     wall = np.array([[3.0, y] for y in np.linspace(-2.0, 2.0, 80)])
     assert tr.clusters(wall) == []
 
