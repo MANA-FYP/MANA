@@ -16,8 +16,6 @@ All topic names are relative, so a namespace moves them.
 
 Parameters:
   mounts  config/sahara_mounts.yaml (default: the one installed with mana_sim)
-  modes   true (default): the core's mode requests as SAHARA's modes (ModeMap); false: no
-          sahara/mode from here, another node sends it (sahara_gate's flight)
 """
 
 import os
@@ -50,7 +48,6 @@ class SaharaNode(Node):
         self.lean = chair["stair_lean_rad"]
         self.lidar_half_m = chair["width_m"] / 2.0 + 0.05  # as sensors_node: a clearance each side
         self.map = sahara.ModeMap()
-        self.modes = self.declare_parameter("modes", True).value
         self.share = 0.0  # of Stair mode, from the rear arm
         self.slope = 0.0
         self.speed = 0.0
@@ -140,8 +137,6 @@ class SaharaNode(Node):
         self.obstacle.publish(r)
 
     def tick(self) -> None:
-        if not self.modes:
-            return
         now = self.now()
         request, stop, reason = None, False, ""
         if self.request is not None and 0.0 <= now - self.request[2] <= FRESH_S:

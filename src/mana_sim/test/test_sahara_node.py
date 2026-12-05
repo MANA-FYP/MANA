@@ -36,27 +36,6 @@ def test_a_chair_pushed_back_goes_to_stair_mode_only_if_the_core_asks_for_no_sto
     assert modes == sent
 
 
-def test_with_modes_false_another_node_sends_the_mode():
-    """sahara_gate (launch/sahara_campus.launch.py) takes the flight itself and sends the mode."""
-    rclpy.init()
-    node = SaharaNode(
-        parameter_overrides=[Parameter("mounts", value=MOUNTS), Parameter("modes", value=False)]
-    )
-    try:
-        modes, clock = [], [0.0]
-        node.mode_pub.publish = lambda m: modes.append(m.data)
-        node.now = lambda: clock[0]
-        for i in range(40):
-            clock[0] = 1.0 + i / 20
-            node.on_request(DriveRequest(mode=DriveRequest.TRACKS, stop=False))
-            node.on_command(Twist(linear=Vector3(x=-0.15)))
-            node.tick()
-        assert modes == []
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
-
-
 def test_after_the_yes_the_node_puts_stair_mode_in_going_forward(node):
     """The core's reason reaches ModeMap: after the yes to stairs down the chair goes forward on
     the tracks, never on its wheels (the #388 review)."""

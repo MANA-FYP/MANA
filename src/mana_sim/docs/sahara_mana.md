@@ -7,7 +7,7 @@ builds on `launch/sahara.launch.py` (#388, `docs/sahara-chair.md`): the same sen
 readers, SAHARA node (motion, the rear readers' reports marked `behind`, the lidar) and core with
 `rear_sensors`. It adds the all-round view (`urdf/sahara_mana.urdf.xacro`: eight 3D cameras round the
 chassis) and the SAHARA gate (`mana_sim/sahara_gate_node.py`) between the driver and the chair, which
-also sends the chair's mode (the SAHARA node's `modes` is false). Its own settings are in
+also sends the chair's mode (the SAHARA node's mode map writes to `/sahara/mode_map`, not followed). Its own settings are in
 `config/sahara_mana.yaml`.
 
 ```bash

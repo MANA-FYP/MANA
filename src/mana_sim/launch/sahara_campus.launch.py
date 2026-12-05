@@ -316,12 +316,17 @@ def mana_nodes(
             ],
         ),
     ]
-    host = Node(  # motion, the rear readers' reports marked behind, the lidar; the mode: the gate
+    host = Node(  # motion, the rear readers' reports marked behind, the lidar
         package="mana_sim",
         executable="sahara_node",
         output="screen",
-        parameters=[{"mounts": mounts, "modes": False, **sim}],
-        remappings=[("odom", "/sahara/odom"), ("cmd_vel", asked)],
+        parameters=[{"mounts": mounts, **sim}],
+        # its mode map's advice goes aside: the gate's flight sends the chair's mode
+        remappings=[
+            ("odom", "/sahara/odom"),
+            ("cmd_vel", asked),
+            ("sahara/mode", "/sahara/mode_map"),
+        ],
     )
     s = config["sensors"]
     gate = Node(
