@@ -5,6 +5,7 @@ isolation from other robots and simulations."""
 import asyncio
 import importlib
 import importlib.util
+import io
 import json
 import math
 import sys
@@ -96,6 +97,9 @@ def make_game(gn, mana_on=True):
     game.sent, game.drv = (0.0, 0.0), (0.0, 0.0)
     game.speed, game._key_wait = 0.0, None
     game.notes, game.latency_ms = [], []
+    game.request, game.request_at, game.sim_t, game.drive_log = None, 0.0, 0.0, None
+    game.log_lock = threading.Lock()
+    game.counters, game.score_from, game.mission = g.Counters(), 0.0, None
     game.orbit, game.shared = g.Orbit(), [0.0] * 8
     game.driver_pub, game.chair_pub = Pub(), Pub()
     game.score = lambda: None
@@ -242,10 +246,63 @@ def test_x_takes_the_dropped_things_away_but_not_a_person_and_a_start_point_begi
     game.clear_drops()
     # Gazebo refuses to remove an actor: the person stays and is still tracked for contacts
     assert calls == ["game_box_2"] and list(game.drops) == ["game_person_1"]
-    assert "a dropped person stays" in game.notes[-1]
+    assert "a dropped person stays" in game.notes[-1][1]
     game.counters = g.Counters(people_hit=2, stops=3)
     game.teleport = lambda where: False  # also when the chair is there already
     game.on_page({"t": "start", "where": "plaza"})
     assert game.counters == g.Counters()
     # nothing is counted for a second: the odometry may still give the pose from before the move
     assert game.score_from > time.time() + 0.5
+
+
+def test_a_start_point_or_a_mission_begins_a_clean_scene(gn):
+    game = make_game(gn)
+    for where in ("start", "mission"):
+        game.note("Dropped a bottle 1.6 m ahead")  # the set-up, before the scene
+        game.counters = g.Counters(stops=1, people_avoided=1, people_hit=1, things_hit=1)
+        game.teleport = lambda w: True
+        game.on_page({"t": "start", "where": "plaza"} if where == "start"
+                     else {"t": "mission", "id": "stairs"})  # fmt: skip
+        assert game.counters == g.Counters(), where
+        assert not any("Dropped" in n for n in game.shown_notes()), where
+        assert game.score_from > time.time() + 0.5, where
+
+
+def test_notes_go_off_the_screen_after_a_while(gn):
+    game = make_game(gn)
+    game.note("Cleared the dropped things")
+    assert game.shown_notes() == ["Cleared the dropped things"]
+    game.notes = [(t - gn.NOTE_S - 1, n) for t, n in game.notes]
+    assert game.shown_notes() == []
+
+
+def test_each_tick_logs_the_keys_the_asked_command_and_what_mana_let_through(gn):
+    game = make_game(gn, mana_on=True)
+    game.drive_log = io.StringIO()
+    game.keys = (1.0, 0.0, False, time.time())  # W held
+    game.request, game.request_at = (True, 0.0, "Obstacle ahead, stopping", 0), time.time()
+    game.gate_out, game.gate_at = (0.0, 0.0), time.time()  # the gate holds the chair
+    game.tick()
+    rec = json.loads(game.drive_log.getvalue().splitlines()[-1])
+    assert rec["keys"] == "W" and rec["asked"] == [g.WALK_MPS, 0.0]
+    assert rec["gate"] == [0.0, 0.0] and rec["sent"] == [0.0, 0.0]
+    assert rec["mana"] is True and rec["decision"] == "STOP" and rec["holds"] is True
+    assert "t" in rec and "sim" in rec
+    st = game.drive_state()
+    assert st["text"] == "You: forward 0.60 m/s · MANA lets: 0.00 m/s" and st["holds"]
+    game.gate_at = time.time() - 1.0  # the gate went silent
+    game.tick()
+    assert json.loads(game.drive_log.getvalue().splitlines()[-1])["gate"] is None
+
+
+def test_set_up_actions_are_logged_with_their_times(gn):
+    game = make_game(gn)
+    game.drive_log = io.StringIO()
+    game.world, game.drops, game.drop_n, game.levels = "campus5", {}, 0, {0: {"z": 0.0}}
+    game.call = lambda service, req, timeout_ms=3000: True
+    game.drop("bottle")
+    game.clear_drops()
+    recs = [json.loads(line) for line in game.drive_log.getvalue().splitlines()]
+    events = [r["event"] for r in recs]
+    assert events == ["Dropped a bottle 1.6 m ahead", "Cleared the dropped things"]
+    assert recs[0]["at"] == [1.6, 0.0] and all("t" in r and "sim" in r for r in recs)
