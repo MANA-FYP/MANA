@@ -25,6 +25,9 @@ Parameters:
   mounts         config/sahara_mounts.yaml (default: the one installed with mana_sim)
   drive          true: drive the chair as MANA's host (default false)
   follow_driver  with drive: follow cmd_vel; false (default): reverse at MANA's speed limit
+  mode_map       true (default): the core's mode requests as SAHARA's modes (ModeMap) on
+                 sahara/mode. false: another node sends sahara/mode (sahara_gate's flight in
+                 launch/sahara_campus.launch.py) and the host takes the chair's mode from it
 """
 
 import math
@@ -58,6 +61,8 @@ class SaharaNode(Node):
         self.lean = chair["stair_lean_rad"]
         self.lidar_half_m = chair["width_m"] / 2.0 + 0.05  # as sensors_node: a clearance each side
         self.map = sahara.ModeMap()
+        self.mode_map = self.declare_parameter("mode_map", True).value
+        self.sent_mode = sahara.DRIVE  # what sahara/mode last said, from whichever node
         self.share = 0.0  # of Stair mode, from the rear arm
         self.slope = 0.0
         self.speed = 0.0
@@ -72,6 +77,7 @@ class SaharaNode(Node):
         self.decided_at = 0.0
 
         self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
+        self.create_subscription(String, "sahara/mode", self.on_mode, 10)
         self.motion = self.create_publisher(MotionReport, "motion", 10)
         self.front = self.create_publisher(MotionReport, "front/motion", 10)
         self.rear = self.create_publisher(MotionReport, "rear/motion", 10)
@@ -107,6 +113,14 @@ class SaharaNode(Node):
         self.decided = (int(m.mode), bool(m.stop), float(m.speed_limit), bool(m.behind), m.reason)
         self.decided_at = self.now()
 
+    def on_mode(self, m: String) -> None:
+        if m.data in (sahara.DRIVE, sahara.STAIR):
+            self.sent_mode = m.data
+
+    def chair(self) -> str:
+        """The mode SAHARA was told: the mode map's, or with mode_map false what was sent."""
+        return self.map.mode if self.mode_map else self.sent_mode
+
     def on_command(self, m: Twist) -> None:
         self.command = (float(m.linear.x), self.now())
 
@@ -122,11 +136,12 @@ class SaharaNode(Node):
             self.decided,
             self.decided_at,
             now,
-            self.map.mode,
+            self.chair(),
             self.share,
             self.asked,
             self.asked_at,
             self.slope if conv.fresh_tilt(self.tilt, now)[0] is not None else math.nan,
+            self.speed,
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)
@@ -193,7 +208,9 @@ class SaharaNode(Node):
         if self.request is not None and 0.0 <= now - self.request[2] <= FRESH_S:
             request, stop, _at, reason = self.request
         command = self.command[0] if 0.0 <= now - self.command[1] <= FRESH_S else 0.0
-        send = self.map.update(now, request, command, self.speed, self.slope, stop, reason)
+        send = None
+        if self.mode_map:
+            send = self.map.update(now, request, command, self.speed, self.slope, stop, reason)
         if send:
             self.get_logger().info(f"t={now:.2f} sahara/mode {send} (slope {self.slope:.2f} rad)")
             self.mode_pub.publish(String(data=send))

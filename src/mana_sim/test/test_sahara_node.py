@@ -127,3 +127,30 @@ def test_after_the_yes_the_node_puts_stair_mode_in_going_forward(node):
         node.on_command(Twist(linear=Vector3(x=0.1)))
         node.tick()
     assert modes == ["stair"]
+
+
+def test_with_mode_map_false_the_host_takes_the_mode_that_was_sent():
+    """Behind sahara_gate (which takes the flight and sends sahara/mode) the host must follow the
+    mode actually sent: from its own mode map it held the chair for good once the gate put Stair
+    mode in (#394 review)."""
+    from std_msgs.msg import String
+
+    rclpy.init()
+    node = SaharaNode(
+        parameter_overrides=[Parameter("mounts", value=MOUNTS), Parameter("mode_map", value=False)]
+    )
+    try:
+        modes, clock = [], [0.0]
+        node.mode_pub.publish = lambda m: modes.append(m.data)
+        node.now = lambda: clock[0]
+        node.on_mode(String(data="stair"))
+        assert node.chair() == "stair"
+        for i in range(40):
+            clock[0] = 1.0 + i / 20
+            node.on_request(DriveRequest(mode=DriveRequest.TRACKS, stop=False, behind=True))
+            node.on_command(Twist(linear=Vector3(x=-0.15)))
+            node.tick()
+        assert modes == []  # the mode map sends nothing
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()

@@ -185,6 +185,39 @@ you counted. It prints the steps and the distance against those, the gap, and a 
 in `docs/results.md`. Do one loop indoors (steps alone, no GPS) and one outdoors (GPS). The six walks
 that give the field numbers, with what to note on the spot, are in `docs/field-walks.md`.
 
+## The simulation as the phone
+
+`--source sim` feeds the server from Gazebo in place of a phone (`demo/ros_source.py`, #379). The
+default, `--source phone`, is the demo as above.
+
+```bash
+ros2 launch mana_sim world.launch.py world:=mana_city walkers:=true headless:=true
+# in another shell, with ROS 2 sourced and the models' packages installed:
+python -m demo.server --source sim --weights yolo26n.pt --depth --door-signs
+```
+
+It connects to the server's own phone socket and sends the phone's own messages, so nothing in the
+models, thresholds or decisions differs:
+
+| From the simulation | Sent as |
+|---|---|
+| `camera/image` | camera frames: JPEG, 480 wide, quality 60, as often as the server asks (`--frame-ms`) |
+| `imu` | `motion`, as a phone held where the chair's camera is, and `orientation` (the heading) |
+| `gps/fix` | `gps`; with no covariance, 1.5 m accuracy, as the launch's position node takes it |
+| `link/wifi/heartbeat`, `link/bluetooth/heartbeat` | `ping`, `rtt` and `radio`: a Wi-Fi fade (`set_fault`) moves the demo's alert link to Bluetooth. They are judged by the simulation's clock, so a slow simulation does not look like a lost link |
+| the laptop's microphone | audio, as the phone's, only when the server listens (`--kws`, `--vosk-model` or `--sounds`) |
+
+- `--sim-mic FILE.wav` plays a 16-bit WAV file in place of the microphone, again and again, and
+  `--sim-mic off` switches it off. The microphone is read with `parec` (pulseaudio-utils) or
+  `arecord` (alsa-utils).
+- Gazebo has no sound: sirens and horns come from the microphone or the file, not from the city
+  world's sound zones (`tools/sim_sounds.py` gives those to the core).
+- `--camera-height` and `--camera-fov` default to the simulated chair's camera (0.98 m, 68.75
+  degrees). On SAHARA (`chair:=sahara`) give `--camera-height 1.25`.
+- The heading is true when the launch's `imu_yaw:=` is the way the chair faces at the start.
+- The server only sees and shows: it does not drive the simulated chair (#380).
+- Do not connect a phone at the same time: both would feed the same sensors.
+
 ## The phone screen
 
 Eight tiles in two columns, then Automatic and Manual, and the STOP and GO buttons. Tapping an
