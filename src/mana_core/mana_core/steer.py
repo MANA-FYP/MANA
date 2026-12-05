@@ -56,6 +56,12 @@ STEER_M = WAY_OPEN_M  # something in the corridor ahead nearer than this, from t
 # two thresholds: a side opens with nothing in it out to WAY_OPEN_M, and the side told stays open
 # until something is nearer than KEEP_M in it, so noise at the edge of reach does not flip it
 KEEP_M = 2.0
+# two sides that differ by no more than this (the move to each, or the room in each) are a tie,
+# told as PREFERRED: with a person standing dead ahead on the campus plaza, the same place gave
+# "move right a little" in one take and "move left a little" in the next, the side picked by a
+# centimetre of noise (Gazebo, game takes a_r2, b_r2, a_r5, 5 Dec)
+TIE_M = 0.15
+PREFERRED = RIGHT
 FRESH_S = 1.0  # a hint older than this (no corridor report since) is no hint
 # the 3D camera's own labels: a detector's name ("chair", "person") is said before them
 GENERIC = frozenset({"obstacle", "wall", "overhang", "narrow opening"})
@@ -162,9 +168,11 @@ class SteerGuide:
         sides = [s for s in (RIGHT, LEFT) if free(d[s]) or moves[s]]
         if len(sides) < 2:
             return sides[0] if sides else 0
-        if moves[LEFT] and moves[RIGHT] and moves[LEFT] != moves[RIGHT]:
+        if moves[LEFT] and moves[RIGHT] and abs(moves[LEFT] - moves[RIGHT]) > TIE_M:
             return LEFT if moves[LEFT] < moves[RIGHT] else RIGHT  # the smaller move
         room = {s: math.inf if d[s] is None or math.isnan(d[s]) else d[s] for s in (LEFT, RIGHT)}
+        if room[LEFT] == room[RIGHT] or abs(room[LEFT] - room[RIGHT]) <= TIE_M:
+            return PREFERRED  # nothing to choose between them: the same side every time
         return LEFT if room[LEFT] > room[RIGHT] else RIGHT
 
     def on_frame(

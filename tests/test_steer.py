@@ -331,3 +331,22 @@ def test_no_go_ahead_when_no_side_was_ever_said():
             heard.append(out.text)
         t = round(t + HZ, 2)
     assert GO_AHEAD not in heard
+
+
+def test_a_person_dead_ahead_is_told_the_same_side_every_time():
+    """Game takes a_r2, b_r2 and a_r5 (campus plaza, 5 Dec): a person standing dead ahead (0.01 m
+    off the centre line) 2.3 to 2.9 m away, the same place each take; the side told was right in
+    one take and left in the next, as the moves round them (about 0.62 m each way) differed by a
+    centimetre of noise. A tie is told as the same side every time; a real difference still
+    picks the smaller move."""
+
+    def told(shifts, left=math.inf, right=math.inf):
+        g = SteerGuide()
+        for i in range(3):
+            g.on_frame(left, 1.6, right, float(i), None, "", shifts)
+        return g.side
+
+    sides = {told((0.62, 0.63)), told((0.63, 0.62)), told((0.0, 0.0)), told((0.0, 0.0), 2.6, 2.65)}
+    assert sides == {RIGHT}
+    assert told((0.3, 0.7)) == LEFT and told((0.7, 0.3)) == RIGHT
+    assert told((0.0, 0.0), 2.6, 3.5) == RIGHT and told((0.0, 0.0), math.inf, 1.0) == LEFT
