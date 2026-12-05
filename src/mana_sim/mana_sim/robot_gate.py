@@ -34,6 +34,31 @@ def _finite(v: float) -> float:
     return v if math.isfinite(v) else 0.0
 
 
+def held_why(
+    driver: tuple[float, float] | None,
+    driver_at: float,
+    request: tuple[int, bool, float] | None,
+    request_at: float,
+    now: float,
+    lim: GateLimits = DEFAULT,
+) -> str:
+    """Why gate() sends the robot nothing for a fresh driver command that asks it to move ("" when
+    it does not hold it). The game's chair stood 100 s at a door with MANA showing "Level ground"
+    and the gate saying nothing (d_r5, Gazebo, campus5, 5 Dec): a hold always says why."""
+    if driver is None or not 0.0 <= now - driver_at <= lim.watchdog_s or not any(driver):
+        return ""
+    if request is None or not 0.0 <= now - request_at <= lim.watchdog_s:
+        return "held: no fresh decision from MANA"
+    mode, stop, limit = request
+    if stop:
+        return ""  # the decision says why (its reason)
+    if int(mode) != WHEELS and driver[0] and not driver[1]:
+        return "held: not in wheels mode"
+    if not limit > 0.0 and driver[0] and not driver[1]:
+        return "held: MANA speed limit 0"
+    return ""
+
+
 def gate(
     driver: tuple[float, float] | None,
     driver_at: float,

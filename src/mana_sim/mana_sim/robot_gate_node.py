@@ -50,7 +50,7 @@ from std_msgs.msg import String
 from mana_msgs.msg import DriveRequest, MotionReport, ObstacleReport
 from mana_sim import converters as conv
 from mana_sim import surround as sr
-from mana_sim.robot_gate import GateLimits, gate
+from mana_sim.robot_gate import GateLimits, gate, held_why
 
 
 def _stamp(m) -> float:
@@ -259,8 +259,9 @@ class RobotGate(Node):
 
     def tick(self) -> None:
         now = self.now()
-        fwd, turn = gate(self.driver, self.driver_at, self.request, self.request_at, now, self.lim)
-        why = ""
+        args = (self.driver, self.driver_at, self.request, self.request_at, now, self.lim)
+        fwd, turn = gate(*args)
+        why = "" if fwd or turn else held_why(*args)
         if self.surround:
             at, xy = self.solid
             if 0.0 <= now - at <= self.max_age_s:
