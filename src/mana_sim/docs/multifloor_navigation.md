@@ -109,18 +109,27 @@ the chair before them, and afterwards tells the localisation where they left it.
 landing):
 
 1. Through the stairwell's door onto the landing, **the wheels held with MANA**
-   (`UserCommand WHEELS`: the core's manual mode, on wheels). MANA sees the stairs from the door,
-   and its gate, left to choose, turns the chair round where it stands and backs it up the
-   flight; held, it starts no flight while the chair is still in the doorway or being lined up.
-   Its stops and its question before stairs down hold as ever. On landings the chair finds
-   itself from the stairwell's walls with the lidar (Nav2 has no map of a half landing) and
-   turns about the landing's middle.
+   (`UserCommand WHEELS`: the core's manual mode, on wheels) and the user's speed at its lowest
+   (three `SLOW_DOWN`s, put back after). MANA sees the stairs from the door, and its gate, left
+   to choose, turns the chair round where it stands and backs it up the flight; held, it
+   starts no flight while the chair is still in the doorway or being lined up. Its stops and
+   its question before stairs down hold as ever. The speed matters because MANA's stop
+   distance grows with the speed it allows: 1.47 m from the nose at the user's full speed,
+   more than a landing 2.5 m deep leaves, 0.94 m at the lowest. On landings the chair finds
+   itself from the stairwell's walls with the lidar (Nav2 has no map of a half landing), turns
+   about the landing's middle and goes across rear first: a flight's line is 0.9 m from the
+   side wall, nearer than MANA lets the nose go, and a backing chair it lets as near as its
+   footprint check does.
 2. Up a flight: onto the flight's line, nose to it, MANA's own choice given back (`AUTOMATIC`),
    and slowly forward, no nearer than 0.45 m. MANA says "Stairs ahead, changing to tracks" and
    its gate takes the flight (round, back to the first riser, tracks, up, wheels 0.8 m past the
-   top, round again) while go_to only says go on. Where MANA does not take it, go_to does it
-   itself: rear to the flight, back to 0.44 m from the first riser, **the tracks asked of MANA**
-   (`UserCommand TRACKS`), up at 0.15 m/s, 0.55 m past the top edge, wheels again (`WHEELS`).
+   top, round again) while go_to only says go on. Where MANA lets the chair go right up to the
+   flight without taking it, go_to does it itself: rear to the flight, back to 0.44 m from the
+   first riser, **the tracks asked of MANA** (`UserCommand TRACKS`), up at 0.15 m/s, 0.55 m
+   past the top edge, wheels again (`WHEELS`). **Never while MANA stops the chair for the
+   ground ahead** ("Step ahead, stopping", a drop, stairs down): on its tracks MANA lets the
+   user over a step, and a stop of MANA's is not go_to's to lift. The stairs then count as
+   blocked and the trip says so.
 3. Down a flight: go_to asks the user first ("Stairs down ahead. Say yes to go down on tracks")
    and does nothing until the yes. Nose to the flight. Where MANA sees the stairs it stops the
    chair and asks itself; go_to passes the user's yes on (`UserCommand YES`) and MANA's gate
