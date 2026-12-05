@@ -133,6 +133,8 @@ class CoreNode(Node):
         self.create_subscription(HealthReport, "health", self.on_health, 10)
         # the host's odometry: how far it really went, for the close approach (CloseApproach)
         self.create_subscription(Odometry, "odom", self.on_odometry, 10)
+        # each frame the detector looked at (detector_node): also for the close approach only
+        self.create_subscription(ObstacleReport, "detector_frame", self.on_detector_frame, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         if self.two_way:
             self.way_asked = False
@@ -312,6 +314,13 @@ class CoreNode(Node):
         report = d.MotionReport(self.measured(m), m.trust, m.pitch_rad, m.roll_rad, m.wheel_slip)
         self.core.on_motion(report)
         self.monitor.on_motion(report)
+
+    def on_detector_frame(self, m: ObstacleReport) -> None:
+        report = d.ObstacleReport(
+            self.measured(m), m.trust, d.Source.DETECTOR, m.distance_m, m.label, 0.0, m.bearing_rad
+        )
+        self.core.on_detector_frame(report)
+        self.monitor.on_detector_frame(report)
 
     def on_odometry(self, m: Odometry) -> None:
         stamp, speed, turn = self.measured(m), m.twist.twist.linear.x, m.twist.twist.angular.z

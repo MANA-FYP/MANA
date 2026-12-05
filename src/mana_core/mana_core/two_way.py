@@ -178,6 +178,10 @@ class TwoWayCore(_TwoWay, DecisionCore):
         with self._view(behind):
             super().on_obstacle(report)
 
+    def on_detector_frame(self, report) -> None:
+        with self._view(False):  # the detector looks ahead
+            super().on_detector_frame(report)
+
     def on_motion(self, report) -> None:
         super().on_motion(mirrored(report) if self.behind else report)
 
@@ -252,6 +256,10 @@ class TwoWayMonitor(_TwoWay, Monitor):
     def on_obstacle(self, report, behind: bool = False) -> None:
         with self._view(behind):
             super().on_obstacle(report)
+
+    def on_detector_frame(self, report) -> None:
+        with self._view(False):  # the detector looks ahead
+            super().on_detector_frame(report)
 
     def on_motion(self, report) -> None:
         super().on_motion(mirrored(report) if self.behind else report)
