@@ -5,8 +5,15 @@ The core's WHEELS is SAHARA's Drive mode and TRACKS its Stair mode. SAHARA climb
 backwards, and its tracks only come onto the first step when they are deployed against it: further
 away they lie flat on the floor, and a flat track cannot climb the riser (docs/sahara-chair.md).
 So the chair goes on reversing in Drive mode after the core asks for TRACKS, and changes once its
-rear wheels are against the step: commanded back and not moving. Driving forward, TRACKS changes
-nothing, since SAHARA does not climb forwards.
+rear wheels are against the step: commanded back and not moving. Driving forward, TRACKS for a
+step up changes nothing, since SAHARA does not climb forwards.
+
+SAHARA must never go down a flight on its wheels. The team's model has no way down documented
+(docs/sahara-chair.md: down stairs is not done yet); in Gazebo it goes down front first in Stair
+mode (stairs.sdf, 8 steps, 0.12 m/s: the chassis 14 degrees nose down all the way). After the
+user's yes the core asks for TRACKS to go down ("Going down the stairs on tracks"), with the chair
+going forward: Stair mode then goes in at once, and until it is in the chair is not to move along
+(wheels_held), whichever way it is asked.
 """
 
 import math
@@ -17,6 +24,15 @@ from mana_core.decision import Mode
 DRIVE, STAIR = "drive", "stair"  # words of SAHARA's /sahara/mode
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
+# the core's reasons for TRACKS to climb up (mana_core.decision; "behind" while it looks behind):
+# SAHARA backs onto the step in Drive mode for these. Any other TRACKS is for going down or for
+# staying on a flight
+UP_REASONS = tuple(
+    f"{what} {way}, changing to tracks"
+    for what in ("Stairs", "Curb")
+    for way in ("ahead", "behind")
+)
+DOWN_REASON = "Going down the stairs on tracks"  # the core's TRACKS after the user's yes
 
 
 def load(path: str) -> dict:
@@ -62,6 +78,14 @@ def core_mount(config: dict) -> dict:
         "rear.depth_camera_m": along("rear_depth_link"),
         "rear.lidar_m": 0.0,  # no lidar looks back
     }
+
+
+def wheels_held(request: int | None, reason: str, share: float) -> bool:
+    """Whether the chair is to stand (no move along, either way): the core asks for TRACKS, not to
+    climb up, and Stair mode is not all in. On its wheels at a stairs-down edge, after the yes,
+    the chair would otherwise drive down the flight on them (the #388 review: ModeMap never put
+    Stair mode in going forward, and the core's TRACKS was let through)."""
+    return request == Mode.TRACKS and reason not in UP_REASONS and share < 1.0 - ARMS_AT_END
 
 
 def climb_share(rear_arm_rad: float) -> float:
@@ -114,11 +138,17 @@ class ModeMap:
         speed_mps: float,
         slope_rad: float,
         stop: bool = False,
+        reason: str = "",
     ) -> str | None:
         """request: the core's DriveRequest.mode, None when there is no fresh one (the mode then
         stays). command_mps and speed_mps: the forward speed the chair is commanded and has,
         negative backwards. slope_rad: ground_pitch. stop: the request's stop. A chair pushed back
-        against a wall or a person is told to stop: the arms do not go down against it."""
+        against a wall or a person is told to stop: the arms do not go down against it. reason:
+        the request's; after the yes to stairs down (DOWN_REASON) Stair mode goes in at once,
+        whichever way the chair is asked (it is to stand until it is in: wheels_held)."""
+        if self.mode == DRIVE and request == Mode.TRACKS and not stop and reason == DOWN_REASON:
+            self.mode, self._since = STAIR, None
+            return STAIR
         against = (
             self.mode == DRIVE
             and request == Mode.TRACKS
