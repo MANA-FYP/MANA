@@ -29,6 +29,7 @@ from dataclasses import fields, replace
 
 import rclpy
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -148,6 +149,10 @@ class CoreNode(Node):
         self.create_subscription(PresenceReport, "presence", self.on_presence, 10)
         self.create_subscription(SoundReport, "sound", self.on_sound, 10)
         self.create_subscription(HealthReport, "health", self.on_health, 10)
+        # the host's odometry: how far it really went, for the close approach (CloseApproach)
+        self.create_subscription(Odometry, "odom", self.on_odometry, 10)
+        # each frame the detector looked at (detector_node): also for the close approach only
+        self.create_subscription(ObstacleReport, "detector_frame", self.on_detector_frame, 10)
         self.create_subscription(UserCommand, "user_command", self.on_command, 10)
         if self.two_way:
             self.way_asked = False
@@ -215,6 +220,7 @@ class CoreNode(Node):
                 m.distance_m,
                 m.step_height_m,
                 m.seen_to_m if m.seen_to_m > 0 else math.nan,  # 0 is a sender that never set it
+                clear_m=m.clear_m if m.clear_m > 0 else math.nan,
             )
         except ValueError:
             return self.ignore("ground report", m)
@@ -232,7 +238,13 @@ class CoreNode(Node):
     def on_obstacle(self, m: ObstacleReport) -> None:
         try:
             report = d.ObstacleReport(
-                self.measured(m), m.trust, d.Source(m.source), m.distance_m, m.label
+                self.measured(m),
+                m.trust,
+                d.Source(m.source),
+                m.distance_m,
+                m.label,
+                m.surface_m,
+                m.bearing_rad,
             )
         except ValueError:
             return self.ignore("obstacle report", m)
@@ -362,6 +374,18 @@ class CoreNode(Node):
         report = d.MotionReport(self.measured(m), m.trust, m.pitch_rad, m.roll_rad, m.wheel_slip)
         self.core.on_motion(report)
         self.monitor.on_motion(report)
+
+    def on_detector_frame(self, m: ObstacleReport) -> None:
+        report = d.ObstacleReport(
+            self.measured(m), m.trust, d.Source.DETECTOR, m.distance_m, m.label, 0.0, m.bearing_rad
+        )
+        self.core.on_detector_frame(report)
+        self.monitor.on_detector_frame(report)
+
+    def on_odometry(self, m: Odometry) -> None:
+        stamp, speed, turn = self.measured(m), m.twist.twist.linear.x, m.twist.twist.angular.z
+        self.core.on_odometry(stamp, speed, turn)
+        self.monitor.on_odometry(stamp, speed, turn)
 
     def on_position(self, m: PositionReport) -> None:
         try:

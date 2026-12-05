@@ -16,6 +16,7 @@ trusted enough are ignored. The thresholds are defaults, to be tuned in simulati
 """
 
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import IntEnum
 
@@ -206,6 +207,38 @@ STOPS = ("drop", "obstacle", "lone step", "stairs down", "turn round")
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
 APPROACH_WINDOW_S, APPROACH_SPAN_S, APPROACH_JUMP_M = 1.0, 0.4, 0.5
+# close approach to static structure (CloseApproach). What the 3D camera calls structure
+# (structure.py: blocked across the whole corridor, a door frame too narrow); its "obstacle" stands
+# free in the path and may be a person
+WALL_LABELS = ("wall", "narrow opening")
+# the detector's names that never move by themselves; any other within obstacle_slow_m (a person,
+# an animal, a vehicle, glass, an unsure "obstacle"), at any trust, keeps the full stop distance
+# for VETO_S after it was last named
+STATIONARY = ("wall", "door", "stairs", "pole")
+VETO_S = 5.0
+DETECTOR_LIVE_S = 1.0  # a trusted detector frame (it sends one with nothing found too) this recent
+# the 3D camera's and the lidar's returns agree on a face this close along the way and across it
+AGREE_M, AGREE_SIDE_M = 0.15, 0.3
+# agreed this recently, the 3D camera alone carries on inside the lidar's blind zone (lidar_min_m)
+# and this far past it
+HANDOVER_S, BLIND_MARGIN_M = 1.0, 0.1
+TURN_RAD = 0.5  # turned this far since, a face held for is no longer ahead (CloseApproach.watch)
+# a face held for that neither sensor sees is gone once the 3D camera sees ground this far past it
+BLIND_CLEAR_M = 0.5
+# and only once that has held this long, over this many 3D camera frames, with no glass named by
+# the detector for GLASS_S (the 3D camera sees through glass: a glass door reads as floor past it)
+CLEAR_S, CLEAR_FRAMES, GLASS_S = 0.5, 5, 5.0
+RELEASE_CRAWL_S = 1.0  # and for this long after any held face is let go, no more than the crawl
+# what the core says while it holds for a face neither sensor sees any more (CloseApproach.blind)
+BACK_UP = "Too close to the wall to see it, back up"
+CLOSE_TO_WALL = "Close to the wall, going slowly"
+# the reasons the crawl may replace: any other (a change of mode a host acts on) is kept, capped
+PLAIN = (
+    "Level ground",
+    "Manual mode",
+    "Obstacle ahead, slowing down",
+    "Narrow passage, slowing down",
+)
 
 
 @dataclass(frozen=True)
@@ -218,6 +251,8 @@ class GroundReport:
     step_height_m: float = math.nan
     seen_to_m: float = math.nan  # how far ahead ground was measured; NaN when unknown
     relabelled: bool = False  # a drop the core takes for the stairs after a yes; never a sensor's
+    # the 3D camera's: how far ahead the device's whole width is seen clear (structure.clear_m)
+    clear_m: float = math.nan
 
 
 @dataclass(frozen=True)
@@ -227,6 +262,10 @@ class ObstacleReport:
     source: Source
     distance_m: float
     label: str = ""
+    # how long the straight face is that it lies on (a wall), as its 3D sensor measured it; 0 when
+    # not on one or not measured: a person, a pole (mana_msgs ObstacleReport.surface_m)
+    surface_m: float = 0.0
+    bearing_rad: float = math.nan  # from straight ahead, positive to the left; NaN when unknown
 
 
 @dataclass(frozen=True)
@@ -374,6 +413,23 @@ class Limits:
     # speed, so it binds only for a lidar obstacle between (tests/test_stopping_cap.py pins it).
     brake_mps2: float = 0.5
     margin_m: float = 0.3
+    # close approach to static structure (CloseApproach): a wall, a lift wall or a door frame
+    # that both the 3D camera and the lidar see standing still is stopped for static_clear_m from
+    # the front plus the travel while stopping, instead of obstacle_stop_m, at no more than the
+    # crawl speed (a share of top speed) within the full stop distance. A person's own motion is
+    # most of a protective distance (ISO 13855, ISO/TS 15066), a wall's is none; a safety scanner
+    # adds about 0.1 m for its distance error (SICK, Leuze manuals). 0: off, everything keeps
+    # obstacle_stop_m, as on the phone and the chair. SAHARA held 0.96 m off every wall without
+    # it, with almost no legal move on a 2.5 m landing.
+    static_clear_m: float = 0.0
+    crawl: float = 0.15
+    # static: over the last APPROACH_WINDOW_S its place along the way, by odometry, read no more
+    # than static_nearer_m nearer than before (the sensor's noise) and within static_spread_m
+    static_nearer_m: float = 0.1
+    static_spread_m: float = 0.15
+    # and both sensors measured it as part of a straight face at least this long
+    # (ObstacleReport.surface_m), the 3D camera's reaching structure.FACE_TOP_M above the ground
+    static_surface_m: float = 0.6
     # a device that climbs a step up or a curb only backwards, as SAHARA (#376): driving forward,
     # one that two sensors confirm within step_m stops it and asks to turn the chair round;
     # reversing at it changes to tracks as ever. It needs a host that reads the sensors behind
@@ -412,6 +468,9 @@ class Mount:
     camera_m: float = 0.0  # the camera, and the classifier and detector that run on its image
     depth_camera_m: float = 0.0
     lidar_m: float = 0.0
+    # the lidar's minimum range: nearer than this it gives no echo, and a close approach hands
+    # over to the 3D camera (CloseApproach). 0: not known
+    lidar_min_m: float = 0.0
     # how high the lidar's plane is above the ground: pitched nose down going down stairs, it
     # meets the ground lidar_height_m / tan(pitch) ahead, and only a return that far is the steps
     # (review of #262). 0: not known, and the lidar is never taken for the steps there.
@@ -582,6 +641,7 @@ class DecisionCore:
         self.ground: dict[Source, GroundReport] = {}
         self.ground_own: dict[Source, GroundReport] = {}  # the same, from the sensor itself
         self.obstacles: dict[Source, ObstacleReport] = {}
+        self.close = CloseApproach(self.limits, self.mount)  # close approach to static structure
         self.motion: MotionReport | None = None
         self.proprio = ProprioDetector() if self.mount.proprio_vote else None
         self.positions: dict[PositionSource, PositionReport] = {}
@@ -647,7 +707,9 @@ class DecisionCore:
         if not ahead:
             return report
         if isinstance(report, GroundReport):  # NaN stays NaN
-            report = replace(report, seen_to_m=report.seen_to_m - ahead)
+            report = replace(
+                report, seen_to_m=report.seen_to_m - ahead, clear_m=report.clear_m - ahead
+            )
         if not math.isfinite(report.distance_m):
             return report
         return replace(report, distance_m=max(0.0, report.distance_m - ahead))
@@ -694,6 +756,7 @@ class DecisionCore:
         return self.travelled_m + self.mount.sensor_m(source) + own
 
     def on_obstacle(self, report: ObstacleReport) -> None:
+        self.close.on_obstacle(report, self.from_front_m(report.source, report.distance_m))
         key = obstacle_key(report)
         if key == report.source and self._newer(self.obstacles.get(key), report):
             if self.mount.top_mps > 0:
@@ -707,7 +770,7 @@ class DecisionCore:
         if not math.isfinite(report.distance_m):
             track.clear()
             return
-        at = self.travelled_m + self._own_mps() * (report.stamp - self.now) + report.distance_m
+        at = self._way_m(report.stamp) + report.distance_m
         if track and (report.stamp <= track[-1][0] or abs(at - track[-1][1]) > APPROACH_JUMP_M):
             track.clear()
         track.append((report.stamp, at))
@@ -792,6 +855,79 @@ class DecisionCore:
         at = report.distance_m + self.mount.front_m(self.mode, sw, body=True)
         return any(at >= start - LIDAR_ON_STEPS_M for start in steps)
 
+    # ---- close approach to static structure (Limits.static_clear_m, CloseApproach)
+
+    def on_odometry(self, stamp: float, speed_mps: float, turn_rad_s: float = 0.0) -> None:
+        """The host's measured forward speed and turn rate (odometry), for the close approach: how
+        far the device really went, not the speeds it was allowed."""
+        self.close.on_odometry(stamp, speed_mps, turn_rad_s)
+
+    def on_detector_frame(self, report: ObstacleReport) -> None:
+        """A frame the detector looked at (detector_frame): only the close approach reads it."""
+        self.close.on_frame(report, self.from_front_m(report.source, report.distance_m))
+
+    def _way_m(self, stamp: float) -> float:
+        """How far the device has gone at stamp: by odometry with the close approach on, else from
+        the speeds it allowed (as before)."""
+        odo = self.close.odometer(stamp) if self.limits.static_clear_m > 0 else None
+        if odo is not None:
+            return odo
+        return self.travelled_m + self._own_mps() * (stamp - self.now)
+
+    @contextmanager
+    def _obstacles_only(self, keep: set):
+        """Only the obstacle reports of the sources in keep, for the rules run inside: every filter
+        of theirs (a narrow passage, the lidar on steps, an approach) then holds for both kinds."""
+        held = self.obstacles
+        self.obstacles = {s: r for s, r in held.items() if s in keep}
+        try:
+            yield
+        finally:
+            self.obstacles = held
+
+    def static_stop_m(self) -> float:
+        """How near static structure stops the device: static_clear_m plus the way it still goes
+        before it stands, at the speed odometry measures, and at least at the crawl.
+        obstacle_stop_m with the setting off."""
+        lim, mount = self.limits, self.mount
+        if not (lim.static_clear_m > 0 and mount.top_mps > 0):
+            return self.obstacle_stop_m()
+        speed = self.close.speed_mps(self.now) / mount.top_mps
+        return lim.static_clear_m + mount.travel_m(max(lim.crawl, speed))
+
+    def _obstacle_stop_seen(self, past_m: float) -> bool:
+        """An obstacle within its stop distance, past_m further while the stop holds: static
+        structure's static_stop_m, everything else's obstacle_stop_m (as before); or a close face
+        that went out of sight of both sensors (CloseApproach.blind)."""
+        g = self.ground.get(Source.DEPTH_CAMERA)
+        level = self._ok(g) and g.ground in (Ground.FLAT, Ground.RAMP)
+        static = self.close.update(self.now, (g.stamp, g.seen_to_m, g.clear_m) if level else None)
+        with self._obstacles_only(set(self.obstacles) - static):
+            if self._obstacle_within(self.obstacle_stop_m() + past_m, self.moving_speed):
+                return True
+        # only with static structure: with none, front_m is inf, and a stop distance may be too
+        near = bool(static) and self.close.front_m(self.now) <= self.static_stop_m() + past_m
+        return near or self.close.blind is not None
+
+    def _cap_near_structure(self) -> None:
+        """The stopping-distance cap for all but static structure, then the crawl: static structure
+        within the full stop distance at the speed about to be sent caps it at `crawl`. Said as
+        CLOSE_TO_WALL only in place of a plain reason (PLAIN): a change of mode, which a host acts
+        on, is kept. Only ever lowers the speed."""
+        lim = self.limits
+        static = self.close.credited
+        with self._obstacles_only(set(self.obstacles) - static):
+            self._cap_to_stop_in_time()
+        d = self.decision
+        reach = lim.obstacle_stop_m + self.mount.travel_m(d.speed_limit)
+        if d.speed_limit > lim.crawl and (
+            self.close.let_go(self.now)
+            or any(self.obstacles[s].distance_m <= reach for s in static if s in self.obstacles)
+        ):
+            said = CLOSE_TO_WALL if d.reason in PLAIN and d.mode == self.mode else d.reason
+            priority = max(d.priority, Priority.WARNING) if said == CLOSE_TO_WALL else d.priority
+            self.decision = replace(d, speed_limit=lim.crawl, reason=said, priority=priority)
+
     def on_motion(self, report: MotionReport) -> None:
         if self._newer(self.motion, report):
             self.motion = report
@@ -871,9 +1007,7 @@ class DecisionCore:
         reach = self.mount.travel_m(self.moving_speed)  # the stop distances hold at standstill
         seen = {
             "drop": self._drop_at_edge(self.drop_stop_m()),
-            "obstacle": self._obstacle_within(
-                self.obstacle_stop_m() + past["obstacle"], self.moving_speed
-            ),
+            "obstacle": self._obstacle_stop_seen(past["obstacle"]),
             "lone step": self._lone_step_at_edge(lim.edge_m + reach + past["lone step"]),
             "stairs down": self._stairs_down(lim.step_m + past["stairs down"]),
             "turn round": self._step_to_turn_for(lim.step_m + past["turn round"]) is not None,
@@ -960,7 +1094,11 @@ class DecisionCore:
             self.mode_changed_at = now
         if not self.decision.stop:
             self.moving_speed = self.decision.speed_limit  # the stop distances stay as before
-            self._cap_to_stop_in_time()
+            self._cap_near_structure()
+        elif self.close.blind is not None and self.decision.reason == "Obstacle ahead, stopping":
+            self.decision = replace(self.decision, reason=BACK_UP)  # what to do about it
+        if self.decision.stop:
+            self.close.stopped(now)
         self._send(self.decision.stop, self.decision.speed_limit)
         self.mode = self.decision.mode
         self.asking_down = self.decision.reason == ASK_DOWN
@@ -1973,3 +2111,302 @@ class DecisionCore:
                 ),
             ],
         )
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """One 3D report, as the close approach keeps it."""
+
+    stamp: float
+    trust: float
+    front_m: float  # from the device's front
+    side_m: float  # left of the sensor's line (REP 103); NaN when the bearing is unknown
+    place_m: float  # along the way, by odometry: where it stands
+    label: str
+    surface_m: float
+
+
+class CloseApproach:
+    """Close approach to static structure (Limits.static_clear_m): which reports are stopped for at
+    static_clear_m instead of obstacle_stop_m. One rule, for the core and for the monitor, each with
+    its own copy fed the same reports. All of these, or the full margin:
+
+    - ready (_ready): the setting on, odometry fresh (where things stand is told from how far the
+      device really went), and a detector looking (a trusted frame on detector_frame within
+      DETECTOR_LIVE_S) that has named nothing but STATIONARY things within obstacle_slow_m, at any
+      trust it sends, for VETO_S;
+    - agreed (_agree): the 3D camera and the lidar both report a straight face at least
+      static_surface_m long (the 3D camera's reaching structure.FACE_TOP_M up: not a lying person, a
+      bed or a cabinet), at the same place along the way and across it, the 3D camera's labelled
+      as structure. The lidar's plane meets a flight's risers as a wall, but the 3D camera reads
+      the flight as steps, or a riser too high as a face too low: they never agree there;
+    - steady (_steady): each sensor's place for it, by odometry, held still for the last second;
+    - come from afar (_from_afar): each sensor first saw it further off than obstacle_stop_m and
+      has followed it since: a gap, a late report, or a step towards the device of more than
+      static_nearer_m starts a new track, so a door shut or a panel pushed in front of a stopped
+      device keeps the full margin until it is gone.
+
+    Inside the lidar's blind zone (Mount.lidar_min_m) and BLIND_MARGIN_M past it, a face agreed
+    within HANDOVER_S stays static on the 3D camera alone while it reads it as long a face at the
+    same place and side. The stop is for the nearer of the two sensors' places (watch), and its
+    distance is told from odometry, not from the last report (which may be half a second old). A
+    static face that neither sensor reports any more holds a stop (blind) until odometry has
+    measured the device backing off past obstacle_stop_m and release_m, or turning TURN_RAD away,
+    or the 3D camera measures the ground BLIND_CLEAR_M past where it stood (a lift door opened),
+    and the device's whole width clear that far (not through a gap narrower than the device), for
+    CLEAR_S over CLEAR_FRAMES frames, with a detector looking that named no glass for GLASS_S and
+    the lidar reporting nothing in the way before there (_seen_past). For RELEASE_CRAWL_S of
+    moving after any face is let go, the device goes no faster than the crawl (let_go).
+
+    Odometry is taken as the core takes any report: a non-finite one is dropped, a late one too,
+    and a stamp further back than clock_back_s is a clock gone back, which also forgets what the
+    detector named and when it last looked. Across a gap longer than max_age_s nothing is counted,
+    and a stale odometry means the full margin. None of these lets a held face go."""
+
+    def __init__(self, limits: Limits, mount: Mount):
+        self.lim, self.mount = limits, mount
+        self._turn = 0.0  # the last turn rate odometry gave
+        self.sign = 1.0  # the way looked at, in odometry's forward: -1 behind (two_way)
+        self.odo: tuple[float, float, float] | None = None  # stamp, odometer, speed
+        self.heading = 0.0  # from odometry's turn rate
+        self.seen: dict[Source, list[_Seen]] = {}  # each 3D sensor's last APPROACH_WINDOW_S
+        self.start: dict[Source, float] = {}  # where each sensor's track began, from the front
+        self.detector_at = -math.inf
+        self.veto_until = -math.inf
+        self.agreed: tuple[float, float, float] | None = None  # when, where and which side
+        self.watch: tuple[float, float] | None = None  # the static face's place, and the heading
+        self.blind: float | None = None  # its place while neither sensor reports it
+        self.credited: set = set()
+        self.glass_at = -math.inf  # when the detector last named glass
+        self.clear: list[float] = []  # the 3D camera's frames in a row seeing the ground past it
+        self.released_at = -math.inf  # when a held face was last let go
+
+    def on_odometry(self, stamp: float, speed_mps: float, turn_rad_s: float = 0.0) -> None:
+        if not all(math.isfinite(x) for x in (stamp, speed_mps, turn_rad_s)):
+            return  # dropped: the odometry goes stale, and the full margin holds
+        old, lim = self.odo, self.lim
+        if old is None:
+            self.odo = (stamp, 0.0, speed_mps)
+        elif stamp < old[0]:
+            if old[0] - stamp <= lim.clock_back_s:
+                return  # late: dropped, as the core drops any late report
+            # the clock went back (a world reset, a bag played again): what was seen and named
+            # is from another run. The odometer carries on from where it was, so a held face
+            # stays held, until it is let go by what is seen from now on
+            self.seen.clear()
+            self.agreed = None
+            self.detector_at = self.veto_until = self.glass_at = self.released_at = -math.inf
+            self.clear = []
+            self.odo = (stamp, old[1], speed_mps)
+        elif stamp - old[0] > lim.max_age_s:
+            self.odo = (stamp, old[1], speed_mps)  # a gap: how far it went is not known, none
+        else:
+            self.odo = (stamp, old[1] + old[2] * (stamp - old[0]), speed_mps)
+            self.heading += self._turn * (stamp - old[0])
+        self._turn = turn_rad_s
+
+    def odometer(self, stamp: float) -> float | None:
+        """How far the device has gone along the way looked at, at stamp; None without fresh
+        odometry."""
+        if self.odo is None or not abs(stamp - self.odo[0]) <= self.lim.max_age_s:
+            return None
+        return self.sign * (self.odo[1] + self.odo[2] * (stamp - self.odo[0]))
+
+    def speed_mps(self, now: float) -> float:
+        """The measured speed, either way; inf without fresh odometry."""
+        if self.odometer(now) is None:
+            return math.inf
+        return abs(self.odo[2])
+
+    def on_frame(self, r: ObstacleReport, front_m: float) -> None:
+        """A detector_frame report: the detector looked; and what it named, if anything."""
+        if r.trust >= self.lim.min_trust:
+            self.detector_at = max(self.detector_at, r.stamp)
+        self._veto(r, front_m)
+
+    def _veto(self, r: ObstacleReport, front_m: float) -> None:
+        if r.label == "glass":
+            self.glass_at = max(self.glass_at, r.stamp)
+        if front_m <= self.lim.obstacle_slow_m and r.label not in STATIONARY:  # NaN never is
+            self.veto_until = max(self.veto_until, r.stamp + VETO_S)
+
+    def on_obstacle(self, r: ObstacleReport, front_m: float) -> None:
+        """A report, with its distance from the device's front as the caller measures it."""
+        lim = self.lim
+        if r.source == Source.DETECTOR:
+            self._veto(r, front_m)
+            return
+        if r.source not in (Source.DEPTH_CAMERA, Source.LIDAR):
+            return
+        if r.label in STILL_LABELS + PASSING or (not math.isfinite(front_m) and r.label):
+            # beside or behind the device (kept apart, obstacle_key), beside the way (a jamb a hand
+            # off, which would otherwise count as the held face still seen), or a labelled report
+            # clearing another of the sender's: not this track
+            return
+        seen = self.seen.setdefault(r.source, [])
+        odo = self.odometer(r.stamp)
+        if odo is None or not math.isfinite(front_m):
+            seen.clear()
+            return
+        place = odo + front_m
+        if seen and (
+            r.stamp <= seen[-1].stamp
+            or r.stamp - seen[-1].stamp > lim.max_age_s
+            or place < seen[-1].place_m - lim.static_nearer_m  # nearer: something else
+            or abs(place - seen[-1].place_m) > APPROACH_JUMP_M
+        ):
+            seen.clear()  # late, a gap, or something else: a new track
+        if not seen:
+            self.start[r.source] = front_m
+        side = r.distance_m * math.sin(r.bearing_rad)  # NaN for an unknown bearing
+        seen.append(_Seen(r.stamp, r.trust, front_m, side, place, r.label, r.surface_m))
+        seen[:] = [s for s in seen if s.stamp >= r.stamp - APPROACH_WINDOW_S]
+
+    def _ready(self, now: float) -> bool:
+        lim = self.lim
+        return (
+            lim.static_clear_m > 0
+            and self.mount.top_mps > 0
+            and self.odometer(now) is not None
+            and 0.0 <= now - self.detector_at <= DETECTOR_LIVE_S
+            and now >= self.veto_until
+        )
+
+    def _last(self, source: Source, now: float) -> _Seen | None:
+        seen = self.seen.get(source)
+        if not seen:
+            return None
+        s = seen[-1]
+        fresh = 0.0 <= now - s.stamp <= self.lim.max_age_s and s.trust >= self.lim.min_trust
+        return s if fresh else None
+
+    def _steady(self, source: Source, now: float) -> bool:
+        lim = self.lim
+        seen = [s for s in self.seen.get(source, ()) if s.stamp >= now - APPROACH_WINDOW_S]
+        if len(seen) < 3 or seen[-1].stamp - seen[0].stamp < APPROACH_SPAN_S:
+            return False
+        places = [s.place_m for s in seen]
+        nearer = max(max(places[:i]) - p for i, p in enumerate(places) if i)  # came closer
+        return nearer <= lim.static_nearer_m and max(places) - min(places) <= lim.static_spread_m
+
+    def _from_afar(self, source: Source) -> bool:
+        return self.start.get(source, 0.0) > self.lim.obstacle_stop_m
+
+    def _agree(self, d: _Seen, li: _Seen) -> bool:
+        lim = self.lim
+        return (
+            d.label in WALL_LABELS
+            and li.label == ""
+            and d.surface_m >= lim.static_surface_m
+            and li.surface_m >= lim.static_surface_m
+            and abs(d.place_m - li.place_m) <= AGREE_M
+            and abs(d.side_m - li.side_m) <= AGREE_SIDE_M  # False for NaN
+        )
+
+    def _handover(self, d: _Seen, now: float) -> bool:
+        m, lim = self.mount, self.lim
+        front = max(m.front_wheels_m, m.front_tracks_m)
+        blind_m = m.lidar_min_m + m.lidar_m - front  # nearer than this, from the front, no echo
+        return (
+            m.lidar_min_m > 0
+            and self.agreed is not None
+            and 0.0 <= now - self.agreed[0] <= HANDOVER_S
+            and d.label in WALL_LABELS
+            and d.surface_m >= lim.static_surface_m
+            and abs(d.place_m - self.agreed[1]) <= lim.static_nearer_m
+            and abs(d.side_m - self.agreed[2]) <= AGREE_SIDE_M  # False for NaN
+            and d.front_m <= blind_m + BLIND_MARGIN_M
+        )
+
+    def update(self, now: float, ground: tuple[float, float, float] | None = None) -> set:
+        """The sources whose report is static structure now (kept as `credited`), and the blind
+        hold. ground: the 3D camera's fresh, level ground report, (stamp, how far past the
+        front it measured the ground, how far past the front it saw the device's whole width
+        clear); None without one."""
+        d, li = self._last(Source.DEPTH_CAMERA, now), self._last(Source.LIDAR, now)
+        credited = set()
+        if self._ready(now) and d is not None and self._from_afar(Source.DEPTH_CAMERA):
+            steady = self._steady(Source.DEPTH_CAMERA, now)
+            if (
+                li is not None
+                and steady
+                and self._agree(d, li)
+                and self._steady(Source.LIDAR, now)
+                and self._from_afar(Source.LIDAR)
+            ):
+                credited = {Source.DEPTH_CAMERA, Source.LIDAR}
+                place = min(d.place_m, li.place_m)  # the nearer of the two
+            elif li is None and steady and self._handover(d, now):
+                credited = {Source.DEPTH_CAMERA}
+                place = min(d.place_m, self.watch[0]) if self.watch else d.place_m
+            if credited:
+                self.agreed = (now, d.place_m, d.side_m)
+                self.watch = (place, self.heading)
+        self._update_blind(now, credited, ground)
+        self.credited = credited
+        return credited
+
+    def let_go(self, now: float) -> bool:
+        """A held face was let go within RELEASE_CRAWL_S of moving: no more than the crawl yet."""
+        return 0.0 <= now - self.released_at <= RELEASE_CRAWL_S
+
+    def stopped(self, now: float) -> None:
+        """A stop was sent: the crawl after a face let go counts from when the device moves."""
+        if self.let_go(now):
+            self.released_at = now
+
+    def front_m(self, now: float) -> float:
+        """How far the static face is from the front now, by odometry: inf when there is none."""
+        odo = self.odometer(now)
+        if not self.credited or self.watch is None or odo is None:
+            return math.inf
+        return self.watch[0] - odo
+
+    def _seen_past(self, now: float, ground: tuple | None, front_m: float) -> bool:
+        """The held face has gone: the 3D camera has measured the ground BLIND_CLEAR_M past it, and
+        seen the device's whole width clear that far (structure.clear_m: not ground through a
+        gap narrower than the device), in every frame for CLEAR_S and CLEAR_FRAMES frames; a
+        detector is looking and has named no glass for GLASS_S; and the lidar reports nothing in
+        the device's way before there (all it reports is outside its blind zone: a door leaf's
+        edge it sees past a gap that is too narrow)."""
+        need = front_m + BLIND_CLEAR_M
+        if ground is None or not (ground[1] >= need and ground[2] >= need):  # False for NaN
+            self.clear = []
+            return False
+        if not self.clear or ground[0] > self.clear[-1]:
+            self.clear.append(ground[0])
+        li = self._last(Source.LIDAR, now)
+        lidar_sees = (
+            li is not None and li.label == "" and li.place_m <= self.watch[0] + BLIND_CLEAR_M
+        )
+        return (
+            len(self.clear) >= CLEAR_FRAMES
+            and self.clear[-1] - self.clear[0] >= CLEAR_S
+            and 0.0 <= now - self.detector_at <= DETECTOR_LIVE_S
+            and not now - self.glass_at <= GLASS_S
+            and not lidar_sees
+        )
+
+    def _update_blind(self, now: float, credited: set, ground) -> None:
+        lim, odo = self.lim, self.odometer(now)
+        if self.watch is None or odo is None or credited:
+            self.clear = []
+        else:
+            place, heading = self.watch
+            if (
+                place - odo > lim.obstacle_stop_m + lim.release_m
+                or abs(self.heading - heading) > TURN_RAD
+                or self._seen_past(now, ground, place - odo)
+            ):
+                self.watch = None  # backed off, turned away, or it went (the ground is seen past)
+                self.released_at = now
+        lost = (
+            self.watch is not None
+            and not credited
+            and not any(
+                abs(s.place_m - self.watch[0]) <= lim.static_nearer_m
+                for s in (self._last(Source.DEPTH_CAMERA, now), self._last(Source.LIDAR, now))
+                if s is not None
+            )
+        )
+        self.blind = self.watch[0] if lost else None

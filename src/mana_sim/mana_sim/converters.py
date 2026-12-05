@@ -5,6 +5,8 @@ sensors_node.py only moves the numbers in and out of messages.
 import math
 import re
 
+import numpy as np
+
 WHEEL_RADIUS_M = 0.15
 
 # How far to trust the wheel odometry's speeds: variances, in the 6x6 twist covariance's order (vx,
@@ -113,6 +115,76 @@ def nearest_in_path(
         return (*found, False)
     found = nearest_ahead(*args, half_m=half_m + passage_m)
     return None if found is None else (*found, True)
+
+
+def surface_m(
+    ranges: list[float],
+    angle_min: float,
+    angle_increment: float,
+    bearing_rad: float,
+    min_m: float = 0.0,
+    gap_m: float = 0.15,
+    tol_m: float = 0.05,
+    corner_m: float = 0.1,
+) -> float:
+    """How long the straight face is that the echo at bearing_rad lies on: from it, the echoes next
+    to it one by one, while each is within gap_m of the last and all of them lie within tol_m of one
+    straight line (fitted by total least squares). The distance between its two ends, in metres;
+    the longest of that face and those from the echoes corner_m off along the scan either way, so
+    that the inside of a door jamb is the wall it is set in. A wall, or the wall beside a door
+    frame, is a long face; a person, a pair of legs or a pole is a short one, and a person against
+    a wall stands out of the wall's line. 0 for no echo there."""
+    n = len(ranges)
+    r = np.asarray(ranges, dtype=float)
+    ok = np.isfinite(r) & (r >= min_m)
+    ang = angle_min + np.arange(n) * angle_increment
+    x, y = np.where(ok, r * np.cos(ang), np.nan), np.where(ok, r * np.sin(ang), np.nan)
+    i = round((bearing_rad - angle_min) / angle_increment)
+    if not 0 <= i < n or not ok[i]:
+        return 0.0
+
+    def fits(lo: int, hi: int) -> bool:
+        px, py = x[lo : hi + 1] - x[lo : hi + 1].mean(), y[lo : hi + 1] - y[lo : hi + 1].mean()
+        theta = 0.5 * math.atan2(2.0 * (px @ py), px @ px - py @ py)  # the line's direction
+        return bool(np.all(np.abs(py * math.cos(theta) - px * math.sin(theta)) <= tol_m))
+
+    def next_to(j: int, k: int) -> bool:
+        return 0 <= j < n and ok[j] and math.hypot(x[j] - x[k], y[j] - y[k]) <= gap_m
+
+    def face(start: int) -> tuple[int, int]:
+        lo = hi = start
+        grown = True
+        while grown:
+            grown = False
+            if next_to(lo - 1, lo) and fits(lo - 1, hi):
+                lo, grown = lo - 1, True
+            if next_to(hi + 1, hi) and fits(lo, hi + 1):
+                hi, grown = hi + 1, True
+        return lo, hi
+
+    def length(run: tuple[int, int]) -> float:
+        return math.hypot(x[run[1]] - x[run[0]], y[run[1]] - y[run[0]])
+
+    def on_line(run: tuple[int, int]) -> bool:
+        """The echo itself lies within tol_m of the run's line: round a jamb's corner, not from a
+        leg or a person standing in front of a wall onto the wall."""
+        lo, hi = run
+        px, py = x[lo : hi + 1] - x[lo : hi + 1].mean(), y[lo : hi + 1] - y[lo : hi + 1].mean()
+        theta = 0.5 * math.atan2(2.0 * (px @ py), px @ px - py @ py)
+        ex, ey = x[i] - x[lo : hi + 1].mean(), y[i] - y[lo : hi + 1].mean()
+        return abs(ey * math.cos(theta) - ex * math.sin(theta)) <= tol_m
+
+    def within(j: int) -> bool:
+        return 0 <= j < n and ok[j] and math.hypot(x[j] - x[i], y[j] - y[i]) <= corner_m
+
+    ends = []  # the last echoes either way along the scan still within corner_m: round a corner
+    for step in (-1, 1):
+        j = i
+        while within(j + step):
+            j += step
+        ends.append(j)
+    runs = [face(j) for j in (i, *ends)]
+    return max(length(run) for run in runs if run[0] <= i <= run[1] or on_line(run))
 
 
 def scan_is_level(pitch_rad: float | None, roll_rad: float | None, max_rad: float) -> bool:
