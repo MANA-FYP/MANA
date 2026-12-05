@@ -15,7 +15,10 @@
   at it is followed, and one about to meet it, in front, beside or behind, is sent as an obstacle
   as far off as the chair goes before they meet; with a driver (`cmd_vel`), so is what a turn or a
   reverse asked for would meet. Beside or behind, the label (beside, behind) has the core hold the
-  turn and the reverse too. One report per scan: the core keeps the latest of each source.
+  turn and the reverse too. Two reports per scan, what is ahead and what is beside or behind (the
+  core keeps them apart; the second is sent at an infinite distance when there is nothing). From
+  the front scans, or from the rear ones while the front lidar is silent; a reverse or a turn asked
+  while the rear lidar is silent is held.
   (`position` is made by mana_position's position_node from `gps/fix`, and `link` by
   mana_connectivity's link_node from the heartbeats of fault_node.)
 """
@@ -25,6 +28,7 @@ import math
 import numpy as np
 import rclpy
 from geometry_msgs.msg import TransformStamped, Twist
+from mana_core.decision import BESIDE
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Imu, JointState, LaserScan
@@ -34,7 +38,9 @@ from mana_msgs.msg import DriveRequest, MotionReport, ObstacleReport
 from mana_sim import allround
 from mana_sim import converters as conv
 from mana_sim.frames import BASE, MAP, ODOM, SENSORS, quaternion
-from mana_sim.host import TOP_SPEED, WATCHDOG_S, WHEELS
+from mana_sim.host import SWITCH_S, TOP_SPEED, TRACKS, WATCHDOG_S, WHEELS
+
+SCAN_FRESH_S = 0.25  # a lidar whose last scan is older than this is silent (they come at 10 Hz)
 
 GROUND_TRUTH = "/model/mana_chair/ground_truth"
 
@@ -69,7 +75,9 @@ class SensorsNode(Node):
         self.mode = WHEELS
         self.limit = 0.0  # the last speed limit that was not a stop: how fast it drives on
         self.asked: tuple[float, float, float] | None = None  # a driver's (forward, turn, time)
-        self.rear: tuple[float, np.ndarray, np.ndarray] | None = None  # (time, xy, ranges)
+        self.front: tuple[float, allround.Returns, tuple | None] | None = None  # time, seen, band
+        self.rear: tuple[float, allround.Returns] | None = None
+        self.wheels_up_until = -math.inf  # the wheels are lifted into the lidars' plane till then
         self.where = (0.0, 0.0, 0.0)  # x, y, yaw in odom, for following what moves
         self.tracker = allround.Tracker()
         self.left_rad_s: list[float] = []
@@ -109,6 +117,10 @@ class SensorsNode(Node):
         return t
 
     def on_request(self, m: DriveRequest) -> None:
+        if int(m.mode) == TRACKS:
+            self.wheels_up_until = math.inf
+        elif self.mode == TRACKS:  # the wheels come down over the slides' switch time
+            self.wheels_up_until = self.now() + SWITCH_S
         self.mode = int(m.mode)
         if not m.stop:
             self.limit = float(m.speed_limit)
@@ -119,11 +131,30 @@ class SensorsNode(Node):
     def now(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
 
-    def on_scan_rear(self, m: LaserScan) -> None:
-        xy, r = allround.points(
-            m.ranges, m.angle_min, m.angle_increment, m.range_min, m.range_max, "lidar_rear_link"
+    def returns(self, m: LaserScan, frame: str) -> allround.Returns:
+        return allround.points(
+            m.ranges,
+            m.angle_min,
+            m.angle_increment,
+            m.range_min,
+            m.range_max,
+            frame,
+            self.now() < self.wheels_up_until,
         )
-        self.rear = (self.now(), xy, r)
+
+    def level(self) -> bool:
+        pitch, roll = conv.fresh_tilt(self.tilt, self.now())
+        return conv.scan_is_level(pitch, roll, self.scan_max_tilt_rad)
+
+    def fresh(self, scan) -> bool:
+        return scan is not None and 0.0 <= self.now() - scan[0] <= SCAN_FRESH_S
+
+    def on_scan_rear(self, m: LaserScan) -> None:
+        if not self.level():
+            return
+        self.rear = (self.now(), self.returns(m, "lidar_rear_link"))
+        if not self.fresh(self.front):  # the front lidar is silent: report from this one
+            self.decide(m.header.stamp)
 
     def on_ground_truth(self, m: Odometry) -> None:
         self.speed_mps = m.twist.twist.linear.x
@@ -183,8 +214,7 @@ class SensorsNode(Node):
         self.odom.publish(o)
 
     def on_scan(self, m: LaserScan) -> None:
-        pitch, roll = conv.fresh_tilt(self.tilt, self.get_clock().now().nanoseconds / 1e9)
-        if not conv.scan_is_level(pitch, roll, self.scan_max_tilt_rad):
+        if not self.level():
             return
         band = conv.nearest_in_path(
             list(m.ranges),
@@ -196,35 +226,45 @@ class SensorsNode(Node):
             self.path_half_m,
             self.passage_m,
         )
-        found = allround.report(band, *self.all_round(m), *self.motion_asked())
-        if found is None:
-            return
-        r = ObstacleReport()
-        r.header.stamp, r.header.frame_id = m.header.stamp, m.header.frame_id
-        r.trust, r.source = self.obstacle_trust, ObstacleReport.LIDAR
-        r.distance_m, r.bearing_rad, r.label = found
-        self.obstacle.publish(r)
+        self.front = (self.now(), self.returns(m, "lidar_link"), band)
+        self.decide(m.header.stamp)
 
-    def all_round(self, m: LaserScan) -> tuple:
-        """(both lidars' points, the walkers, the chair's pose) for this front scan, the walkers
-        followed in odom."""
-        now = self.now()
-        parts = [
-            allround.points(
-                m.ranges, m.angle_min, m.angle_increment, m.range_min, m.range_max, "lidar_link"
-            )
-        ]
-        if self.rear is not None and 0.0 <= now - self.rear[0] <= 0.25:
-            parts.append(self.rear[1:])
+    def decide(self, stamp) -> None:
+        """The two reports from both lidars' latest fresh scans, the walkers followed in odom."""
+        parts = [scan[1] for scan in (self.front, self.rear) if self.fresh(scan)]
+        band = self.front[2] if self.fresh(self.front) else None
         x, y, yaw = self.where
         c, s = math.cos(yaw), math.sin(yaw)
         found = [
             (x + c * cx - s * cy, y + s * cx + c * cy, radius)
-            for xy, ranges in parts
-            for cx, cy, radius in self.tracker.clusters(xy, ranges)
+            for seen in parts
+            for cx, cy, radius in self.tracker.clusters(seen)
         ]
-        self.tracker.update(now, found)
-        return np.concatenate([xy for xy, _ in parts]), self.tracker.walkers(), self.where
+        self.tracker.update(self.now(), found)
+        forward, turn, driven = self.motion_asked()
+        rear_seen = self.fresh(self.rear)
+        if driven and not rear_seen and (forward < 0.0 or turn != 0.0):
+            self.get_logger().warning(
+                "no fresh scan from the rear lidar: the reverse and the turn are held",
+                throttle_duration_sec=5.0,
+            )
+        xy = np.concatenate([seen.xy for seen in parts]) if parts else np.zeros((0, 2))
+        ahead, still = allround.report(
+            band, xy, self.tracker.walkers(), self.where, forward, turn, driven, rear_seen
+        )
+        if ahead is not None:
+            self.send(stamp, *ahead)
+        if still is None:  # nothing beside or behind: said, so that a held stop lets go at once
+            self.send(stamp, math.inf, 0.0, BESIDE)
+        else:
+            self.send(stamp, still[0], 0.0, still[1])
+
+    def send(self, stamp, distance_m: float, bearing_rad: float, label: str) -> None:
+        r = ObstacleReport()
+        r.header.stamp, r.header.frame_id = stamp, "lidar_link"
+        r.trust, r.source = self.obstacle_trust, ObstacleReport.LIDAR
+        r.distance_m, r.bearing_rad, r.label = distance_m, bearing_rad, label
+        self.obstacle.publish(r)
 
     def motion_asked(self) -> tuple[float, float, bool]:
         """(forward m/s, turn rad/s, driven): a driver's command while it is fresh, forward no

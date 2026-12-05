@@ -12,18 +12,19 @@ Now a lidar at each end of the chair (model.sdf), 270 degrees each, sees all rou
 - points(): a scan's returns in the chair's frame (x ahead, y left, from its centre);
 - Tracker: what moves near the chair, a person walking, followed from scan to scan in the
   odometry frame (as surround.Tracker of #371: clusters, a person's shadow left out, the velocity
-  as the line through the last second of places);
-- meeting(): how long until a walker, keeping their velocity, comes within margin_m of the chair's
+  as the line through the last second of places; a cluster cut by an end of the scan or by the
+  chair itself is not followed);
+- meetings(): when each walker, keeping their velocity, comes within margin_m of the chair's
   footprint, the chair going on as it is asked to; and where on the chair (ahead, beside, behind);
-- swept(): whether the footprint, carried along a turn or a reverse that is asked for, comes within
-  margin_m of a return it is not already that near;
-- report(): the one obstacle the core is told of for a scan (it keeps one per source); a return
-  inside the footprint is always one, at 0 m (beside the seat, or ahead).
+- swept(): whether the footprint, carried along a turn or a reverse that is asked for, comes
+  nearer than still_margin_m to a return (inside it counts as below 0) than that return is now;
+- report(): what the core is told for a scan, two reports: what is ahead (the core keeps one per
+  source), and apart from it what is beside or behind (decision.obstacle_key).
 
 A meeting is told as an obstacle as far off as the chair's front goes before it, so the core's own
 stop distance decides, as for anything ahead; standing, that is 0. Beside or behind the chair, or in
 the way of a turn or a reverse, it carries decision.BESIDE or BEHIND: the core then holds the turn
-and the reverse too (DriveRequest.still).
+and the reverse too (DriveRequest.still). Kept apart, a thing close ahead never hides it.
 """
 
 import math
@@ -48,8 +49,22 @@ WHEELS = (0.32, 0.35, 0.12, 0.05)
 
 
 @dataclass(frozen=True)
+class Returns:
+    """A scan's usable returns in the chair's frame, in scan order: xy, their ranges, and whether
+    each is next to an end of the scan or to a ray left out as the chair's own (a cut)."""
+
+    xy: np.ndarray
+    ranges: np.ndarray
+    cut: np.ndarray
+
+
+@dataclass(frozen=True)
 class Settings:
-    margin_m: float = 0.15  # nearer than this to the footprint is meeting it
+    margin_m: float = 0.15  # a walker nearer than this to the footprint is meeting it
+    # a turn or a reverse that brings the footprint nearer than this to a still return is held:
+    # the forward band's clearance (0.45 m less the half width). With 0.15 m a straight reverse
+    # along a wall 0.14 m from the wheels was held (review of #395)
+    still_margin_m: float = 0.04
     # a walker's near side is about this much nearer than the middle of what the lidars see of
     # them (a 0.4 m round person, seen from one side: 0.07 m; from both ends, merged: up to 0.16)
     near_side_m: float = 0.1
@@ -74,21 +89,32 @@ DEFAULTS = Settings()
 
 
 def points(
-    ranges, angle_min: float, increment: float, range_min: float, range_max: float, frame: str
-) -> tuple[np.ndarray, np.ndarray]:
-    """(xy, ranges) of a scan's usable returns, in scan order, in the chair's frame, from the
-    lidar on `frame` (frames.SENSORS). Not finite, out of range, over the seat or on a wheel:
-    left out."""
+    ranges,
+    angle_min: float,
+    increment: float,
+    range_min: float,
+    range_max: float,
+    frame: str,
+    wheels_up: bool = False,
+) -> Returns:
+    """A scan's usable returns, from the lidar on `frame` (frames.SENSORS). Not finite, out of
+    range or over the seat: left out; on a lifted wheel too, while wheels_up (on tracks, and for
+    the slides' switch time after). On wheels nothing of the chair is there: a leg is kept."""
     x0, y0, _z, _r, _p, yaw = SENSORS[frame]
     r = np.asarray(ranges, dtype=float)
     a = angle_min + increment * np.arange(len(r)) + yaw
     ok = np.isfinite(r) & (r >= range_min) & (r <= range_max)
-    xy = np.stack([x0 + r[ok] * np.cos(a[ok]), y0 + r[ok] * np.sin(a[ok])], axis=1)
-    seat = (xy[:, 0] > SEAT[0]) & (xy[:, 0] < SEAT[1]) & (np.abs(xy[:, 1]) < SEAT[2])
-    wx, wy, hx, hy = WHEELS
-    wheel = (np.abs(np.abs(xy[:, 0]) - wx) <= hx) & (np.abs(np.abs(xy[:, 1]) - wy) <= hy)
-    own = seat | wheel
-    return xy[~own], r[ok][~own]
+    rr = np.where(ok, r, 0.0)
+    xy = np.stack([x0 + rr * np.cos(a), y0 + rr * np.sin(a)], axis=1)
+    own = (xy[:, 0] > SEAT[0]) & (xy[:, 0] < SEAT[1]) & (np.abs(xy[:, 1]) < SEAT[2])
+    if wheels_up:
+        wx, wy, hx, hy = WHEELS
+        own |= (np.abs(np.abs(xy[:, 0]) - wx) <= hx) & (np.abs(np.abs(xy[:, 1]) - wy) <= hy)
+    own &= ok
+    gone = np.concatenate([[True], own, [True]])  # the ends of the scan count as cuts
+    cut = gone[:-2] | gone[2:]
+    keep = ok & ~own
+    return Returns(xy[keep], r[keep], cut[keep])
 
 
 def gap(xy: np.ndarray) -> np.ndarray:
@@ -96,6 +122,12 @@ def gap(xy: np.ndarray) -> np.ndarray:
     dx = np.maximum(0.0, np.abs(xy[:, 0]) - FRONT_M)
     dy = np.maximum(0.0, np.abs(xy[:, 1]) - HALF_M)
     return np.hypot(dx, dy)
+
+
+def signed_gap(xy: np.ndarray) -> np.ndarray:
+    """gap(), and inside the footprint minus how deep in a point is."""
+    inside = np.minimum(FRONT_M - np.abs(xy[:, 0]), HALF_M - np.abs(xy[:, 1]))
+    return np.where(inside > 0.0, -inside, gap(xy))
 
 
 def _moved(t: float, forward: float, turn: float) -> tuple[float, float, float]:
@@ -114,15 +146,16 @@ def _into(xy: np.ndarray, x: float, y: float, yaw: float) -> np.ndarray:
 
 
 def swept(xy: np.ndarray, forward: float, turn: float, st: Settings = DEFAULTS) -> bool:
-    """Whether the footprint, carried along this turn or reverse for sweep_s, comes within
-    margin_m of a return it is not already that near (a wall the chair stands beside does not
-    hold it: only what it would come nearer to)."""
+    """Whether the footprint, carried along this turn or reverse for sweep_s, comes nearer than
+    still_margin_m to a return, and nearer than it is now: a wall the chair is reversing along,
+    0.05 m or more off, does not hold it; a turn that takes a corner further into a leg already
+    inside the footprint does (signed_gap)."""
     if not len(xy) or (forward == 0.0 and turn == 0.0):
         return False
-    now = gap(xy)
+    now = signed_gap(xy)
     for k in range(1, max(1, round(st.sweep_s / st.step_s)) + 1):
-        then = gap(_into(xy, *_moved(k * st.step_s, forward, turn)))
-        if np.any((then < st.margin_m) & (then < now - 1e-3)):
+        then = signed_gap(_into(xy, *_moved(k * st.step_s, forward, turn)))
+        if np.any((then < st.still_margin_m) & (then < now - 1e-3)):
             return True
     return False
 
@@ -148,11 +181,15 @@ class Tracker:
         self.st = settings
         self.tracks: list[Track] = []
 
-    def clusters(self, xy: np.ndarray, ranges: np.ndarray) -> list[tuple[float, float, float]]:
+    def clusters(self, seen: Returns) -> list[tuple[float, float, float]]:
         """(x, y, radius) of each cluster no wider than max_width_m, from one scan's points in
         scan order. One with a nearer return just past either end is in that thing's shadow and
-        is left out: a piece of wall between a person's legs moves with them (#371)."""
+        is left out: a piece of wall between a person's legs moves with them (#371). So is one
+        cut by an end of the scan or by the chair itself: turning, the end of the scan swept over
+        still walls, the piece in view grew, its middle moved, and it met the chair as a walker
+        (review of #395)."""
         st, out = self.st, []
+        xy, ranges = seen.xy, seen.ranges
         if not len(xy):
             return out
         cuts = np.flatnonzero(np.hypot(*np.diff(xy, axis=0).T) > st.gap_m) + 1
@@ -161,6 +198,8 @@ class Tracker:
             if (i0 > 0 and ranges[i0 - 1] < ranges[i0] - st.gap_m) or (
                 i1 < len(ranges) and ranges[i1] < ranges[i1 - 1] - st.gap_m
             ):
+                continue
+            if seen.cut[i0] or seen.cut[i1 - 1]:
                 continue
             width = float(np.hypot(*(part[-1] - part[0]))) if len(part) > 1 else 0.0
             if width <= st.max_width_m:
@@ -231,20 +270,21 @@ def _where(x: float) -> str:
     return BEHIND if x < -REAR_M else BESIDE
 
 
-def meeting(
+def meetings(
     walkers: list[Track],
     pose: tuple[float, float, float],
     forward: float,
     turn: float,
     st: Settings = DEFAULTS,
-) -> tuple[float, str] | None:
-    """(when, label) of the first walker to come within margin_m of the footprint, walkers
-    keeping their velocity and the chair going on at this forward speed and turn from pose (x, y,
-    yaw in the walkers' frame), within horizon_s; None when none does. Only one coming nearer at
-    min_mps or more counts: a person walking along beside the chair is not meeting it."""
+) -> list[tuple[float, str]]:
+    """(when, label) of each walker who comes within margin_m of the footprint, walkers keeping
+    their velocity and the chair going on at this forward speed and turn from pose (x, y, yaw in
+    the walkers' frame), within horizon_s. Only one coming nearer at min_mps or more counts: a
+    person walking along beside the chair is not meeting it. Every walker: with one ahead and one
+    at the side, the first alone hid the second (review of #395)."""
     x0, y0, yaw0 = pose
     c0, s0 = math.cos(yaw0), math.sin(yaw0)
-    best = None
+    met = []
     steps = max(1, round(st.horizon_s / st.step_s))
     for w in walkers:
         gaps, where = [], []
@@ -261,10 +301,9 @@ def meeting(
             # of someone passing alongside (0.08 m/s towards the chair, replayed in the tests)
             closing = (gaps[0] - gaps[1] if k == 0 else gaps[k - 1] - g) / st.step_s
             if g < st.margin_m and closing >= st.min_mps:
-                if best is None or k * st.step_s < best[0]:
-                    best = (k * st.step_s, _where(where[k]))
+                met.append((k * st.step_s, _where(where[k])))
                 break
-    return best
+    return met
 
 
 def report(
@@ -275,33 +314,56 @@ def report(
     forward: float,
     turn: float,
     driven: bool,
+    rear_seen: bool = True,
     st: Settings = DEFAULTS,
-) -> tuple[float, float, str] | None:
-    """(distance from the front lidar, bearing, label) of what the core is told for this scan, or
-    None. band: converters.nearest_in_path's (distance, bearing, passage) for the front lidar;
-    xy: both lidars' points; forward, turn: the motion asked of the chair; driven: by a driver,
-    whose turn and reverse are checked (without one the chair only drives straight). The nearest
-    of what stops the chair wins, and a narrow passage only when nothing does."""
-    found = []  # (distance from the front, bearing, label)
+) -> tuple[tuple[float, float, str] | None, tuple[float, str] | None]:
+    """(ahead, still) for this scan, each None when there is nothing.
+
+    ahead, (distance from the front lidar, bearing, label "" or a narrow passage): the band's
+    return in the path (converters.nearest_in_path), a walker meeting the front, or a return
+    inside the footprint between the front tracks, unlabelled so that the core's step rules still
+    read the first risers of a flight the tracks' ends reach under.
+
+    still, (distance from the front lidar, BESIDE or BEHIND): a walker meeting the side or the
+    back; a return inside the footprint beside the seat, or behind it unless the chair is asked
+    straight on (driving away from it); with a driver, what a turn or a reverse asked for would
+    meet (swept(), the forward part left to the band: with it, a turn's arc met things ahead as
+    "beside", while driving on and while stopped, and took them from the step rules); and a
+    reverse or a turn asked while the rear lidar is silent (rear_seen false).
+
+    xy: both lidars' points; forward, turn: the motion asked of the chair; driven: by a driver
+    (without one the host only drives straight on)."""
+    ahead, still = [], []  # (from the front, bearing) and (from the front, label)
     if band is not None and not band[2]:
-        found.append((band[0] - LIDAR_TO_FRONT_M, band[1], ""))
-    met = meeting(walkers, pose, forward, turn, st)
-    if met is not None:
-        found.append((max(0.0, forward) * met[0], 0.0, met[1]))
+        ahead.append((max(0.0, band[0] - LIDAR_TO_FRONT_M), band[1]))
+    for t, label in meetings(walkers, pose, forward, turn, st):
+        d = max(0.0, forward) * t
+        if label == "":
+            ahead.append((d, 0.0))
+        else:
+            still.append((d, label))
     inside = gap(xy) <= 0.0 if len(xy) else np.zeros(0, dtype=bool)
-    if np.any(inside & (xy[:, 0] >= SEAT[0]) & (xy[:, 0] <= SEAT[1])):
-        # inside the footprint at the lidars' height, beside the seat: a person against the
-        # chair's side, or walking through the drawn one in Gazebo
-        found.append((0.0, 0.0, BESIDE))
-    elif np.any(inside & (xy[:, 0] > SEAT[1])):
-        # between the front tracks: as any obstacle ahead, so that the core's step rules still
-        # read the first risers of a flight there, which the tracks' ends reach under. In Gazebo
-        # the drawn person walking through the chair 0.41 m ahead of its centre was only seen
-        # here, and the stop let go while they were still in it
-        found.append((0.0, 0.0, ""))
-    if driven and (turn != 0.0 or forward < 0.0) and swept(xy, forward, turn, st):
-        found.append((0.0, 0.0, BEHIND if forward < 0.0 and abs(turn) < 0.2 else BESIDE))
-    if found:
-        d, bearing, label = min(found, key=lambda f: (f[0], f[2] == ""))
-        return d + LIDAR_TO_FRONT_M, bearing, label
-    return None if band is None else (band[0], band[1], NARROW_PASSAGE)
+    x = xy[:, 0] if len(xy) else np.zeros(0)
+    if np.any(inside & (x >= SEAT[0]) & (x <= SEAT[1])):  # someone against the chair's side
+        still.append((0.0, BESIDE))
+    if np.any(inside & (x > SEAT[1])):  # between the front tracks
+        ahead.append((0.0, 0.0))
+    if np.any(inside & (x < SEAT[0])) and not (forward > 0.0 and turn == 0.0):
+        still.append((0.0, BEHIND))  # between the rear tracks, the chair not driving away
+    backing = min(forward, 0.0)
+    if driven and (backing < 0.0 or turn != 0.0):
+        if swept(xy, backing, turn, st):
+            still.append((0.0, BEHIND if backing < 0.0 and abs(turn) < 0.2 else BESIDE))
+        if not rear_seen:  # nothing tells what the reverse or the corners would meet
+            still.append((0.0, BEHIND))
+    out_ahead = None
+    if ahead:
+        d, bearing = min(ahead)
+        out_ahead = (d + LIDAR_TO_FRONT_M, bearing, "")
+    elif band is not None:
+        out_ahead = (band[0], band[1], NARROW_PASSAGE)
+    out_still = None
+    if still:
+        d, label = min(still, key=lambda f: (f[0], f[1] == BESIDE))
+        out_still = (d + LIDAR_TO_FRONT_M, label)
+    return out_ahead, out_still
