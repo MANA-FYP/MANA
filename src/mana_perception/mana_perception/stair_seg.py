@@ -91,6 +91,9 @@ class StairSegModel:
 
     def __init__(self, models, min_share: float = MIN_SHARE, size: int = SIZE):
         self.models, self.min_share, self.size = models, min_share, size
+        # (height_m, pitch_rad, hfov_rad, max_m) of the camera: only the ground within max_m
+        # counts (stair_roi); None: the whole picture, as on the phone
+        self.ground_roi: tuple[float, float, float, float] | None = None
 
     @classmethod
     def load(cls, path: str, log=None) -> StairSegModel | None:
@@ -126,6 +129,14 @@ class StairSegModel:
             ]
         mask = torch.stack(probs).max(0).values.numpy() if probs else np.zeros((1, 1))
         stairs = mask > 0.5
-        if stairs.mean() < self.min_share:
-            return "level", float(1.0 - mask.mean())
+        first = 0
+        if self.ground_roi is not None:
+            from mana_perception import stair_roi
+
+            h, w = rgb.shape[:2]
+            first = stair_roi.first_row(*self.ground_roi[:3], w, h, self.ground_roi[3])
+            first = int(first * stairs.shape[0] / h)  # in the mask's rows
+            stairs[:first] = False
+        if stairs.sum() / stairs.size < self.min_share:
+            return "level", float(1.0 - mask[first:].mean())
         return "stairs", float(mask[stairs].mean())

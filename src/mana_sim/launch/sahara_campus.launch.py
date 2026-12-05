@@ -286,13 +286,30 @@ def mana_nodes(
             executable="classifier_node",
             name=name,
             output="screen",
-            parameters=[{"segmenter": weights, "rate_hz": 4.0, **sim}],
+            # only stairs on the ground within 5 m count (mana_perception.stair_roi): a plain
+            # corridor's far end and ceiling were "stairs" and the core slowed all along it
+            parameters=[
+                {
+                    "segmenter": weights,
+                    "rate_hz": 4.0,
+                    "camera_height_m": config["sensors"][frame]["xyz"][2],
+                    "camera_pitch_rad": config["sensors"][frame]["pitch"],
+                    "camera_hfov_rad": 1.2,  # sahara_sensors.urdf.xacro's cameras
+                    "ground_max_m": 5.0,
+                    **sim,
+                }
+            ],
             additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "2"},
             remappings=[("camera/image", image), ("ground", ground)],
         )
-        for name, image, ground in (
-            ("mana_ground_classifier", "/camera/image", "/ground"),
-            ("mana_ground_classifier_rear", "/rear/camera/image", "/rear/ground"),
+        for name, image, ground, frame in (
+            ("mana_ground_classifier", "/camera/image", "/ground", "camera_link"),
+            (
+                "mana_ground_classifier_rear",
+                "/rear/camera/image",
+                "/rear/ground",
+                "rear_camera_link",
+            ),
         )
         if weights
     ]
