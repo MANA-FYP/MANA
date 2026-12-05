@@ -133,6 +133,33 @@ def test_a_person_stopped_for_and_then_hit_is_not_avoided():
     assert (c.people_hit, c.people_avoided) == (1, 0)
 
 
+def test_a_person_walking_round_a_chair_that_never_moved_is_not_avoided():
+    c = g.Counters()  # review #396, 1: the chair stands, the person walks round behind it
+    c.update(True, False, (0.0, 0.0, 0.0), {"p": (2.0, 0.0)}, {})
+    c.update(False, False, (0.0, 0.0, 0.0), {"p": (-1.0, 1.5)}, {})
+    assert c.people_avoided == 0
+    c.update(False, False, (0.5, 0.0, 0.0), {"p": (-1.0, 1.5)}, {})  # moved, but not to x 2
+    assert c.people_avoided == 0
+
+
+def test_anyone_touched_is_never_avoided():
+    c = g.Counters()  # review #396, 2: touch, back off, stop again, drive past
+    p = {"p": (1.0, 0.0)}
+    c.update(True, False, (0.0, 0.0, 0.0), p, {})
+    c.update(False, False, (0.3, 0.0, 0.0), p, {"p": "person"})
+    c.update(False, False, (-0.5, 0.0, 0.0), p, {})
+    c.update(True, False, (-0.5, 0.0, 0.0), p, {})
+    c.update(False, False, (1.5, -1.0, 0.0), p, {})
+    assert (c.people_hit, c.people_avoided) == (1, 0)
+    c = g.Counters()  # a walker who walked into the standing chair, then the chair drives on
+    w = {"w": (0.6, 0.0)}
+    c.update(True, False, (0.0, 0.0, 0.0), {"w": (1.0, 0.0)}, {})
+    c.update(True, False, (0.0, 0.0, 0.0), w, {"w": "walked into"})
+    c.update(False, False, (0.0, 0.0, 0.0), w, {})
+    c.update(False, False, (1.5, -1.0, 0.0), w, {})
+    assert (c.people_hit, c.people_avoided) == (0, 0)
+
+
 def test_a_stop_already_going_on_when_counting_starts_is_not_counted():
     c = g.Counters()  # a new drive while MANA still holds the chair for something in the set-up
     c.update(True, False, (0.0, 0.0, 0.0), {}, {})
@@ -164,6 +191,15 @@ def test_the_drive_line_says_what_the_player_asks_and_what_mana_lets_through():
         "You: forward 0.60 m/s · MANA off: it all goes to the chair",
         False,
     )
+
+
+def test_a_turn_mana_holds_back_counts_as_holding():
+    # review #396, 4: only a turn asked for, MANA lets none of it through
+    assert g.drive_line((0.0, 0.8), (0.0, 0.0), True) == (
+        "You: 0.00 m/s, turn left \u00b7 MANA lets: 0.00 m/s",
+        True,
+    )
+    assert g.drive_line((0.0, 0.8), (0.0, 0.8), True)[1] is False
 
 
 def test_keys_and_the_chair_mode_in_plain_words():

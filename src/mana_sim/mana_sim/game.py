@@ -50,12 +50,14 @@ def drive_line(
     asked: tuple[float, float], sent: tuple[float, float], mana_on: bool
 ) -> tuple[str, bool]:
     """The HUD's drive line: what the player (or "go to") asks for and what MANA lets through to
-    the chair, and whether MANA holds back some of the speed asked for."""
+    the chair, and whether MANA holds back some of the speed or the turn asked for."""
     you = _says(asked) if any(abs(c) >= 0.005 for c in asked) else "stand still"
     if not mana_on:
         return f"You: {you} · MANA off: it all goes to the chair", False
-    v, s = asked[0], sent[0]
-    holds = (v > 0.05 and s < v - 0.05) or (v < -0.05 and s > v + 0.05)
+    holds = any(
+        abs(a) > 0.05 and (a * s < 0 or abs(s) < abs(a) - 0.05)
+        for a, s in zip(asked, sent, strict=True)
+    )
     return f"You: {you} · MANA lets: {_says(sent)}", holds
 
 
@@ -243,13 +245,18 @@ def in_path(pose: tuple, px: float, py: float, reach: float = 3.5, half: float =
     return 0.0 < along <= reach and abs(-dx * math.sin(h) + dy * math.cos(h)) <= half
 
 
-def passed(pose: tuple, heading: float, px: float, py: float, side: float = 3.0) -> bool:
-    """Whether the chair (pose x, y, heading) is level with or beyond (px, py) along `heading`
-    (the way it faced when MANA stopped or slowed for them), within side m to either side.
-    Turning on the spot does not pass anyone."""
-    dx, dy = px - pose[0], py - pose[1]
-    along = dx * math.cos(heading) + dy * math.sin(heading)
-    return along <= 0.0 and abs(-dx * math.sin(heading) + dy * math.cos(heading)) <= side
+def passed(pose: tuple, start: tuple, was: tuple, now: tuple, side: float = 3.0) -> bool:
+    """Whether the chair (pose x, y, heading) has passed a person: along the way it faced when
+    MANA stopped or slowed for them (start: the chair's x, y, heading then; was: the person's
+    x, y then), it has moved forward at least as far as where they were, and they are now level
+    with or behind it, within side m to either side. Turning on the spot passes no one, nor does
+    a person walking round a chair that stands."""
+    x0, y0, h = start
+    c, s = math.cos(h), math.sin(h)
+    moved = (pose[0] - x0) * c + (pose[1] - y0) * s
+    dx, dy = now[0] - pose[0], now[1] - pose[1]
+    far = moved >= (was[0] - x0) * c + (was[1] - y0) * s
+    return far and dx * c + dy * s <= 0.0 and abs(-dx * s + dy * c) <= side
 
 
 @dataclass
@@ -264,8 +271,9 @@ class Counters:
     people_hit: int = 0
     things_hit: int = 0
     _stopped: bool = True
-    _watch: dict = field(default_factory=dict)  # person: heading when MANA stopped or slowed
+    _watch: dict = field(default_factory=dict)  # person: (chair pose, their x, y) at the stop
     _touching: set = field(default_factory=set)
+    _touched: set = field(default_factory=set)  # everything touched since the counting began
 
     def update(self, stop: bool, slow: bool, pose: tuple, people: dict, touching: dict) -> None:
         """stop/slow: MANA's request now; pose: the chair's (x, y, heading); people: {id: (x, y)}
@@ -278,16 +286,17 @@ class Counters:
         for k in set(touching) - self._touching:
             if touching[k] == "person":
                 self.people_hit += 1
-                self._watch.pop(k, None)  # hit: not avoided
             elif touching[k] != "walked into":
                 self.things_hit += 1
+            self._watch.pop(k, None)  # touched (also walked into): never avoided
         self._touching = set(touching)
+        self._touched |= self._touching
         if stop or slow:
             for k, (px, py) in people.items():
-                if k not in self._watch and k not in touching and in_path(pose, px, py):
-                    self._watch[k] = pose[2]
-        for k, heading in list(self._watch.items()):
-            if k in people and k not in touching and passed(pose, heading, *people[k]):
+                if k not in self._watch and k not in self._touched and in_path(pose, px, py):
+                    self._watch[k] = (tuple(pose[:3]), (px, py))
+        for k, (start, was) in list(self._watch.items()):
+            if k in people and passed(pose, start, was, people[k]):
                 self.people_avoided += 1
                 del self._watch[k]
 

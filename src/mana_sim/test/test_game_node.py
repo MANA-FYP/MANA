@@ -248,11 +248,31 @@ def test_x_takes_the_dropped_things_away_but_not_a_person_and_a_start_point_begi
     assert calls == ["game_box_2"] and list(game.drops) == ["game_person_1"]
     assert "a dropped person stays" in game.notes[-1][1]
     game.counters = g.Counters(people_hit=2, stops=3)
-    game.teleport = lambda where: False  # also when the chair is there already
+    game.teleport = lambda where: True
     game.on_page({"t": "start", "where": "plaza"})
     assert game.counters == g.Counters()
     # nothing is counted for a second: the odometry may still give the pose from before the move
     assert game.score_from > time.time() + 0.5
+
+
+def test_a_scene_starts_counting_only_once_the_chair_is_there(gn):
+    # review #396, 3: a slow move must not leave the new counters scoring the old place
+    game = make_game(gn)
+
+    def slow_move(where):
+        time.sleep(1.2)
+        return True
+
+    game.teleport = slow_move
+    game.on_page({"t": "start", "where": "plaza"})
+    assert game.score_from > time.time() + 0.5
+    # a move that fails (or a start point that does not exist) keeps the scene as it was
+    game.note("Dropped a bottle 1.6 m ahead")
+    game.counters = g.Counters(stops=2)
+    game.teleport = lambda where: False
+    for m in ({"t": "start", "where": "nowhere"}, {"t": "mission", "id": "stairs"}):
+        game.on_page(m)
+        assert game.counters.stops == 2 and "Dropped a bottle 1.6 m ahead" in game.shown_notes()
 
 
 def test_a_start_point_or_a_mission_begins_a_clean_scene(gn):

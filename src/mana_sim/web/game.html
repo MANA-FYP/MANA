@@ -165,7 +165,7 @@ function onText(m) {
   $("cmode").textContent = m.chair_mode ? `Chair: ${m.chair_mode}` : "";
   $("drivetxt").textContent = m.drive.text;
   $("drive").classList.toggle("holds", m.drive.holds);
-  $("holdtxt").textContent = !m.drive.holds ? "" : Math.abs(m.drive.sent[0]) < 0.005 ? "MANA is holding the chair" : "MANA is slowing the chair";
+  $("holdtxt").textContent = !m.drive.holds ? "" : m.drive.sent.every((v) => Math.abs(v) < 0.005) ? "MANA is holding the chair" : "MANA is holding the chair back";
   const c = m.counters;
   $("c_stops").textContent = c.stops; $("c_avoid").textContent = c.people_avoided;
   $("c_phit").textContent = c.people_hit; $("c_thit").textContent = c.things_hit;

@@ -49,8 +49,8 @@ keys or the MANA switch.
 X takes the dropped objects away; a dropped person stays (Gazebo refuses to remove an actor:
 "is not a model or a light") and is still counted if the chair drives into them. A dropped person
 uses the standing clip's file as its skin: with the walking skin and the standing clip added to it,
-the renderer did not find the clip and the person walked on the spot. A start point or a mission
-begins a new scene: the notes of the set-up go off the screen, the counters start from zero (a
+the renderer did not find the clip and the person walked on the spot. A start point or a mission,
+once the chair has been moved there, begins a new scene (a failed move keeps the old one): the notes of the set-up go off the screen, the counters start from zero (a
 stop already going on, say for something dropped during the set-up, is not counted), and nothing
 is counted in the first second (the odometry can still give the pose from before the move).
 Notes leave the screen after 6 s. For recordings, `chase_width:=`, `chase_height:=`, `chase_hz:=`
@@ -109,5 +109,7 @@ the top ("Drop ahead" or "Stairs down ahead").
   positions and the dropped objects; "people hit" counts a person only when the chair moves
   towards them (not a walker who walks into it standing, or overtakes it from behind: walkers
   do not avoid the chair); "people avoided" counts a person MANA stopped or slowed for in the
-  path once the chair has come level with them and gone on (along the way it faced when MANA
-  stopped or slowed; turning away on the spot does not count), without touching them.
+  path once the chair has moved forward, along the way it faced when MANA stopped or slowed, at
+  least as far as where they were and they are level with or behind it (turning away on the spot,
+  or a person walking round a standing chair, does not count); anyone the chair touched, or who
+  walked into it, since the counting began is never counted as avoided.

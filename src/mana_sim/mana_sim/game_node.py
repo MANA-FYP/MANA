@@ -508,7 +508,8 @@ class Game(Node):
         p = _pose(x, y, z + 0.05, yaw=yaw)
         p.name = self.robot
         ok = self.call(f"/world/{self.world}/set_pose", p)
-        self.note(f"Moved to {where}" if ok else f"Could not move to {where}")
+        if not ok:
+            self.note(f"Could not move to {where}")
         return ok
 
     def set_mode(self, want: str) -> None:
@@ -635,14 +636,15 @@ class Game(Node):
             self.drop(str(m.get("what")))
         elif t == "clear":
             self.clear_drops()
-        elif t == "start":
-            self.new_scene()
-            self.teleport(str(m.get("where")))
+        elif t == "start":  # the new scene once the chair is there; a failed move keeps the old
+            where = str(m.get("where"))
+            if self.teleport(where):
+                self.new_scene()
+                self.note(f"Moved to {where}")
         elif t == "mission":
             mid = str(m.get("id"))
-            if mid in g.MISSIONS:
-                self.new_scene()
             if mid in g.MISSIONS and self.teleport(g.MISSIONS[mid].start):
+                self.new_scene()
                 self.mission = (mid, time.time(), None)
                 self.note(f"Mission: {g.MISSIONS[mid].title}. {g.MISSIONS[mid].hint}")
         elif t == "goto":
