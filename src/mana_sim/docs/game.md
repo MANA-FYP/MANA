@@ -49,10 +49,27 @@ keys or the MANA switch.
 X takes the dropped objects away; a dropped person stays (Gazebo refuses to remove an actor:
 "is not a model or a light") and is still counted if the chair drives into them. A dropped person
 uses the standing clip's file as its skin: with the walking skin and the standing clip added to it,
-the renderer did not find the clip and the person walked on the spot. A start point begins a new
-drive: the counters start from zero, and nothing is counted in the first second (the odometry can
-still give the pose from before the move). For recordings, `chase_width:=`, `chase_height:=`,
-`chase_hz:=` and `jpeg_quality:=` set the chase view (defaults 800, 450, 30, 60).
+the renderer did not find the clip and the person walked on the spot. A start point or a mission
+begins a new scene: the notes of the set-up go off the screen, the counters start from zero (a
+stop already going on, say for something dropped during the set-up, is not counted), and nothing
+is counted in the first second (the odometry can still give the pose from before the move).
+Notes leave the screen after 6 s. For recordings, `chase_width:=`, `chase_height:=`, `chase_hz:=`
+and `jpeg_quality:=` set the chase view (defaults 800, 450, 30, 60).
+
+What the page shows at the bottom is the drive itself: the keys held (W A S D, the arrows light
+the same keys, and Space), and a line with what the player asks for and what MANA lets through to
+the chair, for example "You: forward 0.60 m/s · MANA lets: 0.00 m/s" ("MANA is holding the chair"
+under it). The chair's mode ("Chair: on wheels") comes from sahara_controller's status; the rest
+of that status is the seat joystick's tilt, not the drive command, and is not shown. MANA's
+decision, its reason and the line it speaks are together at the top. Frame rates and delays are
+shown only with `?debug=1` in the address.
+
+`log_file:=<file>` makes the game node append a JSON line every tick (20 a second): the time
+(wall and simulated), the keys held (`"W"`, `"W+A"`), whether "go to" drives, the command asked
+for (`asked`, m/s and rad/s), the gate's latest output (`gate`, null when it is silent), what the
+chair was sent (`sent`), MANA on or off, MANA's decision, the chair's speed and whether MANA held
+back the speed asked for (`holds`). Set-up actions (drops with where, clears, start points, MANA on
+or off, modes, "go to") are lines with an `event` and the same times.
 
 ## Measured (in simulation, lab PC, 5 Dec 2026)
 
@@ -91,5 +108,6 @@ the top ("Drop ahead" or "Stairs down ahead").
 - The counters are the game's own: contacts are footprint overlaps with the walkers' scripted
   positions and the dropped objects; "people hit" counts a person only when the chair moves
   towards them (not a walker who walks into it standing, or overtakes it from behind: walkers
-  do not avoid the chair); "people avoided" counts MANA's stops and slow-downs for a person in
-  the path that ended without contact.
+  do not avoid the chair); "people avoided" counts a person MANA stopped or slowed for in the
+  path once the chair has come level with them and gone on (along the way it faced when MANA
+  stopped or slowed; turning away on the spot does not count), without touching them.
