@@ -15,7 +15,8 @@
   the cameras are fixed to, mirrored for the one looking back.
 - rear/ground and rear/obstacle, from the readers that look behind (a second depth_node, and the
   rear camera's classifier) -> ground and obstacle, marked behind, as the core reads them while
-  the chair reverses. The rear 3D camera's only in Drive mode (sahara.rear_depth_reads).
+  the chair reverses. The rear 3D camera's in Drive mode, and in Stair mode only when its reader
+  has Stair settings (rear_stair_settings, sahara.rear_depth_reads); never between the modes.
 - scan (the front lidar) -> obstacle, read as the simulated chair's (sensors_node, converters),
   only while the body is level.
 
@@ -25,6 +26,11 @@ Parameters:
   mounts         config/sahara_mounts.yaml (default: the one installed with mana_sim)
   drive          true: drive the chair as MANA's host (default false)
   follow_driver  with drive: follow cmd_vel; false (default): reverse at MANA's speed limit
+  rear_stair_settings
+                 true: the rear 3D camera's reader reads with Stair mode's settings there
+                 (sahara_depth_node, as launch/sahara.launch.py runs it): its reports are passed
+                 on in Stair mode too. false (default): they are not, as a plain depth_node
+                 would read the leaning camera with Drive mode's height and tilt
   mode_map       true (default): the core's mode requests as SAHARA's modes (ModeMap) on
                  sahara/mode. false: another node sends sahara/mode (sahara_gate's flight in
                  launch/sahara_campus.launch.py) and the host takes the chair's mode from it
@@ -62,6 +68,7 @@ class SaharaNode(Node):
         self.lidar_half_m = chair["width_m"] / 2.0 + 0.05  # as sensors_node: a clearance each side
         self.map = sahara.ModeMap()
         self.mode_map = self.declare_parameter("mode_map", True).value
+        self.rear_stair = self.declare_parameter("rear_stair_settings", False).value
         self.sent_mode = sahara.DRIVE  # what sahara/mode last said, from whichever node
         self.share = 0.0  # of Stair mode, from the rear arm
         self.slope = 0.0
@@ -158,7 +165,7 @@ class SaharaNode(Node):
 
     def behind(self, m, to) -> None:
         """A report from a reader that looks behind the chair, passed on as one."""
-        if m.source == m.DEPTH_CAMERA and not sahara.rear_depth_reads(self.share):
+        if m.source == m.DEPTH_CAMERA and not sahara.rear_depth_reads(self.share, self.rear_stair):
             return
         m.behind = True
         to.publish(m)

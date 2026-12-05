@@ -11,19 +11,26 @@ ran out) leaves no trace and is scored as failing every mark, and the next scena
 mana_core.evaluate --world gazebo calls this. With --baseline the if-else baseline decides in
 place of the core (the controller parameter of core_node), and the traces go in the baseline folder
 next to the others, so the same scenario can be scored with both (#81).
+
+With --chair sahara the runs of sahara_scenarios.py are played on SAHARA (issue #376):
+world.launch.py chair:=sahara with a user driving, sahara_runner, and the core with the parameters
+that launch writes (config/sahara_core.yaml). Their traces go in the sahara folder.
 """
 
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 from mana_core.scenarios import NO_MISHAP, check
 
 from mana_sim import gazebo_scenarios as gs
+from mana_sim import sahara_scenarios as ss
 
+CHAIRS = ("mana", "sahara")
 STOP_GRACE_S = 5.0
 READY_WAIT_S = 150.0  # for the simulation to start and the chair to settle
 
@@ -73,34 +80,47 @@ def _stop(procs: list[subprocess.Popen]) -> None:
         p.wait()
 
 
-def play(name: str, out_dir: Path, extra_s: float = 120.0, controller: str = "mana") -> Path:
+def of(chair: str):
+    """The module with the runs and the traces of a chair: mana (the simulated one) or sahara."""
+    return ss if chair == "sahara" else gs
+
+
+def sahara_params() -> Path:
+    """core_node's parameters as world.launch.py chair:=sahara writes them."""
+    return Path(tempfile.gettempdir()) / f"mana_sim_{os.getuid()}" / "core_sahara.yaml"
+
+
+def play(
+    name: str, out_dir: Path, extra_s: float = 120.0, controller: str = "mana", chair: str = "mana"
+) -> Path:
     """Run one scenario; returns the path of its trace. Raises RunFailed if it wrote none.
     controller is what decides: mana, or baseline (the if-else baseline, #81)."""
-    run = gs.RUNS[name]
+    sahara = chair == "sahara"
+    run = ss.RUNS[name].run if sahara else gs.RUNS[name]
     out_dir.mkdir(parents=True, exist_ok=True)
     trace = out_dir / f"{name}.json"
     ready = out_dir / f"{name}.ready"
     trace.unlink(missing_ok=True)
     ready.unlink(missing_ok=True)
     world = out_dir / f"{name}.sdf"
-    world.write_text(gs.world_for((share_dir() / "worlds" / "mana_route.sdf").read_text(), run))
+    route = (share_dir() / "worlds" / "mana_route.sdf").read_text()
+    world.write_text(of(chair).world_for(route, ss.RUNS[name] if sahara else run))
     logs = out_dir / f"{name}_logs"
     logs.mkdir(exist_ok=True)
     clock = ["--ros-args", "-p", "use_sim_time:=true"]
-    params = ["--params-file", str(share_dir() / "config" / "core.yaml")]
-    procs = [
-        _start(
-            ["ros2", "launch", "mana_sim", "world.launch.py", "headless:=true", f"world:={world}"],
-            logs / "launch.log",
-        ),
-    ]
+    params_file = sahara_params() if sahara else share_dir() / "config" / "core.yaml"
+    params = ["--params-file", str(params_file)]
+    launch = ["ros2", "launch", "mana_sim", "world.launch.py", "headless:=true", f"world:={world}"]
+    if sahara:  # a user drives it (sahara_runner)
+        launch += ["chair:=sahara", "driver:=true"]
+    procs = [_start(launch, logs / "launch.log")]
     try:
         runner = _start(
             [
                 "ros2",
                 "run",
                 "mana_sim",
-                "scenario_runner",
+                "sahara_runner" if sahara else "scenario_runner",
                 name,
                 "--out",
                 str(trace),
@@ -144,50 +164,67 @@ def play(name: str, out_dir: Path, extra_s: float = 120.0, controller: str = "ma
     return trace
 
 
-def score(name: str, trace_path: Path) -> list[tuple[str, bool, str]]:
-    trace = gs.trace_from_json(trace_path.read_text())
-    return [(m.text, ok, said) for m, ok, said in check(gs.RUNS[name].scenario(), trace)]
+def score(name: str, trace_path: Path, chair: str = "mana") -> list[tuple[str, bool, str]]:
+    trace = of(chair).trace_from_json(trace_path.read_text())
+    scenario = of(chair).RUNS[name].scenario()
+    return [(m.text, ok, said) for m, ok, said in check(scenario, trace)]
 
 
-def not_played(name: str, why: str) -> list[tuple[str, bool, str]]:
+def not_played(name: str, why: str, chair: str = "mana") -> list[tuple[str, bool, str]]:
     """Every mark of a run that could not be played, failed."""
-    marks = (*gs.RUNS[name].scenario().marks, NO_MISHAP)
+    marks = (*of(chair).RUNS[name].scenario().marks, NO_MISHAP)
     return [(m.text, False, f"not played: {why}") for m in marks]
 
 
-def trace_dir(traces: Path, controller: str = "mana") -> Path:
-    """Where the traces of a controller are kept: the baseline's go in their own folder."""
+def trace_dir(traces: Path, controller: str = "mana", chair: str = "mana") -> Path:
+    """Where the traces of a controller are kept: the baseline's go in their own folder, and so
+    do SAHARA's."""
+    if chair != "mana":
+        traces = traces / chair
     return traces if controller == "mana" else traces / controller
 
 
 def results(
-    name: str, traces: Path, rerun: bool = True, controller: str = "mana"
+    name: str, traces: Path, rerun: bool = True, controller: str = "mana", chair: str = "mana"
 ) -> list[tuple[str, bool, str]]:
     """Play the scenario (or take its trace, unless rerun) and score it."""
-    traces = trace_dir(traces, controller)
+    traces = trace_dir(traces, controller, chair)
     path = traces / f"{name}.json"
     if rerun or not path.exists():
-        print(f"{name}: playing in Gazebo with {controller} ...", flush=True)
+        print(f"{name}: playing in Gazebo with {controller} on {chair} ...", flush=True)
+        other = {} if chair == "mana" else {"chair": chair}
         try:
-            path = play(name, traces, controller=controller)
+            path = play(name, traces, controller=controller, **other)
         except RunFailed as e:
-            return not_played(name, str(e))
-    return score(name, path)
+            return not_played(name, str(e), chair)
+    return score(name, path, chair)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     controller = "baseline" if "--baseline" in args else "mana"
     args = [a for a in args if a != "--baseline"]
-    names = args or list(gs.RUNS)
-    if bad := [n for n in names if n not in gs.RUNS]:
-        print(f"unknown scenario {', '.join(bad)}; choose from: {', '.join(gs.RUNS)}")
+    chair = "mana"
+    if "--chair" in args:
+        i = args.index("--chair")
+        chair = "".join(args[i + 1 : i + 2])
+        del args[i : i + 2]
+    if chair not in CHAIRS:
+        print(f"unknown chair {chair!r}; choose from: {', '.join(CHAIRS)}")
+        return 2
+    if chair == "sahara" and controller == "baseline":
+        print("the baseline does not run on SAHARA: it reads no sensors behind the chair")
+        return 2
+    runs = of(chair).RUNS
+    names = args or list(runs)
+    if bad := [n for n in names if n not in runs]:
+        print(f"unknown scenario {', '.join(bad)}; choose from: {', '.join(runs)}")
         return 2
     out = Path("gazebo_traces")
     failed = 0
     for name in names:
-        scored = results(name, out, controller=controller)
-        print(f"\n{gs.RUNS[name].scenario().title} [{name}]")
+        scored = results(name, out, controller=controller, chair=chair)
+        print(f"\n{runs[name].scenario().title} [{name}]")
         for text, ok, said in scored:
             failed += not ok
             print(f"  {'PASS' if ok else 'FAIL'}  {text:<70} {said}")

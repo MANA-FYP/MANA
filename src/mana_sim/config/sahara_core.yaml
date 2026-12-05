@@ -5,6 +5,8 @@ mana_core:
     use_sim_time: true
     # ground and obstacle reports from behind are read while it reverses (mana_core/two_way.py)
     rear_sensors: true
+    # SAHARA climbs only backwards: at a step up seen ahead it asks to turn the chair round (#376)
+    climb_reverse: true
     # SAHARA's top speed on wheels (sahara_controller max_linear_speed). Braking: the team's model
     # sets no limit on the wheels (in Gazebo they stood still within 0.04 m from 1 m/s), so the
     # simulation brakes as a powered wheelchair with a rider does, 1.5 m/s2

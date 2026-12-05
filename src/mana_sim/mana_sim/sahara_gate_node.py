@@ -359,7 +359,9 @@ class SaharaGate(RobotGate):
         """The SURROUND report in the travel frame: the points in the ground's frame, turned
         round while the chair goes backwards, so that solid() reads the flight's rise ahead."""
         now = self.now()
-        fresh = [c for t, c in self.clouds.values() if 0.0 <= now - t <= self.max_age_s]
+        # every fresh cloud, with readings or not (RobotGate.view() wants each camera's: not yet
+        # measured in the stair posture, where the front ones lean back 0.8 rad)
+        fresh = [c[1] for c in self.clouds.values() if 0.0 <= now - c[0] <= self.max_age_s]
         if not fresh:
             return
         pts = sv.posture(np.concatenate(fresh), *self.lean())

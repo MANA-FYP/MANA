@@ -5,7 +5,7 @@ import math
 
 from mana_core.decision import Priority
 from mana_core.messages import NOTICE, Message, MessageQueue
-from mana_core.steer import GO_AHEAD, LEFT, RIGHT, SteerGuide, move_text
+from mana_core.steer import GO_AHEAD, LEFT, RIGHT, SteerGuide, close_side, move_text
 
 inf, nan = math.inf, math.nan
 HZ = 0.1  # the 3D camera's frames, 10 a second
@@ -249,7 +249,7 @@ def play_stopped(guide, frames, stops, t0=0.0):
 
 def test_way_clear_is_never_said_while_a_stop_holds_and_is_said_once_it_is_let_go():
     # Gazebo, mws2, 4 Dec: "Way clear, go ahead." under an obstacle stop, a person lying in front
-    g = SteerGuide()
+    g = SteerGuide(quiet_under_stop=True)
     frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 30
     stops = [False] * 10 + [True] * 20 + [False] * 10
     said = play_stopped(g, frames, stops)
@@ -260,7 +260,93 @@ def test_way_clear_is_never_said_while_a_stop_holds_and_is_said_once_it_is_let_g
 def test_under_a_stop_a_flickering_way_does_not_repeat_the_side_or_say_go_ahead():
     # stopped at a doorway it was not lined up with, the robot heard "move right a little" and
     # "Way clear, go ahead." take turns for five minutes (Gazebo, mws2, 4 Dec)
-    g = SteerGuide()
+    g = SteerGuide(quiet_under_stop=True)
     flicker = ([(1.0, 1.8, inf)] * 5 + [(1.0, inf, inf)] * 5) * 6  # 6 s, the way read in turns
     said = play_stopped(g, flicker, [True] * len(flicker))
     assert texts(said) == [move_text(RIGHT)]
+
+
+def test_the_go_ahead_owed_from_under_a_stop_waits_for_a_frame_that_reads_the_way_clear():
+    # komail0's review of #371: the first frame after the stop was let go read something 0.2 m
+    # ahead, and the go ahead owed went out on it; nor on a frame whose way ahead is not seen
+    g = SteerGuide(quiet_under_stop=True)
+    frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 20 + [(inf, 0.2, 1.0), (inf, nan, 1.0)]
+    stops = [False] * 10 + [True] * 20 + [False, False]
+    said = play_stopped(g, frames, stops)
+    assert texts(said) == [move_text(LEFT)]
+    t = 3.2
+    assert g.on_frame(inf, inf, 1.0, t, stopped=False).text == GO_AHEAD
+
+
+def test_by_default_the_guide_speaks_as_before_whatever_the_stop():
+    """quiet_under_stop is the megabot's (steer_quiet_under_stop); without it the lines are those
+    of main (komail0's review of #371: no behaviour change for other hosts)."""
+    frames = [(inf, 1.8, 1.0)] * 10 + [(inf, inf, 1.0)] * 30
+    assert play_stopped(SteerGuide(), frames, [True] * 40) == play(SteerGuide(), frames)
+
+
+def test_a_thing_the_all_round_view_sees_on_one_side_closes_that_side():
+    """The mws2 case: the front 3D camera sees the left corridor open and a move left that clears
+    what it sees (0.79 m), the right corridor has litter at 2.4 m; the robot's front-low camera has
+    a bottle 0.9 m ahead, 0.25 rad to the left. Left is closed, and with the right not open
+    either, no side is told."""
+    left, right, shifts = close_side(math.inf, 2.4, (0.79, 0.0), 0.9, 0.25)
+    assert (left, right, shifts) == (0.9, 2.4, (0.0, 0.0))
+    g = SteerGuide()
+    for i in range(3):
+        g.on_frame(left, 1.2, right, float(i), None, "", shifts)
+    assert g.side != LEFT
+    # on the right it closes the right, and a nearer thing already there stays
+    assert close_side(math.inf, 0.5, (0.79, 0.3), 0.9, -0.25) == (math.inf, 0.5, (0.79, 0.0))
+    assert close_side(math.nan, None, (0.0, 0.0), 0.9, -0.25)[1] == 0.9
+
+
+def test_the_all_round_view_changes_nothing_when_far_or_without_a_bearing():
+    assert close_side(math.inf, math.inf, (0.5, 0.5), 3.0, 0.3) == (math.inf, math.inf, (0.5, 0.5))
+    assert close_side(1.0, 1.0, (0.5, 0.5), 0.9, math.nan) == (1.0, 1.0, (0.5, 0.5))
+    assert close_side(1.0, 1.0, (0.5, 0.5), 0.9, 0.0) == (1.0, 1.0, (0.5, 0.5))
+    assert close_side(1.0, 1.0, (0.5, 0.5), math.nan, 0.3) == (1.0, 1.0, (0.5, 0.5))
+
+
+def test_no_go_ahead_when_no_side_was_ever_said():
+    """Game, campus5, cross_r3 (5 Dec, 375.5 s): "Narrow passage, slowing down" went out; the
+    corridors read a side, then the other, while that line was being said, and both lines were
+    dropped as the way cleared, unsaid; "Way clear, go ahead." followed with no side ever said.
+    Only the first line's being dropped was checked."""
+    narrow = "Narrow passage, slowing down"
+    q, g = MessageQueue(), SteerGuide()
+    q.push(Message(narrow, Priority.WARNING, True, 375.52), 375.52)
+    assert q.release(375.52).text == narrow  # 29 characters: said until 377.6
+    heard, t = [], 375.6
+    while t < 378.5:
+        if t < 376.3:
+            frame = (inf, 1.5, 1.0)  # left open
+        elif t < 377.2:
+            frame = (1.0, 1.5, inf)  # then right open
+        else:
+            frame = (inf, inf, inf)  # clear
+        if m := g.on_frame(*frame, t, q):
+            q.push(m, t)
+        if out := q.release(t):
+            heard.append(out.text)
+        t = round(t + HZ, 2)
+    assert GO_AHEAD not in heard
+
+
+def test_a_person_dead_ahead_is_told_the_same_side_every_time():
+    """Game takes a_r2, b_r2 and a_r5 (campus plaza, 5 Dec): a person standing dead ahead (0.01 m
+    off the centre line) 2.3 to 2.9 m away, the same place each take; the side told was right in
+    one take and left in the next, as the moves round them (about 0.62 m each way) differed by a
+    centimetre of noise. A tie is told as the same side every time; a real difference still
+    picks the smaller move."""
+
+    def told(shifts, left=math.inf, right=math.inf):
+        g = SteerGuide()
+        for i in range(3):
+            g.on_frame(left, 1.6, right, float(i), None, "", shifts)
+        return g.side
+
+    sides = {told((0.62, 0.63)), told((0.63, 0.62)), told((0.0, 0.0)), told((0.0, 0.0), 2.6, 2.65)}
+    assert sides == {RIGHT}
+    assert told((0.3, 0.7)) == LEFT and told((0.7, 0.3)) == RIGHT
+    assert told((0.0, 0.0), 2.6, 3.5) == RIGHT and told((0.0, 0.0), math.inf, 1.0) == LEFT

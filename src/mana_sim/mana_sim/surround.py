@@ -51,14 +51,26 @@ class Settings:
     side_m: float = 0.06  # the path is the footprint's width and this much each side: the 1.0 m
     # doorway of the course leaves the megabot 0.13 m each side
     beside_m: float = 0.3  # nearer than this to a side: slow down
+    # a free-standing thing no wider than a person (a lidar cluster, Tracker.clusters: a person,
+    # a post, a bin) nearer than this to a side slows the robot too: the lidar cannot tell a
+    # person standing still from a post, and a person needs more room than a wall. On the campus
+    # plaza the SAHARA chair passed a standing person at 0.60 m/s with 0.29 m between its side
+    # and them, under "Way clear, go ahead." (Gazebo, game take a_r2, 5 Dec)
+    person_beside_m: float = 0.5
     ahead_max_m: float = 2.0  # the front camera reports further on
     passage_ahead_m: float = 1.0  # just outside the path, this far ahead of the front: slow
-    min_height_m: float = 0.08  # above the ground under the robot: lower is floor (or litter,
-    # which the front camera's floor hazards report)
+    # above the ground under the robot: lower is floor. Litter 4 cm high beside the front corner,
+    # out of the front camera's view, was below the first 0.08 m and the robot turned onto it
+    # (Gazebo, mws2, 5 Dec)
+    min_height_m: float = 0.03
     climb_per_m: float = 0.12  # ahead of the front the floor may rise this much per metre (a
     # ramp's rise is not an obstacle: the course's ramps rise 0.07 to 0.08 per metre)
     top_m: float = 1.2  # higher than this passes over the robot
-    self_m: float = 0.03  # nearer the footprint than this is the robot itself (or already touching)
+    # inside the footprint is the robot itself; so are its parts that stick out of it, given as
+    # boxes (x0, x1, y0, y1, z0, z1) in the base frame (the megabot's footrest). Not a margin round
+    # the footprint: a thin face 2 cm in front left no point and read as a clear path (komail0's
+    # review of #371)
+    self_boxes: tuple = ()
     min_points: int = 3  # fewer points than this is noise
     margin_m: float = 0.05  # hold(): how near the footprint may come to something
     horizon_s: float = 0.6  # hold(): how far ahead the command is followed
@@ -114,12 +126,18 @@ def points(
 def scan_points(
     ranges, angle_min: float, angle_increment: float, mount: Mount, min_m: float, max_m: float
 ) -> np.ndarray:
-    """A planar lidar scan as (N, 3) points in the base frame."""
+    """A planar lidar scan as (N, 3) points in the base frame (the beams scan_beams keeps)."""
     r = np.asarray(ranges, dtype=np.float64)
     a = angle_min + angle_increment * np.arange(r.size) + mount.yaw_rad
-    ok = np.isfinite(r) & (r >= min_m) & (r <= max_m)
+    ok = scan_beams(r, min_m, max_m)
     r, a = r[ok], a[ok]
     return np.stack([mount.x + r * np.cos(a), mount.y + r * np.sin(a), np.full(r.size, mount.z)], 1)
+
+
+def scan_beams(ranges, min_m: float, max_m: float) -> np.ndarray:
+    """The index of each beam scan_points keeps (a return within min_m to max_m), in order."""
+    r = np.asarray(ranges, dtype=np.float64)
+    return np.flatnonzero(np.isfinite(r) & (r >= min_m) & (r <= max_m))
 
 
 def gap(xy: np.ndarray, fp: Footprint) -> np.ndarray:
@@ -138,8 +156,11 @@ def solid(pts: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> np.ndarray
     x, z = pts[:, 0], pts[:, 2]
     floor = st.min_height_m + st.climb_per_m * np.maximum(x - fp.front_m, 0.0)
     keep = (z > floor) & (z < st.top_m)
+    for x0, x1, y0, y1, z0, z1 in st.self_boxes:
+        y = pts[:, 1]
+        keep &= ~((x >= x0) & (x <= x1) & (y >= y0) & (y <= y1) & (z >= z0) & (z <= z1))
     xy = pts[keep, :2]
-    return xy[gap(xy, fp) > st.self_m]
+    return xy[gap(xy, fp) > 0.0]
 
 
 def report(xy: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> Report:
@@ -167,6 +188,28 @@ def report(xy: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> Report:
         or nearest(passing & ~in_path, NARROW_PASSAGE)
         or NOTHING
     )
+
+
+def beside_narrow(clusters, fp: Footprint, st: Settings = DEFAULTS) -> Report:
+    """The nearest free-standing thing no wider than a person (clusters: (x, y, radius) in the
+    base frame) within person_beside_m of a side, along the robot (BESIDE, at 0) or just
+    ahead of its front (NARROW_PASSAGE, out to passage_ahead_m); NOTHING without one. Only ever a
+    slow-down: one in the path is the path's report (report())."""
+    best = NOTHING
+    for x, y, r in clusters:
+        side = abs(y) - r - fp.half_m
+        if not 0.0 < side <= st.person_beside_m:
+            continue  # in the path (report() has it) or far enough to the side
+        ahead = x - r - fp.front_m
+        if x + r < -fp.rear_m or ahead > st.passage_ahead_m:
+            continue
+        if ahead < 0.0:
+            found = Report(0.0, math.copysign(math.pi / 2, y), BESIDE)
+        else:
+            found = Report(ahead, math.atan2(y, x), NARROW_PASSAGE)
+        if found.distance_m < best.distance_m:
+            best = found
+    return best
 
 
 def comes_near(
@@ -212,6 +255,18 @@ def hold(
     return 0.0, 0.0, HELD_TURN if turn else HELD_FORWARD
 
 
+def hold_either(
+    views: list[np.ndarray], fp: Footprint, forward: float, turn: float, st: Settings = DEFAULTS
+) -> tuple[float, float, str]:
+    """hold on the points of every view at once: what any of them would touch is held. The gate
+    passes the view as the cameras saw it and as moved by odometry to where the robot is now; with
+    the moved points only, an odometry error could carry a point out of the way of a move that
+    touches it (komail0's review of #371)."""
+    views = [v for v in views if len(v)]
+    xy = np.concatenate(views) if views else np.zeros((0, 2))
+    return hold(xy, fp, forward, turn, st)
+
+
 @dataclass
 class Track:
     """A cluster of lidar returns followed from scan to scan, in a fixed frame (odometry)."""
@@ -246,6 +301,7 @@ class TrackSettings:
     # centroid of a still thing at the edge of the scan wanders, its "speed" pointed at the chair,
     # and the chair stood stopped for a walker that was not there (Gazebo, campus5, 5 Dec)
     max_mps: float = 3.0  # faster is a bad match, not a person
+    short_s: float = 0.4  # the line through the last this long, for one who starts walking (update)
     horizon_s: float = 4.0  # how far ahead a walker's way is followed (2 m at 0.5 m/s)
     step_s: float = 0.1
 
@@ -263,24 +319,36 @@ class Tracker:
         self.tracks: list[Track] = []
 
     def clusters(
-        self, xy: np.ndarray, ranges: np.ndarray | None = None
+        self, xy: np.ndarray, ranges: np.ndarray | None = None, beams: np.ndarray | None = None
     ) -> list[tuple[float, float, float]]:
         """(x, y, radius) of each cluster no wider than max_width_m, from points in scan order.
         ranges (each point's range from the lidar, the same order): a cluster with a nearer return
-        just past either end lies in the shadow of that nearer thing and is left out. A short
-        piece of wall showing between a person's legs or beside them moves with their shadow: in
-        the campus corridor such pieces "walked" at 1.3 to 1.7 m/s along the wall and the chair
-        was stopped for them (Gazebo, 5 Dec)."""
+        on the very next beam past either end lies in the shadow of that nearer thing and is left
+        out. A short piece of wall showing between a person's legs or beside them moves with their
+        shadow: in the campus corridor such pieces "walked" at 1.3 to 1.7 m/s along the wall and
+        the chair was stopped for them (Gazebo, 5 Dec). beams (each point's beam index, from
+        scan_beams): only a return on the neighbouring beam counts. Without it the point before a
+        person could be one many beams off, past beams with no return: a thin post 1 m from the
+        lidar on the other side hid a person walking to the path in every scan (komail0's review
+        of #371). With ranges and no beams, the points are taken as neighbouring beams."""
         if not len(xy):
             return []
         cuts = np.flatnonzero(np.hypot(*np.diff(xy, axis=0).T) > self.st.gap_m) + 1
         out = []
         starts = np.concatenate([[0], cuts])
+
+        def next_to(i: int, j: int) -> bool:  # points i and j come from neighbouring beams
+            return beams is None or abs(int(beams[i]) - int(beams[j])) == 1
+
         for i0, part in zip(starts, np.split(xy, cuts), strict=True):
             i1 = i0 + len(part)  # one past its last point
             if ranges is not None and (
-                (i0 > 0 and ranges[i0 - 1] < ranges[i0] - self.st.gap_m)
-                or (i1 < len(ranges) and ranges[i1] < ranges[i1 - 1] - self.st.gap_m)
+                (i0 > 0 and next_to(i0 - 1, i0) and ranges[i0 - 1] < ranges[i0] - self.st.gap_m)
+                or (
+                    i1 < len(ranges)
+                    and next_to(i1, i1 - 1)
+                    and ranges[i1] < ranges[i1 - 1] - self.st.gap_m
+                )
             ):
                 continue
             width = float(np.hypot(*(part[-1] - part[0]))) if len(part) > 1 else 0.0
@@ -289,11 +357,17 @@ class Tracker:
                 out.append((float(c[0]), float(c[1]), max(0.15, width / 2.0)))
         return out
 
-    def update(self, now: float, xy: np.ndarray, ranges: np.ndarray | None = None) -> list[Track]:
+    def update(
+        self,
+        now: float,
+        xy: np.ndarray,
+        ranges: np.ndarray | None = None,
+        beams: np.ndarray | None = None,
+    ) -> list[Track]:
         st = self.st
         self.tracks = [t for t in self.tracks if 0.0 <= now - t.at <= st.keep_s]
         free = list(self.tracks)
-        for x, y, r in self.clusters(xy, ranges):
+        for x, y, r in self.clusters(xy, ranges, beams):
             best, d_best = None, st.match_m
             for t in free:
                 dt = now - t.at
@@ -325,6 +399,20 @@ class Tracker:
                 # (Gazebo, campus5, 5 Dec)
                 ts, xs, ys = (np.array(c) for c in zip(*best.path, strict=True))
                 best.vx, best.vy = np.polyfit(ts, xs, 1)[0], np.polyfit(ts, ys, 1)[0]
+                # one who stood and starts walking: the window's line still holds the standing
+                # places, and a person setting off to the path at 0.6 m/s was told 0.7 s after
+                # (komail0's review of #371). The last short_s's line counts when it is faster
+                # and they have gone min_walked_m from where they were first seen (moving())
+                short = ts >= now - st.short_s - 1e-9
+                if short.sum() >= 4 and math.hypot(best.x - best.x0, best.y - best.y0) >= (
+                    st.min_walked_m
+                ):
+                    svx, svy = (
+                        np.polyfit(ts[short], xs[short], 1)[0],
+                        np.polyfit(ts[short], ys[short], 1)[0],
+                    )
+                    if math.hypot(svx, svy) > math.hypot(best.vx, best.vy):
+                        best.vx, best.vy = svx, svy
         return self.tracks
 
     def moving(self) -> list[Track]:
@@ -388,3 +476,25 @@ def meeting(
             if gap(body, fp)[0] <= w.radius + st.side_m:
                 return max(0.0, forward * t)
     return math.inf
+
+
+def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:
+    """The motion walkers are checked against (meeting): the one the driver asks for, not the one
+    last sent; None when the driver asks the robot to stand. Checked against the last command
+    sent, a standing robot was stopped over and over for people walking by on a corridor's other
+    side (the SAHARA chair, Gazebo, campus, 5 Dec): a stop changes nothing for a robot that is not
+    asked to move, and one asked to move is checked for that move."""
+    fwd, turn = asked
+    if abs(fwd) < 1e-3 and abs(turn) < 1e-3:
+        return None
+    return fwd, turn
+
+
+def turn_meets_walker(
+    walkers: list, pose: tuple[float, float, float], fp: Footprint, turn: float, st: Settings
+) -> bool:
+    """Whether turning on the spot (the turn asked) swings the robot into a walker's way. A stop
+    holds the forward speed, not the turn: in Gazebo (the SAHARA chair, campus corridor, 5 Dec) a
+    stopped chair turned its front corner into the walkers' lane and a person walking along it
+    met the corner. Such a turn is held (robot_gate_node)."""
+    return bool(turn) and meeting(walkers, pose, fp, 0.0, turn, st) == 0.0

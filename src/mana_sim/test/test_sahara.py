@@ -57,7 +57,50 @@ def test_stair_mode_s_lean_is_not_a_slope():
     assert not sahara.arms_moving(sahara.climb_share(-0.001))
     assert not sahara.arms_moving(sahara.climb_share(2.0))
     assert sahara.rear_depth_reads(0.0) and not sahara.rear_depth_reads(0.5)
-    assert not sahara.rear_depth_reads(1.0)
+    assert not sahara.rear_depth_reads(1.0)  # a plain depth_node reads Drive mode's settings
+    assert sahara.rear_depth_reads(1.0, stair_settings=True)  # sahara_depth_node: Stair mode's
+    assert not sahara.rear_depth_reads(0.5, stair_settings=True)  # not on the way between
+
+
+def test_the_rear_depth_camera_in_stair_mode_follows_from_its_mount_and_the_lean():
+    ahead, height, pitch = sahara.stair_camera(CONFIG, "rear_depth_link")
+    assert (ahead, height, pitch) == pytest.approx((-1.425, 0.551, 1.4), abs=0.002)
+    params = sahara.rear_stair_settings(CONFIG)
+    assert params["stair_shift_m"] == pytest.approx(0.975, abs=0.002)
+    assert "stair_reach_m" not in params  # where the top is comes from the risers read, not this
+    assert params["stair_pitch_offset_rad"] == -CONFIG["chair"]["stair_lean_rad"]
+    assert params["stair_min_obstacle_m"] > 0.2  # a riser of the stairs is no obstacle there
+    # the front one looks up there: it has no Stair settings
+    assert sahara.stair_camera(CONFIG, "depth_link")[2] < 0.0
+
+
+@pytest.mark.parametrize(
+    "drop, distance, seen, slope, past, hidden",
+    [
+        # past: how far the camera is beyond the top nosing, from the last riser read and odometry
+        (0.3, 0.0, 2.5, -0.55, 0.5, True),  # the landing 0.5 m past the nosing: 0.5 * tan(0.55)
+        (0.4, 0.0, 2.5, -0.55, 0.5, True),  # as deep as that and the tolerance allow
+        (0.5, 0.0, 2.5, -0.55, 0.5, False),  # 0.2 m deeper than the landing there: a ledge
+        (0.3, 0.0, 2.5, -0.55, 0.0, False),  # at the nosing itself nothing is yet the landing
+        (0.3, 0.0, 2.5, -0.55, -0.2, False),  # the camera not yet at the top
+        (0.7, 0.0, 2.5, -0.55, 1.0, True),  # further on the landing is deeper under the camera
+        (0.9, 0.0, 2.5, -0.55, 1.0, False),  # and a ledge there deeper still
+        (0.5, 0.0, 2.5, -0.55, math.nan, False),  # no riser read: where the top is is not known
+        (0.3, 0.3, 2.5, -0.55, 0.5, False),  # seen further on, not in the blind zone
+        (0.3, 0.0, 0.99, -0.55, 0.5, False),  # a ledge inside the metre: no ground runs on past it
+        (0.23, 0.0, 0.93, -0.227, 0.5, False),  # the platform of a curb being backed onto
+        (0.2, 0.0, 2.5, -0.28, 0.5, False),  # pitched just less than on a flight
+        (0.1, 0.0, 2.5, 0.0, 0.5, False),  # on level ground
+        (0.3, 0.0, 2.5, 0.55, 0.5, False),  # nose up the other way: going down
+        (math.nan, 0.0, 2.5, -0.55, 0.5, False),  # of unknown depth
+        (0.2, 0.0, 2.5, math.nan, 0.5, False),  # on an unknown slope
+        (0.2, 0.0, math.nan, -0.55, 0.5, False),  # with no ground measured past it
+    ],
+)
+def test_only_the_landing_at_the_top_of_a_flight_is_not_told_as_a_drop(
+    drop, distance, seen, slope, past, hidden
+):
+    assert sahara.landing_under_camera(drop, distance, seen, slope, past) is hidden
 
 
 def update(modes, times, request, command, speed, slope=0.0):

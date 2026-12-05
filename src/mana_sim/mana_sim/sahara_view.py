@@ -88,8 +88,12 @@ def solid(
     far = pts[~near]
     x, z = far[:, 0], far[:, 2]
     floor = on_steps.min_height_m + on_steps.climb_per_m * np.maximum(x - step_x, 0.0)
-    xy = far[(z > floor) & (z < on_steps.top_m), :2]
-    xy = xy[sr.gap(xy, fp) > on_steps.self_m]
+    keep = (z > floor) & (z < on_steps.top_m)
+    y = far[:, 1]
+    for x0, x1, y0, y1, z0, z1 in on_steps.self_boxes:  # the robot's own parts, as sr.solid()
+        keep &= ~((x >= x0) & (x <= x1) & (y >= y0) & (y <= y1) & (z >= z0) & (z <= z1))
+    xy = far[keep, :2]
+    xy = xy[sr.gap(xy, fp) > 0.0]
     return np.concatenate([sr.solid(pts[near], fp, st), xy])
 
 

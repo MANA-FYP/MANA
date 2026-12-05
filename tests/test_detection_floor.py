@@ -2,8 +2,11 @@
 (mana_perception.detection.to_obstacles, ground)."""
 
 import math
+import sys
+from pathlib import Path
 
-from mana_perception import detection as det
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mana_perception"))
+from mana_perception import detection as det  # noqa: E402
 
 W, H = 640, 480
 FX = (W / 2) / math.tan(0.6)  # the SAHARA chair's front camera: 1.2 rad wide
@@ -39,3 +42,36 @@ def test_a_box_cut_by_the_bottom_of_the_frame_keeps_the_size_estimate():
     with_ground = det.to_obstacles([box], W, H, FX, 0.4, 1.2, 0.62, GROUND)
     without = det.to_obstacles([box], W, H, FX, 0.4, 1.2, 0.62)
     assert [o.distance_m for o in with_ground] == [o.distance_m for o in without]
+
+
+def test_a_person_behind_a_counter_reads_near_without_the_floor_and_far_with_it():
+    """komail0's review of #371 (point 14): the simulated chair's camera (1.0 m up, 0.3 rad down),
+    a person 1.5 m ahead behind a counter 0.8 m high 1.1 m ahead. Their box ends where the
+    counter's top hides them, not at their feet: from the size the person is near (the core
+    stops), from the box's bottom on the floor 5.5 m away (no stop). So detector_node uses the
+    floor only with box_on_floor, off by default."""
+    fy, cy, h, pitch = 500.0, 239.5, 1.0, 0.3
+
+    def row(x, z):  # the image row of a point x ahead, z above the floor
+        return cy + fy * math.tan(math.atan2(h - z, x) - pitch)
+
+    hidden = 0.8 + (0.8 - h) / 1.1 * (1.5 - 1.1)  # the lowest part seen over the counter, 1.5 m on
+    shoulders = fy * 0.45 / 1.5  # 0.45 m wide, in pixels
+    top = max(0.0, row(1.5, 1.7))  # the head is above the frame: cut by its top
+    box = det.Detection(
+        "person", 0.9, 320 - shoulders / 2, top, 320 + shoulders / 2, row(1.5, hidden)
+    )
+    assert box.y2 < 470  # its bottom is in the picture: the counter, not the frame, cuts it
+    sized = det.to_obstacles([box], 640, 480, fy, 0.4, 1.2, 0.7)
+    assert sized and sized[0].distance_m < 2.0
+    floor = det.to_obstacles([box], 640, 480, fy, 0.4, 1.2, 0.7, (fy, cy, h, pitch))
+    assert floor and floor[0].distance_m > 4.0  # too far: the hidden feet
+
+
+def test_the_detector_node_uses_the_floor_only_when_asked():
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    node = (root / "src/mana_perception/mana_perception/detector_node.py").read_text()
+    assert re.search(r'declare_parameter\("box_on_floor", False\)', node)
+    assert re.search(r"if self\.box_on_floor else None", node)

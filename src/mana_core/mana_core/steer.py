@@ -56,18 +56,44 @@ STEER_M = WAY_OPEN_M  # something in the corridor ahead nearer than this, from t
 # two thresholds: a side opens with nothing in it out to WAY_OPEN_M, and the side told stays open
 # until something is nearer than KEEP_M in it, so noise at the edge of reach does not flip it
 KEEP_M = 2.0
+# two sides that differ by no more than this (the move to each, or the room in each) are a tie,
+# told as PREFERRED: with a person standing dead ahead on the campus plaza, the same place gave
+# "move right a little" in one take and "move left a little" in the next, the side picked by a
+# centimetre of noise (Gazebo, game takes a_r2, b_r2, a_r5, 5 Dec)
+TIE_M = 0.15
+PREFERRED = RIGHT
 FRESH_S = 1.0  # a hint older than this (no corridor report since) is no hint
 # the 3D camera's own labels: a detector's name ("chair", "person") is said before them
 GENERIC = frozenset({"obstacle", "wall", "overhang", "narrow opening"})
 # the 3D camera's label for a low thing across the whole path with no move round it (a cable, a
 # hose: mana_perception.floor_hazard.ACROSS): no side, so said in place of "Way ahead blocked, ..."
 ACROSS = "something low across the path"
+# the 3D camera's label for a low thing on the floor (mana_perception.floor_hazard.LABEL)
+ON_FLOOR = "something on the floor"
 ACROSS_TEXT = "Something low across the path, no way round. Stop."
 _CLEAR = None  # a frame's verdict: the way ahead is clear; 0 is blocked with no side open
 
 
 def free(d, within: float = WAY_OPEN_M) -> bool:
     return d is None or d >= within  # NaN compares False: a side not seen is not open
+
+
+def close_side(left, right, shifts, distance_m: float, bearing_rad: float):
+    """The all-round view's nearest thing (Source.SURROUND, from the front, bearing positive to the
+    left) closes the side it is on: that corridor reads it, and no move to that side is offered.
+    The front 3D camera saw past a bottle 0.9 m ahead and 0.2 m left of the line ahead, said
+    "move left a little" while the robot's own front-low camera had it, and the robot turned
+    into it and back for 220 s (Gazebo, mws2, 5 Dec). Nothing within STEER_M, or no bearing:
+    nothing changes. Returns (left, right, shifts)."""
+    if not (distance_m < STEER_M) or not math.isfinite(bearing_rad) or bearing_rad == 0.0:
+        return left, right, shifts
+
+    def nearer(x):
+        return distance_m if x is None or math.isnan(x) or x > distance_m else x
+
+    if bearing_rad > 0:
+        return nearer(left), right, (0.0, shifts[1])
+    return left, nearer(right), (shifts[0], 0.0)
 
 
 def move_text(side: int, what: str = "", still: bool = False) -> str:
@@ -91,7 +117,15 @@ class SteerGuide:
     (LEFT, RIGHT) or 0 (the way clear, or no side open); shift how far over to it, in metres, from
     the latest frame (0: not known)."""
 
-    def __init__(self, repeat_s: float = 7.0, confirm: int = 3, half_s: float = 3.0):
+    def __init__(
+        self,
+        repeat_s: float = 7.0,
+        confirm: int = 3,
+        half_s: float = 3.0,
+        quiet_under_stop: bool = False,
+    ):
+        # quiet_under_stop: on_frame's stopped is heeded (the megabot's params,
+        # steer_quiet_under_stop); off, the guide speaks as it always has
         # repeat_s: above the queue's max_age_s (6 s), which drops the same notice again sooner;
         # the "still ahead" line is another text, and half_s keeps it from crowding the first
         self.repeat_s = repeat_s
@@ -101,6 +135,7 @@ class SteerGuide:
         # up with, the robot heard "move right a little" and "Way clear, go ahead." take turns
         # every few seconds for five minutes (Gazebo, mws2, 4 Dec): under the stop the clear way
         # is not said, and the same side again is a repeat (repeat_s), not a new line
+        self.quiet_under_stop = quiet_under_stop
         self._go_held = False
         self._held_side = 0  # the side told before a clear way that was not said
         self._last_side = 0
@@ -133,9 +168,11 @@ class SteerGuide:
         sides = [s for s in (RIGHT, LEFT) if free(d[s]) or moves[s]]
         if len(sides) < 2:
             return sides[0] if sides else 0
-        if moves[LEFT] and moves[RIGHT] and moves[LEFT] != moves[RIGHT]:
+        if moves[LEFT] and moves[RIGHT] and abs(moves[LEFT] - moves[RIGHT]) > TIE_M:
             return LEFT if moves[LEFT] < moves[RIGHT] else RIGHT  # the smaller move
         room = {s: math.inf if d[s] is None or math.isnan(d[s]) else d[s] for s in (LEFT, RIGHT)}
+        if room[LEFT] == room[RIGHT] or abs(room[LEFT] - room[RIGHT]) <= TIE_M:
+            return PREFERRED  # nothing to choose between them: the same side every time
         return LEFT if room[LEFT] > room[RIGHT] else RIGHT
 
     def on_frame(
@@ -156,10 +193,9 @@ class SteerGuide:
         shifts: the moves to the left and to the right that get round it (0: none found).
         stopped: the core holds a stop. "Way clear, go ahead." is never said then (it was said under
         an obstacle stop with a person lying in front of the robot, Gazebo, 4 Dec): it waits until
-        the stop is let go, and is said then if the way is still clear."""
-        if self._go_held and not stopped and self._state is _CLEAR:
-            self._go_held, self._steering, self._held_side = False, False, 0
-            return self._tell(GO_AHEAD, now)
+        the stop is let go, and is said then if the way is still clear. Only with
+        quiet_under_stop."""
+        stopped = stopped and self.quiet_under_stop
         if self._state is not _CLEAR:
             self._go_held = False
         if self._go_held and self._state is _CLEAR and now - self._told_at >= self.repeat_s:
@@ -169,6 +205,13 @@ class SteerGuide:
         self.at = now
         ahead = math.inf if ahead_m is None else ahead_m
         verdict = self._verdict(left_m, ahead, right_m, shifts)
+        if self._go_held and not stopped and verdict is _CLEAR and self._state is _CLEAR:
+            # the go ahead owed from under the stop, on a frame that itself reads the way clear
+            # (said before the frame was read, it went out on one that read something 0.2 m
+            # ahead: komail0's review of #371)
+            self._go_held, self._steering, self._held_side = False, False, 0
+            self._seen = (verdict, 0)
+            return self._tell(GO_AHEAD, now)
         if verdict == self._state:
             self._seen = (verdict, 0)
             if self.side:
@@ -201,9 +244,20 @@ class SteerGuide:
         if queue is not None:
             dropped = [m for m in queue.waiting if m.kind == NOTICE and _ours(m.text)]
             queue.waiting = [m for m in queue.waiting if m not in dropped or m.text == text]
-            if text == GO_AHEAD and any(m.stamp == self._first_at for m in dropped):
-                text = None  # the side was never said: nothing to go ahead from
+            if text == GO_AHEAD and not self._side_heard(queue):
+                text = None  # no side of this way round was said: nothing to go ahead from
         return self._tell(text, now, ahead) if text else None
+
+    def _side_heard(self, queue: MessageQueue) -> bool:
+        """The last of this guide's lines that went out is a side, said on this way round. Only
+        the first line's being dropped was checked: a side that changed while its line waited
+        behind "Narrow passage, slowing down" dropped the first, then the second, and "Way clear,
+        go ahead." followed with no side ever said (game, campus5, cross_r3, 5 Dec)."""
+        ours = [(at, text) for text, at in queue.said_at.items() if _ours(text)]
+        if not ours:
+            return False
+        at, text = max(ours)
+        return text != GO_AHEAD and at >= self._first_at
 
     def _tell(self, text: str, now: float, ahead: float = math.inf) -> Message:
         self._told_at, self._told_ahead = now, ahead

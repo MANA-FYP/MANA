@@ -141,3 +141,68 @@ def test_a_walker_going_away_or_passing_well_beside_is_not_met():
     tr = sr.Tracker()
     t = walk(tr, (3.0, 1.5), (-0.5, 0.0))  # coming the other way 1.5 m to the side
     assert sr.meeting(tr.moving(), (0.5 * t, 0.0, 0.0), FP, 0.5, 0.0) == math.inf
+
+
+def test_a_thin_face_just_in_front_is_in_the_path_not_the_robot():
+    # komail0's review of #371: points within 3 cm of the footprint were dropped as the robot
+    # itself, so a thin face 2 cm in front read as a clear path and hold() let the robot on
+    face = np.array([[0.35 + 0.02, y, z] for y in np.linspace(-0.2, 0.2, 9) for z in (0.3, 0.6)])
+    xy = sr.solid(face, FP)
+    assert len(xy) == len(face)
+    r = sr.report(xy, FP)
+    assert r.label == "" and r.distance_m == pytest.approx(0.02)
+    assert sr.hold(xy, FP, 0.3, 0.0) == (0.0, 0.0, sr.HELD_FORWARD)
+
+
+def test_the_robots_own_parts_outside_the_footprint_are_left_out():
+    footrest = np.array([[x, y, 0.31] for x in (0.45, 0.55, 0.6) for y in (-0.1, 0.0, 0.1)])
+    st = sr.Settings(self_boxes=((0.35, 0.63, -0.18, 0.18, 0.26, 0.35),))
+    assert len(sr.solid(footrest, FP)) == len(footrest)  # without the box they are obstacles
+    assert len(sr.solid(footrest, FP, st)) == 0
+
+
+def test_litter_beside_a_front_corner_is_seen_and_not_driven_onto():
+    # mws2, 5 Dec: 4 cm litter just outside the front left corner, out of the front camera's view,
+    # was below the all-round view's floor threshold; turning, the robot met it
+    cells = [(0.36 + 0.03 * i, 0.39 + 0.03 * j) for i in range(3) for j in range(4)]
+    litter = np.array([[x, y, 0.04] for x, y in cells])
+    xy = sr.solid(litter, FP)
+    assert len(xy) == len(litter)
+    r = sr.report(xy, FP)
+    assert r.label == "" and r.distance_m < 0.05  # 2 cm off the corner: in the path, a stop
+    assert sr.hold(xy, FP, 0.36, 0.3)[:2] == (0.0, 0.0)  # neither on nor turning onto it
+    assert sr.hold(xy, FP, -0.2, 0.0) == (-0.2, 0.0, "")  # backing away is let through
+    floor = np.array([[x, y, 0.0] for x in np.linspace(-1, 2, 7) for y in np.linspace(-1, 1, 5)])
+    assert len(sr.solid(floor, FP)) == 0
+
+
+def test_walkers_are_checked_against_the_move_the_driver_asks_for():
+    """The SAHARA chair, campus, 5 Dec: standing, it was stopped over and over for people walking
+    by on the corridor's other side (the check took the standing command)."""
+    assert sr.walker_check((0.0, 0.0)) is None
+    assert sr.walker_check((0.4, 0.0)) == (0.4, 0.0)
+    assert sr.walker_check((0.0, 0.3)) == (0.0, 0.3)
+
+
+def test_a_turn_on_the_spot_into_a_walkers_way_is_held():
+    """The SAHARA chair, Gazebo, campus corridor, 5 Dec: stopped, it turned its front corner into
+    the walkers' lane and a person walking along it met the corner (25dc160 on b13s-sahara-mana)."""
+    fp = sr.Footprint(0.80, 0.50, 0.371)
+    walker = sr.Track(31.4, 16.25, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)
+    pose = (30.25, 16.95, -2.4)
+    assert sr.turn_meets_walker([walker], pose, fp, 0.3, sr.Settings())
+    assert not sr.turn_meets_walker([walker], pose, fp, 0.0, sr.Settings())
+    far = sr.Track(31.4, 15.5, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)  # the lane further off
+    assert not sr.turn_meets_walker([far], pose, fp, 0.3, sr.Settings())
+
+
+def test_hold_counts_the_points_as_seen_and_as_moved_by_odometry():
+    """komail0's review of #371 (point 13): a bottle 0.03 m before the front as the camera saw it,
+    moved by a wrong odometry step to 0.33 m before it. hold on the moved points alone lets the
+    forward move through; hold_either, with the points as seen too, holds it."""
+    seen = np.array([[FP.front_m + 0.03, 0.0]])
+    moved = np.array([[FP.front_m + 0.33, 0.0]])
+    assert sr.hold(moved, FP, 0.3, 0.0)[0] == 0.3
+    assert sr.hold_either([moved, seen], FP, 0.3, 0.0)[:2] == (0.0, 0.0)
+    assert sr.hold_either([moved, np.zeros((0, 2))], FP, 0.3, 0.0)[0] == 0.3
+    assert sr.hold_either([], FP, 0.3, 0.0)[0] == 0.3
