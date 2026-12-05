@@ -6,7 +6,10 @@ with, for the SAHARA chair:
 
 - the core's TRACKS is the chair's stair mode, taken as sahara_flight.Flight decides: turned
   round at the foot of a flight and up it backwards, down it front first after the user's yes;
-  on tracks the forward speed is capped at tracks_mps (the chair's own cap, 0.15 m/s);
+- what it sends goes to the SAHARA host (sahara_node drive, follow_driver, mode_map false:
+  sahara.SaharaHost), the last gate before the chair: the core's stop and speed limit, the
+  chair's speeds, the watchdog, the way a request was decided for, the wheels held until stair
+  mode is in and no turn on the tracks on a flight are the host's, not repeated here;
 - the travel frame: while the chair goes backwards up a flight the driver's forward is the
   chair's backwards; the gate asks the chair to go back (asked), so the core looks behind it
   (core_node rear_sensors, the SAHARA node marking the rear readers' reports behind), the
@@ -49,11 +52,9 @@ from std_msgs.msg import String
 from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
 from mana_sim import converters as conv
 from mana_sim import flight_witness as fw
-from mana_sim import sahara
 from mana_sim import sahara_flight as fl
 from mana_sim import sahara_view as sv
 from mana_sim import surround as sr
-from mana_sim.robot_gate import GateLimits, gate
 from mana_sim.robot_gate_node import RobotGate
 
 ARM_JOINT = "rear_arm_left_joint"
@@ -65,12 +66,6 @@ class SaharaGate(RobotGate):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         p = self.declare_parameter
-        self.lim = GateLimits(
-            self.lim.top_mps,
-            self.lim.reverse_mps,
-            self.lim.watchdog_s,
-            p("tracks_mps", 0.15).value,
-        )
         d = fl.FlightSettings()
         self.flight = fl.Flight(
             fl.FlightSettings(
@@ -118,7 +113,6 @@ class SaharaGate(RobotGate):
         self.imu_at = -math.inf
         self.yaw, self.xy, self.speed = 0.0, (0.0, 0.0), 0.0
         self.reversed = False
-        self.req_behind = False  # the way the core's drive request was decided for
         self.held = False
         self.mode_sent, self.mode_at = "", -math.inf
         self.heights: dict[str, float] = {}
@@ -214,7 +208,6 @@ class SaharaGate(RobotGate):
     def on_request(self, m: DriveRequest) -> None:
         super().on_request(m)
         self.reason = m.reason
-        self.req_behind = bool(m.behind)
 
     def on_odom(self, m: Odometry) -> None:
         super().on_odom(m)
@@ -345,23 +338,9 @@ class SaharaGate(RobotGate):
         back = -plan.forward if plan.reversed else plan.forward
         self.asked_pub.publish(Twist(linear=Vector3(x=back), angular=Vector3(z=plan.turn)))
         stair = self.status.upper().startswith("STAIR")
-        # the plan as the driver's command for the gate: fresh while the plan is
-        # a request decided for the other way is not applied to a move along (the core changes
-        # its way at the first ask for it: this lasts a tick); a turn on the spot is either way's
-        same_way = self.req_behind == self.reversed or abs(plan.forward) < 1e-3
-        fwd, turn = gate(
-            (plan.forward, plan.turn),
-            now,
-            req if same_way else None,
-            self.request_at,
-            now,
-            self.lim,
-        )
+        # the plan, with what the all-round view holds; the core's decision is the host's
+        fwd, turn = plan.forward, plan.turn
         why = ""
-        if req_fresh and sahara.wheels_held(req[0], self.reason, self.arm):
-            # never down a flight on the wheels: after a yes, or any TRACKS but a climb up, the
-            # chair stands until stair mode is all in (sahara.wheels_held)
-            fwd, why = 0.0, "held: stair mode not in yet"
         at, xy, rev = self.solid
         if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
             fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
@@ -381,8 +360,6 @@ class SaharaGate(RobotGate):
         )
         if turn and 0.0 <= now - self.turn_walker <= self.max_age_s:
             turn, why = 0.0, why or "turn held: a person coming"  # sahara_view.turn_meets_walker
-        if turn and self.flight.pitched(self.pitch, stair):
-            turn, why = 0.0, why or "turn held: on the tracks"
         self.sent = (fwd, turn)
         out = -fwd if self.reversed else fwd
         self.out.publish(Twist(linear=Vector3(x=out), angular=Vector3(z=turn)))

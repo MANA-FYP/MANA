@@ -2,8 +2,6 @@
 
 import math
 
-from mana_sim.robot_gate import GateLimits, gate
-
 from mana_sim import sahara_flight as fl
 
 UP = fl.UP_REASONS[0]
@@ -150,16 +148,6 @@ def test_pitched_only_in_stair_mode_off_the_level():
     assert f.pitched(math.radians(-14.0), True)
     assert not f.pitched(ST.flat_pitch_rad, True)
     assert not f.pitched(math.radians(-14.0), False)
-
-
-def test_the_gate_lets_tracks_go_at_their_speed_only_with_tracks_mps():
-    req = (fl.TRACKS, False, 1.0)
-    assert gate((0.3, 0.0), 0.0, req, 0.0, 0.1, GateLimits()) == (0.0, 0.0)  # wheels only: stop
-    lim = GateLimits(tracks_mps=0.15)
-    assert gate((0.3, 0.1), 0.0, req, 0.0, 0.1, lim) == (0.15, 0.1)
-    assert gate((0.3, 0.0), 0.0, (fl.TRACKS, True, 1.0), 0.0, 0.1, lim) == (0.0, 0.0)
-    slow = (fl.TRACKS, False, 0.05)  # 5% of 1.2 m/s
-    assert gate((0.1, 0.0), 0.0, slow, 0.0, 0.1, lim) == (0.06, 0.0)
 
 
 def test_flat_on_the_landing_and_stopped_by_the_core_parks_there():

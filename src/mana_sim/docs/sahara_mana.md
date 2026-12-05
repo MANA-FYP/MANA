@@ -1,13 +1,19 @@
 # MANA on the SAHARA chair (Gazebo)
 
 `launch/sahara_campus.launch.py` starts the SAHARA stair-climbing wheelchair (`src/sahara_description`,
-`src/sahara_bringup`, unchanged) in a Gazebo world with MANA between its driver and the chair. It
+`src/sahara_bringup`; its controller gets a braking limit, see below) in a Gazebo world with MANA
+between its driver and the chair. It
 builds on `launch/sahara.launch.py` (#388, `docs/sahara-chair.md`): the same sensor overlay
 (`urdf/sahara_sensors.urdf.xacro`, mounts in `config/sahara_mounts.yaml`), the same two 3D camera
 readers, SAHARA node (motion, the rear readers' reports marked `behind`, the lidar) and core with
-`rear_sensors`. It adds the all-round view (`urdf/sahara_mana.urdf.xacro`: eight 3D cameras round the
-chassis) and the SAHARA gate (`mana_sim/sahara_gate_node.py`) between the driver and the chair, which
-also sends the chair's mode (the SAHARA node's mode map writes to `/sahara/mode_map`, not followed). Its own settings are in
+`rear_sensors`, and #394's SAHARA host (`sahara.SaharaHost`, in the SAHARA node with `drive`), the
+last gate before the chair: the core's stop and speed limit, the chair's speeds, the watchdog, the
+way a request was decided for, the wheels held until stair mode is in, no turn on a flight. It adds
+the all-round view (`urdf/sahara_mana.urdf.xacro`: eight 3D cameras round the chassis) and the SAHARA
+gate (`mana_sim/sahara_gate_node.py`) in front of the host: the all-round view, the walkers, the
+swept turns and edges, and the flight plan, which sends the chair's mode (the SAHARA node's
+`mode_map` is false and the host follows the mode sent). Driver -> `/cmd_vel_driver` -> gate ->
+`/sahara/gate_cmd` -> host -> `/sahara/cmd_vel` -> `sahara_controller`. Its own settings are in
 `config/sahara_mana.yaml`.
 
 ```bash
@@ -87,8 +93,8 @@ driver's command, capped at 0.15 m/s, both ways: going backwards MANA looks back
 brings the wheels back, `AUTOMATIC` MANA's own decisions.
 
 While the chair goes backwards (`back` to `top`) MANA looks the way it goes: the gate asks the chair
-to go back on `/sahara/asked`, so the core reads the sensors behind (`rear_sensors`), a drive request
-decided for the other way (`DriveRequest.behind`) is not applied to a move along, and the all-round
+to go back on `/sahara/asked`, so the core reads the sensors behind (`rear_sensors`), the host
+applies a request only for the way it was decided for (`DriveRequest.behind`), and the all-round
 view is turned round. The rear 3D camera is read in drive mode only (the SAHARA node,
 `sahara.rear_depth_reads`); the gate tells both 3D camera readers their height in stair mode. A navigator that drives the chair
 up a flight brings it to the foot facing the flight and then sends forward on `/cmd_vel_driver`

@@ -19,9 +19,6 @@ mana_depth_ground_rear:
 mana_gate:
   ros__parameters:
     use_sim_time: true
-    top_mps: 1.0
-    reverse_mps: 0.3
-    tracks_mps: 0.15  # sahara_controller max_stair_speed
     device_width_m: 0.742
     # the footprint the all-round view drops as the chair itself: the body reaches 0.743 m ahead
     # of the base origin (the footrest), 0.456 m behind it
