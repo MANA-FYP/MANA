@@ -21,7 +21,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from mana_msgs.msg import GroundReport
+from mana_msgs.msg import GroundReport, UserMessage
 from mana_sim import gazebo_scenarios as gs
 from mana_sim import sahara_scenarios as ss
 from mana_sim import scenario_runner
@@ -40,6 +40,7 @@ class SaharaRunner(scenario_runner.ScenarioRunner):
         self.rear_pixel = gs.LIT_MEAN
         self.phase = "approach" if run.turn else "reverse" if run.backwards else "forward"
         self.told_at: float | None = None  # MANA asked to turn round
+        self.early: list[UserMessage] = []  # said by the core before the run's first tick
         self.create_subscription(Odometry, "odom", self.on_odom, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "sahara/status", self.on_status, latched)
@@ -68,6 +69,20 @@ class SaharaRunner(scenario_runner.ScenarioRunner):
 
     def settled(self) -> bool:
         return self.status == ss.DRIVE and super().settled()  # its controllers are up
+
+    def on_message(self, m: UserMessage) -> None:
+        """What the core says with its very first decision is part of the run too: SAHARA starts
+        within step_m of the stairs down, and the question came before the first tick."""
+        if self.t0 is None and self.ready_at is not None:
+            self.early.append(m)
+        super().on_message(m)
+
+    def tick(self) -> None:
+        super().tick()
+        if self.t0 is not None and self.early:
+            early, self.early = self.early, []
+            for m in early:
+                super().on_message(m)
 
     def stand_in(self) -> None:
         front, rear = ss.camera_ground(self.run_.camera, self.centre, self.yaw)

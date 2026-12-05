@@ -155,3 +155,26 @@ def test_the_user_stops_turns_round_when_asked_and_reverses(tmp_path):
         node.destroy_node()
     finally:
         rclpy.shutdown()
+
+
+def test_what_the_core_says_before_the_first_tick_is_kept(tmp_path):
+    rclpy = pytest.importorskip("rclpy")
+    from mana_sim.sahara_runner import SaharaRunner
+
+    from mana_msgs.msg import DriveRequest, UserMessage
+
+    rclpy.init()
+    try:
+        run = ss.RUNS["stairs_down"]
+        node = SaharaRunner(run, str(tmp_path / "t.json"), str(tmp_path / "r"))
+        node.on_message(UserMessage(text="before the core is up"))
+        node.ready_at, node.centre = node.now_s(), 0.0
+        node.on_message(UserMessage(text="Stairs down ahead", speak=True))
+        assert node.rec.trace.messages == []
+        node.request = DriveRequest(stop=True)
+        node.tick()  # the run begins
+        node.tick()
+        assert [m.text for m in node.rec.trace.messages] == ["Stairs down ahead"]
+        node.destroy_node()
+    finally:
+        rclpy.shutdown()
