@@ -127,6 +127,11 @@ class Robot:
         lidar); None: no fresh scan."""
         raise NotImplementedError
 
+    def sees_past(self, depth_m: float, half_width_m: float) -> bool | None:
+        """Whether the lidar sees anything further than depth_m ahead within half_width_m of
+        the chair's line (past an open door's plane); None: it cannot say."""
+        return None
+
     def door_ahead(self, near_m: float, far_m: float) -> tuple[float, float, float] | None:
         """The doorway in the wall ahead, between near_m and far_m: (how far the chair is
         turned from square to the wall, left positive; where the opening's middle lies to the
@@ -389,17 +394,31 @@ class GoTo:
         return mx + c * dx - s * dy, my + s * dx + c * dy, wrap(yaw + d)
 
     def _turn(self, yaw: float, seconds: float = 40.0):
-        """On the spot to a map heading (by odometry). MANA lets a stopped chair turn."""
-        p, t0 = self.profile, self.robot.now()
-        while self.robot.now() - t0 < seconds:
-            err = wrap(yaw - self._here()[2])
+        """On the spot to a map heading (by odometry). MANA lets a stopped chair turn. Its
+        gate holds a turn that would take a corner of the chair into something beside it: not
+        turning for 3 s, the chair is turned the other way round; held that way too, not."""
+        p, r = self.profile, self.robot
+        t0 = last = r.now()
+        at, way, flips = self._here()[2], 0.0, 0
+        while r.now() - t0 < seconds:
+            h = self._here()[2]
+            err = wrap(yaw - h)
             if abs(err) < 0.04:
-                self.robot.drive(0.0, 0.0)
+                r.drive(0.0, 0.0)
                 return True
+            if abs(wrap(h - at)) > 0.05:
+                at, last = h, r.now()
+            elif r.now() - last > 3.0:
+                if flips == 2:
+                    break
+                flips, last = flips + 1, r.now()
+                way = -math.copysign(1.0, way or err)
+            if way and way * err < 0:
+                err += way * 2 * math.pi  # the long way round
             w = max(-p.turn_rps, min(p.turn_rps, 2.0 * err))
-            self.robot.drive(0.0, w if abs(err) > 0.15 else math.copysign(0.15, err))
+            r.drive(0.0, w if abs(err) > 0.15 else math.copysign(0.15, err))
             yield
-        self.robot.drive(0.0, 0.0)
+        r.drive(0.0, 0.0)
         return False
 
     def _line(self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None):
@@ -451,6 +470,26 @@ class GoTo:
                 yaw = math.atan2(nodes[j + 1].y - node.y, nodes[j + 1].x - node.x)
             elif nxt is not None and nxt.kind == "stairs":
                 yaw = self._stairs_yaw(nxt)
+            # Nav2 ends heading the way it comes. Facing a door, the lift or a wall at the
+            # end is go_to's own turn: from the corridor's middle the nose is then within
+            # MANA's stop distance of the wall, MANA holds the chair (it lets a stopped
+            # chair turn) and Nav2's controller does not turn on the spot. The goal is
+            # set so that the turn, about a point ahead of base_link, ends on the place
+            frm = nodes[j - 1] if j > 0 else leg.start
+            far = math.hypot(node.x - frm.x, node.y - frm.y) > 0.3
+            way = math.atan2(node.y - frm.y, node.x - frm.x) if far else None
+            gx, gy = node.x, node.y
+            if way is not None and yaw is not None:
+                gx += pivot * (math.cos(yaw) - math.cos(way))
+                gy += pivot * (math.sin(yaw) - math.sin(way))
+            here = self._here() or r.pose()
+            near = here and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m
+            if here and not near and self._off_the_way(here, nodes[i:j], (gx, gy), 0.6):
+                # nor at the start: a chair facing away from its way it swings round forwards,
+                # nose to the corridor's wall, where MANA stops it (Gazebo, t14). Round on the
+                # spot first, where the chair stands
+                self._place(*here)
+                yield from self._turn(self._way_on(here, nodes[i:j], (gx, gy)))
             if self._frame is not None:
                 # after go_to's own moves the localisation is told where they left the chair
                 # (where it had the chair before them, and the odometry since): it lags turns
@@ -465,18 +504,6 @@ class GoTo:
             self._frame = None  # the localisation is in charge
             here = r.pose()
             if not (here and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m):
-                # Nav2 ends heading the way it comes. Facing a door, the lift or a wall at the
-                # end is go_to's own turn: from the corridor's middle the nose is then within
-                # MANA's stop distance of the wall, MANA holds the chair (it lets a stopped
-                # chair turn) and Nav2's controller does not turn on the spot. The goal is
-                # set so that the turn, about a point ahead of base_link, ends on the place
-                frm = nodes[j - 1] if j > 0 else leg.start
-                far = math.hypot(node.x - frm.x, node.y - frm.y) > 0.3
-                way = math.atan2(node.y - frm.y, node.x - frm.x) if far else None
-                gx, gy = node.x, node.y
-                if way is not None and yaw is not None:
-                    gx += pivot * (math.cos(yaw) - math.cos(way))
-                    gy += pivot * (math.sin(yaw) - math.sin(way))
                 yield from self._nav(leg, (gx, gy), way, j if steps else None, nodes[i:j])
                 here = r.pose()
             if here is not None:  # the last step and the turn: go_to's own moves
@@ -548,8 +575,8 @@ class GoTo:
                 raise Blocked(self._piece(leg, step), self._blocked_words(leg))
             yield from self._until(lambda: False, 2.0)  # the costmaps catch up
 
-    def _off_the_way(self, here: tuple, via, goal: tuple) -> bool:
-        return abs(wrap(self._way_on(here, via, goal) - here[2])) > 0.3
+    def _off_the_way(self, here: tuple, via, goal: tuple, by: float = 0.3) -> bool:
+        return abs(wrap(self._way_on(here, via, goal) - here[2])) > by
 
     def _face_the_way(self, here: tuple, via, goal: tuple):
         """go_to's own turn on the spot, along the way on (MANA lets a stopped chair turn)."""
@@ -732,14 +759,14 @@ class GoTo:
     def _board(self, name: str, c: dict, stop, level: int):
         """From the stop into the cabin, once the door has opened on a clear doorway. In before
         the door shuts (it has no sensors): past its line in time, or out again. True: inside."""
-        r, p = self.robot, self.profile
+        p = self.profile
         yaw, door = stop.yaw, c["door_m"]
         half = p.half_width_m + 0.08  # the chair's own lane through the doorway
         # the look through the doorway: as far as the cabin's back wall, from where it stands
         depth = c["back_m"] - self._along(stop, yaw) - 0.5
-        if not (yield from self._door_opens(c, level, depth, half)):
+        opened = yield from self._door_opens(c, level, depth, half, door - self._along(stop, yaw))
+        if opened is None:
             raise Blocked(name, "The lift did not come, or its doorway is not clear")
-        opened = r.now()
         self._note("The lift is here. Going in")
         cabin = (stop.x + math.cos(yaw) * c["cabin_m"], stop.y + math.sin(yaw) * c["cabin_m"])
         rear_in = lambda: self._along(stop, yaw) - p.rear_m > door + 0.2  # noqa: E731
@@ -778,9 +805,9 @@ class GoTo:
                 return False
             opened = reported + 3.0
         else:
-            if not (yield from self._door_opens(c, level, reach, half)):
+            opened = yield from self._door_opens(c, level, reach, half, reach - p.front_m - door)
+            if opened is None:
                 return False
-            opened = r.now()
         self._note(f"{self.graph.levels[level]['name'].capitalize()}. Going out")
         # as far as its rear well clear of the door: the corridor's far wall is close ahead, and
         # MANA would hold the chair before the stop itself
@@ -852,24 +879,32 @@ class GoTo:
         hx, hy, _ = self._here()
         return (hx - stop.x) * math.cos(yaw) + (hy - stop.y) * math.sin(yaw)
 
-    def _door_opens(self, c: dict, level: int, depth: float, half: float):
-        """Call the lift and wait for its door to open with the way through clear. The door must
-        first be seen shut, since one found open may shut at any moment (no door sensors)."""
+    def _door_opens(self, c: dict, level: int, depth: float, half: float, door: float):
+        """Call the lift and wait for its door, `door` m ahead, to open with the way through
+        clear as far as depth. The time the door opened, or None (not in lift_wait_s). The door
+        must first be seen shut, since one found open may shut at any moment (no door sensors),
+        and it is the door that is watched: open when the lidar sees past its plane. Somebody
+        standing in an open doorway is not a shut door, and the door's time runs meanwhile."""
         r = self.robot
         t0 = called = r.now()
         r.lift_call(c, level)
-        seen_shut = False
+        seen_shut, opened = False, None
         while r.now() - t0 < self.lift_wait_s:
             clear = r.way_clear(depth, half)
-            if clear is False:
-                seen_shut = True
+            # past the door's plane, as wide as the cabin behind it (or the corridor)
+            is_open = r.sees_past(door + 0.4, c["width_m"] / 2 + 0.3)
+            is_open = clear if is_open is None else is_open
+            if is_open is False:
+                seen_shut, opened = True, None
                 if r.now() - called > 25.0:  # shut for long: the call was lost, or it shut again
                     called = r.now()
                     r.lift_call(c, level)
-            elif clear and seen_shut and r.lift_level(c) == level:
-                return True
+            elif is_open and seen_shut and opened is None:
+                opened = r.now()
+            if clear and opened is not None and r.lift_level(c) == level:
+                return opened
             yield
-        return False
+        return None
 
     def _to(self, x: float, y: float, yaw: float, near: float = 0.1):
         """A short move on wheels to a pose (by odometry): round, straight, round. The chair

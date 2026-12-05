@@ -392,6 +392,12 @@ class GoToNode(Node, Robot):
             return None
         return scan_checks.way_clear(*scan, depth_m, half_width_m, self.go.profile.front_m)
 
+    def sees_past(self, depth_m: float, half_width_m: float):
+        scan = self._points()
+        if scan is None or abs(self.pitch()) > 0.1:
+            return None
+        return scan_checks.sees_past(scan[1], depth_m, half_width_m)
+
     def door_ahead(self, near_m: float, far_m: float):
         scan = self._points()
         if scan is None or abs(self.pitch()) > 0.1:

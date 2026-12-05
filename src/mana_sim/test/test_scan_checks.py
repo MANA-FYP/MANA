@@ -5,7 +5,14 @@ import math
 
 import numpy as np
 import pytest
-from mana_sim.scan_checks import box_fix, door_ahead, to_base, wall_angle, way_clear
+from mana_sim.scan_checks import (
+    box_fix,
+    door_ahead,
+    sees_past,
+    to_base,
+    wall_angle,
+    way_clear,
+)
 
 BOX = [0.3, 3.925, 6.3, 14.925]  # the stairwell (campus_world.STAIR)
 
@@ -147,6 +154,24 @@ def test_the_doorway_is_clear_only_with_the_door_open_and_nobody_in_it():
     assert look(lift(1.4, person=(4.2, -0.3))) is True  # at the back wall: behind `depth`
     assert look(lift(1.4, person=(1.2, 0.0))) is False  # somebody between the chair and the door
     assert look(lift(1.4, person=(1.2, 1.3))) is True  # beside the lane: not in the way
+
+
+def test_an_open_door_is_one_the_lidar_sees_past_whoever_stands_in_it():
+    """The lift's door 1.775 m ahead: shut, nothing is seen past its plane; open, the cabin is,
+    also beside somebody standing in the doorway (who is in the way all the same)."""
+    kw = dict(mount=(0.775, 0.0, 0.0), rays=480, fov=math.radians(240))
+    in_doorway = (1.9, 0.0)
+    cases = (
+        (0.0, None, False, False),  # shut
+        (1.4, None, True, True),
+        (1.4, in_doorway, True, False),
+        (0.0, (1.5, 0.0), False, False),  # somebody before a shut door
+        (0.7, None, True, False),  # half open
+    )
+    for open_m, who, past, clear in cases:
+        bearings, pts = scan(lift(open_m, person=who), 0.0, 0.0, 0.0, **kw)
+        assert sees_past(pts, 1.775 + 0.4, 1.0) is past
+        assert way_clear(bearings, pts, 3.9, 0.46, 0.8) is clear
 
 
 def test_a_lidar_that_does_not_look_ahead_says_nothing():

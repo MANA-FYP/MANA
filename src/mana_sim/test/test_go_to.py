@@ -54,6 +54,9 @@ class Sim(Robot):
         self.nav_from_lost = False  # a Nav2 goal given while it had the chair elsewhere
         self.asked_v = 0.0  # the driver's last forward speed (MANA looks the way it asks)
         self.held_s = 0.0  # in all, the chair's own drive asked to go and MANA held it
+        self.nav_swings = False  # facing away from its way, Nav2 swings the chair at a wall
+        self.swung = 0
+        self.no_left_turn = False  # the gate holds a turn to the left (a thing beside the chair)
         self.nav_fails_at_walls = False  # facing a corridor wall, MANA holding: Nav2 gives up
         self.two_way = False  # MANA stops a backing chair 0.94 m before what is behind it
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
@@ -187,6 +190,8 @@ class Sim(Robot):
         if self.switch_until is not None:
             v = w = 0.0
         asked = self.asked_v = v
+        if self.no_left_turn and w > 0:
+            w = 0.0
         if self.mana().stop and v > 0:
             v = 0.0
         if v < 0 and self.two_way and self._wall_behind() < 0.94:
@@ -448,6 +453,12 @@ class Sim(Robot):
             self.nav_from_lost, self.nav = True, "failed"  # "Start occupied"
             return
         in_corridor = WALLS[0] < self.y < WALLS[1]
+        off = wrap(math.atan2(y - self.y, x - self.x) - self.yaw)
+        if self.nav_swings and in_corridor and abs(off) > 1.0 and abs(x - self.x) > 1.0:
+            # its controller does not turn on the spot: round forwards, nose to the wall, where
+            # MANA stops the chair (Gazebo, t14: the stairwell is west, the chair faced east)
+            self.swung += 1
+            self.yaw, self.wedged = wrap(self.yaw + math.copysign(0.8, off)), True
         if self.nav_fails_at_walls and in_corridor and abs(math.sin(self.yaw)) > 0.7:
             self.wedged, self.nav = True, "failed"  # MANA holds the chair before the wall
             return
@@ -507,6 +518,14 @@ class Sim(Robot):
         if at_lift and abs(wrap(self.yaw - math.pi / 2)) > 0.06 and math.sin(self.yaw) > 0:
             return False  # askew before the lift, the look through the doorway meets its jamb
         return self._ahead() > depth_m
+
+    def sees_past(self, depth_m, half_width_m):
+        """Before the lift or in its cabin, facing the door: the lidar sees past the door's
+        plane when the door is open, whoever stands in the doorway."""
+        at_lift = abs(self.x - LIFT["stop"]["x"]) < 1.0 and WALLS[0] < self.y < BACK_Y
+        if not at_lift or abs(math.sin(self.yaw)) < 0.7:
+            return None
+        return self.lift_floor == self.level and self.door > 0.95
 
     def door_ahead(self, near_m, far_m):
         """The doorway in the corridor's wall the chair faces, as the lidar finds it."""
@@ -671,6 +690,26 @@ def test_nav2_standing_at_a_wall_is_turned_back_along_the_way():
     assert go.reroutes == 0 and sim.t < 200 and sim.nav_wedge_x is None and not sim.wedged
 
 
+def test_a_chair_facing_away_from_its_way_is_turned_on_the_spot_before_nav2_drives():
+    """Gazebo, t14: in the corridor facing east, the stairwell to the west. Nav2 swung the chair
+    round forwards at the north wall, MANA stopped it there, and a coke can beside it kept the
+    gate from letting it turn on. go_to turns the chair along its way first, where it stands."""
+    go, sim = trip("lift 1", pose=(24.65, 16.4, 0.1))
+    sim.nav_swings = True
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45) and safe(sim)
+    assert sim.swung == 0 and go.reroutes == 0
+
+
+def test_a_turn_the_gate_holds_is_made_the_other_way_round():
+    """The gate holds a turn that would take a corner of the chair into something beside it
+    ("turn held"); the other way round is free."""
+    go, sim = trip("lift 1", pose=(24.65, 16.4, -1.0))  # the way west: to the right is nearer
+    sim.no_left_turn = True
+    sim.yaw = 1.0  # ...and from here to the left, which is held
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45) and safe(sim)
+    assert go.reroutes == 0 and sim.t < 120 and sim.turned > 3.0  # the long way round
+
+
 def test_the_way_on_is_towards_the_next_point_of_the_route():
     c = [GRAPH.nodes[f"c{x}@0"] for x in (21, 13, 10)]  # westwards along the corridor
     goal = (10.2, 16.2)
@@ -745,12 +784,16 @@ def test_the_lift_is_entered_only_through_a_door_seen_to_open():
     assert going_in > 5.0 + 2 * SLIDE_S  # not through the opening it found: shut, then open
 
 
-def test_somebody_in_the_doorway_is_waited_for():
+@pytest.mark.parametrize("until", [58.0, 64.0, 70.0, 76.0, 82.0])
+def test_somebody_in_the_doorway_is_waited_for(until):
+    """The door opens, stays open its 12 s and shuts while somebody stands in the doorway, and
+    is called again. Whenever they step away, the chair knows how long the door has been open
+    (it sees the cabin past them) and goes in only with time for it."""
     go, sim = trip("room 205")
-    sim.in_doorway = [(0.0, 70.0)]
+    sim.in_doorway = [(0.0, until)]
     assert run(go, sim) == "arrived" and safe(sim)
-    going_in = next(t for t, text in go.events if text == "The lift is here. Going in")
-    assert going_in > 70.0 and go.reroutes == 0
+    going_in = [t for t, text in go.events if text == "The lift is here. Going in"]
+    assert going_in[-1] > until and go.reroutes == 0
 
 
 def test_held_in_the_doorway_the_chair_backs_out_and_tries_again():
