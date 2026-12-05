@@ -338,6 +338,41 @@ def test_a_change_of_mode_holds_the_chair_for_the_arms_time_and_until_they_arriv
     assert drive(host, back, now=24.2, chair=sahara.DRIVE, share=0.0)[0] == pytest.approx(-0.3)
 
 
+def test_a_mode_told_back_before_the_arms_arrive_holds_the_chair_until_they_are_back():
+    host = sahara.SaharaHost()
+    r = request(Mode.TRACKS, limit=0.3, reason=UP)
+    drive(host, r, now=10.0)  # on wheels, at the step
+    drive(host, r, now=11.0, chair=sahara.STAIR, share=0.3)  # the arms on the way
+    back = request()
+    # ModeMap has sent drive again: arms that stay at 0.3 are not in Drive mode, after 4 s too
+    for now in (12.0, 16.5, 30.0):
+        assert drive(host, back, now=now, chair=sahara.DRIVE, share=0.3) == (0.0, 0.0), now
+    assert drive(host, back, now=31.0, chair=sahara.DRIVE, share=0.0)[0] == pytest.approx(-0.3)
+
+
+def test_arms_in_stair_mode_it_was_not_told_do_not_free_the_wheels():
+    r = request(Mode.TRACKS, reason="Wheel slip, changing to tracks")
+    assert drive(sahara.SaharaHost(), r, chair=sahara.DRIVE, share=1.0) == (0.0, 0.0)
+
+
+def test_on_tracks_it_turns_only_on_level_ground():
+    """A driver's turn does not reach the tracks on a flight, after a stop either, nor while the
+    slope is not known."""
+    host = sahara.SaharaHost()
+    drive(host, request(Mode.TRACKS, reason=UP), now=10.0, chair=sahara.STAIR, share=1.0)
+    stop = request(Mode.TRACKS, stop=True, reason="Obstacle behind, stopping")
+    for r in (stop, request(Mode.TRACKS, limit=0.3, reason=UP)):
+        got = drive(host, r, now=20.0, chair=sahara.STAIR, share=1.0, asked=(-1.0, 0.5))
+        assert got[1] == 0.0, r  # the slope not given
+        for slope, turn in ((0.5, 0.0), (-0.2, 0.0), (math.nan, 0.0), (0.05, 0.5)):
+            got = host.drive(r, 20.0, 20.0, sahara.STAIR, 1.0, (-1.0, 0.5), 20.0, slope)
+            assert got[1] == turn, (r, slope)
+    # on wheels the slope does not hold a turn
+    host = sahara.SaharaHost()
+    got = host.drive(request(stop=True), 1.0, 1.0, sahara.DRIVE, 0.0, (-1.0, 0.5), 1.0, 0.3)
+    assert got == (0.0, 0.5)
+
+
 def test_going_into_stair_mode_it_holds_the_chair_until_the_arms_are_there():
     host = sahara.SaharaHost()
     r = request(Mode.TRACKS, limit=0.3, reason=UP)

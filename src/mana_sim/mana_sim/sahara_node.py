@@ -27,6 +27,7 @@ Parameters:
   follow_driver  with drive: follow cmd_vel; false (default): reverse at MANA's speed limit
 """
 
+import math
 import os
 
 import rclpy
@@ -125,6 +126,7 @@ class SaharaNode(Node):
             self.share,
             self.asked,
             self.asked_at,
+            self.slope if conv.fresh_tilt(self.tilt, now)[0] is not None else math.nan,
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)

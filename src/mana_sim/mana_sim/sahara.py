@@ -32,6 +32,7 @@ from mana_sim.host import WATCHDOG_S, Host
 DRIVE, STAIR = "drive", "stair"  # words of SAHARA's /sahara/mode
 WHEELS_TOP = 1.0  # m/s on wheels: sahara_controller's max_linear_speed, sahara_core.yaml's top_mps
 TRACKS_TOP = 0.15  # m/s on tracks: sahara_controller's max_stair_speed
+LEVEL_RAD = 0.1  # a slope under this is level ground (ModeMap, SaharaHost's turn on the tracks)
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
 # the core's reasons for TRACKS to climb up (mana_core.decision; "behind" while it looks behind):
@@ -132,7 +133,7 @@ class ModeMap:
         command_mps: float = 0.03,
         still_mps: float = 0.02,
         against_s: float = 0.7,
-        level_rad: float = 0.1,
+        level_rad: float = LEVEL_RAD,
     ):
         self.command_mps = command_mps  # a command back at least this fast is pushing back
         self.still_mps = still_mps  # and a chair moving back slower than this is not moving
@@ -208,7 +209,9 @@ class SaharaHost(Host):
       therefore leaves it standing.
     - From the core's question about stairs down it goes only front first on the tracks, once
       Stair mode is all in: never on wheels and never backwards, until the core asks for wheels
-      with no stop again."""
+      with no stop again.
+    - On the tracks it turns only on level ground: never on a flight, after a stop either, nor
+      while the slope is not known."""
 
     top_speed = WHEELS_TOP
     switch_s = 4.0  # the arms take about 3.5 s: sahara_core.yaml's and depth_node's switch_s
@@ -217,7 +220,8 @@ class SaharaHost(Host):
         super().__init__(Mode.WHEELS)
         self.down = False  # the core has asked about stairs down, or is taking them
         self.climbing = False  # backing on to, or up, a step the core asked for tracks for
-        self.there = DRIVE  # the mode the arms last arrived in
+        self.there: str | None = DRIVE  # the mode the arms last arrived in, None on the way
+        self.told = DRIVE  # the mode SAHARA was last told
 
     def drive(
         self,
@@ -228,12 +232,16 @@ class SaharaHost(Host):
         share: float,
         asked: tuple[float, float] | None,
         asked_at: float,
+        slope: float = math.nan,
     ) -> tuple[float, float]:
         """(forward m/s, turn rad/s). request is (mode, stop, speed_limit, behind, reason) of the
         last drive request, or None, received at received_at. chair is the mode SAHARA was last
         told, share how far its arms are into Stair mode (climb_share). asked is (forward, turn)
-        from whoever drives, at asked_at."""
+        from whoever drives, at asked_at. slope is the ground's (ground_pitch), NaN when not
+        known."""
         on = Mode.TRACKS if chair == STAIR else Mode.WHEELS
+        if chair != self.told:  # told back before the arms arrived: they are not there either
+            self.told, self.there = chair, None
         if self.there != chair and arms_there(chair, share):
             self.there = chair
         mode, stop, limit, behind, reason = request or (on, True, 0.0, False, "")
@@ -250,10 +258,12 @@ class SaharaHost(Host):
         c = self.follow(gate, received_at, now, WATCHDOG_S, asked, asked_at, True)
         forward = c.wheels_mps + c.tracks_mps  # the set that is up has 0
         turn = c.wheels_turn + c.tracks_turn
+        if on == Mode.TRACKS and not abs(slope) < LEVEL_RAD:
+            turn = 0.0  # a turn on a flight slews the tracks across the nosings
         forwards_to_a_step = mode == Mode.TRACKS and on == Mode.WHEELS and not behind
         if self.there != chair:  # the arms are on the way
             return 0.0, 0.0
-        held = not self.climbing and wheels_held(mode, reason, 1.0 if chair == STAIR else share)
+        held = not self.climbing and wheels_held(mode, reason, 1.0 if chair == STAIR else 0.0)
         not_down_so = self.down and (behind or on != Mode.TRACKS)
         if held or forwards_to_a_step or not_down_so:
             return 0.0, turn  # it may still turn on the spot, as after any stop (D3)

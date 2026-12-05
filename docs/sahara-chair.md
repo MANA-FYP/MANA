@@ -171,6 +171,7 @@ The host (`sahara.SaharaHost`) is the simulated chair's gate (`host.Host`: the 0
 | Change of mode | Held still for 4 s and until the arms have arrived (about 3.5 s). SAHARA allows a 0.1 m/s creep there; it is not used |
 | Top speed | 1.0 m/s on wheels, 0.15 m/s on tracks. Reversing on wheels is held to 0.3 m/s, as on the simulated chair |
 | Direction | A request is applied only to a command the way it was decided for |
+| Turning | On the tracks only on level ground: never on a flight, nor while the IMU is quiet |
 | Stairs up | Backwards only. Forward at a step it may only turn |
 | TRACKS for anything but a climb | It stands until Stair mode is all in |
 | Stairs down | Never on wheels and never backwards. After the yes, front first on the tracks, once Stair mode is in |
