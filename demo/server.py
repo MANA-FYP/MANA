@@ -45,6 +45,7 @@ import threading
 import time
 import warnings
 from array import array
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -952,6 +953,7 @@ def stairs_seen(app: web.Application, detections, w: int, h: int, now: float) ->
 ON_THE_FLOOR = {
     "box", "pole", "pillar", "shelf", "cabinet", "backpack", "handbag", "mop", "broom", "bucket",
     "squeegee", "wiper", "plastic bag", "cable", "wet floor sign", "ladder", "cart",
+    "obstacle",  # SANPO's broad class, from the second detector (vision.ALSO_REPORTED)
 }  # fmt: skip
 
 
@@ -1000,7 +1002,9 @@ def obstacles(
     hfov = 2.0 * math.atan((w / 2.0) / focal)
     found = []
     for i, det in enumerate(detections):
-        estimate = vision.to_obstacles([det], w, h, focal_px=focal, hfov_rad=hfov)
+        size = vision.ALSO_SIZED_AS.get(det.label)  # a vehicle of unknown kind: its smallest
+        sized = det if size is None else replace(det, label=size)
+        estimate = vision.to_obstacles([sized], w, h, focal_px=focal, hfov_rad=hfov)
         if not estimate:
             ob = on_the_floor(app, det, w, h, seen)
             if ob is None:
@@ -1506,6 +1510,9 @@ def main(argv=None) -> None:
     also = None
     if a.also_weights and detector is not None:
         also = vision.Detector.load(a.also_weights, a.imgsz)
+    elif a.also_weights:
+        print("--also-weights is left out: it runs beside the detector, and --no-detector is given",
+              file=sys.stderr)  # fmt: skip
     classifier = vision.GroundClassifier.load(a.stairs_model) if a.stairs_model else None
     if a.stairs_seg:
         classifier = vision.StairSegmenter.load(a.stairs_seg)

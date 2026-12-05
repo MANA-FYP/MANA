@@ -46,10 +46,36 @@ from mana_perception.detection import (  # noqa: E402, F401  (re-exported for th
     to_obstacles,
 )
 
-# The SANPO fine-tune's labels said as the demo's own (--also-weights, #381): people and vehicles
-# then have a typical height (OBSTACLE_HEIGHT_M), so they are obstacles with a distance, and its
-# stairs label already matches the stairs rule's.
-ALSO_SAID_AS = {"pedestrian": "person", "vehicle": "car"}
+# What the second detector (--also-weights, #381), the YOLO26n fine-tuned on SANPO
+# (yolo26n_best.pt, release models-yolo26-sanpo-gpu640), may send the core. The thresholds chosen
+# for YOLOE (server.STAIRS_CONFIDENCE, MIN_OBSTACLE_CONFIDENCE) do not hold for it. Its precision
+# on SANPO's near objects (docs/results.md, "The same fine-tune on a GPU, at 640") decides: a
+# class is reported only from the lowest confidence scored there (0.3 or 0.5) at which at least
+# ALSO_MIN_PRECISION of its boxes were right. Below 0.5 most of its boxes would be wrong, each a
+# false slow-down or stop. Its label is then said as the demo's own: (said as, from confidence).
+ALSO_MIN_PRECISION = 0.5
+ALSO_REPORTED = {
+    "pedestrian": ("person", 0.3),  # precision 0.85 at 0.3, 0.91 at 0.5
+    "vehicle": ("vehicle", 0.3),  # 0.81 at 0.3, 0.89 at 0.5; its size: ALSO_SIZED_AS
+    "pole": ("pole", 0.5),  # 0.45 at 0.3 (too low), 0.58 at 0.5
+    # Not scored in docs/results.md. A rider is a person on a bicycle or a motorbike, so it gets a
+    # person's height and width; SANPO's broad "obstacle" stands on the floor (server.ON_THE_FLOOR).
+    # A wrong one can only slow or stop the chair, never undo a stop, so they are reported, from
+    # 0.5 as the pole is, until they are scored.
+    "rider": ("person", 0.5),
+    "obstacle": ("obstacle", 0.5),
+}
+# Every other class is drawn on the dashboard under this mark and never reported: stairs (precision
+# 0.16 at 0.3, 0.23 at 0.5) and doors (0.15, 0.00) above all. A false stairs report would agree
+# with a step the 3D camera sees, and the core would take that step for confirmed stairs: a lone
+# step that stops the chair would become a change to tracks. So no stairs, curb or step from the
+# second detector reaches the core at any confidence. The YOLO26s weights (yolo26s_best.pt) give
+# the same choices: people 0.85, vehicles 0.78, poles 0.44 and 0.59, stairs 0.18 and 0.42.
+SHOWN_ONLY = " (shown only)"
+# A SANPO vehicle may be a car, a bus, a bicycle or a motorbike. Its distance is from the box
+# height of the smallest of them in OBSTACLE_HEIGHT_M (a bicycle, 1.1 m; a car is 1.5 m), so it
+# errs nearer, never farther. Said as a plain obstacle (NAME_CONFIDENCE has no bicycle).
+ALSO_SIZED_AS = {"vehicle": "bicycle"}
 
 
 def box_iou(a: Detection, b: Detection) -> float:
@@ -65,15 +91,17 @@ def box_iou(a: Detection, b: Detection) -> float:
 
 def new_detections(first: list, more: list, iou: float = 0.5) -> list:
     """What a second detector (--also-weights) adds to the first's detections: each of its labels
-    renamed by ALSO_SAID_AS, and a box that overlaps a first box of the same label by at least
-    iou left out, so the same person is not drawn, told and reported twice."""
+    said as the demo's own (ALSO_REPORTED), and a box that overlaps a first box of the same label
+    by at least iou left out, so the same person is not drawn, told and reported twice. A box of
+    a class not in ALSO_REPORTED, or below its confidence there, is marked SHOWN_ONLY: no rule
+    of the server takes that label, so it is drawn and never reported."""
     out = []
     for d in more:
-        label = ALSO_SAID_AS.get(d.label, d.label)
-        d = Detection(label, d.confidence, d.x1, d.y1, d.x2, d.y2)
+        label, least = ALSO_REPORTED.get(d.label, (d.label, math.inf))
         if any(f.label == label and box_iou(f, d) >= iou for f in first):
             continue
-        out.append(d)
+        shown = label if d.confidence >= least else label + SHOWN_ONLY
+        out.append(Detection(shown, d.confidence, d.x1, d.y1, d.x2, d.y2))
     return out
 
 
