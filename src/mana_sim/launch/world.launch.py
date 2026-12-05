@@ -14,6 +14,7 @@
     ros2 launch mana_sim world.launch.py payload_kg:=100  # a rider at the seat
     ros2 launch mana_sim world.launch.py lidar:=3d        # a 16-beam lidar, cut into a level scan
     ros2 launch mana_sim world.launch.py steer:=true      # no driver: go round as the core asks
+    ros2 launch mana_sim world.launch.py chair:=sahara    # the SAHARA wheelchair (sahara_chair)
 
 The launch file sets the model path, starts Gazebo, bridges the chair's topics to ROS 2
 (config/bridge.yaml) and starts the host node, the sensors node, MANA's position and link nodes
@@ -28,22 +29,29 @@ import os
 import shutil
 import tempfile
 
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
+    AppendEnvironmentVariable,
     DeclareLaunchArgument,
     ExecuteProcess,
+    IncludeLaunchDescription,
+    LogInfo,
     OpaqueFunction,
     SetEnvironmentVariable,
     TimerAction,
 )
 from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from mana_sim.frames import BASE, SENSORS, depth_mount
+from mana_sim.frames import BASE, MAP, ODOM, SENSORS, depth_mount
 from mana_sim.payload import MODEL, params_yaml, with_rider
-from mana_sim.world_variants import with_3d_lidar, without_rendering_sensors
+from mana_sim.world_variants import for_sahara, with_3d_lidar, without_rendering_sensors
+
+from mana_sim import sahara
 
 
 def bare_world(world: str) -> str:
@@ -129,7 +137,108 @@ def gazebo(context):
     ]
 
 
-def generate_launch_description():
+# what chair:=sahara has no part for yet: left at anything else, the launch stops
+SIM_CHAIR_ONLY = {
+    "payload_kg": "0",
+    "lidar": "2d",
+    "odom": "ground_truth",
+    "wheel_gain": "1.0",
+    "wheel_gain_from_s": "0.0",
+    "tracker": "none",
+    "steer": "false",
+}
+
+
+def sahara_chair(context):
+    """chair:=sahara: SAHARA with MANA's sensors in the same world (world_variants.for_sahara),
+    through launch/sahara.launch.py with the SAHARA node as its host, and the nodes that serve
+    either chair. The core is started separately, as for the simulated chair, with the parameters
+    written to core_sahara.yaml in this user's folder (config/sahara_core.yaml and where SAHARA's
+    ends and sensors are)."""
+
+    def arg(name: str) -> str:
+        return LaunchConfiguration(name).perform(context)
+
+    for name, usual in SIM_CHAIR_ONLY.items():
+        if arg(name) != usual:
+            raise RuntimeError(f"chair:=sahara has no {name}:={arg(name)} yet")
+    share = get_package_share_directory("mana_sim")
+    world = world_file(arg("world") or os.path.join(share, "worlds", "mana_route.sdf"), share)
+    with open(world) as f:
+        text, (x, y, z, yaw) = for_sahara(f.read())
+    if arg("sensors") == "false":
+        text = without_rendering_sensors(text)
+    folder = os.path.join(tempfile.gettempdir(), f"mana_sim_{os.getuid()}")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, path = tempfile.mkstemp(dir=folder, prefix="sahara_", suffix=".sdf")
+    with os.fdopen(fd, "w") as out:
+        out.write(text)
+    params = os.path.join(folder, "core_sahara.yaml")
+    with open(params, "w") as out:
+        out.write(core_params(share))
+    sim = {"use_sim_time": True}
+
+    def node(executable: str, package: str = "mana_sim", when: bool = True, **more):
+        more.setdefault("parameters", [sim])
+        made = Node(package=package, executable=executable, output="screen", **more)
+        return [made] if when else []
+
+    chair = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(share, "launch", "sahara.launch.py")),
+        launch_arguments={
+            "headless": arg("headless"),
+            "world": path,
+            "x": str(x),
+            "y": str(y),
+            "z": str(z),
+            "yaw": str(yaw),
+            "sensors": arg("sensors"),
+            "core": "false",
+            "asked_topic": "cmd_vel",
+            "stairs_weights": arg("stairs_weights"),
+            "drive": "true",
+            "follow_driver": arg("driver"),
+            "raw_sensors": "true",
+        }.items(),
+    )
+    return [
+        LogInfo(msg=f"chair:=sahara: start the core with --params-file {params}"),
+        AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", os.path.join(share, "models")),
+        chair,
+        # SAHARA's ground truth is odom > base_footprint (its own bridge's tf), and the map is odom
+        *node(
+            "static_transform_publisher",
+            "tf2_ros",
+            arguments=["--frame-id", MAP, "--child-frame-id", ODOM],
+        ),
+        *node(
+            "fault_node",
+            parameters=[{"imu_yaw": float(arg("imu_yaw")), **sim}],
+        ),
+        *node("link_node", "mana_connectivity"),
+        *node("driver_select", when=arg("driver") == "true"),
+        *node("panel_node", when=arg("panel") == "true"),
+        *node(
+            "detector_node",
+            "mana_perception",
+            when=arg("detector") == "true",
+            parameters=[{"weights": arg("weights"), **sim}],
+        ),
+        *node("stub_node", "mana_perception", when=arg("stub") == "true"),
+    ]
+
+
+def core_params(share: str) -> str:
+    """core_node's parameters on SAHARA: config/sahara_core.yaml, with its ends and sensors from
+    config/sahara_mounts.yaml, as one params file."""
+    with open(os.path.join(share, "config", "sahara_core.yaml")) as f:
+        params = yaml.safe_load(f)
+    mounts = sahara.load(os.path.join(share, "config", "sahara_mounts.yaml"))
+    params["mana_core"]["ros__parameters"].update(sahara.core_mount(mounts))
+    return yaml.safe_dump(params)
+
+
+def mana_chair_launch():
     share = get_package_share_directory("mana_sim")
     models = os.path.join(share, "models")
     depth_height_m, depth_pitch_rad = depth_mount()
@@ -399,5 +508,33 @@ def generate_launch_description():
                 parameters=[{"use_sim_time": True}],
                 condition=IfCondition(LaunchConfiguration("stub")),
             ),
+        ]
+    )
+
+
+def generate_launch_description():
+    """chair:=sim, the default: the launch as it was (mana_chair_launch). chair:=sahara:
+    sahara_chair. Both take the same arguments."""
+    actions = mana_chair_launch().entities
+    arguments = [a for a in actions if isinstance(a, DeclareLaunchArgument)]
+    sim_chair = [a for a in actions if not isinstance(a, DeclareLaunchArgument)]
+
+    def start(context):
+        chair = LaunchConfiguration("chair").perform(context)
+        if chair == "sim":
+            return sim_chair
+        if chair == "sahara":
+            return sahara_chair(context)
+        raise RuntimeError(f"chair is sim or sahara, not {chair!r}")
+
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument(
+                "chair",
+                default_value="sim",
+                description="sim: the simulated chair mana_chair; sahara: the SAHARA wheelchair",
+            ),
+            *arguments,
+            OpaqueFunction(function=start),
         ]
     )
