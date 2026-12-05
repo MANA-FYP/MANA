@@ -7,7 +7,7 @@
 <style>
   :root { --go: #22c55e; --slow: #f59e0b; --stop: #ef4444; --ink: #f8fafc; --panel: rgba(15, 23, 42, .72); }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0b1020; color: var(--ink); font: 15px/1.35 system-ui, sans-serif; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #0b1020; color: var(--ink); font: 18px/1.35 system-ui, sans-serif; overflow: hidden; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: grab; }
   #view:active { cursor: grabbing; }
   .panel { position: fixed; background: var(--panel); border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(4px); }
@@ -16,29 +16,42 @@
   #mana { left: 16px; top: 16px; font-size: 22px; font-weight: 800; padding: 14px 20px; border: 0; border-radius: 14px; cursor: pointer; color: #fff; background: var(--go); box-shadow: 0 4px 18px rgba(0,0,0,.4); }
   body.off #mana { background: var(--stop); }
   #mana small { display: block; font-size: 12px; font-weight: 600; opacity: .9; }
-  #decision { left: 50%; top: 16px; transform: translateX(-50%); text-align: center; min-width: 340px; }
-  #state { font-size: 34px; font-weight: 900; letter-spacing: 1px; }
-  #why { font-size: 16px; }
+  #top { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #top .panel { position: static; }
+  #decision { text-align: center; min-width: 520px; max-width: 760px; }
+  #state { font-size: 46px; font-weight: 900; letter-spacing: 1px; }
+  #why { font-size: 24px; font-weight: 600; }
+  #subs { font-size: 22px; margin-top: 6px; display: none; }
   .GO #state { color: var(--go); } .SLOW #state { color: var(--slow); } .STOP #state { color: var(--stop); } .WAIT #state { color: #94a3b8; }
   body.off #decision { opacity: .55; filter: grayscale(1); }
-  #would { display: none; font-size: 13px; }
+  #would { display: none; font-size: 16px; }
   body.off #would { display: block; }
-  #subs { left: 50%; bottom: 140px; transform: translateX(-50%); font-size: 24px; font-weight: 700; text-align: center; max-width: 70vw; display: none; }
-  #side { right: 16px; top: 16px; width: 250px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  #drive { left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 18px; align-items: center; }
+  #caps { display: grid; grid-template-columns: repeat(3, 46px); gap: 5px; }
+  .cap { height: 46px; border-radius: 8px; background: #1e293b; border: 2px solid #475569; color: #94a3b8; font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+  .cap.on { background: #f8fafc; border-color: #f8fafc; color: #0b1020; }
+  .cap.wide { grid-column: span 3; font-size: 16px; }
+  #drivetxt { font-size: 24px; font-weight: 700; }
+  #holdtxt { font-size: 20px; font-weight: 700; color: var(--stop); min-height: 1.35em; }
+  #drive.holds #drivetxt { color: #fca5a5; }
+  #side { right: 16px; top: 16px; width: 280px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
   #side canvas, #side img { width: 100%; min-height: 60px; border-radius: 8px; background: #111827; display: block; }
-  #side .lbl { font-size: 11px; opacity: .8; margin: 2px 2px -4px; }
+  #side .lbl { font-size: 15px; opacity: .8; margin: 2px 2px -4px; }
   #stats { left: 16px; bottom: 16px; min-width: 300px; }
-  #stats b { font-size: 26px; }
+  #stats b { font-size: 30px; }
+  #counts b { font-size: 20px; }
+  #perf { display: none; }
+  body.debug #perf { display: block; }
   .row { display: flex; gap: 14px; flex-wrap: wrap; }
-  .k { opacity: .75; font-size: 12px; }
-  #play { left: 16px; top: 110px; width: 260px; }
-  #play button { margin: 2px 2px; padding: 5px 8px; border-radius: 8px; border: 0; background: #334155; color: var(--ink); cursor: pointer; font-size: 13px; }
+  .k { opacity: .8; font-size: 15px; }
+  #play { left: 16px; top: 120px; width: 270px; }
+  #play button { margin: 2px 2px; padding: 5px 8px; border-radius: 8px; border: 0; background: #334155; color: var(--ink); cursor: pointer; font-size: 15px; }
   #play button:hover { background: #475569; }
   #play input { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--ink); }
-  #help { right: 16px; bottom: 16px; font-size: 12px; width: 250px; display: none; }
+  #help { right: 16px; bottom: 16px; font-size: 15px; width: 280px; display: none; }
   body.help #help { display: block; }
-  #notes { left: 50%; bottom: 200px; transform: translateX(-50%); font-size: 13px; text-align: center; background: none; }
-  #mission { left: 50%; top: 118px; transform: translateX(-50%); font-size: 15px; display: none; text-align: center; }
+  #notes { left: 50%; bottom: 150px; transform: translateX(-50%); font-size: 18px; text-align: center; text-shadow: 0 1px 3px #000; background: none; }
+  #mission { font-size: 18px; display: none; text-align: center; }
   #link { left: 50%; top: 45%; transform: translateX(-50%); font-size: 20px; display: none; }
 </style>
 </head>
@@ -46,11 +59,19 @@
 <img id="view" alt="" draggable="false">
 <div id="off-frame"></div>
 <button id="mana" class="panel" title="M">MANA ON<small>every command goes through MANA</small></button>
-<div id="decision" class="panel WAIT"><div id="state">...</div><div id="why">connecting</div>
-  <div id="would">MANA is OFF: this is what it would do (not connected)</div></div>
-<div id="mission" class="panel"></div>
-<div id="subs" class="panel"></div>
+<div id="top">
+  <div id="decision" class="panel WAIT"><div id="state">...</div><div id="why">connecting</div>
+    <div id="subs"></div>
+    <div id="would">MANA is OFF: this is what it would do (not connected)</div></div>
+  <div id="mission" class="panel"></div>
+</div>
 <div id="notes" class="panel"></div>
+<div id="drive" class="panel">
+  <div id="caps"><div></div><div class="cap" id="cap_W">W</div><div></div>
+    <div class="cap" id="cap_A">A</div><div class="cap" id="cap_S">S</div><div class="cap" id="cap_D">D</div>
+    <div class="cap wide" id="cap_Space">Space</div></div>
+  <div><div id="drivetxt">You: stand still</div><div id="holdtxt"></div></div>
+</div>
 <div id="link" class="panel">Connection lost, trying again...</div>
 <div id="side" class="panel">
   <div class="lbl">Chair's camera</div><img id="front" alt="">
@@ -69,10 +90,10 @@
 </div>
 <div id="stats" class="panel">
   <div class="row"><div><b id="speed">0.00</b> m/s</div><div><b id="floor">-</b></div><div class="k" id="cmode"></div></div>
-  <div class="row k" style="margin-top:4px"><span>MANA stops (when on): <b id="c_stops" style="font-size:15px">0</b></span>
-    <span>people avoided: <b id="c_avoid" style="font-size:15px">0</b></span>
-    <span>people hit: <b id="c_phit" style="font-size:15px">0</b></span>
-    <span>things hit: <b id="c_thit" style="font-size:15px">0</b></span></div>
+  <div class="row k" id="counts" style="margin-top:4px"><span>MANA stops: <b id="c_stops">0</b></span>
+    <span>People avoided: <b id="c_avoid">0</b></span>
+    <span>People hit: <b id="c_phit">0</b></span>
+    <span>Things hit: <b id="c_thit">0</b></span></div>
   <div class="k" id="perf" style="margin-top:4px"></div><div class="k">H: keys and help</div>
 </div>
 <div id="help" class="panel"><b>Keys</b> W A S D or arrows: drive, Shift: faster, Space: stop (also ends "go to")<br>
@@ -80,7 +101,9 @@
   1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go<br>H: hide this help</div>
 <script>
 "use strict";
-if (location.search.includes("k=")) history.replaceState(null, "", location.pathname);  // never leave the key on screen
+const DEBUG = new URLSearchParams(location.search).get("debug") === "1";  // ?debug=1: frame rates and delays
+document.body.classList.toggle("debug", DEBUG);
+if (location.search.includes("k=")) history.replaceState(null, "", location.pathname + (DEBUG ? "?debug=1" : ""));  // never leave the key on screen
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const imgs = { 1: view, 2: $("front"), 3: $("depth") };
@@ -139,7 +162,10 @@ function onText(m) {
   $("why").textContent = d.why + (m.gate_note ? ` (${m.gate_note})` : "");
   $("speed").textContent = m.speed.toFixed(2);
   $("floor").textContent = m.floor;
-  $("cmode").textContent = `mode: ${m.chair_mode || "drive"}`;
+  $("cmode").textContent = m.chair_mode ? `Chair: ${m.chair_mode}` : "";
+  $("drivetxt").textContent = m.drive.text;
+  $("drive").classList.toggle("holds", m.drive.holds);
+  $("holdtxt").textContent = !m.drive.holds ? "" : m.drive.sent.every((v) => Math.abs(v) < 0.005) ? "MANA is holding the chair" : "MANA is holding the chair back";
   const c = m.counters;
   $("c_stops").textContent = c.stops; $("c_avoid").textContent = c.people_avoided;
   $("c_phit").textContent = c.people_hit; $("c_thit").textContent = c.things_hit;
@@ -149,8 +175,8 @@ function onText(m) {
   $("notes").innerHTML = m.notes.map((n) => `<div>${esc(n)}</div>`).join("");
   for (const s of m.spoken) if (s.n > said) {
     said = s.n;
-    const el = $("subs"); el.textContent = (m.mana_on ? "" : "(MANA would say) ") + s.text; el.style.display = "block";
-    clearTimeout(el.hide); el.hide = setTimeout(() => (el.style.display = "none"), 4000);
+    const el = $("subs"); el.textContent = (m.mana_on ? "MANA says: " : "(MANA would say) ") + s.text; el.style.display = "block";
+    clearTimeout(el.hide); el.hide = setTimeout(() => (el.style.display = "none"), 5000);
     if (m.mana_on && s.speak && window.speechSynthesis) {
       if (s.urgent) speechSynthesis.cancel();
       speechSynthesis.speak(new SpeechSynthesisUtterance(s.text));
@@ -196,6 +222,12 @@ function keyAxes() {
   return { t: "keys", fwd: f, turn: t, fast: held.has("ShiftLeft") || held.has("ShiftRight") };
 }
 setInterval(() => send(keyAxes()), 150);  // the server stops the chair if these stop coming
+let spaceDown = false;
+function drawKeys() {  // the keys held, lit (the arrows light W A S D)
+  const on = { W: ["KeyW", "ArrowUp"], A: ["KeyA", "ArrowLeft"], S: ["KeyS", "ArrowDown"], D: ["KeyD", "ArrowRight"] };
+  for (const [k, codes] of Object.entries(on)) $("cap_" + k).classList.toggle("on", codes.some((c) => held.has(c)));
+  $("cap_Space").classList.toggle("on", spaceDown);
+}
 const ACT = { KeyQ: ["mode", "stand"], KeyE: ["mode", "recline"], KeyR: ["mode", "stair"], KeyF: ["mode", "drive"],
   Digit1: ["drop", "person"], Digit2: ["drop", "cable"], Digit3: ["drop", "box"], Digit4: ["drop", "bottle"] };
 document.addEventListener("keydown", (e) => {
@@ -205,13 +237,13 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "KeyX" && !e.repeat) { send({ t: "clear" }); return; }
   if (e.code === "KeyC") { send({ t: "cam", reset: 1 }); return; }
   if (e.code === "KeyH") { document.body.classList.toggle("help"); return; }
-  if (e.code === "Space") { held.clear(); send(keyAxes()); send({ t: "stop" }); e.preventDefault(); return; }
+  if (e.code === "Space") { held.clear(); spaceDown = true; drawKeys(); send(keyAxes()); send({ t: "stop" }); e.preventDefault(); return; }
   const a = ACT[e.code];
   if (a && !e.repeat) { send(a[0] === "mode" ? { t: "mode", mode: a[1] } : { t: "drop", what: a[1] }); return; }
-  if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) { held.add(e.code); send(keyAxes()); e.preventDefault(); }
+  if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) { held.add(e.code); drawKeys(); send(keyAxes()); e.preventDefault(); }
 });
-document.addEventListener("keyup", (e) => { held.delete(e.code); send(keyAxes()); });
-window.addEventListener("blur", () => { held.clear(); send(keyAxes()); });
+document.addEventListener("keyup", (e) => { held.delete(e.code); if (e.code === "Space") spaceDown = false; drawKeys(); send(keyAxes()); });
+window.addEventListener("blur", () => { held.clear(); spaceDown = false; drawKeys(); send(keyAxes()); });
 $("dest").addEventListener("keydown", (e) => {
   if (e.code === "Enter") { send({ t: "goto", name: e.target.value }); e.target.blur(); }
   if (e.code === "Escape") e.target.blur();

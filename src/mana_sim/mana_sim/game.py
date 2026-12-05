@@ -40,6 +40,53 @@ def chair_command(
     return driver
 
 
+def _says(cmd: tuple[float, float]) -> str:
+    v, w = cmd
+    out = f"{'forward' if v > 0 else 'back'} {abs(v):.2f} m/s" if abs(v) >= 0.005 else "0.00 m/s"
+    return out + (f", turn {'left' if w > 0 else 'right'}" if abs(w) >= 0.05 else "")
+
+
+def drive_line(
+    asked: tuple[float, float], sent: tuple[float, float], mana_on: bool
+) -> tuple[str, bool]:
+    """The HUD's drive line: what the player (or "go to") asks for and what MANA lets through to
+    the chair, and whether MANA holds back some of the speed or the turn asked for."""
+    you = _says(asked) if any(abs(c) >= 0.005 for c in asked) else "stand still"
+    if not mana_on:
+        return f"You: {you} · MANA off: it all goes to the chair", False
+    holds = any(
+        abs(a) > 0.05 and (a * s < 0 or abs(s) < abs(a) - 0.05)
+        for a, s in zip(asked, sent, strict=True)
+    )
+    return f"You: {you} · MANA lets: {_says(sent)}", holds
+
+
+def key_letters(fwd: float, turn: float, fast: bool) -> str:
+    """The driving keys held, as letters (the arrows count as W A S D): 'W+A+Shift'."""
+    move = "W" if fwd > 0 else "S" if fwd < 0 else ""
+    side = "A" if turn > 0 else "D" if turn < 0 else ""
+    return "+".join(k for k in (move, side, "Shift" if fast else "") if k)
+
+
+CHAIR_MODES = {
+    "DRIVE": "on wheels",
+    "STAND": "standing up",
+    "RECLINE": "reclined",
+    "FOLDED": "folded",
+    "STAIR": "on its tracks (stair mode)",
+    "PARTIAL-STAIR": "tracks coming down",
+    "MOVING": "seat moving",
+    "LOCKED": "locked",
+}
+
+
+def chair_mode_text(status: str) -> str:
+    """sahara_controller's status ('DRIVE  forward=+0.0 side=+0.0': the mode, then the seat
+    joystick's tilt, which is not the drive command) in plain words."""
+    mode = status.split()[0] if status.split() else ""
+    return CHAIR_MODES.get(mode, mode.lower())
+
+
 @dataclass(frozen=True)
 class Decision:
     state: str  # GO, SLOW, STOP, or WAIT (no drive request from MANA yet)
@@ -198,41 +245,60 @@ def in_path(pose: tuple, px: float, py: float, reach: float = 3.5, half: float =
     return 0.0 < along <= reach and abs(-dx * math.sin(h) + dy * math.cos(h)) <= half
 
 
+def passed(pose: tuple, start: tuple, was: tuple, now: tuple, side: float = 3.0) -> bool:
+    """Whether the chair (pose x, y, heading) has passed a person: along the way it faced when
+    MANA stopped or slowed for them (start: the chair's x, y, heading then; was: the person's
+    x, y then), it has moved forward at least as far as where they were, and they are now level
+    with or behind it, within side m to either side. Turning on the spot passes no one, nor does
+    a person walking round a chair that stands."""
+    x0, y0, h = start
+    c, s = math.cos(h), math.sin(h)
+    moved = (pose[0] - x0) * c + (pose[1] - y0) * s
+    dx, dy = now[0] - pose[0], now[1] - pose[1]
+    far = moved >= (was[0] - x0) * c + (was[1] - y0) * s
+    return far and dx * c + dy * s <= 0.0 and abs(-dx * s + dy * c) <= side
+
+
 @dataclass
 class Counters:
-    """MANA's stops, the people it stopped or slowed for without the chair touching them, and
-    the contacts (anything the chair's footprint touched: people and dropped objects)."""
+    """MANA's stops, the people it stopped or slowed for and the chair then passed without
+    touching them, and the contacts (anything the chair's footprint touched: people and dropped
+    objects). A stop already going on when the counting starts (one from the set-up of a scene)
+    is not counted."""
 
     stops: int = 0
     people_avoided: int = 0
     people_hit: int = 0
     things_hit: int = 0
-    _stopped: bool = False
-    _event: bool = False  # a stop or slow for a person in the path is going on
-    _event_hit: bool = False
+    _stopped: bool = True
+    _watch: dict = field(default_factory=dict)  # person: (chair pose, their x, y) at the stop
     _touching: set = field(default_factory=set)
+    _touched: set = field(default_factory=set)  # everything touched since the counting began
 
-    def update(self, stop: bool, slow: bool, person_ahead: bool, touching: dict) -> None:
-        """stop/slow: MANA's request now; person_ahead: a person in the path; touching:
-        {id: kind} of what the footprint touches now: 'person', 'walked into' (a person who
-        walked into the chair standing still: not counted) or a dropped thing's kind."""
+    def update(self, stop: bool, slow: bool, pose: tuple, people: dict, touching: dict) -> None:
+        """stop/slow: MANA's request now; pose: the chair's (x, y, heading); people: {id: (x, y)}
+        on this floor; touching: {id: kind} of what the footprint touches now: 'person', 'walked
+        into' (a person who walked into the chair standing still: not counted) or a dropped
+        thing's kind."""
         if stop and not self._stopped:
             self.stops += 1
         self._stopped = stop
-        new = set(touching) - self._touching
-        for k in new:
+        for k in set(touching) - self._touching:
             if touching[k] == "person":
                 self.people_hit += 1
-                self._event_hit = True
             elif touching[k] != "walked into":
                 self.things_hit += 1
+            self._watch.pop(k, None)  # touched (also walked into): never avoided
         self._touching = set(touching)
-        if (stop or slow) and person_ahead and not self._event:
-            self._event, self._event_hit = True, False
-        elif self._event and not (stop or slow) and not person_ahead:
-            if not self._event_hit:
+        self._touched |= self._touching
+        if stop or slow:
+            for k, (px, py) in people.items():
+                if k not in self._watch and k not in self._touched and in_path(pose, px, py):
+                    self._watch[k] = (tuple(pose[:3]), (px, py))
+        for k, (start, was) in list(self._watch.items()):
+            if k in people and passed(pose, start, was, people[k]):
                 self.people_avoided += 1
-            self._event = False
+                del self._watch[k]
 
     def as_dict(self) -> dict:
         return {k: v for k, v in vars(self).items() if not k.startswith("_")}

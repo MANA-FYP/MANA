@@ -88,18 +88,128 @@ def test_contacts_and_the_path_ahead():
 
 def test_counters():
     c = g.Counters()
-    c.update(False, False, False, {})
-    c.update(True, False, True, {})  # MANA stops for a person
-    c.update(True, False, True, {})
-    c.update(False, False, False, {})  # gone round: avoided
+    me, person = (0.0, 0.0, 0.0), {"p0": (3.0, 0.0)}
+    c.update(False, False, me, person, {})
+    c.update(True, False, me, person, {})  # MANA stops for a person
+    c.update(True, False, me, person, {})
+    c.update(False, False, (3.2, -1.0, 0.0), person, {})  # gone round them: avoided
     assert c.as_dict() == {"stops": 1, "people_avoided": 1, "people_hit": 0, "things_hit": 0}
-    c.update(True, False, True, {})
-    c.update(False, False, True, {"p1": "person"})  # driven into anyway (MANA off)
-    c.update(False, False, False, {"p1": "person"})  # still touching: counted once
-    c.update(False, False, False, {"b1": "box"})
-    c.update(False, False, False, {"w1": "walked into"})
-    c.update(False, False, False, {})
+    c.update(True, False, me, {}, {})
+    c.update(False, False, me, {}, {"p1": "person"})  # driven into anyway (MANA off)
+    c.update(False, False, me, {}, {"p1": "person"})  # still touching: counted once
+    c.update(False, False, me, {}, {"b1": "box"})
+    c.update(False, False, me, {}, {"w1": "walked into"})
+    c.update(False, False, me, {}, {})
     assert c.as_dict() == {"stops": 2, "people_avoided": 1, "people_hit": 1, "things_hit": 1}
+
+
+def test_a_person_counts_as_avoided_only_once_the_chair_has_passed_them():
+    c = g.Counters()
+    person = {"p": (3.0, 0.0)}
+    c.update(True, False, (0.5, 0.0, 0.0), person, {})  # MANA stops 2.5 m short
+    c.update(False, False, (0.5, 0.0, -0.6), person, {})  # turned right: GO, out of the path
+    c.update(False, False, (2.0, -1.0, -0.6), person, {})  # going round, still short of them
+    assert c.people_avoided == 0
+    c.update(False, False, (3.1, -1.0, 0.0), person, {})  # level with them and beyond
+    c.update(False, False, (4.0, -1.0, 0.0), person, {})
+    assert c.people_avoided == 1
+
+
+def test_turning_away_on_the_spot_is_not_passing_a_person():
+    c = g.Counters()
+    person = {"p": (2.0, 0.0)}
+    c.update(True, False, (0.0, 0.0, 0.0), person, {})
+    c.update(False, False, (0.0, 0.0, math.pi), person, {})  # turned round: they are behind
+    c.update(False, False, (-3.0, 0.0, math.pi), person, {})  # and driven away
+    assert c.people_avoided == 0
+
+
+def test_a_person_stopped_for_and_then_hit_is_not_avoided():
+    c = g.Counters()
+    person = {"p": (1.0, 0.0)}
+    c.update(True, False, (0.0, 0.0, 0.0), person, {})
+    c.update(False, False, (0.3, 0.0, 0.0), person, {"p": "person"})
+    c.update(False, False, (1.5, 0.0, 0.0), person, {})
+    assert (c.people_hit, c.people_avoided) == (1, 0)
+
+
+def test_a_person_walking_round_a_chair_that_never_moved_is_not_avoided():
+    c = g.Counters()  # review #396, 1: the chair stands, the person walks round behind it
+    c.update(True, False, (0.0, 0.0, 0.0), {"p": (2.0, 0.0)}, {})
+    c.update(False, False, (0.0, 0.0, 0.0), {"p": (-1.0, 1.5)}, {})
+    assert c.people_avoided == 0
+    c.update(False, False, (0.5, 0.0, 0.0), {"p": (-1.0, 1.5)}, {})  # moved, but not to x 2
+    assert c.people_avoided == 0
+
+
+def test_anyone_touched_is_never_avoided():
+    c = g.Counters()  # review #396, 2: touch, back off, stop again, drive past
+    p = {"p": (1.0, 0.0)}
+    c.update(True, False, (0.0, 0.0, 0.0), p, {})
+    c.update(False, False, (0.3, 0.0, 0.0), p, {"p": "person"})
+    c.update(False, False, (-0.5, 0.0, 0.0), p, {})
+    c.update(True, False, (-0.5, 0.0, 0.0), p, {})
+    c.update(False, False, (1.5, -1.0, 0.0), p, {})
+    assert (c.people_hit, c.people_avoided) == (1, 0)
+    c = g.Counters()  # a walker who walked into the standing chair, then the chair drives on
+    w = {"w": (0.6, 0.0)}
+    c.update(True, False, (0.0, 0.0, 0.0), {"w": (1.0, 0.0)}, {})
+    c.update(True, False, (0.0, 0.0, 0.0), w, {"w": "walked into"})
+    c.update(False, False, (0.0, 0.0, 0.0), w, {})
+    c.update(False, False, (1.5, -1.0, 0.0), w, {})
+    assert (c.people_hit, c.people_avoided) == (0, 0)
+
+
+def test_a_stop_already_going_on_when_counting_starts_is_not_counted():
+    c = g.Counters()  # a new drive while MANA still holds the chair for something in the set-up
+    c.update(True, False, (0.0, 0.0, 0.0), {}, {})
+    assert c.stops == 0
+    c.update(False, False, (0.0, 0.0, 0.0), {}, {})
+    c.update(True, False, (0.0, 0.0, 0.0), {}, {})
+    assert c.stops == 1
+
+
+def test_the_drive_line_says_what_the_player_asks_and_what_mana_lets_through():
+    assert g.drive_line((0.6, 0.0), (0.0, 0.0), True) == (
+        "You: forward 0.60 m/s · MANA lets: 0.00 m/s",
+        True,
+    )
+    assert g.drive_line((0.6, 0.8), (0.3, 0.8), True) == (
+        "You: forward 0.60 m/s, turn left · MANA lets: forward 0.30 m/s, turn left",
+        True,
+    )
+    assert g.drive_line((0.6, 0.0), (0.6, 0.0), True)[1] is False
+    assert g.drive_line((0.0, 0.0), (0.0, 0.0), True) == (
+        "You: stand still · MANA lets: 0.00 m/s",
+        False,
+    )
+    assert g.drive_line((-0.3, -0.8), (0.0, -0.8), True) == (
+        "You: back 0.30 m/s, turn right · MANA lets: 0.00 m/s, turn right",
+        True,
+    )
+    assert g.drive_line((0.6, 0.0), (0.6, 0.0), False) == (
+        "You: forward 0.60 m/s · MANA off: it all goes to the chair",
+        False,
+    )
+
+
+def test_a_turn_mana_holds_back_counts_as_holding():
+    # review #396, 4: only a turn asked for, MANA lets none of it through
+    assert g.drive_line((0.0, 0.8), (0.0, 0.0), True) == (
+        "You: 0.00 m/s, turn left \u00b7 MANA lets: 0.00 m/s",
+        True,
+    )
+    assert g.drive_line((0.0, 0.8), (0.0, 0.8), True)[1] is False
+
+
+def test_keys_and_the_chair_mode_in_plain_words():
+    assert g.key_letters(1.0, 0.0, False) == "W"
+    assert g.key_letters(-1.0, -1.0, True) == "S+D+Shift"
+    assert g.key_letters(0.0, 1.0, False) == "A" and g.key_letters(0.0, 0.0, False) == ""
+    # sahara_controller's status: the mode, then the seat joystick's tilt (not the drive command)
+    assert g.chair_mode_text("DRIVE  forward=+0.0 side=+0.0") == "on wheels"
+    assert g.chair_mode_text("STAIR  forward=+0.0 side=+0.0") == "on its tracks (stair mode)"
+    assert g.chair_mode_text("") == ""
 
 
 def test_levels_missions_and_names():

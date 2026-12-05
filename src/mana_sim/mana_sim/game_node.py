@@ -58,6 +58,7 @@ CHASE, FRONT, DEPTH = 1, 2, 3
 WINDOW = 6  # frames sent to a page and not yet shown there (3 kept the video near 10 fps)
 KEYS_QUIET_S = 0.6  # no keys from the page for this long: stand still and end "go to"
 GATE_SILENT_S = 0.5  # MANA on and nothing from the gate for this long: stand still
+NOTE_S = 6.0  # a note stays on the page this long
 
 
 def _quat(roll: float, pitch: float, yaw: float) -> tuple:
@@ -182,6 +183,7 @@ class Game(Node):
         self.chase_hz = p("chase_hz", 30).value
         self.quality = p("jpeg_quality", 60).value
         self.start = p("start", "plaza").value
+        log_file = p("log_file", "").value
 
         self.levels, self.dests, self.grids, self.ginfo = load_maps(self.maps)
         self.walkers = cw.build().walkers
@@ -204,7 +206,10 @@ class Game(Node):
         self.drv = (0.0, 0.0)  # the driver's command (keys or "go to"), last tick
         self.spoken: list[dict] = []
         self.spoken_n = 0
-        self.notes: list[str] = []
+        self.notes: list[tuple[float, str]] = []  # (wall time, text)
+        self.key_text = ""  # the driving keys held, as letters
+        self.log_lock = threading.Lock()
+        self.drive_log = open(log_file, "a", buffering=1, encoding="utf-8") if log_file else None
         self.counters = g.Counters()
         self.score_from = 0.0  # nothing is counted before this (wall) time: just after a start
         self.orbit = g.Orbit()
@@ -254,6 +259,7 @@ class Game(Node):
             daemon=True,
         ).start()
         self.sync_orbit()
+        self.write_log(event="game started", start=self.start)
 
     def call(self, service: str, req, timeout_ms: int = 3000) -> bool:
         """A Gazebo service call (Boolean answer), made by gz_worker; blocks this thread only."""
@@ -337,10 +343,27 @@ class Game(Node):
         self.sent = cmd
         self.chair_pub.publish(Twist(linear=Vector3(x=cmd[0]), angular=Vector3(z=cmd[1])))
 
-    def note(self, text: str) -> None:
-        self.notes.append(text)
+    def note(self, text: str, **extra) -> None:
+        self.notes.append((time.time(), text))
         del self.notes[:-5]
         self.get_logger().info(text)
+        self.write_log(event=text, **extra)
+
+    def shown_notes(self) -> list[str]:
+        return [n for t, n in self.notes if time.time() - t < NOTE_S]
+
+    def write_log(self, **rec) -> None:
+        """A line of the log_file (JSON): the wall and simulated time, then rec."""
+        if self.drive_log:
+            line = json.dumps({"t": round(time.time(), 3), "sim": round(self.sim_t, 3), **rec})
+            with self.log_lock:
+                self.drive_log.write(line + "\n")
+
+    def fresh_request(self):
+        return self.request if time.time() - self.request_at < 1.0 else None
+
+    def fresh_gate(self):
+        return self.gate_out if time.time() - self.gate_at <= GATE_SILENT_S else None
 
     def cancel_goto(self, why: str) -> None:
         with self.nav:
@@ -352,7 +375,8 @@ class Game(Node):
         fwd, turn, fast, at = self.keys
         quiet = time.time() - at > KEYS_QUIET_S  # the page went quiet or closed: stand still
         if quiet:
-            fwd, turn = 0.0, 0.0
+            fwd, turn, fast = 0.0, 0.0, False
+        self.key_text = g.key_letters(fwd, turn, fast)
         with self.nav:
             if quiet or fwd or turn:  # a key takes over from "go to"
                 self.cancel_goto("The page went quiet" if quiet else "Manual driving")
@@ -368,34 +392,52 @@ class Game(Node):
     def route(self) -> None:
         """The chair's command (game.chair_command): MANA's gate output with MANA on (zero once
         the gate is silent), the driver's command with MANA off."""
-        gate = self.gate_out if time.time() - self.gate_at <= GATE_SILENT_S else None
-        self.send_chair(g.chair_command(self.mana_on, self.drv, gate))
+        self.send_chair(g.chair_command(self.mana_on, self.drv, self.fresh_gate()))
 
     def tick(self) -> None:
         self.drv = drv = self.driver()
         self.driver_pub.publish(Twist(linear=Vector3(x=drv[0]), angular=Vector3(z=drv[1])))
         self.route()
         self.score()
+        if self.drive_log:  # every tick: what the player asked, what MANA let through, the keys
+            d = self.drive_state()
+            del d["text"]
+            state = g.decision(self.fresh_request()).state
+            self.write_log(mana=self.mana_on, decision=state, speed=round(self.speed, 3), **d)
+
+    def drive_state(self) -> dict:
+        """The keys held, the driver's command (keys or "go to"), the gate's latest output (None
+        when it is silent), what the chair was sent, and the HUD's line for them."""
+        text, holds = g.drive_line(self.drv, self.sent, self.mana_on)
+        gate = self.fresh_gate()
+        return {
+            "keys": self.key_text,
+            "goto": bool(self.path),
+            "asked": [round(v, 2) for v in self.drv],
+            "gate": [round(v, 2) for v in gate] if gate else None,
+            "sent": [round(v, 2) for v in self.sent],
+            "text": text,
+            "holds": holds,
+        }
 
     def score(self) -> None:
         if not self.pose or time.time() < self.score_from:
             return
         x, y, z, h, _ = self.pose
         lvl = g.level_of(z, self.levels)
-        touching, person_ahead = {}, False
-        for name, (px, py) in self.people(lvl):
+        touching, people = {}, dict(self.people(lvl))
+        for name, (px, py) in people.items():
             if g.touches((x, y, h), self.fp, px, py, 0.25):
                 # a walker walking into the chair (standing, or from behind) is not its doing
                 touching[name] = g.contact_kind((x, y, h), self.speed, px, py)
-            person_ahead |= g.in_path((x, y, h), px, py)
         for name, (kind, px, py, plvl) in list(self.drops.items()):
             if plvl == lvl and g.touches((x, y, h), self.fp, px, py, g.DROP_RADIUS_M[kind]):
                 touching[name] = kind
-        req = self.request if time.time() - self.request_at < 1.0 else None
+        req = self.fresh_request()
         on = self.mana_on  # with MANA off its stops are not counted: they do not happen
         stop = bool(on and req and (req[0] or req[3] == 1))
         slow = bool(on and req and req[1] < 0.6)
-        self.counters.update(stop, slow, person_ahead, touching)
+        self.counters.update(stop, slow, (x, y, h), people, touching)
         if self.mission and self.mission[2] is None:
             m = g.MISSIONS[self.mission[0]]
             why = req[2] if req and req[0] and self.mana_on else ""
@@ -434,7 +476,8 @@ class Game(Node):
             req.pose.CopyFrom(_pose(px, py, fz + (0.0 if kind == "box" else 0.02), yaw=h))
         if self.call(f"/world/{self.world}/create", req):
             self.drops[name] = (kind, px, py, lvl)
-            self.note(f"Dropped a {kind} {g.DROP_AHEAD_M[kind]:.1f} m ahead")
+            self.note(f"Dropped a {kind} {g.DROP_AHEAD_M[kind]:.1f} m ahead",
+                      at=[round(px, 2), round(py, 2)], level=lvl)  # fmt: skip
         else:
             self.note(f"Could not drop a {kind}")
 
@@ -465,12 +508,13 @@ class Game(Node):
         p = _pose(x, y, z + 0.05, yaw=yaw)
         p.name = self.robot
         ok = self.call(f"/world/{self.world}/set_pose", p)
-        self.note(f"Moved to {where}" if ok else f"Could not move to {where}")
+        if not ok:
+            self.note(f"Could not move to {where}")
         return ok
 
     def set_mode(self, want: str) -> None:
         pitch = self.pose[4] if self.pose else 0.0
-        req = self.request if time.time() - self.request_at < 1.0 else None
+        req = self.fresh_request()
         ok, why = g.mode_allowed(want, self.speed, pitch, req)
         if self.mana_on and not ok:
             self.note(f"MANA: no {want} mode now: {why}")
@@ -510,8 +554,7 @@ class Game(Node):
     # ---- the state for the page
 
     def state(self) -> dict:
-        req = self.request if time.time() - self.request_at < 1.0 else None
-        d = g.decision(req)
+        d = g.decision(self.fresh_request())
         x, y, z, h, pitch = self.pose or (0.0, 0.0, 0.0, 0.0, 0.0)
         lvl = g.level_of(z, self.levels)
         near = [(round(px, 2), round(py, 2)) for _, (px, py) in self.people(lvl)
@@ -541,9 +584,10 @@ class Game(Node):
             "decision": {"state": d.state, "percent": d.percent, "why": d.why},
             "gate_note": self.gate_note,
             "mobility": self.mobility,
-            "chair_mode": self.chair_mode,
+            "chair_mode": g.chair_mode_text(self.chair_mode),
+            "drive": self.drive_state(),
             "spoken": self.spoken[-4:],
-            "notes": self.notes[-3:],
+            "notes": self.shown_notes()[-3:],
             "counters": self.counters.as_dict(),
             "people": near,
             "drops": [
@@ -562,6 +606,14 @@ class Game(Node):
     @staticmethod
     def median(v: list) -> float | None:
         return round(float(np.median(v)), 1) if v else None
+
+    def new_scene(self) -> None:
+        """A start point or a mission: a new drive. The notes of the set-up go, the counters
+        start from zero (a stop already going on is not counted), and nothing is counted for a
+        second, once the chair is there (the odometry may still give the pose from before)."""
+        self.notes = []
+        self.counters, self.score_from = g.Counters(), time.time() + 1.0
+        self.write_log(event="new scene: notes cleared, counters from zero")
 
     def on_page(self, m: dict) -> None:
         t = m.get("t")
@@ -584,14 +636,16 @@ class Game(Node):
             self.drop(str(m.get("what")))
         elif t == "clear":
             self.clear_drops()
-        elif t == "start":  # a new drive: the counters from zero, once the chair is there
-            self.teleport(str(m.get("where")))
-            self.counters, self.score_from = g.Counters(), time.time() + 1.0
+        elif t == "start":  # the new scene once the chair is there; a failed move keeps the old
+            where = str(m.get("where"))
+            if self.teleport(where):
+                self.new_scene()
+                self.note(f"Moved to {where}")
         elif t == "mission":
             mid = str(m.get("id"))
             if mid in g.MISSIONS and self.teleport(g.MISSIONS[mid].start):
+                self.new_scene()
                 self.mission = (mid, time.time(), None)
-                self.counters = g.Counters()
                 self.note(f"Mission: {g.MISSIONS[mid].title}. {g.MISSIONS[mid].hint}")
         elif t == "goto":
             self.go_to(str(m.get("name", "")))

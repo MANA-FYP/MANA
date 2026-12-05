@@ -145,6 +145,7 @@ def nodes(context):
                 "chase_height": int(a["chase_height"]),
                 "chase_hz": int(a["chase_hz"]),
                 "jpeg_quality": int(a["jpeg_quality"]),
+                "log_file": a["log_file"],
             }
         ],
         remappings=[("gate_out", "/mana/cmd_vel"), ("sahara/mode", "/sahara/mode"),
@@ -210,6 +211,7 @@ ARGS = {
     "chase_height": ("450", "the chase view's height in pixels"),
     "chase_hz": ("30", "the chase view's frames per second of simulated time"),
     "jpeg_quality": ("60", "JPEG quality of the frames sent to the page (85 for recordings)"),
+    "log_file": ("", "a JSON-lines file (appended): keys, commands and set-up actions, every tick"),
 }
 
 
