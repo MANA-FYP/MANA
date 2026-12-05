@@ -569,12 +569,26 @@ class FlightMemory:
     ledge is in the blind zone it can pass for the top of that flight (review of #309). So a drop
     at 0 m is read as the top of a flight only within max_age_s and max_frames of stairs down,
     with a riser for a first step: read ahead, or a drop at 0 m read so in turn, as the chair
-    goes on over the top. A ledge approached from a drop stays a drop."""
+    goes on over the top. A ledge approached from a drop stays a drop.
+
+    A kerb ramp needs the same memory the other way up (#382): watched in it reads RAMP, but
+    once its foot goes under the camera the rise still in view meets the chair's level inside
+    the blind zone and reads as an edge, CURB at 0 m, and the chair would stop on the ramp it
+    was asked to climb. So a curb at 0 m within ramp_age_s and ramp_frames_max of a ramp read
+    with its foot within ramp_near_m is read as that ramp, at 0 m. A real curb reads CURB from
+    every distance and a slope too steep for a ramp reads an edge from afar, so neither ever
+    opens this memory; and read_ground calls nothing taller than curb_max_m a curb, so what the
+    memory can take for a ramp is bounded by that."""
 
     max_age_s: float = 1.0
     max_frames: int = 10
     down_at_s: float = -math.inf  # when stairs down were last read
     frames: int = 0  # frames read since
+    ramp_near_m: float = 1.2  # a ramp whose foot was this near opens the ramp memory
+    ramp_age_s: float = 6.0  # and it lasts this long: the foot crosses the blind zone at a crawl
+    ramp_frames_max: int = 24
+    ramp_at_s: float = -math.inf  # when such a ramp was last read
+    ramp_frames: int = 0
 
     def read(
         self,
@@ -590,9 +604,18 @@ class FlightMemory:
         r = read_ground(
             depth, cam, settings, chair_pitch_rad, after_climb, recent, pitch_rate_rad_s
         )
+        ramp_recent = (
+            0.0 <= now_s - self.ramp_at_s <= self.ramp_age_s
+            and self.ramp_frames < self.ramp_frames_max
+        )
         self.frames += 1
+        self.ramp_frames += 1
         if r.ground == STAIRS_DOWN and r.step_height_m <= settings.riser_max_m:
             self.down_at_s, self.frames = now_s, 0
+        if r.ground == RAMP and r.distance_m <= self.ramp_near_m:
+            self.ramp_at_s, self.ramp_frames = now_s, 0
+        elif ramp_recent and r.ground == CURB and r.distance_m == 0.0:
+            r = replace(r, ground=RAMP, step_height_m=math.nan)
         return r
 
 
