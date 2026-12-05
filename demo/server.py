@@ -1468,7 +1468,8 @@ def main(argv=None) -> None:
                    help="also say what is ahead, for a smart cane or glasses host")  # fmt: skip
     p.add_argument("--source", choices=("phone", "sim"), default="phone",
                    help="phone: a real phone; sim: Gazebo's sensors sent as a phone's messages "
-                        "(demo/ros_source.py; ROS 2 sourced)")  # fmt: skip
+                        "(demo/ros_source.py), with core_node deciding (demo/ros_core.py); "
+                        "needs the built workspace sourced")  # fmt: skip
     p.add_argument("--sim-mic", default="laptop", metavar="laptop|off|WAV",
                    help="with --source sim: the laptop's microphone (read only with --kws, "
                         "--vosk-model or --sounds), off, or a WAV file played instead")  # fmt: skip
@@ -1554,10 +1555,13 @@ def main(argv=None) -> None:
     for name, on in models_status(app).items():
         print(f"model {name}: {'loaded' if on else 'not available'}")
     if a.source == "sim":
+        from demo import ros_core
+
         to = "127.0.0.1" if host in ("0.0.0.0", "127.0.0.1") else host
         scheme_ws = "wss" if a.https else "ws"
         ros_source.attach(app, f"{scheme_ws}://{to}:{a.port}/ws/phone", key, a.sim_mic)
-        print("source: the simulation's sensors (do not connect a phone as well)")
+        ros_core.attach(app)  # the reports go to core_node, which decides (#380)
+        print("source: the simulation's sensors (a phone is refused); core_node decides")
     web.run_app(app, host=host, port=a.port, ssl_context=ssl_context, print=None)
 
 
