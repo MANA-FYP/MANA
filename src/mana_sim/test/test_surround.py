@@ -65,7 +65,7 @@ def test_something_in_the_path_is_told_from_the_front():
 def test_a_person_alongside_is_close_beside_and_one_further_out_is_nothing():
     # the warehouse: people passed 2 cm from the robot's side were out of the front camera's view
     r = sr.report(person(-0.1, 0.37 + 0.02 + 0.2), FP)
-    assert (r.distance_m, r.label) == (0.0, sr.CLOSE_BESIDE) and r.bearing_rad > 0
+    assert (r.distance_m, r.label) == (0.0, sr.BESIDE) and r.bearing_rad > 0
     assert sr.report(person(-0.1, -(0.37 + 0.5 + 0.2)), FP) == sr.NOTHING
 
 

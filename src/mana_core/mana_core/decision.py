@@ -143,7 +143,7 @@ NARROW_PASSAGE = "narrow passage"
 # a return alongside the device, between its back and its front, within a hand of its side (a
 # person the device is passing): only SURROUND sees there. It slows the device and never stops it,
 # as a narrow passage does; what would be touched is the adapter's to hold (mana_sim surround.hold).
-# Not BESIDE below, which stops: this one is beside the path, that one in the way of a turn
+# Not BESIDE below, which is in the way of a turn and stops the device
 CLOSE_BESIDE = "close beside"
 PASSING = (NARROW_PASSAGE, CLOSE_BESIDE)  # beside the path: slow for, never stop
 BESIDE_SLOW = "Something close beside, slowing down"

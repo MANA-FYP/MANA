@@ -10,7 +10,7 @@ Cameras on the sides, the front corners, the back and low at the front fill that
   ground), from the camera's mount on the robot;
 - report(): what the core is told (source SURROUND, distances from the front): the nearest thing
   in the path as wide as the footprint and a margin each side; else something alongside, within
-  beside_m of a side (CLOSE_BESIDE: slow, never stop); else something just outside the path ahead
+  beside_m of a side (BESIDE: slow, never stop); else something just outside the path ahead
   (NARROW_PASSAGE: slow);
 - hold(): the gate's check of the driver's command before it is sent: the footprint, carried along
   the commanded arc for horizon_s, must not come within margin_m of a point it is not already that
@@ -23,9 +23,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-CLOSE_BESIDE = (
-    "close beside"  # mana_core.decision.CLOSE_BESIDE, kept here so the module needs no ROS
-)
+BESIDE = "close beside"  # mana_core.decision.CLOSE_BESIDE, kept here so the module needs no ROS
 NARROW_PASSAGE = "narrow passage"
 
 
@@ -85,7 +83,7 @@ DEFAULTS = Settings()
 @dataclass(frozen=True)
 class Report:
     """For the core (ObstacleReport, source SURROUND): distance from the front (0 alongside, inf
-    with nothing near), bearing (left positive) and label ("" in the path, CLOSE_BESIDE, or
+    with nothing near), bearing (left positive) and label ("" in the path, BESIDE, or
     NARROW_PASSAGE)."""
 
     distance_m: float
@@ -186,7 +184,7 @@ def report(xy: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> Report:
     passing = (ahead >= 0.0) & (ahead <= st.passage_ahead_m) & (side <= st.beside_m)
     return (
         nearest(in_path, "")
-        or nearest(along, CLOSE_BESIDE, along=True)
+        or nearest(along, BESIDE, along=True)
         or nearest(passing & ~in_path, NARROW_PASSAGE)
         or NOTHING
     )
@@ -194,7 +192,7 @@ def report(xy: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> Report:
 
 def beside_narrow(clusters, fp: Footprint, st: Settings = DEFAULTS) -> Report:
     """The nearest free-standing thing no wider than a person (clusters: (x, y, radius) in the
-    base frame) within person_beside_m of a side, along the robot (CLOSE_BESIDE, at 0) or just
+    base frame) within person_beside_m of a side, along the robot (BESIDE, at 0) or just
     ahead of its front (NARROW_PASSAGE, out to passage_ahead_m); NOTHING without one. Only ever a
     slow-down: one in the path is the path's report (report())."""
     best = NOTHING
@@ -206,7 +204,7 @@ def beside_narrow(clusters, fp: Footprint, st: Settings = DEFAULTS) -> Report:
         if x + r < -fp.rear_m or ahead > st.passage_ahead_m:
             continue
         if ahead < 0.0:
-            found = Report(0.0, math.copysign(math.pi / 2, y), CLOSE_BESIDE)
+            found = Report(0.0, math.copysign(math.pi / 2, y), BESIDE)
         else:
             found = Report(ahead, math.atan2(y, x), NARROW_PASSAGE)
         if found.distance_m < best.distance_m:

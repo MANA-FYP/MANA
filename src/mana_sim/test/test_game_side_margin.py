@@ -57,7 +57,7 @@ def narrow(rng):
 def test_a_r2_the_person_beside_slows_the_chair_all_the_way_past():
     for cx, cy in A_R2:
         found = narrow(ranges_of(cx, cy))
-        assert found.label in (sr.CLOSE_BESIDE, sr.NARROW_PASSAGE), (cx, cy)
+        assert found.label in (sr.BESIDE, sr.NARROW_PASSAGE), (cx, cy)
         assert found.distance_m <= sr.DEFAULTS.passage_ahead_m
 
 
@@ -67,7 +67,7 @@ def test_a_person_045_m_from_the_side_slows_a_wall_as_near_does_not():
     y = GAME_FP.half_m + 0.45 + PERSON_R
     rng = ranges_of(0.3, y)
     assert sr.report(sr.solid(lidar_points(rng), GAME_FP), GAME_FP) == sr.NOTHING
-    assert narrow(rng).label == sr.CLOSE_BESIDE
+    assert narrow(rng).label == sr.BESIDE
     wall = ranges_of(50.0, 50.0, wall_y=GAME_FP.half_m + 0.45)  # nothing round, only the wall
     assert narrow(wall) == sr.NOTHING
 
@@ -99,4 +99,4 @@ def test_a_r2_the_game_gate_without_cameras_tells_the_core_of_the_person_beside(
         scan.header.stamp = node.get_clock().now().to_msg()
         node.on_scan(scan)
         labels = [m.label for m in sent if m.source == ObstacleReport.LIDAR]
-        assert labels and labels[-1] in (sr.CLOSE_BESIDE, sr.NARROW_PASSAGE), (cx, cy, labels)
+        assert labels and labels[-1] in (sr.BESIDE, sr.NARROW_PASSAGE), (cx, cy, labels)
