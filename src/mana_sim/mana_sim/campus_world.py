@@ -749,8 +749,8 @@ def building(s: Site) -> None:
     B = "building"
     # the plinth under the ground floor, with the lift's pit
     pit = (LIFT[0] + 0.075, LIFT[1] - 0.075, LIFT[2] + 0.13, LIFT[3] - 0.075)
-    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):
-        s.solid(B, "level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
+    for r in subtract((BX[0], BX[1], BY[0], BY[1]), [pit]):  # drawn; the floor is what collides
+        s.meshes.box("level0", *r, -0.2, Z0 - 0.002, "brick", skip="bt")
     s.solid(B, "level0", *pit, -0.2, Z0 - 0.6, "concrete", skip="b")
     for k in range(LEVELS + 1):
         floor_slab(s, k)
@@ -778,8 +778,12 @@ def floor_slab(s: Site, k: int) -> None:
         top = "roof" if k == LEVELS else mat
         for r in subtract((x0, x1, y0, y1), holes):
             if k == 0:
+                # the ground floor collides as one thick box down through the plinth. As a 1 cm
+                # box lying on the plinth's own box (2 mm lower), the SAHARA chair's wheels sank
+                # through it and jammed: it stood still in the lobby and before the lift with
+                # its wheels commanded (Gazebo, Bullet, 5 Dec; found by the multi-floor work)
                 s.meshes.box(g, *r, z0, z, "concrete", top=top, skip="bNSEW")
-                s.col(B, *r, z0, z)
+                s.col(B, *r, -0.2, z)
             else:
                 s.solid(B, g, *r, z0, z, "render", top=top, bottom="ceiling", skip="NSEW")
     if k:  # the slab's edge round the outside
@@ -1063,21 +1067,26 @@ def corridor(s: Site, k: int) -> None:
         )
         if x % 16 == 4:
             s.lights.append((x, sum(CORR) / 2, z + 3.0, 14.0))
-    # people: a walker along the corridor, two talking by a door on even levels
+    # people: a walker along the corridor, two talking at its west end on even levels. The
+    # actors do not step aside, so they keep to the south half of the corridor and leave the north
+    # half (1.3 m) for a wheelchair: in lanes at y 16 and 17 a walker went through the SAHARA chair
+    # wherever it stood, waiting for them or stopped by MANA (Gazebo, 5 Dec); talking at x 32
+    # they left 0.35 m to pass between them and the walker. The loop ends east of the stairwell's
+    # door, so that a chair going through it does not meet a walker turning there.
     skin = ("female_walk", "male_visitor", "actor_walk", "kid_walk", "female_walk")[k]
     s.walkers.append(
         Walker(
             f"corridor_walker_{k + 1}",
             skin,
-            [(1.5, 16.0, z), (46.5, 16.0, z), (46.5, 17.0, z), (1.5, 17.0, z)],
+            [(3.0, 15.5, z), (46.5, 15.5, z), (46.5, 16.25, z), (3.0, 16.25, z)],
             1.1,
             k,
         )
     )
     if k % 2 == 0:
         s.parts += [
-            idle(f"talk_{k + 1}a", "talk", 31.5, 17.45, z, -1.9),
-            idle(f"talk_{k + 1}b", "talk", 32.2, 17.2, z, 1.2),
+            idle(f"talk_{k + 1}a", "talk", 0.9, 16.7, z, -1.2),
+            idle(f"talk_{k + 1}b", "talk", 0.9, 17.5, z, 1.9),
         ]
     # clutter: a bag by a door, a bottle on its side, a can, a cup, paper, boxes by the store
     F += [
@@ -1719,6 +1728,15 @@ def mover_pose(mv: Mover, dist: float) -> tuple:
     return x1, y1, math.atan2(y1 - y0, x1 - x0) + mv.yaw_offset
 
 
+# The floors, stairs and ground grip as the SAHARA chair's own stairs do (sahara_bringup
+# worlds/stairs.sdf, docs/sahara-chair.md): two surfaces in contact slide at the lower of their
+# coefficients, so with 2.0 here the chair's own decide (tyres 1.0, track run 1.2, track ends
+# 2.0). With Gazebo's default of 1.0 its track ends slipped on the first riser of the stairwell
+# and the chair did not climb (Gazebo, 5 Dec). A robot whose wheels have 1.0 or less drives as
+# before.
+GRIP = "<surface><friction><ode><mu>2.0</mu><mu2>2.0</mu2></ode></friction></surface>"
+
+
 def mesh_sdf(s: Site) -> str:
     """Everything that does not move as ONE static link: the ground's, the building's and the
     far terrace's meshes, and every collision (as boxes: the ground, the building, the glass
@@ -1738,7 +1756,7 @@ def mesh_sdf(s: Site) -> str:
         size = " ".join(f"{v:.3f}" for v in c.s)
         items.append(
             f'<collision name="c{i}"><pose>{pose}</pose>'
-            f"<geometry><box><size>{size}</size></box></geometry></collision>"
+            f"<geometry><box><size>{size}</size></box></geometry>{GRIP}</collision>"
         )
     for i, (_k, kind, x, y, z, yaw) in enumerate(s.furniture):
         if KINDS[kind].mapped:

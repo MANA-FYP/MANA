@@ -727,3 +727,14 @@ def test_a_new_question_after_a_flight_holds_the_turn_again(ask):
     stop = request(Mode.TRACKS, stop=True, behind=False, reason=ask)
     got = host.drive(stop, t + 0.1, t + 0.1, sahara.STAIR, 1.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
     assert got == (0.0, 0.0)
+
+
+def test_a_stop_for_something_beside_or_behind_holds_the_turn_too():
+    """#395: DriveRequest.still, with its stop, holds the turn on the spot a host allows after a
+    stop; without it the turn goes through, as after any stop (D3). SaharaHost reverses only on a
+    request decided for behind, which a stop holds already."""
+    for still, want in ((False, (0.0, 0.5)), (True, (0.0, 0.0))):
+        host = sahara.SaharaHost()
+        stop = request(stop=True, behind=False, reason="Obstacle beside, stopping")
+        got = host.drive(stop, 10.0, 10.0, sahara.DRIVE, 0.0, (0.0, 0.5), 10.0, 0.0, 0.0, still)
+        assert got == want, still

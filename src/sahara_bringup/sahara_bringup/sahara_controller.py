@@ -61,6 +61,11 @@ class SaharaController(Node):
         self.cmd_timeout = p("cmd_vel_timeout", 0.5).value
         self.skid_factor = p("skid_steer_factor", 1.6).value     # effective / geometric wheel separation
         self.creep = p("transition_creep_speed", 0.1).value     # m/s allowed (straight only) while the arms move
+        # m/s^2 on wheels, speeding up and slowing down; 0: none (the wheels' velocity controller
+        # then follows a step at once, which no real chair with a rider does)
+        self.accel = p("max_linear_accel", 0.0).value
+        self.decel = p("max_linear_decel", 0.0).value
+        self.v_out = 0.0
 
         self.F, self.S = 0.0, 0.0
         self.plan = None          # (t0, T, F0, S0, F1, S1)
@@ -154,6 +159,15 @@ class SaharaController(Node):
             self.traj_pub.publish(msg)
 
     # ---------------------------------------------------------------- driving
+    def ramp(self, v, dt):
+        """v, reached from the last one no faster than max_linear_accel / max_linear_decel."""
+        slowing = abs(v) < abs(self.v_out) or v * self.v_out < 0.0
+        lim = self.decel if slowing else self.accel
+        if lim > 0.0:
+            v = clamp(v, self.v_out - lim * dt, self.v_out + lim * dt)
+        self.v_out = v
+        return v
+
     def tick(self):
         F, S = self.current_joystick()
         stand, recline, climb, fold = equations(F, S)
@@ -161,6 +175,7 @@ class SaharaController(Node):
         fresh = self.cmd_stamp is not None and (self.get_clock().now() - self.cmd_stamp).nanoseconds * 1e-9 < self.cmd_timeout
         v = self.cmd.linear.x if fresh else 0.0
         w = self.cmd.angular.z if fresh else 0.0
+        v = self.ramp(v, 0.02)
 
         wheels = [0.0] * 4
         tracks = {"left": 0.0, "right": 0.0}   # belt speeds [m/s]

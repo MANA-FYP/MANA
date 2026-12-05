@@ -1,0 +1,101 @@
+<?xml version="1.0"?>
+<!--
+  The SAHARA chair with MANA's sensors (urdf/sahara_sensors.urdf.xacro: the delivered model, the
+  front and rear cameras and 3D cameras, the lidar and GPS, mounts in config/sahara_mounts.yaml),
+  and the all-round view robot_gate_node reads: eight 3D cameras round the chassis (sides,
+  corners, low at the front, down at the back), 160x120, 1.75 rad wide: /surround/<name>/depth
+  and camera_info. launch/sahara_campus.launch.py.
+
+  Arguments: controllers and sim_mode (sahara.urdf.xacro's), mounts and sensors
+  (sahara_sensors.urdf.xacro's).
+-->
+<robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:include filename="$(find mana_sim)/urdf/sahara_sensors.urdf.xacro"/>
+
+  <xacro:macro name="mount" params="name xyz rpy">
+    <link name="${name}">
+      <inertial>
+        <mass value="0.05"/>
+        <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+      </inertial>
+      <visual>
+        <geometry><box size="0.03 0.06 0.03"/></geometry>
+        <material name="mana_sensor"><color rgba="0.1 0.1 0.12 1"/></material>
+      </visual>
+    </link>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="ring" params="name xyz rpy">
+    <xacro:mount name="sur_${name}" xyz="${xyz}" rpy="${rpy}"/>
+    <gazebo reference="sur_${name}">
+      <sensor name="sur_${name}" type="depth_camera">
+        <topic>surround/${name}/depth</topic>
+        <gz_frame_id>sur_${name}</gz_frame_id>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.75</horizontal_fov>
+          <image><width>160</width><height>120</height><format>R_FLOAT32</format></image>
+          <clip><near>0.05</near><far>4.0</far></clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- [x y z] and [0 pitch yaw]: config/sahara_mana.yaml surround_<name>_pose has the same. The
+       back ones sit high: in stair mode the chassis leans back and its rear goes down to the
+       ground (a camera 0.30 m up at the back was then 0.34 m under the floor, Gazebo, 5 Dec) -->
+  <xacro:ring name="left" xyz="0.0 0.35 0.85" rpy="0 0.75 ${pi/2}"/>
+  <xacro:ring name="right" xyz="0.0 -0.35 0.85" rpy="0 0.75 ${-pi/2}"/>
+  <xacro:ring name="front_left" xyz="0.40 0.34 0.85" rpy="0 0.75 ${pi/4}"/>
+  <xacro:ring name="front_right" xyz="0.40 -0.34 0.85" rpy="0 0.75 ${-pi/4}"/>
+  <xacro:ring name="rear_left" xyz="-0.42 0.33 1.0" rpy="0 0.75 ${3*pi/4}"/>
+  <xacro:ring name="rear_right" xyz="-0.42 -0.33 1.0" rpy="0 0.75 ${-3*pi/4}"/>
+  <xacro:ring name="front_low" xyz="0.765 0 0.30" rpy="0 0.9 0"/>
+  <xacro:ring name="rear_low" xyz="-0.40 0 0.95" rpy="0 0.9 ${pi}"/>
+
+  <!-- Behind in Stair mode: the chassis leans back 0.80 rad on level ground and the rear cameras
+       above look at the floor at the chair's back. Two sensors for that posture only (the gate
+       reads them while the chair is on or atop a flight), with config/sahara_mana.yaml's
+       stair_rear_camera_pose and stair_rear_lidar_pose:
+       a 3D camera on the backrest's top, 0.6 rad up on the wheels: in Stair mode 0.51 m above
+       the landing, 0.2 rad down, 1.25 m behind base_link; and a 2D lidar on the backrest, pitched
+       0.80 rad up on the wheels: in Stair mode it scans level, 0.35 m above the landing, 1.18 m
+       behind base_link -->
+  <xacro:mount name="stair_rear_camera_link" xyz="-0.36 0 1.40" rpy="0 -0.6 ${pi}"/>
+  <gazebo reference="stair_rear_camera_link">
+    <sensor name="stair_rear_camera" type="depth_camera">
+      <topic>stair_rear/depth</topic>
+      <gz_frame_id>stair_rear_camera_link</gz_frame_id>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <camera>
+        <horizontal_fov>1.2</horizontal_fov>
+        <image><width>320</width><height>240</height><format>R_FLOAT32</format></image>
+        <clip><near>0.1</near><far>6.0</far></clip>
+      </camera>
+    </sensor>
+  </gazebo>
+  <xacro:mount name="stair_rear_lidar_link" xyz="-0.42 0 1.23" rpy="0 -0.80 ${pi}"/>
+  <gazebo reference="stair_rear_lidar_link">
+    <sensor name="stair_rear_lidar" type="gpu_lidar">
+      <topic>stair_rear/scan</topic>
+      <gz_frame_id>stair_rear_lidar_link</gz_frame_id>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <lidar>
+        <scan>
+          <horizontal><samples>180</samples><resolution>1</resolution>
+            <min_angle>-1.5708</min_angle><max_angle>1.5708</max_angle></horizontal>
+        </scan>
+        <range><min>0.1</min><max>8.0</max><resolution>0.01</resolution></range>
+      </lidar>
+    </sensor>
+  </gazebo>
+
+</robot>
