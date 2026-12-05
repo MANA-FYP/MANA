@@ -345,6 +345,22 @@ def test_the_wav_stands_in_at_the_rate_asked_for_and_starts_again(tmp_path):
     assert got[3000] == pytest.approx(got[0], abs=1e-4) and got[1] > got[0]
 
 
+def test_the_shutdown_waits_for_a_sign_still_being_read():
+    done = []
+
+    async def test(app, dash):
+        app["live"]["door_reading"] = True
+
+        def read_out():
+            app["live"]["door_reading"] = False
+            done.append(True)
+
+        asyncio.get_running_loop().call_later(0.5, read_out)
+
+    asyncio.run(running(rs.SimPhone(), "off", test))
+    assert done == [True]
+
+
 # ---- the command line
 
 

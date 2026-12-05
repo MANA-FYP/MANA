@@ -58,6 +58,7 @@ FRAME_WIDTH, JPEG_QUALITY = 480, 60  # as in phone.js
 MOTION_S, HEADING_S, GPS_S, BEAT_S = 0.033, 0.1, 1.0, 1.0  # as often as the phone page sends
 BEAT_LOST_S = 2.5  # simulation seconds: heartbeats come once a second, so one late one is let by
 SILENT_S = 3.0  # nothing at all from the simulation for this long: it is not running
+LAST_FRAME_S = 30.0  # how long the shutdown waits for the models still on a frame
 GPS_ERROR_M = 1.5  # a fix with no covariance, as position_node's unknown_error_m in the launch
 RADIOS = ("wifi", "bluetooth")
 
@@ -410,6 +411,12 @@ def attach(app, url: str, key: str | None, mic: str, phone: SimPhone | None = No
         with contextlib.suppress(asyncio.CancelledError):
             await task
         stop()
+        # a phone leaves long before the server is stopped; this one leaves with it, maybe with a
+        # door's sign still being read. The reader's thread is a daemon, and Python ending under
+        # it aborts the process ("terminate called without an active exception")
+        until = time.monotonic() + LAST_FRAME_S
+        while (app["live"]["busy"] or app["live"]["door_reading"]) and time.monotonic() < until:
+            await asyncio.sleep(0.05)
 
     app.on_startup.append(start)
     app.on_shutdown.append(end)
