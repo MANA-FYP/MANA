@@ -73,11 +73,33 @@ def test_every_camera_stays_above_the_floor_in_stair_mode():
     assert not low
 
 
-def test_the_core_brakes_as_sahara_does():
-    """b14n (campus5, 5 Dec): with decel_mps2 1.0 the core stopped the chair for things 1.8 m off
-    at full speed; SAHARA on its wheels stands still within 0.04 m from 1 m/s (Gazebo, measured).
-    The stop distance at top speed is the reaction's travel and the braking: well under a metre."""
+def test_the_core_brakes_as_the_simulated_chair_does():
+    """The core's braking is the chair's: the controller's limit in the launch (a powered
+    wheelchair with a rider, 1.5 m/s2), not a guess and not Gazebo's instant stop."""
+    import ast
+
     core = yaml.safe_load((PKG / "config" / "sahara_core.yaml").read_text())["mana_core"]
-    p = core["ros__parameters"]
-    v = p["top_mps"]
-    assert v * p["reaction_s"] + v * v / (2.0 * p["decel_mps2"]) < 0.6
+    tree = ast.parse((PKG / "launch" / "sahara_campus.launch.py").read_text())
+    braking = next(
+        ast.literal_eval(n.value)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "BRAKING"
+    )
+    assert core["ros__parameters"]["decel_mps2"] == braking["max_linear_decel"]
+    assert 0.8 <= braking["max_linear_decel"] <= 2.5
+
+
+def test_the_controller_ramps_its_speed_to_the_limits():
+    """sahara_controller's ramp (max_linear_accel / max_linear_decel; 0 is none)."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    ctrl = pytest.importorskip("sahara_bringup.sahara_controller").SaharaController
+    c = SimpleNamespace(accel=1.0, decel=1.5, v_out=1.0)
+    vs = [ctrl.ramp(c, 0.0, 0.02) for _ in range(40)]
+    assert vs[0] == pytest.approx(0.97) and vs[-1] == 0.0  # 1.5 m/s2: 0.67 s from 1 m/s
+    c.v_out = 0.0
+    assert ctrl.ramp(c, 1.0, 0.02) == pytest.approx(0.02)
+    free = SimpleNamespace(accel=0.0, decel=0.0, v_out=1.0)
+    assert ctrl.ramp(free, 0.0, 0.02) == 0.0

@@ -74,6 +74,13 @@ SURROUND = (
     "front_low",
     "rear_low",
 )
+# the chair's speeding up and braking on its wheels (sahara_controller; the team's model sets
+# none, and its wheels then stop from 1 m/s within 0.04 m). Powered wheelchairs with a rider:
+# from 1 m/s stopped in 0.63 m, 1.1 s, on dry ground (Comparison of braking performance between
+# mechanical and dynamic braking for Electric Powered Wheelchair, researchgate 330423808), and
+# from 6 km/h within 0.89 to 1.72 m with a 0.2 s delay (Mechatronic Anticollision System for
+# Electric Wheelchairs, Electronics 2025, 14, 2307): 0.8 to 2.5 m/s2 braking
+BRAKING = {"max_linear_decel": 1.5, "max_linear_accel": 1.0}
 STAIRS_START = (0.0, 0.0, 0.03, 0.0)  # sahara_bringup's own start, its back to the stairs
 
 
@@ -188,7 +195,7 @@ def setup(context):
             package="sahara_bringup",
             executable="sahara_controller",
             output="screen",
-            parameters=[sim],
+            parameters=[sim, BRAKING],
             remappings=[("/cmd_vel", chair_cmd)],
         ),
     ]
