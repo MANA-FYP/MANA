@@ -432,6 +432,18 @@ All the start poses are listed at the top of the world file.
 - **Not in it** (left for #377): a ready-made building, the Urban Stairwell of Gazebo Fuel, lift
   doors, maps for Nav2.
 
+## SAHARA in the same launch (#375)
+
+```bash
+ros2 launch mana_sim world.launch.py chair:=sahara headless:=true     # mana_route, SAHARA
+ros2 run mana_core core_node --ros-args --params-file /tmp/mana_sim_$(id -u)/core_sahara.yaml
+```
+
+`chair:=sim`, the default, is `mana_chair` as above. With `chair:=sahara` the SAHARA wheelchair is
+spawned where the world has `mana_chair`, turned round, because it climbs stairs backwards. With no
+driver it therefore reverses along the route. How it is driven, what the world copy changes and what
+was run are in [docs/sahara-chair.md](../../docs/sahara-chair.md).
+
 ## The host
 
 ![The test host on its wheels, with the tracks lifted](docs/host.png)
