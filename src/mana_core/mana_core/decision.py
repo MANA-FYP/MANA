@@ -842,7 +842,8 @@ class DecisionCore:
         with self._obstacles_only(set(self.obstacles) - static):
             if self._obstacle_within(self.obstacle_stop_m() + past_m, self.moving_speed):
                 return True
-        near = self.close.front_m(self.now) <= self.static_stop_m() + past_m
+        # only with static structure: with none, front_m is inf, and a stop distance may be too
+        near = bool(static) and self.close.front_m(self.now) <= self.static_stop_m() + past_m
         return near or self.close.blind is not None
 
     def _cap_near_structure(self) -> None:

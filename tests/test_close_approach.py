@@ -785,3 +785,11 @@ def test_the_3d_camera_alone_carries_on_only_with_a_long_face_at_the_same_place_
     assert c._handover(seen(0.9, 0.0), 100.0)
     assert not c._handover(seen(0.0, 0.0, "narrow opening"), 100.0)  # no long face
     assert not c._handover(seen(0.9, 0.5), 100.0)  # off to the side (bearing 1.0 rad)
+
+
+def test_with_no_static_structure_an_infinite_stop_distance_stops_for_nothing():
+    # the demo server's own core is given obstacle_stop_m inf until core_node's limits come
+    # (demo/ros_core.py): with the setting off and no obstacle, that is no stop
+    core = DecisionCore(Limits(), MOUNT)
+    core.obstacle_stop_m = lambda: math.inf
+    assert not core._obstacle_stop_seen(0.0)
