@@ -61,7 +61,7 @@ class SaharaNode(Node):
         self.slope = 0.0
         self.speed = 0.0
         self.tilt: tuple[float, float, float] | None = None  # the body's (pitch, roll, time)
-        self.request: tuple[int | None, bool, float] | None = None  # mode, stop, when
+        self.request: tuple[int | None, bool, float, str] | None = None  # mode, stop, when, reason
         self.command: tuple[float, float] = (0.0, 0.0)  # forward speed commanded, when
         self.host = sahara.SaharaHost() if self.declare_parameter("drive", False).value else None
         self.follow_driver = self.declare_parameter("follow_driver", False).value
@@ -102,7 +102,7 @@ class SaharaNode(Node):
         # for, but for the way down after the user's yes, which is taken forward
         if mode == Mode.TRACKS and not m.behind and m.reason != sahara.DOWN_REASON:
             mode = None
-        self.request = (mode, bool(m.stop), self.now())
+        self.request = (mode, bool(m.stop), self.now(), m.reason)
         self.decided = (int(m.mode), bool(m.stop), float(m.speed_limit), bool(m.behind), m.reason)
         self.decided_at = self.now()
 
@@ -187,11 +187,11 @@ class SaharaNode(Node):
 
     def tick(self) -> None:
         now = self.now()
-        request, stop = None, False
+        request, stop, reason = None, False, ""
         if self.request is not None and 0.0 <= now - self.request[2] <= FRESH_S:
-            request, stop = self.request[:2]
+            request, stop, _at, reason = self.request
         command = self.command[0] if 0.0 <= now - self.command[1] <= FRESH_S else 0.0
-        send = self.map.update(now, request, command, self.speed, self.slope, stop)
+        send = self.map.update(now, request, command, self.speed, self.slope, stop, reason)
         if send:
             self.get_logger().info(f"t={now:.2f} sahara/mode {send} (slope {self.slope:.2f} rad)")
             self.mode_pub.publish(String(data=send))

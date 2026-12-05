@@ -110,3 +110,19 @@ def test_with_a_driver_it_follows_the_driver_under_mana_s_request(host):
 
 def test_without_drive_it_publishes_no_command(node):
     assert not hasattr(node, "out") and not hasattr(node, "wish")
+
+
+def test_after_the_yes_the_node_puts_stair_mode_in_going_forward(node):
+    """The core's reason reaches ModeMap: after the yes to stairs down the chair goes forward on
+    the tracks, never on its wheels (the #388 review)."""
+    modes, clock = [], [0.0]
+    node.mode_pub.publish = lambda m: modes.append(m.data)
+    node.now = lambda: clock[0]
+    for i in range(10):
+        clock[0] = 1.0 + i / 20
+        node.on_request(
+            DriveRequest(mode=DriveRequest.TRACKS, stop=False, reason=sahara.DOWN_REASON)
+        )
+        node.on_command(Twist(linear=Vector3(x=0.1)))
+        node.tick()
+    assert modes == ["stair"]
