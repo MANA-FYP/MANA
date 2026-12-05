@@ -266,6 +266,9 @@ def test_the_test_world_has_sahara_s_own_stairs_and_a_gps():
 # ---- SAHARA's host (issue #375): the simulated chair's gate with SAHARA's profile
 
 
+UP = "Stairs behind, changing to tracks"
+
+
 def request(mode=Mode.WHEELS, stop=False, limit=1.0, behind=True, reason="Level ground"):
     return (mode, stop, limit, behind, reason)
 
@@ -289,9 +292,12 @@ def drive(host, r, now=10.0, chair=sahara.DRIVE, share=0.0, asked=(-1.0, 0.0), a
         (request(), (1.0, 0.0), 0.0),
         (request(behind=False), (-1.0, 0.0), 0.0),
         # a step behind, still on wheels: on to it at the tracks' speed
-        (request(Mode.TRACKS, limit=0.3), (-1.0, 0.0), -0.15),
+        (request(Mode.TRACKS, limit=0.3, reason=UP), (-1.0, 0.0), -0.15),
         # SAHARA does not climb forwards: it does not drive at a step on its wheels
-        (request(Mode.TRACKS, limit=0.3, behind=False), (1.0, 0.0), 0.0),
+        (request(Mode.TRACKS, limit=0.3, behind=False, reason=UP), (1.0, 0.0), 0.0),
+        # tracks for anything but a climb: not on its wheels (wheels_held)
+        (request(Mode.TRACKS, reason="Wheel slip, changing to tracks"), (-1.0, 0.0), 0.0),
+        (request(Mode.TRACKS, reason="Manual mode"), (-1.0, 0.0), 0.0),
         (None, (-1.0, 0.0), 0.0),
     ],
 )
@@ -334,7 +340,7 @@ def test_a_change_of_mode_holds_the_chair_for_the_arms_time_and_until_they_arriv
 
 def test_going_into_stair_mode_it_holds_the_chair_until_the_arms_are_there():
     host = sahara.SaharaHost()
-    r = request(Mode.TRACKS, limit=0.3)
+    r = request(Mode.TRACKS, limit=0.3, reason=UP)
     assert drive(host, r, now=10.0)[0] == pytest.approx(-0.15)  # on to the step
     # ModeMap has sent "stair": still for 4 s whatever the arms say, and until they are there
     for now, share in ((11.0, 0.0), (12.0, 0.5), (14.9, 0.97), (15.1, 0.9)):
@@ -345,22 +351,55 @@ def test_going_into_stair_mode_it_holds_the_chair_until_the_arms_are_there():
     assert drive(host, r, now=16.0, chair=sahara.STAIR, share=0.95)[0] == pytest.approx(-0.15)
 
 
-@pytest.mark.parametrize("behind", [True, False])
-def test_it_never_goes_down_stairs(behind):
+def test_a_climb_it_is_backing_on_to_goes_on_whatever_the_core_says_on_the_way():
     host = sahara.SaharaHost()
-    asked = (-1.0 if behind else 1.0, 0.0)
-    ask = ASK_DOWN if not behind else said_behind(ASK_DOWN)
-    for r in (
-        request(stop=True, behind=behind, reason=ask),
-        # after a yes the core asks for tracks, with no stop; SAHARA must not go to the edge on
-        # its wheels, nor on its tracks over it
-        request(Mode.TRACKS, limit=0.3, behind=behind, reason=DOWN_REASON),
-        request(Mode.TRACKS, behind=behind, reason="On tracks until the ground is level"),
-        request(Mode.WHEELS, stop=True, behind=behind, reason="Stopped by you"),
-    ):
-        assert drive(host, r, asked=asked)[0] == 0.0, r
-    # back on wheels with no stop: past it, or going away from it
-    assert drive(host, request(behind=behind), asked=asked)[0] != 0.0
+    drive(host, request(Mode.TRACKS, limit=0.3, reason=UP), now=10.0)
+    on_the_way = request(Mode.TRACKS, limit=0.3, reason="Possible step behind, slowing down")
+    assert drive(host, on_the_way, now=10.1)[0] == pytest.approx(-0.15)
+    # a stop on the way is a stop, and the climb is still the climb after it
+    assert drive(host, request(stop=True, reason="Stopped by you"), now=10.2)[0] == 0.0
+    assert drive(host, on_the_way, now=10.3)[0] == pytest.approx(-0.15)
+    # wheels with no stop end it
+    drive(host, request(), now=10.4)
+    assert drive(host, on_the_way, now=10.5)[0] == 0.0
+
+
+def test_stairs_down_are_taken_front_first_once_stair_mode_is_in():
+    host = sahara.SaharaHost()
+    ask = request(stop=True, behind=False, reason=ASK_DOWN)
+    yes = request(Mode.TRACKS, limit=0.3, behind=False, reason=DOWN_REASON)
+    on = request(Mode.TRACKS, limit=0.3, behind=False, reason="On tracks until the ground is level")
+    assert drive(host, ask, now=10.0, asked=(1.0, 0.0))[0] == 0.0
+    assert drive(host, yes, now=10.1, asked=(1.0, 0.0))[0] == 0.0  # still on wheels
+    for now, share in ((11.0, 0.0), (13.0, 0.5), (15.1, 0.9)):
+        got = drive(host, yes, now=now, chair=sahara.STAIR, share=share, asked=(1.0, 0.0))
+        assert got == (0.0, 0.0), now
+    for now, r in ((15.2, yes), (20.0, on)):
+        got = drive(host, r, now=now, chair=sahara.STAIR, share=1.0, asked=(1.0, 0.0))
+        assert got[0] == pytest.approx(0.15), r
+    stop = request(Mode.TRACKS, stop=True, behind=False, reason="Stopped by you")
+    assert drive(host, stop, now=21.0, chair=sahara.STAIR, share=1.0, asked=(1.0, 0.0))[0] == 0.0
+
+
+def test_stairs_down_are_never_taken_on_wheels_or_backwards():
+    for chair, share in ((sahara.DRIVE, 0.0), (sahara.STAIR, 1.0)):
+        host = sahara.SaharaHost()
+        drive(host, request(stop=True, reason=said_behind(ASK_DOWN)), now=1.0, chair=chair)
+        for r in (
+            request(stop=True, reason=said_behind(ASK_DOWN)),
+            request(Mode.TRACKS, limit=0.3, reason=DOWN_REASON),
+            request(Mode.TRACKS, reason="On tracks until the ground is level"),
+        ):
+            assert drive(host, r, now=10.0, chair=chair, share=share)[0] == 0.0, (chair, r)
+        # back on wheels with no stop: past it, or going away from it
+        drive(host, request(), now=20.0, chair=sahara.DRIVE)  # then the arms' time
+        assert drive(host, request(), now=30.0, chair=sahara.DRIVE)[0] == pytest.approx(-0.3)
+    host = sahara.SaharaHost()  # on wheels after the question: not forward either
+    drive(host, request(stop=True, behind=False, reason=ASK_DOWN), asked=(1.0, 0.0))
+    r = request(Mode.WHEELS, stop=True, behind=False, reason="Stopped by you")
+    assert drive(host, r, asked=(1.0, 0.0))[0] == 0.0
+    r = request(Mode.TRACKS, behind=False, reason="On tracks until the ground is level")
+    assert drive(host, r, asked=(1.0, 0.0))[0] == 0.0
 
 
 def test_the_words_for_going_down_are_the_core_s():

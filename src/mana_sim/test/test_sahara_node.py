@@ -84,7 +84,8 @@ def test_with_no_driver_it_reverses_at_mana_s_limit_and_changes_mode_at_the_step
     node, sent = host
     clock = [0.0]
     node.now = lambda: clock[0]
-    tracks = DriveRequest(mode=DriveRequest.TRACKS, speed_limit=0.3, behind=True)
+    reason = "Stairs behind, changing to tracks"
+    tracks = DriveRequest(mode=DriveRequest.TRACKS, speed_limit=0.3, behind=True, reason=reason)
     for i in range(40):
         clock[0] = 1.0 + i / 20
         node.on_request(tracks)

@@ -201,8 +201,14 @@ class SaharaHost(Host):
     - Top speed 1.0 m/s on wheels and 0.15 m/s on tracks. Reversing on wheels is held to the
       simulated chair's 0.3 m/s: no lidar looks back, and no stop distance is measured at more.
     - SAHARA does not climb forwards: forward on wheels with tracks asked for, it only turns.
-    - SAHARA is not known to go down stairs: from the core's question about stairs down, it only
-      turns, until the core asks for wheels with no stop again."""
+    - While the core asks for TRACKS and Stair mode is not all in, it only turns (wheels_held),
+      unless it is backing on to a step: from a reason to climb up until the core asks for wheels
+      with no stop, the core may say other things on the way ("Possible step behind, slowing
+      down") and the chair goes on. A wheel slip or a user's choice of tracks away from a step
+      therefore leaves it standing.
+    - From the core's question about stairs down it goes only front first on the tracks, once
+      Stair mode is all in: never on wheels and never backwards, until the core asks for wheels
+      with no stop again."""
 
     top_speed = WHEELS_TOP
     switch_s = 4.0  # the arms take about 3.5 s: sahara_core.yaml's and depth_node's switch_s
@@ -210,6 +216,7 @@ class SaharaHost(Host):
     def __init__(self):
         super().__init__(Mode.WHEELS)
         self.down = False  # the core has asked about stairs down, or is taking them
+        self.climbing = False  # backing on to, or up, a step the core asked for tracks for
         self.there = DRIVE  # the mode the arms last arrived in
 
     def drive(
@@ -231,9 +238,11 @@ class SaharaHost(Host):
             self.there = chair
         mode, stop, limit, behind, reason = request or (on, True, 0.0, False, "")
         if reason in DOWN_REASONS:
-            self.down = True
+            self.down, self.climbing = True, False
+        elif reason in UP_REASONS:
+            self.climbing = True
         elif request is not None and mode == Mode.WHEELS and not stop:
-            self.down = False
+            self.down = self.climbing = False
         way = -1.0 if behind else 1.0
         if asked is not None:  # along the way MANA looked: nothing of a command the other way
             asked = (max(0.0, asked[0] * way), asked[1])
@@ -244,7 +253,9 @@ class SaharaHost(Host):
         forwards_to_a_step = mode == Mode.TRACKS and on == Mode.WHEELS and not behind
         if self.there != chair:  # the arms are on the way
             return 0.0, 0.0
-        if self.down or forwards_to_a_step:
+        held = not self.climbing and wheels_held(mode, reason, 1.0 if chair == STAIR else share)
+        not_down_so = self.down and (behind or on != Mode.TRACKS)
+        if held or forwards_to_a_step or not_down_so:
             return 0.0, turn  # it may still turn on the spot, as after any stop (D3)
         if Mode.TRACKS in (mode, on):
             top = TRACKS_TOP
