@@ -182,7 +182,10 @@ def to_obstacles(
     which holds for any size of person: on the SAHARA chair's camera, pitched 0.4 rad down, people
     walking past in the corridor's other half were cut by the top of the frame, their width gave
     0.7 m, and they were "in the path" (Gazebo, campus5, 5 Dec: 9 stops in 40 s with nothing in
-    the chair's lane). A box cut by the bottom of the frame keeps the estimate above.
+    the chair's lane). A box cut by the bottom of the frame keeps the estimate above. A box whose
+    bottom is not the feet reads too far: a person 1.5 m behind a 0.8 m counter ends at the
+    counter's top, which "meets the floor" 5.5 m away (komail0's review of #371). So only for a
+    camera that sees feet: detector_node passes ground only with box_on_floor.
     """
     focal = focal_px or focal_from_fov(image_height_px)
     found = []
