@@ -20,8 +20,10 @@ import numpy as np
 import pytest
 from mana_core.decision import (
     BACK_UP,
+    BLIND_CLEAR_M,
     CLOSE_TO_WALL,
     NARROW_PASSAGE,
+    RELEASE_CRAWL_S,
     CloseApproach,
     Command,
     Decision,
@@ -193,15 +195,37 @@ def lidar_report(t, boxes, circles, base_x):
     return ObstacleReport(t, 0.9, Source.LIDAR, d, label, face, bearing)
 
 
-def depth_report(t, boxes, base_x):
-    """What depth_node sends for this frame: structure.find and its face_m."""
+def depth_image(boxes, base_x):
+    """SAHARA's 3D camera's frame of the boxes, rendered."""
     cx = base_x + DEPTH["xyz"][0]
-    image = syn.render_boxes(
+    return syn.render_boxes(
         [(x0 - cx, x1 - cx, y0, y1, z0, z1) for x0, x1, y0, y1, z0, z1 in boxes],
         CAM,
         rows=240,
         cols=320,
     )
+
+
+def depth_ground(t, image):
+    """What depth_node sends on ground for this frame: depth.read_ground and structure.clear_m."""
+    r = dp.read_ground(image, CAM)
+    trust = 0.0 if r.ground == dp.UNKNOWN else 0.9
+    clear = st.clear_m(st.way_points(image, CAM), SETTINGS)
+    return GroundReport(
+        t,
+        trust,
+        Source.DEPTH_CAMERA,
+        Ground(r.ground),
+        r.distance_m,
+        r.step_height_m,
+        r.seen_to_m,
+        clear_m=clear,
+    )
+
+
+def depth_report(t, boxes, base_x):
+    """What depth_node sends for this frame: structure.find and its face_m."""
+    image = depth_image(boxes, base_x)
     pts = st.way_points(image, CAM)
     found = st.find(image, CAM, SETTINGS, pts=pts)
     if found is None:
@@ -254,6 +278,8 @@ def drive(
     stop_until=None,  # the user's stop holds until then
     odometry=None,  # (t, real speed) -> the (stamp, speed) messages sent; default one, as measured
     depth_bias=0.0,  # the 3D camera reads everything this much further than it is
+    real_ground=False,  # the 3D camera's ground report from the real readers (depth_ground)
+    clock=None,  # t -> the stamp every report and tick carries (a clock that goes back)
 ):
     """Runs the scene closed loop as core_node runs the core and the monitor; the monitor's output
     is what the chair is sent. Things stand `start` metres past the chair's front at first."""
@@ -282,6 +308,7 @@ def drive(
     t = 100.0
     for _ in range(int(seconds / DT)):
         t += DT
+        ts = clock(t) if clock else t  # what the reports and the ticks are stamped
         if stop_until is not None and abs(t - stop_until) < DT / 2:
             for who in (core, monitor):
                 who.on_command(Command.GO, 1.0)
@@ -292,31 +319,35 @@ def drive(
             circles += c
         base = chair.x - FRONT
         gap = nearest_gap(boxes, chair.x)
-        reports = [lidar_report(t, boxes, circles, base)]
+        reports = [lidar_report(ts, boxes, circles, base)]
         if depth == "on" and not (depth_off_below and gap < depth_off_below):
-            r = depth_report(t, boxes, base)
+            r = depth_report(ts, boxes, base)
             reports.append(r and replace(r, distance_m=r.distance_m + depth_bias))
         frames = []  # detector_frame: each frame looked at, and the nearest thing named
         if detector == "live":
-            frames.append(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
+            frames.append(ObstacleReport(ts, 0.9, Source.DETECTOR, math.inf))
         elif callable(detector):
             seen = detector(t)
             if seen is not None:
                 label, trust = seen  # "": a frame looked at with nothing found
                 d = gap + FRONT - MOUNT.camera_m if label else math.inf
-                frames.append(ObstacleReport(t, trust, Source.DETECTOR, d, label, 0.0, 0.0))
+                frames.append(ObstacleReport(ts, trust, Source.DETECTOR, d, label, 0.0, 0.0))
                 if label:  # and on the obstacle topic, as detector_node sends it
                     reports.append(frames[-1])
         # the 3D camera measures the ground up to what stands in the way (or 3 m), from itself;
         # with depth "blind" it reads the ground but not the wall
         ground_to = 3.0 if depth == "blind" else min(3.0, gap + FRONT - DEPTH["xyz"][0])
-        sent = odometry(t, chair.v) if odometry else [(t, chair.v)]
+        sent = [(at + ts - t, v) for at, v in odometry(t, chair.v)] if odometry else [(ts, chair.v)]
+        if real_ground:
+            g = depth_ground(ts, depth_image([] if depth == "blind" else boxes, base))
+        else:
+            g = GroundReport(ts, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=ground_to)
+            g = replace(g, clear_m=ground_to)  # all of the way clear up to what stands in it
         for who in (core, monitor):
-            who.on_ground(GroundReport(t, 0.9, Source.CAMERA, Ground.FLAT, seen_to_m=3.0))
+            who.on_ground(GroundReport(ts, 0.9, Source.CAMERA, Ground.FLAT, seen_to_m=3.0))
             if depth != "dead":
-                g = GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=ground_to)
                 who.on_ground(g)
-            who.on_motion(MotionReport(t, 0.9))
+            who.on_motion(MotionReport(ts, 0.9))
             for stamp, speed in sent:
                 who.on_odometry(stamp, speed)
             for f in frames:
@@ -324,8 +355,8 @@ def drive(
             for r in reports:
                 if r is not None:
                     who.on_obstacle(r)
-        d = core.tick(t)
-        v = monitor.check(t, d.stop, d.speed_limit)
+        d = core.tick(ts)
+        v = monitor.check(ts, d.stop, d.speed_limit)
         if v.overridden:
             overrides += 1
             core.on_override(v.stop, v.speed_limit)
@@ -665,6 +696,23 @@ def test_the_3d_camera_tells_a_long_tall_straight_face_from_a_person_or_low_thin
         assert (face >= 0.6) == long, (name, found, face)
 
 
+@pytest.mark.parametrize("width", [None, 0.4, 0.5, 0.6, 0.7, 0.8, 1.0])
+def test_the_3d_camera_sees_the_chairs_whole_width_clear_only_through_a_gap_wider_than_it(width):
+    # a lift door 0.18 m past SAHARA's front, open `width` in the middle (None: no door)
+    front = SETTINGS.body_m  # the front, ahead of the camera
+    leaf = front + 0.185
+    w = (width or 0.0) / 2.0
+    boxes = [(leaf, leaf + 0.2, -3.0, -w, 0.0, 2.5), (leaf, leaf + 0.2, w, 3.0, 0.0, 2.5)]
+    image = syn.render_boxes(boxes if width else [], CAM, rows=240, cols=320)
+    wide = width is None or width > SETTINGS.device_width_m
+    for frame in (image, syn.noisy(image, np.random.default_rng(3))):
+        clear = st.clear_m(st.way_points(frame, CAM), SETTINGS) - front
+        assert (clear >= 0.185 + BLIND_CLEAR_M) == wide, (width, clear)
+        if width:  # the leaves too close to read: nothing seen through, nothing clear
+            unread = np.where(frame < 1.1, np.nan, frame)
+            assert st.clear_m(st.way_points(unread, CAM), SETTINGS) - front < 0.185, width
+
+
 # ---- second review of #398: nothing lets a held face go but measured backing off, turning, or the
 # ground seen past it; odometry is taken as any report
 
@@ -773,6 +821,80 @@ def test_a_glass_door_the_3d_camera_sees_through_keeps_the_chair_held():
     )
     assert first_go_after(run, 112.0) == math.inf
     assert run.decisions[-1].reason == BACK_UP
+
+
+SLIT_AT = 112.0
+
+
+def slit(width):
+    """A lift door the chair is held at, 0.18 m off and seen by neither sensor, that from SLIT_AT
+    stands open `width` in the middle: two leaves (review of #398)."""
+    w = width / 2.0
+    leaves = [(0.0, 0.2, -3.0, -w, 0.0, 2.5), (0.0, 0.2, w, 3.0, 0.0, 2.5)]
+    return [Thing(wall(0.0).boxes, goes_s=SLIT_AT), Thing(leaves, appears_s=SLIT_AT)]
+
+
+def limits_after(run: Run, t: float, seconds: float) -> list:
+    """The speed limits sent from time t for so many seconds."""
+    times = [100.0 + (i + 1) * DT for i in range(len(run.decisions))]
+    return [
+        d.speed_limit for s, d in zip(times, run.decisions, strict=True) if t <= s < t + seconds
+    ]
+
+
+@pytest.mark.parametrize("width", [0.4, 0.5, 0.6, 0.7, 0.8])
+def test_a_lift_door_open_less_than_the_chair_is_wide_keeps_it_held(width):
+    # SAHARA is 0.75 m wide. The 3D camera's ground report is the real readers' on the rendered
+    # frame: the median down the middle reads level ground to 3 m through a 0.4 m gap, but the
+    # whole width is not seen clear (structure.clear_m) until the gap is wider than the chair
+    run = drive(slit(width), depth_off_below=0.33, seconds=20.0, real_ground=True)
+    assert any(d.reason == BACK_UP for d in run.decisions)  # held, unseen, before it opened
+    go = first_go_after(run, SLIT_AT)
+    if width < CONFIG["chair"]["width_m"]:
+        assert go == math.inf and run.least > 0.1, (go, run.least)
+    else:
+        assert go <= SLIT_AT + 2.0, go
+        assert max(limits_after(run, go, 1.0)) <= sahara_limits().crawl  # the crawl at first
+
+
+def test_after_a_held_face_is_let_go_the_chair_crawls_for_a_second():
+    door = Thing(wall(0.0).boxes, goes_s=112.0)
+    run = drive([door], depth_off_below=0.33, seconds=20.0, real_ground=True)
+    go = first_go_after(run, 112.0)
+    assert go < math.inf
+    assert max(limits_after(run, go, RELEASE_CRAWL_S - DT / 2)) <= sahara_limits().crawl
+    assert max(limits_after(run, go + RELEASE_CRAWL_S + DT, 5.0)) > sahara_limits().crawl
+
+
+def test_the_lidar_seeing_anything_in_the_way_before_the_ground_seen_past_keeps_the_hold():
+    c = CloseApproach(sahara_limits(), MOUNT)
+    c.on_odometry(100.0, 0.0)
+    c.watch, c.detector_at = (0.2, 0.0), 100.0
+    c.clear = [99.4 + 0.1 * i for i in range(6)]
+    ground = (100.0, 3.0, 1.0)
+    assert c._seen_past(100.0, ground, 0.2)
+    edge = ObstacleReport(100.0, 0.9, Source.LIDAR, 0.5, "", 0.0, 1.0)  # a leaf's edge, 0.5 m off
+    c.on_obstacle(edge, 0.5)
+    assert not c._seen_past(100.0, ground, 0.2)
+    c.seen.clear()
+    beside = replace(edge, label=NARROW_PASSAGE)  # a jamb beside the way, a hand from the chair
+    c.on_obstacle(beside, 0.5)
+    assert c._seen_past(100.0, ground, 0.2)
+
+
+@pytest.mark.parametrize("back", [5.0, 10.0, 60.0])
+def test_a_held_wall_is_let_go_by_what_is_seen_after_the_clock_went_back(back):
+    # review of #398: held 0.18 m off, then at 112 s the clock goes back (a world reset) and the
+    # way is open. The detector's last frame from before is ahead of the clock now; a held face
+    # is let go once the clock has gone back, by what is seen after it. A stamp up to
+    # clock_back_s back is a late one, which the core drops as such, until the clock catches up
+    door = Thing(wall(0.0).boxes, goes_s=112.0)
+    run = drive(
+        [door], depth_off_below=0.33, seconds=26.0, clock=lambda t: t - back if t >= 112.0 else t
+    )
+    assert any(d.reason == BACK_UP for d in run.decisions)
+    late = back if back <= sahara_limits().clock_back_s else 0.0
+    assert first_go_after(run, 112.0) <= 114.0 + late, first_go_after(run, 112.0)
 
 
 def test_the_3d_camera_alone_carries_on_only_with_a_long_face_at_the_same_place_and_side():
