@@ -166,3 +166,11 @@ def test_a_path_through_a_door_on_a_map():
     assert through and all(1.85 + 0.2 <= y <= 2.75 - 0.2 for y in through)
     occ[45:63, 100] = True  # the door shut
     assert g.plan_path(occ, info, (2.0, 4.0), (8.0, 4.0)) == []
+
+
+def test_a_person_counts_as_hit_only_when_the_chair_moves_towards_them():
+    pose = (0.0, 0.0, 0.0)  # facing +x
+    assert g.contact_kind(pose, 0.6, 0.9, 0.2) == "person"  # driving into them
+    assert g.contact_kind(pose, 0.0, 0.9, 0.2) == "walked into"  # standing still
+    assert g.contact_kind(pose, 0.3, -0.9, 0.1) == "walked into"  # came up from behind
+    assert g.contact_kind(pose, -0.3, -0.9, 0.1) == "person"  # reversing into them

@@ -89,5 +89,7 @@ the top ("Drop ahead" or "Stairs down ahead").
 - The SAHARA model climbs stairs backwards and up only; going down the stairs is not possible, so
   the stairs mission ends when MANA holds the chair at the top.
 - The counters are the game's own: contacts are footprint overlaps with the walkers' scripted
-  positions and the dropped objects; "people avoided" counts MANA's stops and slow-downs for a
-  person in the path that ended without contact.
+  positions and the dropped objects; "people hit" counts a person only when the chair moves
+  towards them (not a walker who walks into it standing, or overtakes it from behind: walkers
+  do not avoid the chair); "people avoided" counts MANA's stops and slow-downs for a person in
+  the path that ended without contact.
