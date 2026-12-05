@@ -52,6 +52,13 @@ RAMP_RAD = 0.29  # steeper than this the chair is on a flight, not a ramp (depth
 # a landing reads this far off past_m * tan(slope): slope, odometry, frame noise
 LANDING_TOL_M = 0.1
 LANDING_SEEN_M = 1.0  # a landing under the camera is ground running on at least this far behind it
+# backing up a flight, the chair tips level onto the landing about when base_link is over the top
+# nosing: the rear camera is then stair_tip_m past it. Still pitched TIP_MARGIN_M further on, the
+# top was not where the last riser read put it (a riser not read) and a drop is a drop again
+TIP_MARGIN_M = 0.05
+# odometry noise and a late message: a step longer than the top speed's travel and this is a
+# jump (a reset, a slip), not travel
+ODOM_JUMP_M = 0.05
 # the core's stop or question at a stairs-down edge: the start of one way down
 DOWN_ASKS = (ASK_DOWN, said_behind(ASK_DOWN), "Stairs down ahead, stopping")
 LANDING_M = 0.5  # level this far on the tracks after a flight down: at the next edge, if any
@@ -111,11 +118,19 @@ def rear_stair_settings(config: dict) -> dict:
         "stair_min_range_m": own["min_range_m"],
         "stair_max_range_m": own["max_range_m"],
         "stair_min_obstacle_m": own["min_obstacle_m"],
+        # how far past the top nosing the camera is when the chair tips level onto the landing:
+        # its distance behind base_link in Stair mode (landing_under_camera)
+        "stair_tip_m": round(-ahead, 3),
     }
 
 
 def landing_under_camera(
-    drop_m: float, distance_m: float, seen_to_m: float, slope_rad: float, past_m: float
+    drop_m: float,
+    distance_m: float,
+    seen_to_m: float,
+    slope_rad: float,
+    past_m: float,
+    tip_m: float,
 ) -> bool:
     """A drop read behind in Stair mode that is told from the landing at the top of the flight
     being backed up, and so is not sent as a drop. past_m is how far the camera is beyond the top
@@ -131,6 +146,11 @@ def landing_under_camera(
     - seen_to_m is how far ground (any, also the lower floor past a shallow ledge) is measured,
       not that it is level: it keeps out only a drop with nothing past it in the first metre;
     - with no riser read, nothing is hidden: a landing there is a false stop, not a hidden drop.
+    With the top riser not read, a ledge 0.15 to 0.27 m deep reads as the landing one tread
+    nearer would (#401 review): the frames are the same. Such a ledge is told from the landing by
+    the chair not tipping level where it would at the top the riser read gives (tip_m, the camera
+    past the top when it does): past tip_m and TIP_MARGIN_M still pitched, nothing is hidden. The
+    chair then stands with its tracks over the edge, as over a landing, before it tips over it.
     The same reading while backing onto a curb, pitched less, stays a drop: the chair stands
     there."""
     uphill = -slope_rad
@@ -140,6 +160,7 @@ def landing_under_camera(
         and past_m > 0.0
         and 0.0 < drop_m <= past_m * math.tan(uphill) + LANDING_TOL_M
         and seen_to_m >= LANDING_SEEN_M
+        and past_m <= tip_m + TIP_MARGIN_M
     )
 
 
