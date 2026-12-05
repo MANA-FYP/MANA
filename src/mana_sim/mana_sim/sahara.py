@@ -48,6 +48,9 @@ UP_REASONS = tuple(
 )
 DOWN_REASON = "Going down the stairs on tracks"  # the core's TRACKS after the user's yes
 DOWN_REASONS = (ASK_DOWN, said_behind(ASK_DOWN), DOWN_REASON)  # all about stairs down
+# the core's stop or question at a stairs-down edge: the start of one way down
+DOWN_ASKS = (ASK_DOWN, said_behind(ASK_DOWN), "Stairs down ahead, stopping")
+LANDING_M = 0.5  # level this far on the tracks after a flight down: at the next edge, if any
 
 
 def load(path: str) -> dict:
@@ -223,7 +226,8 @@ class SaharaHost(Host):
       forward with the nose down (slope > LEVEL_RAD), backward with it up.
     - On level tracks at that edge, before going down, a stop holds the turn the same way, until
       the chair has backed EDGE_AWAY_M: the tracks' corners sweep over the edge too (#401
-      review). At the foot of the flight, once it has gone down, it may turn again."""
+      review). At the foot of the flight, once it has gone down, it may turn again; the way down
+      is one question's: a new one, or LANDING_M level on the tracks, holds it at the next edge."""
 
     top_speed = WHEELS_TOP
     switch_s = 4.0  # the arms take about 3.5 s: sahara_core.yaml's and depth_node's switch_s
@@ -234,6 +238,8 @@ class SaharaHost(Host):
         self.edge = False  # at a stairs-down edge on wheels: no turn until backed EDGE_AWAY_M
         self.backed = 0.0  # m backed away from that edge, from the measured speed
         self.descended = False  # since the question about stairs down, it has been on the way down
+        self.level_m = 0.0  # m on level tracks since the last slope
+        self.said = ""  # the reason of the last request
         self.last = math.nan  # the time of the last drive()
         self.climbing = False  # backing on to, or up, a step the core asked for tracks for
         self.there: str | None = DRIVE  # the mode the arms last arrived in, None on the way
@@ -262,6 +268,10 @@ class SaharaHost(Host):
         if self.there != chair and arms_there(chair, share):
             self.there = chair
         mode, stop, limit, behind, reason = request or (on, True, 0.0, False, "")
+        if reason in DOWN_ASKS and self.said not in DOWN_ASKS:
+            self.descended = False  # asked again: a new edge, after a landing
+        if request is not None:
+            self.said = reason
         if reason in DOWN_REASONS:
             self.down, self.climbing = True, False
         elif reason in UP_REASONS:
@@ -286,6 +296,12 @@ class SaharaHost(Host):
         if self.down and on != Mode.TRACKS:
             self.edge, self.backed = True, 0.0
             return 0.0, 0.0  # at the edge on wheels: not a turn either, its corners sweep over it
+        if on == Mode.TRACKS and abs(slope) < LEVEL_RAD and math.isfinite(speed):
+            self.level_m += abs(speed) * dt
+        else:
+            self.level_m = 0.0
+        if self.level_m >= LANDING_M:
+            self.descended = False  # on a landing, or the floor: the next edge is a new one
         if on == Mode.TRACKS and self.down and slope > LEVEL_RAD:
             self.descended = True  # front first, nose down: on the flight
         if on == Mode.TRACKS and not (self.down and not self.descended):
