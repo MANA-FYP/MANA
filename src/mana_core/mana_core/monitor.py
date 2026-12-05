@@ -293,7 +293,7 @@ class Monitor:
         g = self.ground.get(Source.DEPTH_CAMERA)  # how far it measured the ground, from the front
         ahead = min(self.mount.ahead_of_sensor(Source.DEPTH_CAMERA, m, False) for m in Mode)
         level = g is not None and self._fresh(g, now) and g.ground in (Ground.FLAT, Ground.RAMP)
-        self.close.update(now, g.seen_to_m - ahead if level else math.nan)  # the core's rule
+        self.close.update(now, (g.stamp, g.seen_to_m - ahead) if level else None)  # as the core
         if asking:
             self.asked_at = now
         if stop:  # a stop is as cautious as it gets, whatever speed comes with it

@@ -744,11 +744,35 @@ def test_a_panel_that_appears_just_before_a_followed_wall_keeps_the_full_margin(
     assert run.least >= 0.5, run.least
 
 
-def test_a_lift_door_that_opens_lets_the_held_chair_go_on():
+def first_go_after(run: Run, t: float) -> float:
+    """When the chair was first let go after time t (inf: never)."""
+    times = [100.0 + (i + 1) * DT for i in range(len(run.decisions))]
+    return next(
+        (s for s, d in zip(times, run.decisions, strict=True) if s > t and not d.stop), math.inf
+    )
+
+
+def test_a_lift_door_that_opens_lets_the_held_chair_go_on_after_half_a_second():
     door = Thing(wall(0.0).boxes, goes_s=112.0)  # the 3D camera then sees the ground past it
     run = drive([door], depth_off_below=0.33, seconds=20.0)
     assert any(d.reason == BACK_UP for d in run.decisions)  # held, unseen, before it opened
-    assert not run.decisions[-1].stop and run.decisions[-1].reason != BACK_UP
+    assert 112.5 <= first_go_after(run, 112.0) <= 113.5, first_go_after(run, 112.0)
+    assert not run.decisions[-1].stop
+
+
+def test_a_glass_door_the_3d_camera_sees_through_keeps_the_chair_held():
+    # held 0.18 m off a lift door, unseen; it is then a glass panel: the 3D camera and the lidar
+    # see through it (Gazebo's lidar does not see glass either) and read the floor past it, but
+    # the detector's glass segmentation names it
+    door = Thing(wall(0.0).boxes, goes_s=112.0)
+    run = drive(
+        [door],
+        depth_off_below=0.33,
+        seconds=20.0,
+        detector=lambda t: ("glass", 0.9) if t >= 111.0 else ("", 0.9),
+    )
+    assert first_go_after(run, 112.0) == math.inf
+    assert run.decisions[-1].reason == BACK_UP
 
 
 def test_the_3d_camera_alone_carries_on_only_with_a_long_face_at_the_same_place_and_side():
