@@ -5,7 +5,10 @@
 between whatever drives and the wheels the whole way: Nav2's command and go_to's own short moves
 both go to the input of MANA's gate, and nothing here publishes the chair's own command.
 
-Everything below was run in simulation only (Gazebo Harmonic, ROS 2 Jazzy, the lab PC).
+Everything below was run in simulation only (Gazebo Harmonic, ROS 2 Jazzy, the lab PC). The
+Gazebo measurements on this page (the localisation's error and lag, the stairwell on 5 Dec, the
+runs in `~/sim/out_b14n_*`) are not yet backed by a committed log; reruns on the lab Monday 7 Dec. The unit tests (`test/test_go_to.py` and the others,
+no ROS) run on any computer.
 
 ## Run it
 
@@ -19,7 +22,8 @@ ros2 run mana_sim go_to room 305            # by the lift; --stairs: by the stai
 ros2 run mana_sim go_to --list              # the places
 ```
 
-or the page on http://localhost:8095 (a place, Go, Cancel, and Yes / No when it asks), or
+or the page on http://localhost:8095 (a place, Go, Cancel, and Yes / No when it asks; it takes
+only JSON from its own page, so a page on another site cannot send it a yes), or
 `ros2 topic pub --once /go_to std_msgs/msg/String "{data: 'room 305'}"`. `/go_to/status` is a
 JSON line twice a second: the state (running, asking, arrived, failed, cancelled), the legs, what
 go_to last said, MANA's decision. What go_to says also goes out as `mana_msgs/UserMessage` on
@@ -97,8 +101,8 @@ for a place it is already past, nor step at a slant towards the door's wall (MAN
 the turn round to the door both ways. The chair then turns back as it came in and backs out
 through the door along its line, and turns in the corridor.
 
-**The localisation** (AMCL on the level's map) is within 0.1 m while Nav2 drives (measured
-against Gazebo's pose). It lags a turn on the spot: 0.2 m and 0.16 rad out after one, 1.2 m
+**The localisation** (AMCL on the level's map; the numbers here are not yet backed by a committed log; reruns on the lab Monday 7 Dec) is
+within 0.1 m while Nav2 drives (measured against Gazebo's pose). It lags a turn on the spot: 0.2 m and 0.16 rad out after one, 1.2 m
 after three. So go_to makes its own short moves by odometry from where the localisation had
 the chair before them, and afterwards tells the localisation where they left it. Nav2 gets its
 next goal only once the localisation agrees with the place told (within 0.3 m, up to 10 s):
@@ -125,7 +129,9 @@ Nav2's planner, which starts from where the localisation has the chair, said "St
    given up before the doorway leaves the chair where it stands (MANA holds a chair backing
    towards the corridor's wall); one given up in it is backed out of, just clear of the door.
    The lift is called again from there; three tries, then the lift counts as blocked.
-4. Ask for the level, turn round in the cabin while the door shuts and the lift goes.
+4. Ask for the level, turn round in the cabin while the door shuts and the lift goes. A turn
+   MANA's gate holds there (something beside the chair) is made again once the lift stands;
+   held still, the trip stops in the cabin and says so: never out facing the back wall.
 5. On arrival the level's map is loaded and AMCL told where the chair is. Out, nose first, when
    the door is open and the way out clear; not through in time: back into the cabin, ask for the
    door again.
@@ -135,7 +141,10 @@ landing):
 
 1. Through the stairwell's door onto the landing, **the wheels held with MANA**
    (`UserCommand WHEELS`: the core's manual mode, on wheels) and the user's speed at its lowest
-   (three `SLOW_DOWN`s, put back after). MANA sees the stairs from the door, and its gate, left
+   (as many `SLOW_DOWN`s as take it to 0.25). After, the user's speed and mode are put back as
+   MANA had them before (`DriveRequest` `automatic`, `user_mode`, `user_speed`): as many
+   `SPEED_UP`s, `AUTOMATIC` only to a user who was in automatic mode, `TRACKS` to one in manual
+   mode on tracks. MANA sees the stairs from the door, and its gate, left
    to choose, turns the chair round where it stands and backs it up the flight; held, it
    starts no flight while the chair is still in the doorway or being lined up. Its stops and
    its question before stairs down hold as ever. The speed matters because MANA's stop
@@ -149,13 +158,19 @@ landing):
    holds a backing chair for what is behind it too (0.96 m off at the lowest speed, by its
    settings), and on a
    landing 2.5 m deep with the flight's line 0.9 m from the side wall no move onto the line is
-   left. It waits for MANA's rule for coming close to walls at a crawl. One flight has been
+   left. It waits for MANA's rule for coming close to walls at a crawl. The test chair has the
+   same rear stop, and `test_held_behind_as_ahead_on_a_landing_the_stairs_are_given_up_and_said_so`
+   shows the result: the stairs given up and said so, the chair on the landing on its wheels.
+   (The 5 Dec runs in this item are not yet backed by a committed log; reruns on the lab Monday 7 Dec.) One flight has been
    climbed in Gazebo by MANA's gate with go_to saying go on (5 Dec, ground floor to the half
    landing, the chair started on the landing nose to the flight); the move on the half landing
    to the second flight has not been made.
 2. Up a flight: onto the flight's line, nose to it (a chair whose tracks are 0.15 m clear of
    the side wall and the spine keeps the line it stands on), MANA's own choice given back (`AUTOMATIC`),
-   and slowly forward, no nearer than 0.45 m. MANA stops the chair and asks ("Stairs ahead.
+   and slowly forward, no nearer than 0.45 m. `AUTOMATIC` whatever the user's mode, since the
+   gate takes no flight in manual mode; a user's manual mode comes back with the hold after the
+   flight. A trip stopped while the gate takes a flight leaves MANA in automatic mode: manual
+   mode there would put the chair back on the wheels it had held. MANA stops the chair and asks ("Stairs ahead.
    Turn the chair round to climb them backwards", the core's `climb_reverse`; before that
    setting it said "Stairs ahead, changing to tracks"), its gate takes the driver's go on for
    the answer and takes the flight (round, back to the first riser, tracks, up, wheels past
@@ -170,9 +185,11 @@ landing):
    blocked and the trip says so.
 3. Down a flight: go_to asks the user first ("Stairs down ahead. Say yes to go down on tracks")
    and does nothing until the yes. Nose to the flight. Where MANA sees the stairs it stops the
-   chair and asks itself; go_to passes the user's yes on (`UserCommand YES`) and MANA's gate
+   chair and asks itself; go_to passes the user's yes on (`UserCommand YES`: on a flight down
+   after the user's own yes only, never going up) and MANA's gate
    brings the tracks down and takes the flight. Down at 0.12 m/s, wheels again past the foot.
-4. On the new level: its map, AMCL's pose, out through the door, `AUTOMATIC` back to MANA.
+4. On the new level: its map, AMCL's pose, out through the door, the user's speed and mode
+   back as they were.
 
 **A blocked way.** Nav2 plans round what the floor layer and the lidar put in its costmaps by
 itself. When a goal cannot be reached, go_to drives that level junction by junction; the piece
@@ -185,7 +202,8 @@ puts it in the costmap, and a goal there has no valid path) the next point is th
 
 ## What had to change in the campus5 world for this chair
 
-Found with the chair as delivered, no MANA (`~/sim/out_b14n_stairs1`, `_lift1`, `_idle`):
+Found with the chair as delivered, no MANA (`~/sim/out_b14n_stairs1`, `_lift1`, `_idle`; these
+runs are not yet backed by a committed log; reruns on the lab Monday 7 Dec):
 
 * **Friction.** The world's collisions had Gazebo's default friction of 1.0. The chair's tracks
   are made for stairs with 2.0 (its own `stairs.sdf`), and two surfaces slide at the lower of
