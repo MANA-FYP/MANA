@@ -119,7 +119,14 @@ def legs() -> list[Leg]:
             "driven at the 3 steps up: MANA stops (it asks to turn round once two sensors see "
             "the stairs)",
         ),
-        Leg("entrance_foot", (14.0, 0.9, n), note="to the entrance ramp's foot"),
+        Leg(
+            "entrance_foot",
+            # square-on before the ramp (the map's before_entrance_ramp): approached on a
+            # diagonal the chair meets the ramp wedge's side wall and stops, and the
+            # no-recovery tree never goes around
+            (14.0, -2.4, n),
+            note="to the entrance ramp's foot",
+        ),
         Leg(
             "entrance_ramp",
             (14.0, 9.5, n),
