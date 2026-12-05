@@ -16,6 +16,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from mana_core.two_way import way
 
 from mana_sim import surround as sr
 
@@ -147,6 +148,42 @@ def detector_confirmed(label: str, distance_m: float, seen: list[tuple[float, st
         and lab not in (sr.BESIDE, sr.NARROW_PASSAGE)
         for d, lab in seen
     )
+
+
+DETECTOR_SEEN_S = 0.5  # a 3D report this recent bears a detector report out
+
+
+def detector_passes(reversed_: bool, now: float, label: str, distance_m: float, seen: dict) -> bool:
+    """Whether the gate passes an object detector report on to the core: only while the chair
+    goes forwards (the detector is on the front camera), and then as detector_confirmed() with the
+    3D reports (seen: name -> (time, distance, label)) of the last DETECTOR_SEEN_S."""
+    if reversed_:
+        return False
+    fresh = [(d, lab) for at, d, lab in seen.values() if 0.0 <= now - at <= DETECTOR_SEEN_S]
+    return detector_confirmed(label, distance_m, fresh)
+
+
+def surround_way(
+    pts: np.ndarray, fp: sr.Footprint, asked_x: float, behind: bool
+) -> tuple[bool, np.ndarray, sr.Footprint]:
+    """(behind, points, footprint) of the all-round (SURROUND) report: for the way the core looks,
+    which is the way the chair is asked to go (two_way.way on /sahara/asked's forward speed
+    asked_x, in the chair's frame; behind kept while it stands), with the chair's-frame points and
+    footprint turned half round when that way is behind. Sent always as ahead, the report went to
+    the core's memory of the way ahead while the chair reversed: a stop taken there never let go,
+    and what only the all-round view saw behind did not stop it (review of #392)."""
+    behind = way(asked_x, behind)
+    if behind:
+        return True, flip(pts), sr.Footprint(fp.rear_m, fp.front_m, fp.half_m)
+    return False, pts, fp
+
+
+def stair_rear_pick(seen: dict, now: float, max_age_s: float):
+    """The Stair-mode rear sensors' report for the core: the nearest of their fresh ones (seen:
+    name -> (time, report)), so that one sensor does not take the other's place; None when none
+    is fresh."""
+    fresh = [r for at, r in seen.values() if 0.0 <= now - at <= max_age_s]
+    return min(fresh, key=lambda r: r.distance_m) if fresh else None
 
 
 def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:

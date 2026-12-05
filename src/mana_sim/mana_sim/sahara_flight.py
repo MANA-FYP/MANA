@@ -61,6 +61,14 @@ REVERSED = (BACK, DEPLOY_UP, CLIMB, TOP)
 STAIR_PHASES = (DEPLOY_UP, CLIMB, DEPLOY_DOWN, DESCEND)  # the chair in stair mode
 
 
+def stair_rear_on(phase: str, on_flight: bool, reversed_: bool, arm: float) -> bool:
+    """Whether the Stair-mode rear sensors (STAIR_REAR) count: backing up a flight once on it, or
+    on its top landing, the arms all down (arm, 0 to 1). In any other posture they look at the
+    floor or the sky."""
+    top = phase == TOP or (phase == CLIMB and on_flight)
+    return reversed_ and arm > 0.95 and top
+
+
 @dataclass(frozen=True)
 class FlightSettings:
     turn_rps: float = 0.4  # turning round on the spot

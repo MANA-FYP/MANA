@@ -13,14 +13,17 @@ with, for the SAHARA chair:
 - the travel frame: while the chair goes backwards up a flight the driver's forward is the
   chair's backwards; the gate asks the chair to go back (asked), so the core looks behind it
   (core_node rear_sensors, the SAHARA node marking the rear readers' reports behind), the
-  all-round view is turned round with it, and a drive request decided for the other way is not
-  applied (DriveRequest.behind);
+  all-round view is turned round with it and reported behind (sahara_view.surround_way: the way
+  the core looks, also while the driver backs up on the wheels), and a drive request decided for
+  the other way is not applied (DriveRequest.behind);
 - the posture: in stair mode the chassis leans back about 46 degrees on level ground, so the
   3D camera readers are told their height above the ground, and the all-round points are put
   in the ground's frame before they are read (the core's slope and the readers' pitch come from
   the SAHARA node);
 - the object detector's reports pass while the chair goes forwards, when a 3D sensor bears them
-  out (sahara_view.detector_confirmed);
+  out (sahara_view.detector_passes);
+- behind in stair mode atop a flight, the backrest's 3D camera and levelled lidar to the core as
+  STAIR_REAR (sahara_flight.stair_rear_on, sahara_view.stair_rear_pick);
 - no turning on the tracks while the chassis is pitched (on a flight).
 
 Topics, beyond robot_gate_node's (remapped in launch/sahara_campus.launch.py):
@@ -114,6 +117,8 @@ class SaharaGate(RobotGate):
         self.imu_at = -math.inf
         self.yaw, self.xy, self.speed = 0.0, (0.0, 0.0), 0.0
         self.reversed = False
+        self.asked_x = 0.0  # the forward speed asked of the chair, in its frame (/sahara/asked)
+        self.behind = False  # the way of the SURROUND report: the way the core looks
         self.held = False
         self.mode_sent, self.mode_at = "", -math.inf
         self.heights: dict[str, float] = {}
@@ -215,11 +220,7 @@ class SaharaGate(RobotGate):
     def on_detector(self, m: ObstacleReport) -> None:
         """The front camera's object detector, while the chair goes forwards: a report the 3D
         sensors do not bear out is dropped (sahara_view.detector_confirmed)."""
-        if self.reversed:
-            return
-        now = self.now()
-        seen = [(d, lab) for at, d, lab in self.seen3d.values() if 0.0 <= now - at <= 0.5]
-        if sv.detector_confirmed(m.label, m.distance_m, seen):
+        if sv.detector_passes(self.reversed, self.now(), m.label, m.distance_m, self.seen3d):
             self.obstacle.publish(m)
 
     # ---- behind in Stair mode, atop a flight
@@ -227,9 +228,7 @@ class SaharaGate(RobotGate):
     def stair_rear_on(self) -> bool:
         """The Stair-mode rear sensors count: backing up a flight (once on it) or on its top
         landing, the arms all down. They look at the floor or the sky in any other posture."""
-        f = self.flight
-        top = f.phase == fl.TOP or (f.phase == fl.CLIMB and f.on_flight)
-        return self.reversed and self.arm > 0.95 and top
+        return fl.stair_rear_on(self.flight.phase, self.flight.on_flight, self.reversed, self.arm)
 
     def stair_rear_report(self, name: str, m: ObstacleReport) -> None:
         """A Stair-mode rear sensor's obstacle, to the core as one behind from their own source
@@ -246,8 +245,7 @@ class SaharaGate(RobotGate):
         r.behind = True
         now = self.now()
         self.stair_seen[name] = (now, r)
-        fresh = [o for t, o in self.stair_seen.values() if 0.0 <= now - t <= self.max_age_s]
-        self.obstacle.publish(min(fresh, key=lambda o: o.distance_m))
+        self.obstacle.publish(sv.stair_rear_pick(self.stair_seen, now, self.max_age_s))
 
     def on_stair_scan(self, m: LaserScan) -> None:
         if not self.stair_rear_on():
@@ -333,31 +331,33 @@ class SaharaGate(RobotGate):
         on_tracks = self.request is not None and self.request[0] == fl.TRACKS
         return self.sst_tracks if on_tracks or self.arm > 0.05 else self.sst
 
-    def footprint(self) -> sr.Footprint:
-        """The footprint in the travel frame, for the posture: on the wheels, in stair mode, or
-        both while the arms move."""
+    def footprint(self, reversed_: bool | None = None) -> sr.Footprint:
+        """The footprint for the posture: on the wheels, in stair mode, or both while the arms
+        move; in the travel frame, or turned round as reversed_ says (False: the chair's frame)."""
         a, b = self.fp, self.fp_stair
         if self.arm > 0.95:
             a = b
         elif self.arm > 0.05:
             a = sr.Footprint(max(a.front_m, b.front_m), max(a.rear_m, b.rear_m), a.half_m)
-        return sr.Footprint(a.rear_m, a.front_m, a.half_m) if self.reversed else a
+        rev = self.reversed if reversed_ is None else reversed_
+        return sr.Footprint(a.rear_m, a.front_m, a.half_m) if rev else a
 
-    def step_x(self, now: float) -> float | None:
+    def step_x(self, now: float, reversed_: bool) -> float | None:
         """Where the step up last read begins, ahead in the travel frame now: from where it was
         seen on the ground (odometry), for STEP_KEEP_S, so that it still counts at the riser
         and while the tracks come down, out of the camera's sight; None once behind."""
         if self.step is None or not 0.0 <= now - self.step[0] <= STEP_KEEP_S:
             return None
-        yaw = self.yaw + (math.pi if self.reversed else 0.0)
+        yaw = self.yaw + (math.pi if reversed_ else 0.0)
         ahead = (self.step[1] - self.xy[0]) * math.cos(yaw) + (
             self.step[2] - self.xy[1]
         ) * math.sin(yaw)
         return ahead if ahead > -0.5 else None
 
     def report(self) -> None:
-        """The SURROUND report in the travel frame: the points in the ground's frame, turned
-        round while the chair goes backwards, so that solid() reads the flight's rise ahead."""
+        """The SURROUND report for the way the core looks (sahara_view.surround_way): the points
+        in the ground's frame, turned round when that way is behind, so that solid() reads the
+        flight's rise ahead; sent with behind set then, to the core's memory of that way."""
         now = self.now()
         # every fresh cloud, with readings or not (RobotGate.view() wants each camera's: not yet
         # measured in the stair posture, where the front ones lean back 0.8 rad)
@@ -365,18 +365,19 @@ class SaharaGate(RobotGate):
         if not fresh:
             return
         pts = sv.posture(np.concatenate(fresh), *self.lean())
-        if self.reversed:
-            pts = sv.flip(pts)
-        fp, st = self.footprint(), self.settings()
-        xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now))
-        self.solid = (now, xy, self.reversed)
-        self.drops = (now, sv.drops(pts, sv.contact(self.arm, self.reversed)), self.reversed)
+        rev, pts, fp = sv.surround_way(pts, self.footprint(False), self.asked_x, self.behind)
+        self.behind, st = rev, self.settings()
+        xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now, rev))
+        self.solid = (now, xy, rev)
+        self.drops = (now, sv.drops(pts, sv.contact(self.arm, rev)), rev)
         found = sr.report(xy, fp, st)
         pose = self.pose_at(now)
-        motion = sv.walker_check(self.asked)
+        motion = sv.walker_check(self.asked)  # in the travel frame
+        if motion is not None and rev != self.reversed:
+            motion = (-motion[0], motion[1])
         if pose is not None and motion is not None:
             x, y, yaw = pose
-            yaw += math.pi if self.reversed else 0.0
+            yaw += math.pi if rev else 0.0
             if sv.turn_meets_walker(self.tracker.moving(), (x, y, yaw), fp, motion[1], st):
                 self.turn_walker = now
             ahead = sr.meeting(self.tracker.moving(), (x, y, yaw), fp, *motion, st)
@@ -395,18 +396,29 @@ class SaharaGate(RobotGate):
         r.header.frame_id = "base_link"
         r.trust, r.source = self.obstacle_trust, ObstacleReport.SURROUND
         r.distance_m, r.bearing_rad, r.label = found.distance_m, found.bearing_rad, found.label
-        self.seen3d["surround"] = (now, found.distance_m, found.label)
+        r.behind = rev
+        if not rev:  # what bears the front camera's detector out
+            self.seen3d["surround"] = (now, found.distance_m, found.label)
         self.obstacle.publish(r)
+
+    def view(self, kept: tuple, now: float) -> np.ndarray | None:
+        """A kept view (time, points, whether turned round) in the travel frame now; None when
+        old. The report's way may be other than the travel frame's: the driver backing up on the
+        wheels, or the chair standing after a change of way."""
+        at, xy, rev = kept
+        if not self.surround or not 0.0 <= now - at <= self.max_age_s:
+            return None
+        return sv.flip(xy) if rev != self.reversed else xy
 
     def room(self, now: float) -> tuple[float, float] | None:
         """How far the edges are ahead and behind the wheels along the chair (sahara_view.room),
         for the flight's turning round on a landing; None when the view is old."""
-        at, low, rev = self.drops
-        if not self.surround or not 0.0 <= now - at <= self.max_age_s or rev != self.reversed:
+        low = self.view(self.drops, now)
+        if low is None:
             return None
         edges = sv.room(low, sv.contact(self.arm, self.reversed))
-        at, xy, rev = self.solid  # and what stands: a wall ahead or behind
-        if not 0.0 <= now - at <= self.max_age_s or rev != self.reversed:
+        xy = self.view(self.solid, now)  # and what stands: a wall ahead or behind
+        if xy is None:
             return edges
         things = sv.room(xy, self.footprint())
         return min(edges[0], things[0]), min(edges[1], things[1])
@@ -436,16 +448,17 @@ class SaharaGate(RobotGate):
         self.reversed = plan.reversed
         self.asked = (plan.forward, plan.turn)  # what the driver (or the flight) asks for
         back = -plan.forward if plan.reversed else plan.forward
+        self.asked_x = back
         self.asked_pub.publish(Twist(linear=Vector3(x=back), angular=Vector3(z=plan.turn)))
         stair = self.status.upper().startswith("STAIR")
         # the plan, with what the all-round view holds; the core's decision is the host's
         fwd, turn = plan.forward, plan.turn
         why = ""
-        at, xy, rev = self.solid
-        if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
+        xy = self.view(self.solid, now)
+        if xy is not None:
             fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
-        at, low, rev = self.drops
-        if self.surround and 0.0 <= now - at <= self.max_age_s and rev == self.reversed:
+        low = self.view(self.drops, now)
+        if low is not None:
             # an edge beside or behind: no move that brings the wheels or the tracks nearer it
             # (going down a flight and on one, only the turn: Flight.edge_holds_forward)
             pitched = self.flight.pitched(self.pitch, stair)
