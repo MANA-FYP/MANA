@@ -173,10 +173,21 @@ class SaharaGate(RobotGate):
             wx, wy = self.xy[0] + at * math.cos(yaw), self.xy[1] + at * math.sin(yaw)
             self.step = (now, wx, wy)
             if not behind:
+                had = self.witness.sight
                 self.witness.depth_step(now, (wx, wy), yaw, m.step_height_m)
+                if self.witness.sight is not had:
+                    self.get_logger().info(
+                        f"flight seen: riser ({wx:.2f}, {wy:.2f}), {m.step_height_m:.3f} m high",
+                        throttle_duration_sec=2.0,
+                    )
         if behind and m.ground in (GroundReport.STAIRS_UP, GroundReport.CURB):
             cam = (self.xy[0] + cx * math.cos(yaw), self.xy[1] + cx * math.sin(yaw))
             trust = self.witness.confirms(now, cam, yaw, m.distance_m, m.step_height_m)
+            self.get_logger().info(
+                f"step behind {m.distance_m:.2f} m, {m.step_height_m:.3f} m high, camera "
+                f"({cam[0]:.2f}, {cam[1]:.2f}): kept camera's stairs {trust}",
+                throttle_duration_sec=1.0,
+            )
             if trust is not None:
                 r = GroundReport(source=GroundReport.CAMERA, ground=GroundReport.STAIRS_UP)
                 r.header.stamp = self.get_clock().now().to_msg()
