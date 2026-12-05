@@ -12,12 +12,14 @@ Parameters: port (default 8090).
 """
 
 import json
+import math
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
+from mana_core.decision import STILL_LABELS
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -95,8 +97,13 @@ class PanelNode(Node):
         self.update(self.panel.on_report, f"ground {m.source}", self.stamp(m), m.trust, text)
 
     def on_obstacle(self, m):
+        if m.label in STILL_LABELS and not math.isfinite(m.distance_m):
+            return  # nothing beside or behind (sensors_node): its last line goes stale as any
         text = pn.obstacle_text(m.source, m.label, m.distance_m)
-        self.update(self.panel.on_report, f"obstacle {m.source}", self.stamp(m), m.trust, text)
+        key = "still" if m.label in STILL_LABELS else "ahead"  # kept apart, as in the core
+        self.update(
+            self.panel.on_report, f"obstacle {m.source} {key}", self.stamp(m), m.trust, text
+        )
 
     def state(self) -> dict:
         with self.lock:
