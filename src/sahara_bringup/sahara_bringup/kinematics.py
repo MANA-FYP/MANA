@@ -27,8 +27,10 @@ def clamp(x, lo, hi):
 def ramp(v, last, accel, decel, dt, cap=math.inf):
     """v held to the mode's cap first, then reached from last (the speed sent before) no faster
     than accel speeding up and decel slowing down (m/s2; 0: at once). Capped after the ramp, the
-    ramp's speed ran on above what was sent and a stop had to come down from it (review of #392)."""
-    v = clamp(v, -cap, cap)
+    ramp's speed ran on above what was sent and a stop had to come down from it (review of #392).
+    A cap lower than last holds at once: the arms starting (creep 0.1 m/s) with the chair at
+    1.0 m/s, the ramp from 1.0 told the tracks 0.97 m/s; a cap is never exceeded."""
+    v, last = clamp(v, -cap, cap), clamp(last, -cap, cap)
     slowing = abs(v) < abs(last) or v * last < 0.0
     lim = decel if slowing else accel
     return clamp(v, last - lim * dt, last + lim * dt) if lim > 0.0 else v

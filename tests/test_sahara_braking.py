@@ -37,3 +37,13 @@ def test_the_ramp_speeds_up_and_slows_down_at_its_limits():
     assert drive(-1.0, 1, last=0.5, cap=1.0)[0] == pytest.approx(0.47)  # reversing slows first
     assert ramp(0.0, 1.0, 0.0, 0.0, DT) == 0.0  # no limits: at once
     assert ramp(-2.0, 0.0, 0.0, 0.0, DT, 0.15) == -0.15
+
+
+def test_a_cap_below_the_last_speed_sent_holds_at_once():
+    """Re-review of #392, finding 6: the arms start (MOVING, creep 0.1 m/s) with the chair at
+    1.0 m/s on the wheels. Ramped from 1.0, the wheels and tracks were told 0.97 m/s; a cap is
+    never exceeded, and from it the ramp slows as before."""
+    assert ramp(1.0, 1.0, UP, DOWN, DT, 0.1) == 0.1
+    assert ramp(0.0, 1.0, UP, DOWN, DT, 0.1) == pytest.approx(0.07)
+    assert ramp(-1.0, -1.0, UP, DOWN, DT, STAIR) == -STAIR
+    assert all(v <= 0.1 for v in drive(1.0, 30, last=1.0, cap=0.1))
