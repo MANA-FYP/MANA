@@ -8,13 +8,20 @@ the tracks' end (sahara.stair_camera, from config/sahara_mounts.yaml). There thi
   pitch;
 - gives distances as from where the camera is in Drive mode, which is what the core is told;
 - takes nothing lower than a stair riser for an obstacle: it is the steps;
-- with climb_reverse on (the core's setting), sends a drop that may be the landing under the
-  camera at the top of a flight as unknown (sahara.landing_under_camera), unless it came into
-  view from further off. Off, every drop is sent.
+- with climb_reverse on (the core's setting), sends a drop that is the landing under the camera
+  at the top of a flight as unknown (sahara.landing_under_camera): one no deeper than level
+  ground would read there, with the camera as far past the top nosing as the last riser read
+  and the odometry since say. A ledge at the top reads deeper than that and goes out as a drop.
+  A drop that came into view from further off goes out as one until Stair mode ends or the
+  chair has been level for level_hold_s. Off, every drop is sent.
+That UNKNOWN goes out on the one ground topic, so the monitor gets the same weakened report as
+the core: this is the one place where a stop is relaxed before the monitor sees it (a monitor
+rule on the raw drop would stop at every landing).
 While the arms are on the way between the modes it reads nothing. In Drive mode it is depth_node.
 
-Parameters: depth_node's (Drive mode), stair_* from sahara.rear_stair_settings, and climb_reverse.
-It also reads joint_states, for how far into Stair mode the arms are.
+Parameters: depth_node's (Drive mode), stair_* from sahara.rear_stair_settings, climb_reverse and
+level_hold_s (the core's, 2 s). It also reads joint_states, for how far into Stair mode the arms
+are, and odom, for how far the chair has travelled.
 """
 
 import copy
@@ -24,6 +31,7 @@ from dataclasses import replace
 import rclpy
 from mana_perception.depth_node import DepthNode
 from mana_perception.floor_hazard import Persist
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from sensor_msgs.msg import JointState
 
@@ -52,12 +60,12 @@ class SaharaDepthNode(DepthNode):
         height = p("stair_camera_height_m", 0.552)
         pitch = p("stair_camera_pitch_rad", 1.4)
         self.shift_m = p("stair_shift_m", 0.975)
-        self.reach_m = p("stair_reach_m", 1.425)
         self.offset_rad = p("stair_pitch_offset_rad", -0.8)
         low = p("stair_min_range_m", -0.3)
         high = p("stair_max_range_m", 3.0)
         obstacle = p("stair_min_obstacle_m", 0.25)
         self.climbs_backwards = self.declare_parameter("climb_reverse", False).value
+        self.level_hold_s = p("level_hold_s", 2.0)
         drive = (self.height_m, self.pitch_rad, self.settings, self.structure, self.floor)
         stair = (
             height,
@@ -78,6 +86,9 @@ class SaharaDepthNode(DepthNode):
         self.share = 0.0  # of Stair mode, from the rear arm
         self.slope = 0.0  # the last frame was read with
         self.drop_came = False  # the drop being read was read away from the blind zone first
+        self.level_since = None  # the chair has been level since (now_s), for drop_came
+        self.travelled_m, self.position = 0.0, None  # along the path, from odom
+        self.top_at_m = math.nan  # travelled_m where the last riser read lies: the top nosing
         self.ground = _Out(self.ground, self.correct_ground)
         self.obstacle = _Out(self.obstacle, self.correct_obstacle)
         self.create_subscription(JointState, "joint_states", self.on_joints, 10)
@@ -94,7 +105,8 @@ class SaharaDepthNode(DepthNode):
         self.hold.last, self.hold.after_climb = None, False
         self.rate.seen.clear()
         self.flight.down_at_s = -math.inf
-        self.drop_came = False
+        self.drop_came, self.level_since = False, None
+        self.top_at_m = math.nan
         self.floor_seen, self.floor_wide = Persist(), Persist()
 
     def on_joints(self, m: JointState) -> None:
@@ -102,6 +114,18 @@ class SaharaDepthNode(DepthNode):
             self.share = sahara.climb_share(m.position[list(m.name).index("rear_arm_left_joint")])
             if not sahara.arms_moving(self.share):
                 self.use(self.share > 0.5)
+
+    def on_odom(self, m: Odometry) -> None:
+        """How far the chair has gone, along its path, whichever way: where the top is is told
+        by the last riser read, then the way travelled since."""
+        super().on_odom(m)
+        here = (m.pose.pose.position.x, m.pose.pose.position.y)
+        if self.position is not None:
+            self.travelled_m += math.dist(self.position, here)
+        self.position = here
+
+    def now_s(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
 
     def on_motion(self, m) -> None:
         if self.stair:  # the slope the chair is on, not the pitch of its leaning body
@@ -120,18 +144,17 @@ class SaharaDepthNode(DepthNode):
     def correct_ground(self, m: GroundReport) -> None:
         if not self.stair:
             return
-        if m.ground == GroundReport.DROP:
-            # a drop that came into view from further off stays one, whatever it reads like once
-            # it is under the camera
-            self.drop_came = self.drop_came or m.distance_m != 0.0
-        elif m.ground != GroundReport.UNKNOWN:
-            self.drop_came = False
+        self.hold_drop(m)
         if (
             self.climbs_backwards
             and not self.drop_came
             and m.ground == GroundReport.DROP
             and sahara.landing_under_camera(
-                m.step_height_m, m.distance_m, m.seen_to_m, self.slope, self.reach_m
+                m.step_height_m,
+                m.distance_m,
+                m.seen_to_m,
+                self.slope,
+                self.travelled_m - self.top_at_m,
             )
         ):
             m.ground, m.trust = GroundReport.UNKNOWN, 0.0
@@ -140,6 +163,23 @@ class SaharaDepthNode(DepthNode):
             m.distance_m += self.shift_m
         if m.seen_to_m > 0.0:
             m.seen_to_m += self.shift_m
+
+    def hold_drop(self, m: GroundReport) -> None:
+        """What this frame says about the flight: a drop that came into view from further off
+        stays one, whatever it reads like once it is under the camera, and whatever other ground
+        is read in between, until Stair mode ends or the chair has been level for level_hold_s;
+        a riser read puts the top nosing at that distance from where the chair now is."""
+        if m.ground == GroundReport.DROP and m.distance_m != 0.0:
+            self.drop_came = True
+        if m.ground in (GroundReport.STAIRS_UP, GroundReport.CURB) and m.distance_m > 0.0:
+            self.top_at_m = self.travelled_m + m.distance_m
+        now = self.now_s()
+        if not abs(self.slope) < sahara.LEVEL_RAD:
+            self.level_since = None
+        elif self.level_since is None:
+            self.level_since = now
+        elif now - self.level_since >= self.level_hold_s:
+            self.drop_came = False
 
     def correct_obstacle(self, m) -> None:
         if self.stair:

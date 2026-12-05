@@ -136,6 +136,7 @@ def launch_setup(context):
                 "mounts": mounts,
                 "drive": drive,
                 "follow_driver": arg("follow_driver") == "true",
+                "rear_stair_settings": True,  # the rear reader is sahara_depth_node
                 **sim,
             }
         ],

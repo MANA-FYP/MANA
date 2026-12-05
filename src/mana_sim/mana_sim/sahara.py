@@ -49,7 +49,9 @@ UP_REASONS = tuple(
 DOWN_REASON = "Going down the stairs on tracks"  # the core's TRACKS after the user's yes
 DOWN_REASONS = (ASK_DOWN, said_behind(ASK_DOWN), DOWN_REASON)  # all about stairs down
 RAMP_RAD = 0.29  # steeper than this the chair is on a flight, not a ramp (depth.Settings.ramp_max)
-BLIND_M = 0.06  # depth.Settings.blind_m: nearest ground this far off is an edge out of view
+LANDING_TOL_M = (
+    0.1  # a landing reads this much off past_m * tan(slope): slope, odometry, frame noise
+)
 LANDING_SEEN_M = 1.0  # a landing under the camera is ground running on at least this far behind it
 
 
@@ -102,7 +104,6 @@ def rear_stair_settings(config: dict) -> dict:
         # how much further behind base_link the camera is than in Drive mode: added to what it
         # reports, as the core measures from where the camera is in Drive mode
         "stair_shift_m": round(drive - ahead, 3),
-        "stair_reach_m": round(-ahead, 3),  # and how far behind base_link it is
         # added to the body's pitch, as the rear reader is given it, for the slope the chair is on
         "stair_pitch_offset_rad": -config["chair"]["stair_lean_rad"],
         "stair_min_range_m": own["min_range_m"],
@@ -112,22 +113,30 @@ def rear_stair_settings(config: dict) -> dict:
 
 
 def landing_under_camera(
-    drop_m: float, distance_m: float, seen_to_m: float, slope_rad: float, reach_m: float
+    drop_m: float, distance_m: float, seen_to_m: float, slope_rad: float, past_m: float
 ) -> bool:
-    """A drop read behind in Stair mode that may be the landing at the top of the flight being
-    backed up, and so is not to be told either way. The camera is reach_m behind base_link, past
-    the tracks' end: over the top it is above the landing while the tracks still lie on the
-    nosings' line, and the level landing is below that line by up to reach_m * tan(slope). Only
-    while the chair is pitched up a flight (slope_rad as the rear reader's: negative is uphill
-    behind, steeper than a ramp), for a drop in its blind zone (0 m) no deeper than that, with
-    ground running on past it. A deeper drop, one seen further on, or ground that stops stays a
-    drop. A pit that shallow right at a top reads the same: that is not told apart. The same
-    reading while backing onto a curb, pitched less, stays a drop: the chair stands there."""
+    """A drop read behind in Stair mode that is told from the landing at the top of the flight
+    being backed up, and so is not sent as a drop. past_m is how far the camera is beyond the top
+    nosing, along the flight (sahara_depth_node: where the last riser was read, and the odometry
+    since; nan if no riser was). Level ground from the nosing on lies below the flight's plane by
+    past_m * tan(slope) there, which is what the reader reads under the camera: a drop in its
+    blind zone (0 m), uphill steeper than a ramp, no deeper than that and LANDING_TOL_M, with
+    ground reaching at least LANDING_SEEN_M past it. A ledge at the top reads its own height
+    deeper than the landing would, and stays a drop. What this does not tell:
+    - a ledge shallower than about LANDING_TOL_M reads as a landing, and so does one shallower
+      than that plus 0.17 m for each top riser that was not read (the nosing is put one tread
+      too near, so the landing is expected that much deeper);
+    - seen_to_m is how far ground (any, also the lower floor past a shallow ledge) is measured,
+      not that it is level: it keeps out only a drop with nothing past it in the first metre;
+    - with no riser read, nothing is hidden: a landing there is a false stop, not a hidden drop.
+    The same reading while backing onto a curb, pitched less, stays a drop: the chair stands
+    there."""
     uphill = -slope_rad
     return (
         uphill > RAMP_RAD
         and distance_m == 0.0
-        and 0.0 < drop_m <= reach_m * math.tan(uphill) + BLIND_M
+        and past_m > 0.0
+        and 0.0 < drop_m <= past_m * math.tan(uphill) + LANDING_TOL_M
         and seen_to_m >= LANDING_SEEN_M
     )
 
@@ -181,12 +190,15 @@ def arms_moving(share: float) -> bool:
     return ARMS_AT_END < share < 1.0 - ARMS_AT_END
 
 
-def rear_depth_reads(share: float) -> bool:
-    """Whether the rear 3D camera's reading holds: in Drive mode and in Stair mode, each read with
-    its own settings (sahara_depth_node), not while the arms are on the way between them. Read with
-    Drive mode's height and tilt in Stair mode, the stairs under it were a wall 0.3 m off, which
-    stopped the chair on its first step (Gazebo)."""
-    return not arms_moving(share)
+def rear_depth_reads(share: float, stair_settings: bool = False) -> bool:
+    """Whether the rear 3D camera's reading holds: in Drive mode, and in Stair mode only if its
+    reader has Stair settings of its own (sahara_depth_node; stair_settings), never while the
+    arms are on the way between the modes. Read with Drive mode's height and tilt in Stair mode,
+    the stairs under it were a wall 0.3 m off, which stopped the chair on its first step
+    (Gazebo), and its drops and landings were not what they were."""
+    if arms_moving(share):
+        return False
+    return stair_settings or share < 0.5
 
 
 class ModeMap:
