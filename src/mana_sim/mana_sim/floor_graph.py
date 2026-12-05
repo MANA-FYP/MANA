@@ -274,9 +274,11 @@ class FloorGraph:
         return g._legs(g.path("here", goal, blocked, use))
 
     def within(self, stop: Node, x: float, y: float) -> bool:
-        """(x, y) lies in the room of a connector's stop (the stairwell: on its landing)."""
+        """(x, y) lies in the room of a connector's stop (the stairwell: on its landing), 0.8 m
+        or more from its walls: room to turn, and not still in its doorway."""
         box = self.connectors.get(stop.name.split("@")[0], {}).get("box")
-        return bool(box) and box[0] <= x <= box[1] and box[2] <= y <= box[3]
+        m = 0.8
+        return bool(box) and box[0] + m <= x <= box[1] - m and box[2] + m <= y <= box[3] - m
 
     def _crosses_blocked(self, a: Node, b: Node, blocked) -> bool:
         """A straight drive from a to b on one level would use a blocked corridor piece: its

@@ -19,6 +19,7 @@ OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = 12.0, 4.0, 1.5, 3.0
 WALLS = (15.0, 18.0)  # the corridor's two walls: a room or the stairwell is behind a door in one
 DOORS = {n.x for n in GRAPH.nodes.values() if n.kind == "door"} | {STAIRS["stop"]["x"]}
 UPSTAIRS = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, -math.pi / 2)
+ASK_TURN = "Stairs ahead. Turn the chair round to climb them backwards"  # mana_core ASK_TURN
 SPEED = ("slower", "faster")  # the user's speed with MANA, a step: left out of the lists below
 
 
@@ -74,6 +75,11 @@ class Sim(Robot):
         self.sees_down = True  # MANA sees the stairs down from the top of a flight, and asks
         self.gate = False  # MANA's gate takes a flight itself (the SAHARA gate)
         self.sees_up = True  # MANA sees the stairs up ahead (with the gate: and takes them)
+        # with the core's climb_reverse (#401) MANA stops at stairs up ahead and asks for the
+        # turn round, and the gate turns the chair round when its driver says go on. The core
+        # asks in manual mode too (the branch is above it); whether it does so on the way in
+        # through the stairwell's door, the wheels held, is not yet seen in Gazebo:
+        self.asks_when_held = False
         self.phase, self.phase_t, self.taking, self.still = "drive", 0.0, None, 0.0
         self.manual = None  # the user's choice held with MANA ("wheels", "tracks"); None: its own
         self.astray = False  # the gate took a flight the chair was not lined up on
@@ -240,6 +246,22 @@ class Sim(Robot):
             if not square or min(abs(self.x - d) for d in DOORS) > 0.2:
                 self.door_post = True
 
+    def _up_ahead(self):
+        """The flight up MANA sees ahead of the chair (and asks to turn round for): (flight, the
+        sign of y up it), from the stairwell's door too and a metre beside the flight's line."""
+        if self.tracks or not self._in_stairwell() or self._flight() is not None:
+            return None
+        level = self.height == int(self.height)  # on a floor's landing, not a half landing
+        for i, f in enumerate(STAIRS["flights"]):
+            (fx, fy), (_tx, ty) = f["foot"], f["top"]
+            up = math.copysign(1.0, ty - fy)
+            facing = math.cos(self.yaw - math.atan2(ty - fy, 0.0)) > 0.8
+            near = 0.0 < (fy - self.y) * up < 2.4 and abs(self.x - fx) < 1.0
+            asks = self.manual is None or self.asks_when_held
+            if self.sees_up and asks and level == (i == 0) and facing and near:
+                return f, up
+        return None
+
     def _gate_flight(self, v, w, dt):
         """MANA's gate taking a flight, as sahara_flight does. Up: the stairs seen ahead (from
         the stairwell's door too, and a metre to the side of the flight's line), MANA choosing
@@ -249,18 +271,13 @@ class Sim(Robot):
         on"; its turn is not followed; backing away while it turns round calls the flight off."""
         on = v > 0.02
         if self.phase == "drive":
-            level = self.height == int(self.height)  # on a floor's landing, not a half landing
             if on and not self.tracks and self._in_stairwell() and self._flight() is None:
-                for i, f in enumerate(STAIRS["flights"]):
-                    (fx, fy), (_tx, ty) = f["foot"], f["top"]
-                    up = math.copysign(1.0, ty - fy)
-                    facing = math.cos(self.yaw - math.atan2(ty - fy, 0.0)) > 0.8
-                    near = 0.0 < (fy - self.y) * up < 2.4 and abs(self.x - fx) < 1.0
-                    seen = self.sees_up and self.manual is None and level == (i == 0)
-                    if seen and facing and near:
-                        self.phase, self.taking = "turn", (f, up, wrap(self.yaw + math.pi))
-                        # its tracks less than 0.15 m from the wall or the spine
-                        self.astray = self.astray or abs(self.x - fx) > 0.36
+                ahead = self._up_ahead()
+                if ahead is not None:
+                    f, up = ahead
+                    self.phase, self.taking = "turn", (f, up, wrap(self.yaw + math.pi))
+                    # its tracks less than 0.15 m from the wall or the spine
+                    self.astray = self.astray or abs(self.x - f["foot"][0]) > 0.36
                 top = self._top_ahead()
                 if self.phase == "drive" and self.down_ok and top is not None:
                     self.phase, self.phase_t, self.taking = "deploy down", self.t, (top, 0.0, 0.0)
@@ -268,7 +285,7 @@ class Sim(Robot):
                     return 0.0, 0.0
             return v, w
         f, up, back = self.taking
-        (fx, fy), (_tx, ty) = f["foot"], f["top"]
+        (_fx, fy), (_tx, ty) = f["foot"], f["top"]
         if self.phase in ("deploy down", "foot"):
             if self.t - self.phase_t >= SWITCH_S + 0.2:
                 self.phase = "descend" if self.phase == "deploy down" else "drive"
@@ -420,6 +437,8 @@ class Sim(Robot):
             return Mana(True, "Step ahead, stopping", self.tracks)
         if self.two_way and self.asked_v < 0 and self._wall_behind() < 0.94:
             return Mana(True, "Obstacle behind, stopping", self.tracks)
+        if self.gate and self.phase == "drive" and self._up_ahead() is not None:
+            return Mana(True, ASK_TURN, False)  # the core's climb_reverse: a stop and a question
         backing = self.phase in ("back", "deploy", "climb", "top")  # MANA looks behind then
         if self.landing_walls and not backing and self._stairwell_wall_ahead() < 0.94:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # at its lowest user speed
@@ -1028,6 +1047,29 @@ def test_mana_is_not_left_to_start_a_flight_from_the_stairwells_door():
 
     assert run(go, sim, each=each) == "arrived" and not sim.astray
     assert held_at_the_door and set(held_at_the_door) == {"wheels"}
+
+
+def test_a_flight_starts_from_manas_question_to_turn_the_chair_round():
+    """The core's climb_reverse: at stairs up ahead MANA stops the chair and asks for the turn
+    round ("Stairs ahead. Turn the chair round to climb them backwards"); the gate turns it
+    when its driver says go on. Lined up nose to the flight, that is where go_to says it."""
+    go, sim = trip("room 205", pose=(1.18, 13.85, -math.pi / 2), use=("stairs",), gate=True)
+    turned = []
+    each = lambda: turned.append(sim.t) if sim.phase == "turn" and not turned else None  # noqa: E731
+    assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
+    given_back = next(t for t, name in sim.commands if name == "automatic")
+    assert turned and turned[0] - given_back < 1.0  # answered at once: no 3 s wait for the tracks
+
+
+def test_manas_question_is_not_answered_where_the_chair_is_not_lined_up():
+    """Should MANA ask for the turn round while the chair is still coming through the
+    stairwell's door (the wheels held): go on there, and the gate turns the chair round where
+    it stands and backs it at the wall between the flights. go_to does not say go on: the
+    stairs are given up, and said so, with the chair standing where MANA stopped it."""
+    go, sim = trip("room 205", use=("stairs",), gate=True)
+    sim.asks_when_held = True
+    assert run(go, sim) == "failed" and safe(sim) and not sim.astray
+    assert not sim.flight_log and sim.phase == "drive" and go.blocked
 
 
 def test_where_manas_gate_does_not_take_a_flight_go_to_asks_for_the_tracks():

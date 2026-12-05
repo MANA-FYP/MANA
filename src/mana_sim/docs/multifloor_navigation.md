@@ -155,9 +155,13 @@ landing):
    to the second flight has not been made.
 2. Up a flight: onto the flight's line, nose to it (a chair whose tracks are 0.15 m clear of
    the side wall and the spine keeps the line it stands on), MANA's own choice given back (`AUTOMATIC`),
-   and slowly forward, no nearer than 0.45 m. MANA says "Stairs ahead, changing to tracks" and
-   its gate takes the flight (round, back to the first riser, tracks, up, wheels 0.8 m past the
-   top, round again) while go_to only says go on. Where MANA lets the chair go right up to the
+   and slowly forward, no nearer than 0.45 m. MANA stops the chair and asks ("Stairs ahead.
+   Turn the chair round to climb them backwards", the core's `climb_reverse`; before that
+   setting it said "Stairs ahead, changing to tracks"), its gate takes the driver's go on for
+   the answer and takes the flight (round, back to the first riser, tracks, up, wheels past
+   the top, round again) while go_to only says go on. Under that question go_to goes forward
+   nowhere else: asked while the chair is not lined up (coming through the stairwell's door),
+   it stands, and the stairs are given up and said so. Where MANA lets the chair go right up to the
    flight without taking it, go_to does it itself: rear to the flight, back to 0.44 m from the
    first riser, **the tracks asked of MANA** (`UserCommand TRACKS`), up at 0.15 m/s, 0.55 m
    past the top edge, wheels again (`WHEELS`). **Never while MANA stops the chair for the

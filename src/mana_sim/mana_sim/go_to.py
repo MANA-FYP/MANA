@@ -27,6 +27,7 @@ from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
 
 TICK_S = 0.1
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # as MANA's own question
+ASK_TURN = "Turn the chair round"  # in MANA's question at stairs up ahead (core: climb_reverse)
 
 
 @dataclass(frozen=True)
@@ -208,6 +209,7 @@ class GoTo:
     _yes_at: float = -math.inf  # when MANA's question was last answered
     _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
     _held: bool = False  # the choice of wheels or tracks is held with MANA (_hold)
+    _go_on: bool = False  # lined up before a flight: MANA's question to turn round is answered
 
     SPEED_STEPS = 3  # MANA's user speed goes from 1.0 to 0.25 in steps of 0.25
 
@@ -442,6 +444,11 @@ class GoTo:
             side = -(hx - x) * s + (hy - y) * c  # left of the line: positive
             steer = 1.5 * wrap(yaw - hyaw) - 1.0 * side * math.copysign(1.0, v)
             speed = v if ahead > 0.3 else math.copysign(max(0.08, abs(v) * ahead / 0.3), v)
+            if v > 0 and not self._go_on and self._asked_to_turn():
+                # MANA has stopped the chair before stairs up and asks for the turn round. Its
+                # gate takes "go on" for the answer and turns the chair round where it stands:
+                # not said before the chair is lined up for the flight (_climb_by_gate)
+                speed = 0.0
             self.robot.drive(speed, max(-0.3, min(0.3, steer)))
             yield
         self.robot.drive(0.0, 0.0)
@@ -1062,6 +1069,10 @@ class GoTo:
         yield from self._fix(c, 5)
         return ok
 
+    def _asked_to_turn(self) -> bool:
+        m = self.robot.mana()
+        return m.stop and ASK_TURN in m.reason
+
     def _held_for_the_ground(self) -> bool:
         """MANA is stopping the chair for what it sees of the ground ahead (a step, a drop,
         stairs down it has not been told to go down)."""
@@ -1147,10 +1158,16 @@ class GoTo:
         if not (yield from self._to_line(c, fx, fy, h)):
             return None
         self._release()
-        yield from self._until(lambda: r.mana().reason.endswith("changing to tracks"), 3.0)
-        # forward, slowly: the gate starts a flight only while the driver says go on
+        offered = lambda: self._asked_to_turn() or r.mana().reason.endswith("changing to tracks")  # noqa: E731
+        yield from self._until(offered, 3.0)
+        # forward, slowly: the gate starts a flight only while the driver says go on (with the
+        # core's climb_reverse that answers its question: the gate turns the chair round)
         near = fy - up * (p.front_m + p.nose_gap_m)
-        yield from self._line(self._here()[0], near, h, 0.12, 20.0, stop=taking)
+        self._go_on = True
+        try:
+            yield from self._line(self._here()[0], near, h, 0.12, 20.0, stop=taking)
+        finally:
+            self._go_on = False
         if not taking():
             held = self._held_for_the_ground()
             self._hold()
