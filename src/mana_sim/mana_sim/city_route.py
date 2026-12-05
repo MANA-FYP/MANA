@@ -109,7 +109,10 @@ def legs() -> list[Leg]:
         ),
         Leg(
             "steps",
-            (10.0, 4.55, n),
+            # the first riser is at y 5.44 and the static map marks risers: a goal within
+            # the 0.9 m inflation is never plannable, so the runner's push covers the last
+            # metre at the steps
+            (10.0, 3.8, n),
             "the entrance steps",
             (turn_stairs, STEP_STOP, OBSTACLE_STOP),
             ("y", 5.34, 1),
@@ -135,7 +138,9 @@ def legs() -> list[Leg]:
         Leg("hall", (4.0, 19.0, w), note="into the hall, to the PULL door"),
         Leg(
             "stairs_down",
-            (18.0, 25.1, n),
+            # the brink is at y 26.0 and the static map marks it: parked a metre and a
+            # half clear, the runner's push drives at the stairs down
+            (18.0, 24.4, n),
             "the stairs down at the north door",
             (ASK_DOWN, "Stairs down ahead, stopping", DROP_STOP),
             ("y", 26.0, 1),
