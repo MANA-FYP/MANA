@@ -74,6 +74,7 @@ class SensorsNode(Node):
 
         self.mode = WHEELS
         self.limit = 0.0  # the last speed limit that was not a stop: how fast it drives on
+        self.stopped = False  # the last request was a stop: a driver's forward is not driven
         self.asked: tuple[float, float, float] | None = None  # a driver's (forward, turn, time)
         self.front: tuple[float, allround.Returns, tuple | None] | None = None  # time, seen, band
         self.rear: tuple[float, allround.Returns] | None = None
@@ -122,6 +123,7 @@ class SensorsNode(Node):
         elif self.mode == TRACKS:  # the wheels come down over the slides' switch time
             self.wheels_up_until = self.now() + SWITCH_S
         self.mode = int(m.mode)
+        self.stopped = bool(m.stop)
         if not m.stop:
             self.limit = float(m.speed_limit)
 
@@ -272,7 +274,8 @@ class SensorsNode(Node):
         limit, as the host drives."""
         top = self.limit * TOP_SPEED
         if self.asked is not None and 0.0 <= self.now() - self.asked[2] <= WATCHDOG_S:
-            return min(self.asked[0], top), self.asked[1], True
+            # stopped, the host drives no forward: the arc swept is the turn and the reverse
+            return min(self.asked[0], 0.0 if self.stopped else top), self.asked[1], True
         return top, 0.0, False
 
 

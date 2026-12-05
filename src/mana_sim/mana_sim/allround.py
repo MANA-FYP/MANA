@@ -73,6 +73,10 @@ class Settings:
     step_s: float = 0.1
     # a cluster of returns
     gap_m: float = 0.2  # neighbours further apart than this are two things
+    # fewer returns than this are not a person: a wall seen at a slant gives returns more than
+    # gap_m apart, each its own "cluster", and as the chair turned they slid along the wall at 0.3
+    # to 0.6 m/s (review of #395, finding 7). A 0.4 m person 6 m off is 4 returns at 1 degree
+    min_points: int = 3
     max_width_m: float = 0.9  # wider is a wall, not a person
     match_m: float = 0.4  # this near to where a track was going to be, it is that track
     keep_s: float = 0.5  # a track not seen for this long is dropped
@@ -149,13 +153,19 @@ def swept(xy: np.ndarray, forward: float, turn: float, st: Settings = DEFAULTS) 
     """Whether the footprint, carried along this turn or reverse for sweep_s, comes nearer than
     still_margin_m to a return, and nearer than it is now: a wall the chair is reversing along,
     0.05 m or more off, does not hold it; a turn that takes a corner further into a leg already
-    inside the footprint does (signed_gap)."""
+    inside the footprint does (signed_gap). Driving on, what the front meets ahead of it is left
+    to the band and the core's step rules: only the sides and the back count (a wall 0.65 m past
+    the tracks, a doorway and the risers of a flight were "beside" once, review of #395)."""
     if not len(xy) or (forward == 0.0 and turn == 0.0):
         return False
     now = signed_gap(xy)
     for k in range(1, max(1, round(st.sweep_s / st.step_s)) + 1):
-        then = signed_gap(_into(xy, *_moved(k * st.step_s, forward, turn)))
-        if np.any((then < st.still_margin_m) & (then < now - 1e-3)):
+        moved = _into(xy, *_moved(k * st.step_s, forward, turn))
+        then = signed_gap(moved)
+        met = (then < st.still_margin_m) & (then < now - 1e-3)
+        if forward > 0.0:  # in front of the front half, within its width: the band's
+            met &= ~((moved[:, 0] > 0.0) & (np.abs(moved[:, 1]) < HALF_M))
+        if np.any(met):
             return True
     return False
 
@@ -187,7 +197,7 @@ class Tracker:
         is left out: a piece of wall between a person's legs moves with them (#371). So is one
         cut by an end of the scan or by the chair itself: turning, the end of the scan swept over
         still walls, the piece in view grew, its middle moved, and it met the chair as a walker
-        (review of #395)."""
+        (review of #395). And one of fewer than min_points returns."""
         st, out = self.st, []
         xy, ranges = seen.xy, seen.ranges
         if not len(xy):
@@ -200,6 +210,8 @@ class Tracker:
             ):
                 continue
             if seen.cut[i0] or seen.cut[i1 - 1]:
+                continue
+            if len(part) < st.min_points:
                 continue
             width = float(np.hypot(*(part[-1] - part[0]))) if len(part) > 1 else 0.0
             if width <= st.max_width_m:
@@ -327,9 +339,9 @@ def report(
     still, (distance from the front lidar, BESIDE or BEHIND): a walker meeting the side or the
     back; a return inside the footprint beside the seat, or behind it unless the chair is asked
     straight on (driving away from it); with a driver, what a turn or a reverse asked for would
-    meet (swept(), the forward part left to the band: with it, a turn's arc met things ahead as
-    "beside", while driving on and while stopped, and took them from the step rules); and a
-    reverse or a turn asked while the rear lidar is silent (rear_seen false).
+    meet along the arc asked for (swept(), what the front meets ahead left to the band; forward
+    is to be 0 while the chair is stopped, as the host then drives no forward), and a reverse or a
+    turn asked while the rear lidar is silent (rear_seen false).
 
     xy: both lidars' points; forward, turn: the motion asked of the chair; driven: by a driver
     (without one the host only drives straight on)."""
@@ -350,10 +362,9 @@ def report(
         ahead.append((0.0, 0.0))
     if np.any(inside & (x < SEAT[0])) and not (forward > 0.0 and turn == 0.0):
         still.append((0.0, BEHIND))  # between the rear tracks, the chair not driving away
-    backing = min(forward, 0.0)
-    if driven and (backing < 0.0 or turn != 0.0):
-        if swept(xy, backing, turn, st):
-            still.append((0.0, BEHIND if backing < 0.0 and abs(turn) < 0.2 else BESIDE))
+    if driven and (forward < 0.0 or turn != 0.0):
+        if swept(xy, forward, turn, st):
+            still.append((0.0, BEHIND if forward < 0.0 and abs(turn) < 0.2 else BESIDE))
         if not rear_seen:  # nothing tells what the reverse or the corners would meet
             still.append((0.0, BEHIND))
     out_ahead = None

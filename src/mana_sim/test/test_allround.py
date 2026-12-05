@@ -3,6 +3,7 @@ core is told. Scans are cast here from circles (a person) and walls in the world
 """
 
 import math
+import random
 
 import pytest
 from mana_core.decision import BEHIND, BESIDE, DecisionCore, Limits, Mount, ObstacleReport, Source
@@ -201,6 +202,36 @@ def test_still_walls_are_no_walkers_while_the_chair_turns_on_the_spot():
             assert not chair.tracker.walkers(), (x0, y0, t)
 
 
+def random_walls(seed):
+    """3 to 7 still walls, 0.5 to 4 m long, none nearer the chair's centre than 1.9 m."""
+    rng = random.Random(seed)
+    walls = []
+    for _ in range(rng.randint(3, 7)):
+        while True:
+            x, y, a = rng.uniform(-4, 4), rng.uniform(-4, 4), rng.uniform(0, math.pi)
+            n = rng.uniform(0.5, 4.0)
+            p, q = (x, y), (x + n * math.cos(a), y + n * math.sin(a))
+            along = [
+                (p[0] + (q[0] - p[0]) * i / 20, p[1] + (q[1] - p[1]) * i / 20) for i in range(21)
+            ]
+            if min(math.hypot(*xy) for xy in along) > 1.9:
+                break
+        walls.append((p, q))
+    return walls
+
+
+@pytest.mark.parametrize("seed, rate", [(12, 0.5), (15, 0.5), (25, 0.5), (12, 1.0), (25, 1.0)])
+def test_a_wall_seen_at_a_slant_is_no_walker_while_turning(seed, rate):
+    """Review of #395, the rest of finding 7: a wall seen at a slant gives returns more than
+    0.2 m apart, each its own one-return cluster, and as the chair turned they slid along it at
+    0.3 to 0.6 m/s. In these scenes (of 30) there were 4 to 29 scans with such a walker."""
+    walls = random_walls(seed)
+    chair = Chair()
+    for k in range(40):
+        chair.scan(0.1 * k, (0.0, 0.0, rate * 0.1 * k), 0.0, walls=walls)
+        assert not chair.tracker.walkers(), k
+
+
 # ---- a turn or a reverse that would meet something
 
 
@@ -317,13 +348,27 @@ def test_a_slight_turn_while_driving_on_leaves_things_ahead_to_the_band():
         and ahead[2] == ""
         and ahead[0] - ar.LIDAR_TO_FRONT_M == pytest.approx(0.65, abs=0.02)
     )
-    near = [((1.6, -2.0), (1.6, 2.0))]  # stopped 0.5 m from it, turning, the stick also forward
-    for forward in (0.0, 0.36):
-        assert Chair().scan(0.0, (0.0, 0.0, 0.0), forward, 0.3, True, walls=near)[1] is None
+    # stopped 0.5 m from a wall, turning with the stick also forward: stopped, the host drives no
+    # forward, and sensors_node sweeps the turn alone (forward 0)
+    near = [((1.6, -2.0), (1.6, 2.0))]
+    assert Chair().scan(0.0, (0.0, 0.0, 0.0), 0.0, 0.3, True, walls=near)[1] is None
     door = [((-3.0, 0.5), (3.0, 0.5)), ((-3.0, -0.5), (3.0, -0.5))]
     assert Chair().scan(0.0, (0.0, 0.0, 0.0), 0.36, 0.02, True, walls=door)[1] is None
     risers = [((1.2 + 0.1 * k, -1.0), (1.2 + 0.1 * k, 1.0)) for k in range(5)]
     assert Chair().scan(0.0, (0.0, 0.0, 0.0), 0.36, 0.05, True, walls=risers)[1] is None
+
+
+def test_turning_away_from_a_wall_while_driving_on_is_free():
+    """Re-review of #395, C: a wall 0.45 m off the right wheels, forward 0.36 m/s and turning left
+    at 0.3 rad/s, away from it, was held as beside: the turn was swept as if on the spot, which
+    swings the rear out, while the arc driven leaves about 0.13 m. The arc asked for is swept now;
+    turning on the spot there, or driving on with a turn into a post at the front corner, is
+    still held."""
+    wall = [((-3.0, -0.86), (3.0, -0.86))]
+    assert Chair().scan(0.0, (0.0, 0.0, 0.0), 0.36, 0.3, True, walls=wall)[1] is None
+    assert Chair().scan(0.0, (0.0, 0.0, 0.0), 0.0, 0.3, True, walls=wall)[1][1] == BESIDE
+    post = [(1.2, 0.6, 0.1)]
+    assert Chair().scan(0.0, (0.0, 0.0, 0.0), 0.36, 0.5, True, circles=post)[1][1] == BESIDE
 
 
 def test_a_silent_rear_lidar_holds_the_reverse_and_the_turn():
