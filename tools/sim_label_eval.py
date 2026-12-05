@@ -129,6 +129,102 @@ def mapping(names) -> dict:
 START = "<!-- sim labels: made by tools/sim_label_eval.py, do not edit by hand -->"
 END = "<!-- end of sim labels -->"
 
+# the same models on real data, copied from docs/results.md so the tables sit side by side:
+# "Zero-shot detectors on the SANPO test split (#51, #49)" (near objects, 2,331 frames) and
+# "A first fine-tune on SANPO, on a laptop CPU (#49)". SANPO has no chair, bench, table,
+# backpack, bottle or box class, so only person and pole have real rows.
+REAL = {
+    "YOLO26n (COCO, zero-shot)": {
+        "person": ("0.85", "0.67", "0.91", "0.54"),
+        "pole": ("not in COCO",) * 4,
+    },
+    "YOLO26n fine-tuned on SANPO": {
+        "person": ("0.87", "0.71", "0.93", "0.63"),
+        "pole": ("0.33", "0.09", "0.43", "0.04"),
+    },
+    "YOLOE-26n with the demo's names": {
+        "person": ("0.85", "0.67", "0.91", "0.49"),
+        "pole": ("0.73", "0.01", "0.71", "0.00"),
+    },
+}
+
+
+def _pr(cell: dict) -> tuple[str, str]:
+    tp, fp, truths = cell["tp"], cell["fp"], cell["truths"]
+    p = f"{tp / (tp + fp):.2f}" if tp + fp else "-"
+    r = f"{tp / truths:.2f}" if truths else "-"
+    return p, r
+
+
+def to_section(out: dict) -> str:
+    lines = [
+        "## Each detector on frames labelled by Gazebo's cameras (#382)",
+        "",
+        START,
+        "",
+        f"The capture world (`mana_sim/city_labels.py`) is the city with one labelled visual per "
+        f"object and a rig carrying an RGB, a segmentation and a bounding-box camera at the "
+        f"chair camera's height; `tools/sim_labels.py` moved the rig over "
+        f"{out['frames']} views and kept the frames, headless on the laptop's processor. Ground "
+        f"truth is the bounding-box camera's boxes, joined per object "
+        f"({out['truths']} objects; a box under {out['min_px']} px on both sides is ignored, far "
+        f"or almost hidden). A detection counts at IoU {out['iou']} with a box of its class, each "
+        f"box once, image size {out['imgsz']} as the SANPO tables. The segmentation maps are "
+        "kept beside the frames and were not needed for the scoring.",
+        "",
+        "Beside each class, the same model's precision and recall on real data, **copied, not "
+        "re-measured**, from the SANPO test split tables in this file (near objects; SANPO "
+        "labels no chair, bench, table, backpack, bottle, bag or box, so those classes have no "
+        "real row). Simulated frames are textured boxes and a frozen walking-person mesh: a "
+        "sim-to-real gap in both directions is expected (#40 measured the detector on Gazebo's "
+        "camera before).",
+        "",
+        "| Model | Class | Objects | P at 0.3 | R at 0.3 | P at 0.5 | R at 0.5 "
+        "| Real P at 0.3 | Real R at 0.3 | Real P at 0.5 | Real R at 0.5 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for title, result in out["models"].items():
+        first = title
+        low, high = result["at"]["0.3"], result["at"]["0.5"]
+        for cls in result["classes"]:
+            if cls not in low and cls not in high:
+                continue
+            cell3 = low.get(cls, {"tp": 0, "fp": 0, "truths": 0})
+            cell5 = high.get(cls, {"tp": 0, "fp": 0, "truths": 0})
+            p3, r3 = _pr(cell3)
+            p5, r5 = _pr(cell5)
+            real = REAL.get(title, {}).get(cls, ("-",) * 4)
+            lines.append(
+                f"| {first} | {cls} | {cell5['truths']} | {p3} | {r3} | {p5} | {r5} "
+                f"| {real[0]} | {real[1]} | {real[2]} | {real[3]} |"
+            )
+            first = ""
+    lines += [
+        "",
+        "```bash",
+        "python3 -m mana_sim.city_labels --out /tmp/labels_city.sdf",
+        "gz sim -s -r --headless-rendering /tmp/labels_city.sdf &",
+        "python3 tools/sim_labels.py --out runs/labels",
+        "~/demo-venv/bin/python tools/sim_label_eval.py --frames runs/labels \\",
+        "    --models ~/mana_models --out runs/labels/eval.json --update docs/results.md",
+        "```",
+        "",
+        END,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def update_file(path: Path, section: str) -> None:
+    """In place of the old section, or at the end (as mana_sim.gazebo_results)."""
+    text = path.read_text() if path.exists() else ""
+    a, b = text.find(START), text.find(END)
+    if a != -1 and b != -1:
+        a = text.rfind("## ", 0, a)
+        text = text[:a] + section.rstrip("\n") + text[b + len(END) :]
+    else:
+        text = text.rstrip("\n") + "\n\n" + section
+    path.write_text(text, newline="\n")
+
 
 def main(argv=None) -> int:
     from ultralytics import YOLO
@@ -137,6 +233,7 @@ def main(argv=None) -> int:
     ap.add_argument("--frames", required=True, help="the folder tools/sim_labels.py wrote")
     ap.add_argument("--models", required=True, help="folder with the .pt weights")
     ap.add_argument("--out", required=True, help="the scores as JSON")
+    ap.add_argument("--update", help="write the section into this file (docs/results.md)")
     args = ap.parse_args(argv)
     frames = sorted(Path(args.frames).glob("*.json"))
     records = [json.loads(f.read_text()) for f in frames]
@@ -178,6 +275,9 @@ def main(argv=None) -> int:
     }
     Path(args.out).write_text(json.dumps(out, indent=1))
     print(f"wrote {args.out}")
+    if args.update:
+        update_file(Path(args.update), to_section(out))
+        print(f"updated {args.update}")
     return 0
 
 

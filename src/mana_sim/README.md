@@ -449,6 +449,51 @@ All the start poses are listed at the top of the world file.
 - **Not in it** (left for #377): a ready-made building, the Urban Stairwell of Gazebo Fuel, lift
   doors, maps for Nav2.
 
+## The whole route in automatic mode (#382)
+
+SAHARA drives itself through the city past every hazard it can meet on wheels: Nav2 goals under
+MANA, which stays the safety authority (Nav2's commands go out on `cmd_vel/autopilot`, through
+`driver_select` and the host, capped by the core's drive request).
+
+- `mana_sim/city_map.py` writes an occupancy map from the city generator's own geometry: what the
+  chair's one-plane lidar could map. Free is ground wheels can roll to from a start (the ramps
+  connect the levels); occupied is what stands above the lidar's plane and any step between
+  neighbouring cells wheels cannot take (the curb's line, risers, the brink of a drop). On purpose
+  it does **not** hold glass, things on the floor or the doors: Nav2 plans through or over those,
+  and MANA's own stops stay the only protection, as on the campus (#78).
+- `config/nav2_sahara.yaml` is `config/nav2.yaml` with SAHARA's footprint (0.74 m ahead of
+  base_link, 0.46 m behind, 0.75 m wide), speeds and sensors; `autopilot.launch.py map:=<yaml>`
+  also starts nav2 map_server on such a map (left empty, nothing changes: /map comes from
+  slam_toolbox as before). With `chair:=sahara` the front `depth_node` also offers `floor_cloud`
+  for the costmaps' floor layer, published only while something subscribes.
+- `mana_sim/city_route.py` holds the legs and the pass marks, stated before the run; a stop leg
+  drives at a hazard Nav2 cannot see and MANA must stop short of it while Nav2 still holds the
+  goal. `tools/route_drive.py` sends the goals, records the trace, and after a stop backs the
+  chair away as the supervisor and hands back (D3). The recorded run and its marks are in
+  [docs/results.md](../../docs/results.md).
+
+```bash
+python3 -m mana_sim.city --start street > /tmp/city.sdf
+python3 -m mana_sim.city_map --out runs/city
+ros2 launch mana_sim world.launch.py world:=/tmp/city.sdf chair:=sahara driver:=true headless:=true
+ros2 run mana_core core_node --ros-args --params-file /tmp/mana_sim_$(id -u)/core_sahara.yaml
+ros2 launch mana_sim autopilot.launch.py \
+    params:=$(ros2 pkg prefix mana_sim)/share/mana_sim/config/nav2_sahara.yaml map:=runs/city.yaml
+python3 tools/route_drive.py --out runs/route.json
+python3 -m mana_sim.city_route runs/route.json --update docs/results.md
+```
+
+## Frames labelled by Gazebo's cameras (#382)
+
+`mana_sim/city_labels.py` writes a capture copy of the city for the segmentation and bounding-box
+cameras: the furniture materials are drawn as one labelled visual per shape instead of the baked
+mesh, each **object** gets a label id of its own (a chair's seat, legs and back share one id),
+standing people (the cached walking mesh, frozen) and a camera rig are added. `tools/sim_labels.py`
+moves the rig over the listed views and keeps RGB, the segmentation map and the camera's boxes;
+`tools/sim_label_eval.py` scores the project's detectors on those frames beside their real-data
+rows. The committed worlds and launch files are unchanged. Results and the commands are in
+[docs/results.md](../../docs/results.md).
+
 ## SAHARA in the same launch (#375)
 
 ```bash
