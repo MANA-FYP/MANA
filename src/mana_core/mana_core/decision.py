@@ -145,6 +145,16 @@ BESIDE = "beside"
 BEHIND = "behind"
 STILL_LABELS = (BESIDE, BEHIND)
 STILL_REASONS = ("Obstacle beside, stopping", "Obstacle behind, stopping")
+
+
+def obstacle_key(report) -> object:
+    """Where a core keeps an obstacle report: the latest of each source, and a source's beside or
+    behind report apart from its report ahead. Kept together, a thing close ahead replaced a person
+    behind in the one report, and the reverse into them was allowed (review of #395). A sender
+    clears its beside or behind report with one at an infinite distance."""
+    return (report.source, "still") if report.label in STILL_LABELS else report.source
+
+
 _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
@@ -648,9 +658,11 @@ class DecisionCore:
         return self.travelled_m + self.mount.sensor_m(source) + own
 
     def on_obstacle(self, report: ObstacleReport) -> None:
-        if self._newer(self.obstacles.get(report.source), report) and self.mount.top_mps > 0:
-            self._track(report)
-        self._keep(self.obstacles, report.source, self._from_front(report, body=True))
+        key = obstacle_key(report)
+        if key == report.source and self._newer(self.obstacles.get(key), report):
+            if self.mount.top_mps > 0:
+                self._track(report)
+        self._keep(self.obstacles, key, self._from_front(report, body=True))
 
     def _track(self, report: ObstacleReport) -> None:
         """Where the obstacle is along the way, as the distance from its sensor (fixed on the
@@ -704,8 +716,8 @@ class DecisionCore:
         speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step. Not a
         narrow passage's (NARROW_PASSAGE), unless passage: that is beside the path, to slow for."""
         return any(
-            r.distance_m <= distance_m + self._approach_m(source, speed_limit)
-            for source, r in self.obstacles.items()
+            r.distance_m <= distance_m + self._approach_m(key, speed_limit)
+            for key, r in self.obstacles.items()
             if self._ok(r)
             and (passage or r.label != NARROW_PASSAGE)
             and not self._lidar_on_steps(r)
@@ -1357,7 +1369,8 @@ class DecisionCore:
     def _obstacle_reason(self) -> str:
         if not self._still_seen():
             return "Obstacle ahead, stopping"
-        near = {r.label for r in self.obstacles.values() if self._ok(r)}
+        stop = self.obstacle_stop_m() + self.limits.release_m
+        near = {r.label for r in self.obstacles.values() if self._ok(r) and r.distance_m <= stop}
         if not near & set(STILL_LABELS) and self.decision.reason in STILL_REASONS:
             return self.decision.reason  # held after its report went: said as it was
         return STILL_REASONS[1] if BEHIND in near else STILL_REASONS[0]

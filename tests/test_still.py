@@ -74,3 +74,31 @@ def test_a_clock_gone_back_drops_the_hold():
     assert core.tick(5.0).stop and core.still()
     assert not core.tick(1.0).stop and not core.still()
     assert math.isinf(core._seen_at.get("still", -math.inf))
+
+
+def test_a_report_ahead_never_replaces_one_beside_or_behind():
+    """Review of #395, finding 1: the core kept one report per source, and a thing close ahead
+    replaced a person behind; the stop was then "Obstacle ahead" and the reverse was allowed."""
+    core = DecisionCore(Limits(), SIM)
+    core.on_obstacle(lidar(1.0, 0.7, BEHIND))
+    core.on_obstacle(lidar(1.0, 0.35))  # 0.35 m ahead of the lidar: inside the tracks' length
+    dec = core.tick(1.0)
+    assert dec.stop and core.still() and dec.reason == "Obstacle behind, stopping"
+    core.on_obstacle(lidar(1.1, math.inf, BESIDE))  # the sender: nothing beside or behind now
+    core.on_obstacle(lidar(1.1, 0.35))
+    assert core.tick(1.1).stop and core.still()  # held for hold_s from when it was last seen
+    core.on_obstacle(lidar(1.6, 0.35))
+    dec = core.tick(1.6)
+    assert dec.stop and dec.reason == "Obstacle ahead, stopping" and not core.still()
+
+
+def test_beside_and_behind_are_told_as_places_not_names():
+    """Finding 9: "Beside ahead, move left a little." and "Stop. Beside ahead, less than a
+    metre." The directions say where it is."""
+    from mana_core.messages import direction
+
+    core = DecisionCore(Limits(), SIM)
+    core.on_obstacle(lidar(1.0, 0.7, BESIDE))
+    core.tick(1.0)
+    said = direction(core, 1.0)
+    assert said is not None and said.text == "Stop. Obstacle beside."

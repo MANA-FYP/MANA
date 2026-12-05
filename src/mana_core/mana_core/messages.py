@@ -14,7 +14,14 @@ not URGENT is said after the one before it has finished.
 import math
 from dataclasses import dataclass
 
-from mana_core.decision import NARROW_PASSAGE, STEPS, DecisionCore, Ground, Priority
+from mana_core.decision import (
+    NARROW_PASSAGE,
+    STEPS,
+    STILL_LABELS,
+    DecisionCore,
+    Ground,
+    Priority,
+)
 
 DECISION = "decision"
 DIRECTION = "direction"
@@ -261,6 +268,10 @@ def direction(core: DecisionCore, now: float) -> Message | None:
             found.append((Priority.WARNING, r.distance_m, f"Ramp ahead{where}."))
     for r in (r for r in core.obstacles.values() if good(r)):
         if r.distance_m > lim.obstacle_slow_m:
+            continue
+        if r.label in STILL_LABELS:  # a place, not a name: never "Beside ahead"
+            if r.distance_m <= lim.obstacle_stop_m:
+                found.append((Priority.URGENT, r.distance_m, f"Stop. Obstacle {r.label}."))
             continue
         label = SAID_AS.get(r.label, r.label or "obstacle").capitalize()
         if r.distance_m <= lim.obstacle_stop_m and r.label != NARROW_PASSAGE:  # it never stops

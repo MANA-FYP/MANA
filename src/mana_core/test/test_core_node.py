@@ -152,6 +152,19 @@ def test_a_stop_for_something_beside_tells_the_host_to_stand_still(ros):
     assert not seen["Obstacle ahead, stopping"].still
 
 
+def test_beside_is_never_said_as_what_is_ahead(ros):
+    """Review of #395, finding 9: "Beside ahead, move left a little." """
+    from mana_core import decision as d
+
+    node = CoreNode()
+    now = node.get_clock().now().nanoseconds / 1e9
+    node.core.on_obstacle(d.ObstacleReport(now, 0.9, d.Source.LIDAR, 0.5, d.BESIDE))
+    node.core.on_obstacle(d.ObstacleReport(now, 0.9, d.Source.DETECTOR, 1.5, "chair"))
+    named = node.ahead_name(now)
+    node.destroy_node()
+    assert named == "chair"
+
+
 def test_a_siren_heard_slows_down_and_never_stops(ros):
     core, probe = CoreNode(), rclpy.create_node("probe")
     drives, messages = [], []

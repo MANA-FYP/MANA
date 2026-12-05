@@ -289,6 +289,7 @@ class CoreNode(Node):
             for r in self.core.obstacles.values()
             if r.label
             and r.label != d.NARROW_PASSAGE
+            and r.label not in d.STILL_LABELS  # where it is, not what: never "Beside ahead"
             and r.trust >= lim.min_trust
             and 0.0 <= now - r.stamp <= lim.max_age_s
         ]
