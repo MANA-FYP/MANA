@@ -33,6 +33,9 @@ DRIVE, STAIR = "drive", "stair"  # words of SAHARA's /sahara/mode
 WHEELS_TOP = 1.0  # m/s on wheels: sahara_controller's max_linear_speed, sahara_core.yaml's top_mps
 TRACKS_TOP = 0.15  # m/s on tracks: sahara_controller's max_stair_speed
 LEVEL_RAD = 0.1  # a slope under this is level ground (ModeMap, SaharaHost's turn on the tracks)
+# backed this far from a stairs-down edge, the chair's corners (0.83 m from its middle, the front
+# 0.74 m) clear the edge on a turn on the spot
+EDGE_AWAY_M = 0.3
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
 # the core's reasons for TRACKS to climb up (mana_core.decision; "behind" while it looks behind):
@@ -273,7 +276,13 @@ class SaharaHost(Host):
       Stair mode is all in: never on wheels and never backwards, until the core asks for wheels
       with no stop again.
     - On the tracks it turns only on level ground: never on a flight, after a stop either, nor
-      while the slope is not known."""
+      while the slope is not known.
+    - At the stairs-down edge after the question, on its wheels, it does not turn on the spot
+      either: a skid-steered SAHARA sweeps its corners over the edge (#394 review).
+    - On the tracks it goes down a slope only after the yes: on a flight after a climb, a request
+      with no stop decided for forward would take it front first down the flight it just climbed,
+      with no yes (#394 review). Down is the way the chair goes with the ground falling that way:
+      forward with the nose down (slope > LEVEL_RAD), backward with it up."""
 
     top_speed = WHEELS_TOP
     switch_s = 4.0  # the arms take about 3.5 s: sahara_core.yaml's and depth_node's switch_s
@@ -281,6 +290,9 @@ class SaharaHost(Host):
     def __init__(self):
         super().__init__(Mode.WHEELS)
         self.down = False  # the core has asked about stairs down, or is taking them
+        self.edge = False  # at a stairs-down edge on wheels: no turn until backed EDGE_AWAY_M
+        self.backed = 0.0  # m backed away from that edge, from the measured speed
+        self.last = math.nan  # the time of the last drive()
         self.climbing = False  # backing on to, or up, a step the core asked for tracks for
         self.there: str | None = DRIVE  # the mode the arms last arrived in, None on the way
         self.told = DRIVE  # the mode SAHARA was last told
@@ -295,6 +307,7 @@ class SaharaHost(Host):
         asked: tuple[float, float] | None,
         asked_at: float,
         slope: float = math.nan,
+        speed: float = math.nan,
     ) -> tuple[float, float]:
         """(forward m/s, turn rad/s). request is (mode, stop, speed_limit, behind, reason) of the
         last drive request, or None, received at received_at. chair is the mode SAHARA was last
@@ -326,8 +339,30 @@ class SaharaHost(Host):
         if self.there != chair:  # the arms are on the way
             return 0.0, 0.0
         held = not self.climbing and wheels_held(mode, reason, 1.0 if chair == STAIR else 0.0)
-        not_down_so = self.down and (behind or on != Mode.TRACKS)
-        if held or forwards_to_a_step or not_down_so:
+        dt = now - self.last if 0.0 < now - self.last < 1.0 else 0.0
+        self.last = now
+        if self.down and on != Mode.TRACKS:
+            self.edge, self.backed = True, 0.0
+            return 0.0, 0.0  # at the edge on wheels: not a turn either, its corners sweep over it
+        if self.edge:
+            # the turn stays held until the chair has backed away for real: one tick of reverse
+            # asked made the core look behind and end the question with the chair 1 cm from the
+            # edge (#397 review). An unknown speed backs nothing
+            self.backed += max(0.0, -speed) * dt if math.isfinite(speed) else 0.0
+            if self.backed >= EDGE_AWAY_M or on == Mode.TRACKS:
+                self.edge = False
+            else:
+                turn = 0.0
+        not_down_so = self.down and behind
+        # down the slope on the tracks only after the yes; with the slope not known (a quiet
+        # IMU) not forwards either, and backwards only up a step it is climbing (#397 review)
+        unknown = not math.isfinite(slope)
+        downhill = (
+            on == Mode.TRACKS
+            and not self.down
+            and (way * slope > LEVEL_RAD or (unknown and (way > 0 or not self.climbing)))
+        )
+        if held or forwards_to_a_step or not_down_so or downhill:
             return 0.0, turn  # it may still turn on the spot, as after any stop (D3)
         if Mode.TRACKS in (mode, on):
             top = TRACKS_TOP
