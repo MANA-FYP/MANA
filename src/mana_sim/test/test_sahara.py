@@ -189,8 +189,13 @@ def test_the_sensors_are_the_simulated_chair_s_with_the_rear_ones_under_rear():
 
     chair = sensors(expand(ROOT / "urdf" / "mana_chair.urdf.xacro", {"controllers_file": "c.yaml"}))
     ours = sensors(overlay())
-    for name in ("camera", "depth_camera", "lidar", "gps"):
+    for name in ("camera", "depth_camera", "gps"):
         assert plain(ours[name]) == plain(chair[name]), name
+    # the lidar but for its field: mana_chair's sees 270 degrees, all round the chair with its rear
+    # lidar (allround.py); SAHARA's the front half
+    half = {"samples": "180", "min_angle": "-1.5708", "max_angle": "1.5708"}
+    half = {f"lidar/scan/horizontal/{k}": v for k, v in half.items()}
+    assert plain(ours["lidar"]) == plain(chair["lidar"], **half)
     for name, frame in (("camera", "rear_camera_link"), ("depth_camera", "rear_depth_link")):
         rear = ours[f"rear_{name}"]
         rear.set("name", name)
