@@ -78,7 +78,10 @@ def legs() -> list[Leg]:
         Leg("lane_east", (-11.2, 0.3, w), note="to the floor lane's east end"),
         Leg(
             "lane_boxes",
-            (-19.2, 0.0, w),
+            (-20.95, 1.1, w),
+            # the goal keeps a metre from every piece of litter: the floor cloud marks each
+            # piece in the costmap, and at 0.9 m inflation a goal between two pieces 0.8 m
+            # away is never plannable
             note="along the lane, past the bottle, the bags and the carton",
         ),
         Leg("lane_cables", (-28.6, 0.0, w), note="past the cables"),
