@@ -257,6 +257,18 @@ def hold(
     return 0.0, 0.0, HELD_TURN if turn else HELD_FORWARD
 
 
+def hold_either(
+    views: list[np.ndarray], fp: Footprint, forward: float, turn: float, st: Settings = DEFAULTS
+) -> tuple[float, float, str]:
+    """hold on the points of every view at once: what any of them would touch is held. The gate
+    passes the view as the cameras saw it and as moved by odometry to where the robot is now; with
+    the moved points only, an odometry error could carry a point out of the way of a move that
+    touches it (komail0's review of #371)."""
+    views = [v for v in views if len(v)]
+    xy = np.concatenate(views) if views else np.zeros((0, 2))
+    return hold(xy, fp, forward, turn, st)
+
+
 @dataclass
 class Track:
     """A cluster of lidar returns followed from scan to scan, in a fixed frame (odometry)."""

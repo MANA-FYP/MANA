@@ -274,7 +274,8 @@ class RobotGate(Node):
         if self.surround:
             at, xy = self.solid
             if 0.0 <= now - at <= self.max_age_s:
-                fwd, turn, why = sr.hold(self.moved(xy, at, now), self.fp, fwd, turn, self.sst)
+                seen = [self.moved(xy, at, now), xy]  # moved by odometry, and as seen
+                fwd, turn, why = sr.hold_either(seen, self.fp, fwd, turn, self.sst)
             elif fwd or turn:
                 # no full, fresh view: stand still and say why (it was let through unchecked, and
                 # a frozen camera took the side protection away unseen: komail0's review of #371)

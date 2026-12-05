@@ -194,3 +194,15 @@ def test_a_turn_on_the_spot_into_a_walkers_way_is_held():
     assert not sr.turn_meets_walker([walker], pose, fp, 0.0, sr.Settings())
     far = sr.Track(31.4, 15.5, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)  # the lane further off
     assert not sr.turn_meets_walker([far], pose, fp, 0.3, sr.Settings())
+
+
+def test_hold_counts_the_points_as_seen_and_as_moved_by_odometry():
+    """komail0's review of #371 (point 13): a bottle 0.03 m before the front as the camera saw it,
+    moved by a wrong odometry step to 0.33 m before it. hold on the moved points alone lets the
+    forward move through; hold_either, with the points as seen too, holds it."""
+    seen = np.array([[FP.front_m + 0.03, 0.0]])
+    moved = np.array([[FP.front_m + 0.33, 0.0]])
+    assert sr.hold(moved, FP, 0.3, 0.0)[0] == 0.3
+    assert sr.hold_either([moved, seen], FP, 0.3, 0.0)[:2] == (0.0, 0.0)
+    assert sr.hold_either([moved, np.zeros((0, 2))], FP, 0.3, 0.0)[0] == 0.3
+    assert sr.hold_either([], FP, 0.3, 0.0)[0] == 0.3
