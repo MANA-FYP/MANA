@@ -27,7 +27,7 @@ def test_its_ends_and_cameras_are_the_mounts_():
 
 
 def test_every_run_of_the_simulated_chair_is_played_with_its_own_marks():
-    assert list(ss.RUNS) == [*gs.RUNS, "climb_back"]
+    assert list(ss.RUNS) == [*gs.RUNS, "climb_back", "curb_ahead", "drop_back"]
     for name, run in gs.RUNS.items():
         assert ss.RUNS[name].run is run
         assert ss.RUNS[name].scenario().marks == run.scenario().marks
@@ -100,6 +100,12 @@ def climbed(**end):
 )
 def test_the_climb_has_ended_well_only_level_on_the_landing_in_drive_mode(end, ok):
     assert ss.level_on_landing().test(climbed(**end))[0] is ok
+
+
+def test_every_run_can_be_scored():
+    for name, run in ss.RUNS.items():
+        assert run.scenario().title, name
+        assert len(gr.not_played(name, "no simulation", "sahara")) > 1
 
 
 def test_asked_to_turn_round_with_room_before_the_stairs():

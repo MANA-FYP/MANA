@@ -444,6 +444,15 @@ spawned where the world has `mana_chair`, turned round, because it climbs stairs
 driver it therefore reverses along the route. How it is driven, what the world copy changes and what
 was run are in [docs/sahara-chair.md](../../docs/sahara-chair.md).
 
+The scenarios in Gazebo on SAHARA (#376), with the same pass marks and three of its own (climbing
+the stairs backwards, `climb_back`; a curb ahead; a drop behind); the table beside the simulated
+chair's is in [docs/results.md](../../docs/results.md):
+
+```bash
+python3 -m mana_sim.gazebo_run --chair sahara                 # all fourteen, one simulation each
+python3 -m mana_sim.gazebo_run --chair sahara climb_back      # one of them
+```
+
 ## The host
 
 ![The test host on its wheels, with the tracks lifted](docs/host.png)

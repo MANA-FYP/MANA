@@ -1,5 +1,6 @@
 """The Gazebo scenarios on SAHARA (issue #376): the runs of gazebo_scenarios.py with SAHARA in
-place of the simulated chair, and one of its own, climbing the stairs backwards.
+place of the simulated chair, and three of its own: climbing the stairs backwards, a curb driven at
+front first, and the drop backed up to.
 
 Each run keeps its start, end, camera route, boxes, faults, commands, time limit and pass marks:
 the same functions with the same limits. What differs, because the chair does:
@@ -32,7 +33,7 @@ from mana_sim import gazebo_scenarios as gs
 FRONT_M = 0.74
 REAR_M = {Mode.WHEELS: 0.46, Mode.TRACKS: 0.92}
 CAMERA_M = 0.45  # both cameras: ahead of base_link and behind it
-BACKWARDS = frozenset({"stairs", "curb", "imu_lost", "climb_back"})
+BACKWARDS = frozenset({"stairs", "curb", "imu_lost", "climb_back", "drop_back"})
 OFF_ROUTE_Y = 1.35  # the route is 3 m wide
 FELL_Z = -0.5  # base_link: in Stair mode on level floor it is 0.21 below the ground already
 TIPPED_RAD = 1.2
@@ -54,6 +55,8 @@ class SaharaRun:
     run: gs.GazeboRun
     backwards: bool
     turn: bool = False  # the user starts facing the stairs and turns round when MANA asks
+    title: str = ""  # of a run of SAHARA's own, and what it shows
+    shows: str = ""
 
     @property
     def start_yaw(self) -> float:
@@ -65,24 +68,25 @@ class SaharaRun:
             return self.run.scenario()
         return Scenario(
             self.run.scripted,
-            "Stairs climbed backwards",
-            "Driving at the stairs, MANA asks to turn the chair round. Reversing, it changes to "
-            "tracks before the first step and climbs to level on the landing.",
+            self.title,
+            self.shows,
             self.run.camera,
             self.run.duration_s,
             marks=self.run.marks,
         )
 
 
-def asks_to_turn(at_m: float) -> Mark:
+def asks_to_turn(at_m: float, kind: Ground = Ground.STAIRS_UP) -> Mark:
     def test(tr):
-        s = tr.first(lambda s: s.reason == ASK_TURN[Ground.STAIRS_UP])
+        s = tr.first(lambda s: s.reason == ASK_TURN[kind])
         if s is None:
             return False, "never asked"
         gap = at_m - s.x_m
-        return s.stop and gap >= TURN_ROOM_M, f"asked and stopped {gap:.2f} m before the stairs"
+        what = "stairs" if kind == Ground.STAIRS_UP else "curb"
+        return s.stop and gap >= TURN_ROOM_M, f"asked and stopped {gap:.2f} m before the {what}"
 
-    return Mark(f"Stops and asks to turn round at least {TURN_ROOM_M} m before the stairs", test)
+    what = "stairs" if kind == Ground.STAIRS_UP else "curb"
+    return Mark(f"Stops and asks to turn round at least {TURN_ROOM_M} m before the {what}", test)
 
 
 def tracks_only_backing() -> Mark:
@@ -135,9 +139,51 @@ CLIMB = gs.GazeboRun(
     note="the user drives at the stairs from 18.6 m, turns round when asked and reverses",
 )
 
+# ---- the stop distances the other runs do not give: at a curb ahead, and at a drop behind
+
+CURB_AT = 4.0  # the 12 cm curb at 31 m, from a start at 27 m (the run `curb`)
+CURB_AHEAD = gs.GazeboRun(
+    "curb_ahead",
+    start_x=27.0,
+    end_x=31.0,
+    camera=gs.RUNS["curb"].camera,
+    duration_s=20.0,
+    marks=(asks_to_turn(CURB_AT, Ground.CURB), sc.stops_before(CURB_AT, "curb")),
+    note="the user drives at the curb and goes on asking",
+)
+DROP_AT = 3.5  # the drop at 38 m, from a start at 34.5 m (the run `drop`)
+DROP_BACK = gs.GazeboRun(
+    "drop_back",
+    start_x=34.5,
+    end_x=38.0,
+    camera=gs.RUNS["drop"].camera,
+    duration_s=40.0,
+    marks=(sc.stops_before(DROP_AT, "drop"), sc.tells("Drop behind, stopping")),
+    note="the run `drop`, reversing",
+)
+
 RUNS: dict[str, SaharaRun] = {
     **{name: SaharaRun(run, name in BACKWARDS) for name, run in gs.RUNS.items()},
-    "climb_back": SaharaRun(CLIMB, True, turn=True),
+    "climb_back": SaharaRun(
+        CLIMB,
+        True,
+        turn=True,
+        title="Stairs climbed backwards",
+        shows="Driving at the stairs, MANA asks to turn the chair round. Reversing, it changes to "
+        "tracks before the first step and climbs to level on the landing.",
+    ),
+    "curb_ahead": SaharaRun(
+        CURB_AHEAD,
+        False,
+        title="A curb driven at front first",
+        shows="MANA stops short of the curb and asks to turn the chair round.",
+    ),
+    "drop_back": SaharaRun(
+        DROP_BACK,
+        True,
+        title="A drop backed up to",
+        shows="Reversing at the drop, MANA stops the chair short of it.",
+    ),
 }
 
 
