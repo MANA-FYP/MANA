@@ -1,7 +1,8 @@
 # mana_sim
 
 The Gazebo test route, the wheel-and-track test host and its sensors. The chair follows the core's
-`DriveRequest` and publishes a camera, a 3D camera, a lidar, an IMU, a GPS and wheel encoders on ROS 2
+`DriveRequest` and publishes a camera, a 3D camera, two lidars (front and back, 270 degrees each: all
+round the chair), an IMU, a GPS and wheel encoders on ROS 2
 ([docs/topics.md](docs/topics.md)), and `set_fault` switches sensor faults during a run
 ([docs/faults.md](docs/faults.md)). Eleven scripted scenarios play on the route in Gazebo with the
 same pass marks (see below), and a smoke test runs in CI.
@@ -344,6 +345,8 @@ ros2 launch mana_sim world.launch.py world:=mana_city headless:=true   # the cha
 python3 -m mana_sim.city --start before_lift > /tmp/city.sdf            # the chair elsewhere
 python3 -m mana_sim.city --walkers > /tmp/city_people.sdf               # with people walking
 ros2 launch mana_sim world.launch.py world:=/tmp/city.sdf headless:=true
+ros2 launch mana_sim world.launch.py world:=mana_city walkers:=true headless:=true  # with boxes
+python3 tools/sim_sounds.py --efficientat ~/EfficientAT                 # beside it: sirens, horns
 gz topic -t /city/lift/cmd_pos -m gz.msgs.Double -p "data: 2.72"        # the lift up (0: down)
 ```
 
@@ -372,8 +375,64 @@ All the start poses are listed at the top of the world file.
   about 70 to 160.
 - **Lift.** A platform on a vertical slide, with no doors and no buttons, moved by the gz topic
   above.
-- **People walking** (`--walkers`) are Gazebo actors (the walking person of Gazebo Fuel, downloaded
-  once): they pass through the chair.
+- **People walking** (`--walkers`, or `walkers:=true`) are Gazebo actors (the walking person of
+  Gazebo Fuel, downloaded once) on four paths, there and back: along the pavement (1.2 m/s), the
+  corridor (1.0) and the hall (0.8), and across the plaza 3 m north of the plaza start (1.0, 8 m
+  each way). Actors are only drawn: by themselves they pass through the chair.
+- **A box with each person** (`walkers:=true`, `mana_sim/walker_boxes.py`, #378): a collision box,
+  0.4 by 0.5 by 1.7 m and not drawn, moved along the person's path in simulation time. The lidar
+  and the cameras see the drawn person, the physics feels the box. A person **gives way**: while
+  the walk would take the box into the chair, the box waits beside it, so a person never pushes the
+  chair; the drawn person cannot be held back and is seen walking on through it. Without that, a
+  box walking into a standing chair carried it 6.3 m; with it, the chair moved 0.000 m (the chair
+  set on the plaza walker's line, one run each). The chair driven into a waiting box is stopped
+  (a run without the core, the wheels commanded forward: it stopped at x -4.76; without the box it
+  went on to -10.04). `walkers:=true` also takes a city made with `--walkers`; `--walkers` alone
+  writes the people without boxes. Only the city world takes
+  `walkers:=true`.
+- **The chair stops for a person crossing its path** (Gazebo on the laptop, headless, from the
+  plaza start, nobody driving, `walkers:=true`, 0.36 m/s, 0.34 to 0.37 of real time). The core was
+  started late enough for the chair to meet the person. Started at 6.6 s of simulation time, it
+  stopped at 12.4 s ("Obstacle ahead, stopping"), came to rest with its front wheels 0.88 m short
+  of the person's line, stood 2.1 s and drove on. Started at 15.5 s, it stopped at 21.4 s, 0.48 m
+  short, stood 2.0 s and drove on. With that later start and no walkers it drove past the line
+  without a stop. Started at 10.1 s, the person had crossed while the chair was still 2 m off: it
+  slowed and did not stop (that run had an earlier version of the boxes).
+- **All round the chair** (`mana_sim/allround.py`, lab PC, headless, `walkers:=true`, one run each,
+  main 9f9da14 against this). The chair had one lidar on its front half, and only a return already
+  in its path counted. From the plaza start with the core at 15.5 s, the person crossing was first
+  reported at 21.12 s, at the edge of the lidar's cone 0.18 m ahead of the tracks' ends; the chair
+  stopped at 21.40 s and stood with the ends at y 5.38 (the person's line is y 5.5, their box from
+  5.25), the box giving way from 21.36 s. It then drove on into the line as the person came back
+  and did not stop. The core and the stop distances were not the cause: the chair stood 0.03 m on
+  from where it was told to stop. Now a second lidar looks back from the chair's rear (both 270
+  degrees), what moves is followed, and a person about to meet the chair is told to the core as
+  an obstacle as far off as the chair goes before they meet (`beside` or `behind` when they would
+  meet its side or back: the stop then holds the turn and the reverse too, DriveRequest `still`).
+  Same start: stopped at 19.3 s with the person 2.7 m from its centre line, standing with the
+  ends 0.95 m short of the line; when the person came back it stopped at 28.2 s ("Obstacle beside, stopping")
+  with them 2.4 m off its side and stood until 32.4 s, after they had passed. The person walking
+  into a chair standing in their line still walks through it (Gazebo's actors keep to their
+  script; the box waited 1.3 s). Over the runs (crossing; the chair turning on the spot as the
+  person passes; reversing across their line; already across the line as they come back), the
+  drawn person was inside a moving chair's footprint in 13, 2, 2 and 25 samples (20 Hz) on main
+  and in none with this; the stop held until they had passed each time. In each run with this the
+  chair, standing across their line, was walked through as above (17 to 24 samples). With no
+  walkers the chair drove 50 s from the plaza start without a stop, on main and with this.
+- **Sirens and horns** (`mana_sim/sound_zones.py`, `tools/sim_sounds.py`, #378): Gazebo has no
+  sound, so while the chair is in a zone the zone's clip (`sounds/`, CC0, NOTICE) is what its
+  microphone would hear: the samples go, in simulation time, to the demo's listener and sound model
+  (`demo/sounds.py`, EfficientAT-mn10, #47), and what it hears goes to the core as a `SoundReport`.
+  Zones: `siren` on the plaza (x -12 to -0.2, y 9 to 17, ahead of the plaza start) and `horn` on
+  the road at the crossing (x -8 to 4, y -15 to -7, start `before_kerb_ramp`). Nothing plays on a
+  speaker, and there is no distance, direction or street noise. Run the tool with a Python that has
+  torch, torchvision and torchaudio and sees the sourced workspace. In Gazebo on the laptop, from
+  the plaza start with nobody driving: the chair came into the siren zone at 22.9 s of simulation
+  time, the siren was heard from 24.5 s (31 reports, scores 0.27 to 0.82) and "A siren nearby,
+  slowing down" was said once, at 24.6 s; the chair left the zone at 46.0 s, and the siren was heard
+  until 55.5 s, as the listener keeps the last 10 s. The chair was already at the slow speed there
+  (one ground sensor of two up), so the speed did not change. From `before_kerb_ramp` the horn was
+  heard from 1.0 s, and said three times, as "Ramp ahead, slowing down" took over twice on the way.
 - **Real-time factor** with the sensors on, headless, on a laptop (WSL Ubuntu, 8 logical
   processors, the sensors rendered on the processor), shadows on, the chair standing on the plaza:
   0.35 and 0.33 (two runs; simulation time over wall time across 60 s, load average 1.7 and 2.9
@@ -389,6 +448,27 @@ All the start poses are listed at the top of the world file.
   16-riser flight has not been climbed.
 - **Not in it** (left for #377): a ready-made building, the Urban Stairwell of Gazebo Fuel, lift
   doors, maps for Nav2.
+
+## SAHARA in the same launch (#375)
+
+```bash
+ros2 launch mana_sim world.launch.py chair:=sahara headless:=true     # mana_route, SAHARA
+ros2 run mana_core core_node --ros-args --params-file /tmp/mana_sim_$(id -u)/core_sahara.yaml
+```
+
+`chair:=sim`, the default, is `mana_chair` as above. With `chair:=sahara` the SAHARA wheelchair is
+spawned where the world has `mana_chair`, turned round, because it climbs stairs backwards. With no
+driver it therefore reverses along the route. How it is driven, what the world copy changes and what
+was run are in [docs/sahara-chair.md](../../docs/sahara-chair.md).
+
+The scenarios in Gazebo on SAHARA (#376), with the same pass marks and three of its own (climbing
+the stairs backwards, `climb_back`; a curb ahead; a drop behind); the table beside the simulated
+chair's is in [docs/results.md](../../docs/results.md):
+
+```bash
+python3 -m mana_sim.gazebo_run --chair sahara                 # all fourteen, one simulation each
+python3 -m mana_sim.gazebo_run --chair sahara climb_back      # one of them
+```
 
 ## The host
 
@@ -446,8 +526,9 @@ started by this launch. `test/test_urdf.py` compares the Xacro numbers with `fra
 - The route is 3 m wide with nothing beyond its sides: steer far off the centre line and the chair
   falls off. Free driving needs the open test world (#79).
 - Turning on the spot after a stop swings the ends of the chair: on tracks the front is 1.1 m from the
-  centre (below), so near a drop the turn itself can bring an end over the edge. Nothing behind the
-  chair is sensed, which is why reversing is slow.
+  centre (below), so near a drop the turn itself can bring an end over the edge. The two lidars see
+  a person or a thing beside or behind the chair, and a turn or a reverse that would meet one is
+  held (`allround.py`), but not a drop: reversing stays slow.
 - The slides are open loop: both sets move at once for the 2.5 s of a mode change, so for a moment
   neither fully carries the chassis, and the host does not check that the slides have arrived.
 - The tracks (belt and sloping ends) are about 2.2 m long, against a 0.9 m chassis: the front of the
@@ -456,7 +537,10 @@ started by this launch. `test/test_urdf.py` compares the Xacro numbers with `fra
 - The cameras and the lidar need the rendering engine. In a window or headless
   (`--headless-rendering`) they run on the CPU in WSL, so the real-time factor drops a little.
 - The simulated GPS gives no covariance, so the error in `position` is the fixed 1.5 m.
-- The lidar is a single plane 63 cm above the ground: it does not see the curb, a low step or a drop.
+- The lidars are single planes 63 cm above the ground: they do not see the curb, a low step or a drop.
+- With `lidar:=3d` the sides are not all covered: the 3D lidar's cut (`config/level_scan.yaml`) is
+  the front 180 degrees, so at 0.5 m out from the centre line the front sees only from x 0.4 on and
+  the rear lidar only to x 0.05.
 
 ## Tests
 

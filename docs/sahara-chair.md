@@ -2,7 +2,7 @@
 
 `src/sahara_description` and `src/sahara_bringup` are the team's model of the SAHARA stair-climbing wheelchair for ROS 2 Jazzy and Gazebo Harmonic. It drives on four wheels, stands, reclines, folds, and climbs stairs backwards on two crawler tracks.
 
-It is a second chair, next to the simulated chair `mana_chair` in `mana_sim`, which is unchanged. MANA reads sensors on it and asks for its modes (below). MANA does not drive or stop it yet.
+It is a second chair, next to the simulated chair `mana_chair` in `mana_sim`, which is unchanged. MANA reads sensors on it and asks for its modes (below), and in MANA's own launch (`world.launch.py chair:=sahara`, below) drives it.
 
 ## Where the model came from
 
@@ -109,11 +109,38 @@ The world, `worlds/sahara_sensors.sdf`, is SAHARA's stairs world with a GPS and 
 `mana_sim/sahara_node.py` turns the core's `drive_request` into `/sahara/mode`:
 
 - **WHEELS is `drive`**, sent only when the chair is not on a slope.
-- **TRACKS is `stair`**, sent only while reversing, once the chair is commanded back and does not move, and the core asks for no stop: its rear wheels are against the step. Deployed further away, the tracks lie flat and cannot climb the riser. Driving forward, TRACKS changes nothing: SAHARA does not climb forwards.
+- **TRACKS is `stair`**, sent only while reversing, once the chair is commanded back and does not move, and the core asks for no stop: its rear wheels are against the step. Deployed further away, the tracks lie flat and cannot climb the riser. Driving forward, TRACKS for a step up changes nothing: SAHARA does not climb forwards (with `climb_reverse` the core asks to turn round instead, below). After the user's yes to stairs down ("Going down the stairs on tracks") `stair` is sent at once, and until Stair mode is in the chair is not to move (`sahara.wheels_held`). A request for tracks decided for forward is not passed on for any other reason.
 
 It also gives the core the slope without the lean of Stair mode (about 46 degrees), and not as a slope to trust while the arms move.
 
-It does not drive or stop the chair. MANA's stop and speed limit are not put on `/cmd_vel` yet: that gate is still to be built. In `sahara_check.py climb` the check program itself puts them on, as the test bench.
+Started by `sahara.launch.py` as above it does not drive or stop the chair: in `sahara_check.py climb` the check program itself puts MANA's stop and speed limit on `/cmd_vel`, as the test bench. With `drive:=true`, as `world.launch.py chair:=sahara` starts it, it is SAHARA's host (below).
+
+### Climbing backwards: `climb_reverse`
+
+`config/sahara_core.yaml` sets the core's `climb_reverse: true` (#376). It is off by default and in `config/core.yaml`: the simulated chair climbs forwards. Why it asks and does not turn the chair itself: [decisions.md](decisions.md), D19.
+
+- Stairs up or a curb that two sensors confirm within 2 m ahead (`step_m`) stop the chair: "Stairs ahead. Turn the chair round to climb them backwards" (or "Curb ahead. Turn the chair round to climb it backwards"). It may turn on the spot. Turned away from the step, it goes on. The core does not check that there is room to turn.
+- Reversing at the step, the core asks for tracks as for any step ("Stairs behind, changing to tracks"), and SAHARA changes to Stair mode once its rear wheels are against the first step.
+- While it is asked to reverse, stops and slow-downs come from the rear sensors.
+- core_node refuses `climb_reverse` without `rear_sensors`.
+
+### The rear 3D camera in Stair mode
+
+In Stair mode the body leans back about 46 degrees on level floor, and the rear 3D camera is somewhere else. `mana_sim/sahara_depth_node.py` is `depth_node` with a second set of settings, used while the rear arms are in Stair mode; nothing is read while they move. The numbers follow from the assumed mount in `config/sahara_mounts.yaml`:
+
+| | Drive mode | Stair mode |
+|---|---|---|
+| Height above the ground under the chair | 1.55 m | 0.55 m |
+| Tilt below that ground | 0.6 rad | 1.4 rad |
+| Behind base_link | 0.45 m | 1.43 m (0.5 m behind the tracks' end) |
+| Range | 0.3 to 3.0 m | -0.3 to 3.0 m |
+| Lowest thing taken for an obstacle | `depth_node`'s | 0.25 m |
+
+Distances are given as from the camera's place in Drive mode (0.975 m added), and the pitch is read as the slope of the ground (the body's pitch without the lean). The front 3D camera has no Stair settings: there it looks 11 degrees up.
+
+**The landing under the camera at the top.** Backing up a flight, the camera gets past the top while the tracks still lie on the nosings. The level landing there is below the tracks' line, and the reader calls it a drop at 0 m. With `climb_reverse` on, such a drop is sent as unknown (the core then slows and does not stop) only if the chair is pitched up behind by more than 0.29 rad, the drop is read at 0 m, ground is measured at least 1.0 m past it, and it is no deeper than level ground would read at the camera's distance past the top nosing plus 0.1 m: tan(pitch) times that distance, which comes from where the last riser (stairs up or a curb) was read and the odometry since. At 0.55 rad, 0.5 m past the top, that is 0.31 m, plus 0.1 m. A ledge at the top reads its own height deeper than that and is sent as a drop. A drop that was first read away from 0 m, so that it came into view from further off, stays a drop until Stair mode ends or the chair has been level for `level_hold_s` (2 s). With `climb_reverse` off every drop is sent as read. The monitor gets the same unknown as the core: this is the one place where a stop is relaxed before the monitor sees it.
+
+**What this cannot tell apart:** a ledge of about 0.2 m or less at a top (one riser high), and a ledge when the top riser was not read (the top is put one tread too near, and the landing is expected 0.17 m deeper). The measured ground counts any ground past a shallow ledge, not only level ground. With no riser read, a landing stops the chair: a false stop, not a hidden drop. **And a false stop is left:** backing onto the 12 cm curb the chair pitches only 0.23 rad when the platform first reads as such a drop (0.21 m deep), so the core stops there, "Drop behind, stopping", and the chair stands part way onto the curb (`curb` in [results.md](results.md)). A rule for that case was tried and taken out: a run in Gazebo with a real drop behind a curb did not show the chair stopping for that drop.
 
 ### Measured in simulation
 
@@ -148,13 +175,65 @@ On the flight the body leans back 13.9 degrees and the slope given to the core i
 
 With `--no-cameras` (the 3D cameras alone, 45 s) the core stayed at "Step ahead, stopping", never asked for TRACKS and the chair did not climb: one sensor is not enough for a change to tracks.
 
+### MANA drives it: `world.launch.py chair:=sahara`
+
+```bash
+colcon build && source install/setup.bash
+ros2 launch mana_sim world.launch.py chair:=sahara headless:=true     # mana_route
+ros2 run mana_core core_node --ros-args --params-file /tmp/mana_sim_$(id -u)/core_sahara.yaml
+python3 tools/sahara_check.py route    # watches, and stands in for the camera classifiers
+```
+
+`chair:=sim`, the default, is the simulated chair as before. With `chair:=sahara`:
+
+- **World.** Any of MANA's worlds (`world:=`). The launch writes a copy (`world_variants.for_sahara`): no `mana_chair`; SAHARA where it stood, turned round; SAHARA's physics (1 ms steps, the bullet collision detector, as `stairs.sdf`); and friction 2.0, as on SAHARA's own stairs and ground, on the world's collisions that set none. With Gazebo's default friction SAHARA stopped part way onto the first step of `mana_route`, at x = 21.50 and leaning back 13.4 degrees, in two runs. The friction of real stairs and of the real tracks is not known.
+- **Topics** (`config/sahara_world_bridge.yaml`): SAHARA's topics and sensors under the names MANA reads. The front sensors and the IMU come out as `*_raw` and pass through `fault_node`, as the simulated chair's. `odom` is Gazebo's ground truth, and `map` is `odom`. The rear sensors have no fault relay.
+- **Driving.** With `driver:=true` SAHARA follows `cmd_vel`, capped by MANA. Without a driver it reverses at MANA's speed limit, since it climbs backwards.
+
+The host (`sahara.SaharaHost`) is the simulated chair's gate (`host.Host`: the 0.5 s watchdog, stop, speed limit, a driver gone quiet, the hold at a change of mode) with SAHARA's numbers and ways:
+
+| | |
+|---|---|
+| Modes | WHEELS is `drive`, TRACKS is `stair` (above). Asked for tracks, SAHARA goes on reversing on its wheels at 0.15 m/s until it is against the step |
+| Change of mode | Held still for 4 s and until the arms have arrived (about 3.5 s). SAHARA allows a 0.1 m/s creep there; it is not used |
+| Top speed | 1.0 m/s on wheels, 0.15 m/s on tracks. Reversing on wheels is held to 0.3 m/s, as on the simulated chair |
+| Direction | A request is applied only to a command the way it was decided for |
+| Turning | On the tracks only on level ground: never on a flight, nor while the IMU is quiet |
+| Stairs up | Backwards only. Forward at a step it may only turn |
+| TRACKS for anything but a climb | It stands until Stair mode is all in |
+| Stairs down | Never on wheels and never backwards. After the yes, front first on the tracks, once Stair mode is in |
+
+#### Measured: SAHARA along `mana_route`
+
+Headless on one laptop (WSL, 8 logical processors, no GPU), 5 December 2026. `sahara_check.py route` from the route's start (x = 1), no driver. Both runs ended as the check wants: up the stairs, in Drive mode on top, and the core asking about the stairs down. Times are simulation seconds; x is where the chair really was.
+
+| | Run 1 | Run 2 (with main merged) |
+|---|---|---|
+| Core says "Ramp behind, slowing down" | 9.5 s, x = 2.58 | 8.4 s, x = 2.57 |
+| Core asks for TRACKS ("Stairs behind, changing to tracks") | 80.2 s, x = 19.10 | 77.1 s, x = 19.09 |
+| Chair against the first step, SAHARA starts into Stair mode | 97.8 s, x = 21.60 | 94.7 s, x = 21.60 |
+| SAHARA in Stair mode | 101.3 s, x = 21.32 | 98.2 s, x = 21.32 |
+| Core asks for WHEELS at the top | 114.1 s, x = 22.95 | 110.9 s, x = 22.93 |
+| SAHARA in Drive mode on top | 117.6 s, x = 23.18, z = 0.51 | 114.4 s, x = 23.15, z = 0.51 |
+| Core stops: "Stairs down behind. Say yes to go down on tracks" | 117.7 s | 114.5 s |
+| Off the middle of the route at the stairs (3 m wide) | 1.06 m | 1.04 m |
+| Simulation time, wall time | 123 s in 510 s | 120 s in 495 s |
+
+At the foot of the first ramp (x = 8.25) the chair stood for about 14 and 12 s of simulation while commanded back, and its heading turned about 4 degrees. By the stairs it was 1.0 m off the middle of the route, with about 0.1 m left to the edge. Nothing steers the chair without a driver, so what it turns there stays. In an earlier run with Gazebo's default friction it did not stand there.
+
+The 3D cameras and the lidar are real simulated ones. **The two cameras' ground classifiers are a stand-in** in the check program: level ground ahead of the front camera; behind, what is on `mana_route` within 5 m of the rear camera, with stairs up until the chair is on their top.
+
+Down the stairs was tried once, from the platform before them, with a program that is not in the repository: a driver asking 0.15 m/s forward and a yes 3 s after the question. The core asked at 4.2 s, took the yes at 7.2 s and `stair` was sent. As SAHARA leaned back, the front 3D camera reported something 0.69 m ahead, the core stopped ("Obstacle ahead, stopping", 10.0 s) and the chair stood at x = 24.33 in Stair mode until the run was ended at about 20 s. **SAHARA has not gone down stairs through this launch.**
+
 ### What this does not do yet
 
 - **No real camera classifier was run.** A change to Stair mode needs two sensors. The 3D cameras are real simulated ones; the camera half was a stand-in in the check program, as in the Gazebo scenarios of `mana_chair`. With `stairs_weights:=` the launch runs `classifier_node` on both cameras; that was not run, for want of the weights.
-- **The rear 3D camera is not read in Stair mode.** Its height and tilt are Drive mode's, and with the body leaning back it read the stairs under it as a wall 0.3 m off, which stopped the chair on the first step. So on the tracks no 3D camera watches the way behind. It needs its own settings there (#376).
-- Nothing puts MANA's stops on the chair (see above), and there are no sensor faults, no `link` and no odometry in MANA's frames for SAHARA (#375).
-- Going down stairs, curbs on SAHARA's wheels, asking the user to turn the chair at stairs seen ahead, stop distances at SAHARA's speeds and pass marks (#375, #376).
-- The front 3D camera's settings are Drive mode's too.
+- **Going down stairs is not shown through MANA's launch.** The front 3D camera's settings are Drive mode's, and with the body leaning back in Stair mode it reads an obstacle, so after the yes the chair stands (see above, and `stairs_down` in [results.md](results.md)) (#375).
+- Climbing backwards, MANA asks for tracks nearer the first step than the pass mark wants (`climb_back` in [results.md](results.md)).
+- The core does not check that there is room to turn the chair round at a step.
+- Backing onto a curb, the chair stops part way on it at a drop that is the curb's own platform (above) (#376).
+- No faults on the rear sensors. `payload_kg`, `lidar:=3d`, `odom`, `wheel_gain`, `tracker`, `steer` and `walkers` are the simulated chair's only: with `chair:=sahara` the launch stops.
+- A wheel slip, or tracks chosen by the user, away from a step leaves SAHARA standing.
 - The step is found by the chair stopping against it, from Gazebo's ground-truth odometry. On a real chair wheels can turn while the chair does not move.
 - Simulation only.
 

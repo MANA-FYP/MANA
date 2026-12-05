@@ -362,6 +362,37 @@ def test_a_gap_too_narrow_has_no_move_and_low_things_block_the_moves_too():
     assert w.left_shift_m >= 0.5 and (w.right_shift_m == 0.0 or w.right_shift_m > 1.05), w
 
 
+def test_a_move_round_something_leaves_the_pass_margin_each_side():
+    """A person 0.4 m wide in the middle and a box from 1.2 m left: the 1.0 m gap between them takes
+    the chair (0.8 m) with 0.05 m each side, so a move left is found into it; asked to pass with
+    0.25 m each side (pass_margin_m, the megabot's: it went round a person on the advice and passed
+    them with 2 cm to spare, Gazebo, 4 Dec), there is no move left into it, and the move right
+    leaves 0.25 m beside the person."""
+    from dataclasses import replace
+
+    boxes = [(1.5, 1.8, -0.2, 0.2, 0.0, 1.7), (1.5, 1.8, 1.2, 1.8, 0.0, 1.7)]
+    image = syn.render_boxes(boxes)
+    w = st.lanes(image, syn.CAMERA, CHAIR)
+    assert 0.6 <= w.left_shift_m <= 0.8, w
+    wide = st.lanes(image, syn.CAMERA, replace(CHAIR, pass_margin_m=0.25))
+    assert wide.left_shift_m == 0.0, wide
+    assert wide.right_shift_m - CHAIR.device_width_m / 2.0 - 0.2 >= 0.25 - 1e-9, wide
+    assert (wide.left_m, wide.ahead_m, wide.right_m) == (w.left_m, w.ahead_m, w.right_m)
+
+
+def test_a_doorway_the_device_fits_is_still_moved_into_with_a_pass_margin():
+    """A 1.0 m doorway 0.12 m right of the chair's middle: no move leaves 0.25 m each side, so the
+    move with the corridor's own margin (0.1 m right) is still told, as without a pass margin. The
+    megabot stood at a 1.0 m doorway it was not lined up with for five minutes (Gazebo, 4 Dec)."""
+    from dataclasses import replace
+
+    image = syn.render_boxes([(1.5, 1.7, 0.38, 1.5, 0.0, 2.0), (1.5, 1.7, -1.5, -0.62, 0.0, 2.0)])
+    w = st.lanes(image, syn.CAMERA, CHAIR)
+    wide = st.lanes(image, syn.CAMERA, replace(CHAIR, pass_margin_m=0.25))
+    assert w.ahead_m < 2.5 and (w.left_shift_m, w.right_shift_m) == pytest.approx((0.0, 0.1))
+    assert (wide.left_shift_m, wide.right_shift_m) == (w.left_shift_m, w.right_shift_m)
+
+
 def test_going_round_the_way_is_read_along_the_heading_the_device_had():
     """Turned 0.3 rad towards the gap of less than a corridor, the corridors read along the
     device's own heading swing onto the gap's far side; read along the way it was going

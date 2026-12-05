@@ -100,11 +100,13 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "obstacles",
         "tracks",
         "_latch",
+        "_obstacle_seen_at",  # the all-round view's obstacle latch (Mount.surround), with _latch
         "_edge",
         "_seen_at",
         "_depth_step",
         "_slow_last",
         # stairs down: the question, the yes and where they are
+        "turn_for",
         "asking_down",
         "down_ok",
         "down_went",
@@ -159,6 +161,9 @@ class TwoWayCore(_TwoWay, DecisionCore):
         self._start(rear)
         self._left_at = 0.0  # travelled_m when the way not driven was left
         self._kept_at = -math.inf  # when the device was last nose down for the way not driven
+
+    def _looks_behind(self) -> bool:
+        return self.behind
 
     def on_ground(self, report, behind: bool = False) -> None:
         with self._view(behind):

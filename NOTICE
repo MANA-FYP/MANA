@@ -63,10 +63,19 @@ Gazebo simulation models (campus5 world)
   src/mana_sim/docs/campus5_world.md (Models and licences).
 
 Simulation assets (src/mana_sim). The textures, signs and meshes of the city world
-(models/mana_city) are drawn by our own code (mana_sim/city_art.py). Without --walkers the city
-world needs no download. The asset below is not in this repository.
+(models/mana_city) are drawn by our own code (mana_sim/city_art.py). Without people walking the
+city world needs no download. The actor below is not in this repository; the two sound clips are.
 
-Gazebo Fuel: actor (the walking person of the campus and city worlds, --walkers only)
+Siren and horn clips (src/mana_sim/sounds), for the sound zones of the city world
+  siren.wav is "police2.wav" by guitarguy1985, https://freesound.org/s/70938/
+  horn.wav is "car sharp horn.wav" by cognito perceptu, https://freesound.org/s/17124/
+  Both as distributed in the evaluation set of FSD50K (Fonseca et al., "FSD50K: An Open Dataset
+  of Human-Labeled Sound Events"), unchanged but renamed; fetched from
+  https://huggingface.co/datasets/Fhrozen/FSD50k (clips/eval/70938.wav and 17124.wav).
+  Licence: CC0 1.0 (public domain), as FSD50K's metadata states for each of the two clips
+  https://creativecommons.org/publicdomain/zero/1.0/
+
+Gazebo Fuel: actor (the walking person of the campus and city worlds: --walkers, walkers:=true)
   Its address is WALK_MESH in src/mana_sim/mana_sim/campus.py. Gazebo downloads it on first use.
   Licence: Creative Commons Attribution 4.0 (CC BY 4.0), as stated in Fuel's record
   https://creativecommons.org/licenses/by/4.0/

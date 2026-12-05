@@ -185,6 +185,74 @@ you counted. It prints the steps and the distance against those, the gap, and a 
 in `docs/results.md`. Do one loop indoors (steps alone, no GPS) and one outdoors (GPS). The six walks
 that give the field numbers, with what to note on the spot, are in `docs/field-walks.md`.
 
+## The simulation as the phone
+
+`--source sim` feeds the server from Gazebo in place of a phone (`demo/ros_source.py`, #379), and
+`core_node` makes the decisions that drive the simulated chair (`demo/ros_core.py`, #380). The
+default, `--source phone`, is the demo as above and needs no ROS.
+
+```bash
+ros2 launch mana_sim world.launch.py world:=mana_city walkers:=true headless:=true
+# the one that decides, on the chair's parameters:
+ros2 run mana_core core_node --ros-args \
+    --params-file $(ros2 pkg prefix mana_sim)/share/mana_sim/config/core.yaml
+# (with chair:=sahara: --params-file /tmp/mana_sim_$(id -u)/core_sahara.yaml)
+# in another shell, with the built workspace sourced (source install/setup.bash) and the models'
+# packages installed:
+python -m demo.server --source sim --weights yolo26n.pt --depth --door-signs
+```
+
+It connects to the server's own phone socket and sends the phone's own messages, so the models and
+their thresholds are the phone's:
+
+| From the simulation | Sent as |
+|---|---|
+| `camera/image` | camera frames: JPEG, 480 wide, quality 60, as often as the server asks (`--frame-ms`) |
+| `imu` | `motion`, as a phone held where the chair's camera is, and `orientation` (the heading) |
+| `gps/fix` | `gps`; with no covariance, 1.5 m accuracy, as the launch's position node takes it |
+| `link/wifi/heartbeat`, `link/bluetooth/heartbeat` | `ping`, `rtt` and `radio`: a Wi-Fi fade (`set_fault`) moves the demo's alert link to Bluetooth. They are judged by the simulation's clock, so a slow simulation does not look like a lost link |
+| the laptop's microphone | audio, as the phone's, only when the server listens (`--kws`, `--vosk-model` or `--sounds`) |
+
+- `--sim-mic FILE.wav` plays a 16-bit WAV file in place of the microphone, again and again, and
+  `--sim-mic off` switches it off. The microphone is read with `parec` (pulseaudio-utils) or
+  `arecord` (alsa-utils).
+- Gazebo has no sound: sirens and horns come from the microphone or the file, not from the city
+  world's sound zones (`tools/sim_sounds.py` gives those to the core).
+- `--camera-height` and `--camera-fov` default to the simulated chair's camera (0.98 m, 68.75
+  degrees). On SAHARA (`chair:=sahara`) give `--camera-height 1.25`.
+- The heading is true when the launch's `imu_yaw:=` is the way the chair faces at the start.
+- No phone can connect: what it sent (its camera, its words, its GO button) would reach the
+  chair. The dashboard's buttons work, and their commands go to `core_node`.
+
+### One brain: the server reports, core_node decides
+
+| The server sends | When |
+|---|---|
+| `obstacle` | what the detector (`--weights`) and the depth (`--depth`) find in the path |
+| `ground` | the detector's stairs, the ground classifier (`--stairs-model`, `--stairs-seg`), and the depth's ground with `--depth-ground` |
+| `sound` | a siren or a horn the server itself hears (`--sounds`) |
+| `user_command` | a command word, or a button on the dashboard |
+
+Each report is the one the server's own core is given, stamped with the simulation's time. That
+core still runs, but the dashboard shows `core_node`'s `drive_request`, speaks its `user_message`,
+and says "No decision from core_node" when nothing has come for 3 s. A stop said while `core_node`
+was not there is sent again when it comes. The server publishes no drive request.
+
+- Motion, position, link, presence and health reach `core_node` from the simulation's own nodes,
+  not from the server. On SAHARA, standing still, the server's phone rules read rough ground.
+- Do not also start the launch's `detector:=true` or `stairs_weights:=`: two publishers would
+  take turns as the same source.
+- A siren the server hears and one `tools/sim_sounds.py` reports from a sound zone are two
+  reports. Do not play a zone's clip through `--sim-mic` while `sim_sounds.py` runs.
+- The server asks `core_node` for its limits and mount. What the server holds back (a far
+  obstacle seen in too few frames, a far drop on one depth image) is judged with `core_node`'s
+  stop distances, so what is near enough to stop for is sent at once. Until it answers, nothing
+  is held back.
+- The depth's ground (`--depth-ground`) is off by default for a reason: on the flat plaza in
+  Gazebo it read curbs and drops, and `core_node` stopped for them.
+- The server's own screen lines that are not decisions (a door's sign, the link, a sensor going
+  off) are still its own.
+
 ## The phone screen
 
 Eight tiles in two columns, then Automatic and Manual, and the STOP and GO buttons. Tapping an
