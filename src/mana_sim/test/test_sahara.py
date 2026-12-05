@@ -575,3 +575,61 @@ def test_the_edge_turn_hold_lasts_until_the_chair_has_backed_away():
         host.drive(level, t, t, sahara.DRIVE, 0.0, (-0.3, 0.0), t, 0.0, -0.3)
     got = host.drive(level, t + 0.1, t + 0.1, sahara.DRIVE, 0.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
     assert got[1] == 0.5
+
+
+def _on_tracks_at_a_stairs_down_edge():
+    """After the question on wheels and the yes: Stair mode all in, on level tracks at the edge."""
+    host = sahara.SaharaHost()
+    host.drive(request(stop=True, behind=False, reason=ASK_DOWN), 10.0, 10.0, sahara.DRIVE, 0.0,
+               (0.0, 0.0), 10.0, 0.0, 0.0)  # fmt: skip
+    yes = request(Mode.TRACKS, limit=0.3, behind=False, reason=DOWN_REASON)
+    for t in (10.1, 11.0, 15.2):
+        host.drive(yes, t, t, sahara.STAIR, 1.0, (0.0, 0.0), t, 0.0, 0.0)
+    return host
+
+
+@pytest.mark.parametrize(
+    "reason", [ASK_DOWN, "Stairs down ahead, stopping", "Drop ahead, stopping"]
+)
+def test_on_level_tracks_at_a_stairs_down_edge_a_stop_holds_the_turn(reason):
+    """#401 review: after the yes, with a stop in force, a turn on the spot got (0.0, 0.5): the
+    tracks' corners sweep over the edge as the wheels' do."""
+    host = _on_tracks_at_a_stairs_down_edge()
+    stop = request(Mode.TRACKS, stop=True, behind=False, reason=reason)
+    assert host.drive(stop, 16.0, 16.0, sahara.STAIR, 1.0, (0.0, 0.5), 16.0, 0.0, 0.0) == (0.0, 0.0)
+    # no stop now, still at the edge and not yet gone down: held as well
+    on = request(Mode.TRACKS, limit=0.3, behind=False, reason=DOWN_REASON)
+    got = host.drive(on, 16.1, 16.1, sahara.STAIR, 1.0, (0.0, 0.5), 16.1, 0.0, 0.0)
+    assert got[1] == 0.0
+
+
+def test_after_going_down_a_flight_it_may_turn_at_the_foot():
+    """#401 review: down stays set at the foot, so the hold is only before the chair goes down."""
+    host = _on_tracks_at_a_stairs_down_edge()
+    on = request(Mode.TRACKS, limit=0.3, behind=False, reason=DOWN_REASON)
+    t = 16.0
+    for slope in (0.0, 0.3, 0.55, 0.55, 0.3, 0.0):  # on to the flight, down it, on to the floor
+        t += 0.1
+        got = host.drive(on, t, t, sahara.STAIR, 1.0, (1.0, 0.0), t, slope, 0.15)
+        assert got[0] == pytest.approx(0.15), slope
+    stop = request(Mode.TRACKS, stop=True, behind=False, reason="Stairs down ahead, stopping")
+    got = host.drive(stop, t + 0.1, t + 0.1, sahara.STAIR, 1.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
+    assert got == (0.0, 0.5)
+
+
+def test_back_on_wheels_away_from_the_edge_the_tracks_hold_ends_once_backed_away():
+    """The tracks' hold has the wheels' form: backing EDGE_AWAY_M for real ends it."""
+    host = _on_tracks_at_a_stairs_down_edge()
+    stop = request(Mode.TRACKS, stop=True, behind=False, reason=ASK_DOWN)
+    host.drive(stop, 16.0, 16.0, sahara.STAIR, 1.0, (0.0, 0.5), 16.0, 0.0, 0.0)
+    wheels = request(behind=True, reason="Level ground")  # the user says no: back on wheels
+    for t in (16.1, 17.0, 20.2):
+        host.drive(wheels, t, t, sahara.DRIVE, 0.0, (0.0, 0.0), t, 0.0, 0.0)
+    got = host.drive(wheels, 20.3, 20.3, sahara.DRIVE, 0.0, (0.0, 0.5), 20.3, 0.0, 0.0)
+    assert got[1] == 0.0
+    t = 20.3
+    for _ in range(12):
+        t += 0.1
+        host.drive(wheels, t, t, sahara.DRIVE, 0.0, (-0.3, 0.0), t, 0.0, -0.3)
+    got = host.drive(wheels, t + 0.1, t + 0.1, sahara.DRIVE, 0.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
+    assert got[1] == 0.5
