@@ -319,14 +319,18 @@ async def session(ws, phone: SimPhone, mic: str) -> None:
         await asyncio.gather(reader, *streaming, return_exceptions=True)
 
 
-async def run(url: str, key: str | None, phone: SimPhone, mic: str, retry_s: float = 1.5) -> None:
+async def run(
+    url: str, key: str | None, phone: SimPhone, mic: str, retry_s: float = 1.5, token: str = ""
+) -> None:
     """Stay connected to the server's phone socket, as the phone page does. The key goes in the
-    cookie, so it is never part of an address that an error could print."""
+    cookie and the token in a header, so neither is part of an address that an error could print."""
     import aiohttp
 
     from demo import access
 
     headers = {} if key is None else {"Cookie": f"{access.COOKIE}={key}"}
+    if token:
+        headers[SIM_HEADER] = token
     while True:
         try:
             async with (
@@ -398,6 +402,9 @@ def check(mic: str) -> None:
             raise SystemExit(f"--sim-mic: laptop, off or a 16-bit WAV file: {e}") from None
 
 
+SIM_HEADER = "X-MANA-Sim"  # the simulation's phone's token for this run (attach)
+
+
 def only(token: str):
     """Refuse the phone socket to all but the simulation's own phone: what a second phone sent
     (its camera, its words, its GO button) would reach core_node and drive the chair."""
@@ -406,7 +413,7 @@ def only(token: str):
     @web.middleware
     async def check(request, handler):
         if request.path == "/ws/phone" and not hmac.compare_digest(
-            request.query.get("sim", "").encode(), token.encode()
+            request.headers.get(SIM_HEADER, "").encode(), token.encode()
         ):
             raise web.HTTPForbidden(text="This server's phone is the simulation: no other one.")
         return await handler(request)
@@ -421,11 +428,10 @@ def attach(app, url: str, key: str | None, mic: str, phone: SimPhone | None = No
     running: list = []
     token = secrets.token_urlsafe(16)  # this run's, known only to the phone below
     app.middlewares.append(only(token))
-    url = f"{url}{'&' if '?' in url else '?'}sim={token}"
 
     async def start(app) -> None:
         running.append(ros(phone))
-        running.append(asyncio.create_task(run(url, key, phone, mic)))
+        running.append(asyncio.create_task(run(url, key, phone, mic, token=token)))
 
     async def end(app) -> None:  # on shutdown: its socket must close for the server to stop
         stop, task = running

@@ -11,6 +11,7 @@ which is asserted.
 """
 
 import json
+import math
 import sys
 import time
 from array import array
@@ -189,7 +190,7 @@ def test_the_server_reports_core_node_decides_and_the_server_shows_it(ros):
         assert near["decision"]["fired"] == ""
         assert near["decision"]["sentence"].startswith("Stopped.")
         # the chair's distances reached the server: a thing 1.5 m off is not held back
-        run_until(lambda s: mw.core.obstacle_stop_m() > 2.0)
+        run_until(lambda s: 2.0 < mw.core.obstacle_stop_m() < math.inf)
         said = run_until(
             lambda s: s["decision"]["reason"] == "Stopped by you", lambda: mw.on_word("stop", 0.9)
         )
@@ -259,6 +260,16 @@ def test_a_report_is_stamped_with_the_simulations_time_when_the_server_stamped_i
     assert Time.from_msg(m.header.stamp).nanoseconds == 7_100_000_000
     sent.link.clock.add(60.0, 0.2)  # the simulation started again
     assert sent.link.clock.at(61.0) == 0.2
+
+
+def test_nothing_is_held_back_until_core_nodes_limits_are_known():
+    mw = Middleware()
+    link = Sent(mw).link
+    assert mw.core.obstacle_stop_m() == math.inf  # not the server core's own, a phone's
+    assert mw.core.drop_stop_m(d.Source.CAMERA) == math.inf
+    link.core_params(chair_params())
+    assert round(mw.core.obstacle_stop_m(), 2) == 2.49
+    assert round(mw.core.drop_stop_m(d.Source.CAMERA), 2) == 2.19
 
 
 def test_a_command_is_sent_even_before_the_simulation_clock_is_heard():

@@ -253,12 +253,16 @@ async def running(phone, mic, test, key=None, then=None, **models):
     assert stopped == [True]
 
 
-def test_only_the_simulations_phone_is_let_in():
+def test_only_the_simulations_phone_is_let_in(monkeypatch):
+    # the token is in no address: aiohttp prints a refused socket's address (url=...) in its error
+    monkeypatch.setattr(rs.secrets, "token_urlsafe", lambda n: "this-runs-token")
+
     async def online(app, dash):
         await watch(dash, lambda s: s["phone_online"])  # the simulation's own phone
 
     async def others(app, client):
-        for address in ("/ws/phone?k=a-test-key", "/ws/phone?k=a-test-key&sim=guessed"):
+        for sim in ("", "&sim=guessed", "&sim=this-runs-token"):
+            address = f"/ws/phone?k=a-test-key{sim}"
             with pytest.raises(WSServerHandshakeError) as refused:
                 await client.ws_connect(address)
             assert refused.value.status == 403

@@ -246,7 +246,8 @@ was not there is sent again when it comes. The server publishes no drive request
   reports. Do not play a zone's clip through `--sim-mic` while `sim_sounds.py` runs.
 - The server asks `core_node` for its limits and mount. What the server holds back (a far
   obstacle seen in too few frames, a far drop on one depth image) is judged with `core_node`'s
-  stop distances, so what is near enough to stop for is sent at once.
+  stop distances, so what is near enough to stop for is sent at once. Until it answers, nothing
+  is held back.
 - The depth's ground (`--depth-ground`) is off by default for a reason: on the flat plaza in
   Gazebo it read curbs and drops, and `core_node` stopped for them.
 - The server's own screen lines that are not decisions (a door's sign, the link, a sensor going

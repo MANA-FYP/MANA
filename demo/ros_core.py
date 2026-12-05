@@ -16,6 +16,7 @@ sound zones reach core_node from tools/sim_sounds.py.
 from __future__ import annotations
 
 import contextlib
+import math
 import threading
 from collections import deque
 from dataclasses import fields
@@ -80,6 +81,10 @@ class CoreLink:
         self._command, mw.on_command = mw.on_command, self.on_command
         self._decide, mw._decide = mw._decide, self.decide
         mw.fired_rule = lambda: "user stop" if core.decision.reason == STOPPED_BY_USER else ""
+        # until core_node's limits come (core_params) nothing is held back: this server's own
+        # stop distances are a phone's, far shorter than the chair's
+        core.obstacle_stop_m = lambda: math.inf
+        core.drop_stop_m = lambda source=None: math.inf
 
     # -- to core_node
 
