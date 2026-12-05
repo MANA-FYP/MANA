@@ -83,3 +83,18 @@ def test_a_walker_counts_once_its_velocity_is_the_line_through_half_a_second():
     for k in range(4):  # 0.3 s, 0.165 m: a thing that seems to come at 0.55 m/s
         t.update(k * 0.1, np.array([[35.63, 18.07 - 0.055 * k]]))
     assert t.moving() == []
+
+
+def test_a_doorway_drifting_at_a_fifth_of_a_metre_a_second_is_standing():
+    """Gazebo, campus5, floor 2 corridor, 5 Dec (v13, 90.6 s): a door jamb 0.7 m beside the
+    chair, its visible part shifting as the chair passed, drifted at 0.21 m/s and the chair was
+    stopped for it. Walking people go 0.5 m/s and more; slower is standing, and what stands is
+    the all-round view's report."""
+    t = sr.Tracker()
+    for k in range(12):  # 1.1 s, 0.23 m along the wall
+        t.update(k * 0.1, np.array([[36.93 - 0.021 * k, 17.93]]))
+    assert t.moving() == []
+    w = sr.Tracker()
+    for k in range(12):  # a slow walker, 0.5 m/s
+        w.update(k * 0.1, np.array([[36.93 - 0.05 * k, 17.0]]))
+    assert len(w.moving()) == 1

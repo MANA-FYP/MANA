@@ -236,7 +236,8 @@ class TrackSettings:
     keep_s: float = 0.5  # a track not seen for this long is dropped
     smooth: float = 0.5  # weight of the newest velocity
     min_seen: int = 3  # scans before a velocity counts
-    min_mps: float = 0.2  # slower than this is standing
+    min_mps: float = 0.3  # slower than this is standing: a door jamb beside the robot, its visible
+    # part shifting as it passed, drifted at 0.21 m/s (Gazebo, campus5, 5 Dec); people walk faster
     window_s: float = 1.0  # the velocity is the line through the last this many seconds of places
     min_walked_m: float = 0.15  # and it must have gone this far from where it was first seen: the
     # centroid of a still thing at the edge of the scan wanders, its "speed" pointed at the chair,
