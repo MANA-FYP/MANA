@@ -208,7 +208,7 @@ def metres(distance_m: float) -> str:
 
 # Labels said otherwise than they are written. The 3D camera's "narrow opening" is a gap narrower
 # than the device (mana_perception.structure): said as written it sounds like a way through.
-SAID_AS = {"narrow opening": "gap too narrow"}
+SAID_AS = {"narrow opening": "gap too narrow", "walker": "someone walking"}
 
 
 # the obstacle reasons that can carry the name of what is in the way (named_reason)

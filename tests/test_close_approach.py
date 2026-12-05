@@ -25,6 +25,7 @@ from mana_core.decision import (
     CLOSE_TO_WALL,
     NARROW_PASSAGE,
     RELEASE_CRAWL_S,
+    WALKER,
     CloseApproach,
     Command,
     Decision,
@@ -281,6 +282,7 @@ def drive(
     depth_bias=0.0,  # the 3D camera reads everything this much further than it is
     real_ground=False,  # the 3D camera's ground report from the real readers (depth_ground)
     clock=None,  # t -> the stamp every report and tick carries (a clock that goes back)
+    surround=None,  # the all-round view: gap -> (distance, bearing, label) of its report, or None
 ):
     """Runs the scene closed loop as core_node runs the core and the monitor; the monitor's output
     is what the chair is sent. Things stand `start` metres past the chair's front at first."""
@@ -321,6 +323,8 @@ def drive(
         base = chair.x - FRONT
         gap = nearest_gap(boxes, chair.x)
         reports = [lidar_report(ts, boxes, circles, base)]
+        if surround is not None and (seen := surround(gap)) is not None:
+            reports.append(ObstacleReport(ts, 0.9, Source.SURROUND, seen[0], seen[2], 0.0, seen[1]))
         if depth == "on" and not (depth_off_below and gap < depth_off_below):
             r = depth_report(ts, boxes, base)
             reports.append(r and replace(r, distance_m=r.distance_m + depth_bias))
@@ -712,6 +716,43 @@ def test_the_3d_camera_sees_the_chairs_whole_width_clear_only_through_a_gap_wide
         if width:  # the leaves too close to read: nothing seen through, nothing clear
             unread = np.where(frame < 1.1, np.nan, frame)
             assert st.clear_m(st.way_points(unread, CAM), SETTINGS) - front < 0.185, width
+
+
+# ---- the all-round view (Mount.surround, Source.SURROUND: SAHARA's gate, mana_chair) sees the
+# same wall from the front: it counts as the face both 3D sensors agreed on only where it is that
+# face, and only when it is not a walker coming into the path, beside or behind, or beside the way
+
+
+SURROUND = sahara_mount(surround=True)
+
+
+def sees(gap):
+    """The gate's report of what is nearest in the path, from the front (surround.report)."""
+    return (gap, 0.0, "") if math.isfinite(gap) else None
+
+
+def test_a_wall_the_all_round_view_also_sees_is_approached_to_about_0_2_m():
+    run = drive([wall(0.0)], mount=SURROUND, surround=sees)
+    assert 0.12 <= run.last <= 0.3 and run.overrides == 0, (run.last, run.overrides)
+
+
+@pytest.mark.parametrize(
+    "seen",
+    [
+        lambda gap: (gap - 0.4, 0.6, ""),  # a person beside the path, 0.4 m before the wall
+        lambda gap: (gap, 0.9, ""),  # at the wall's distance, but well off to the side
+        lambda gap: (gap, 0.0, WALKER),  # someone walking into the path there
+        lambda gap: (gap, 0.0, "beside"),  # in the way of a turn
+    ],
+)
+def test_an_all_round_report_that_is_not_the_agreed_wall_keeps_the_full_margin(seen):
+    run = drive([wall(0.0)], mount=SURROUND, surround=lambda gap: seen(gap) if gap < 3 else None)
+    assert run.least >= FULL, run.least
+
+
+def test_the_all_round_view_alone_keeps_the_full_margin():
+    run = drive([wall(0.0)], mount=SURROUND, surround=sees, depth="dead")
+    assert run.least >= FULL, run.least
 
 
 # ---- second review of #398: nothing lets a held face go but measured backing off, turning, or the

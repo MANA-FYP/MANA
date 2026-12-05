@@ -279,7 +279,13 @@ class Monitor:
             return "a close face went out of sight"
         if speed_limit > self.lim.crawl and self.close.let_go(now):
             return "faster than the crawl just after a held face was let go"
-        static = self.close.credited if speed_limit <= self.lim.crawl else set()
+        static = set()
+        if speed_limit <= self.lim.crawl:
+            static = set(self.close.credited)
+            r = self.obstacles.get(Source.SURROUND)  # as the core: only where it is the face
+            fresh = r is not None and self._fresh(r, now)
+            if fresh and self.close.surround_is_face(r, self._from_front(r, body=True), now):
+                static.add(Source.SURROUND)
         held = self.obstacles
         self.obstacles = {s: o for s, o in held.items() if s not in static}
         try:

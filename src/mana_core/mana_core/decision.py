@@ -168,6 +168,9 @@ BESIDE = "beside"
 BEHIND = "behind"
 STILL_LABELS = (BESIDE, BEHIND)
 STILL_REASONS = ("Obstacle beside, stopping", "Obstacle behind, stopping")
+# the label of a SURROUND report of someone or something moving into the path (mana_sim
+# robot_gate's walker meeting): stopped for as any obstacle, and never taken for static structure
+WALKER = "walker"
 
 
 def obstacle_key(report) -> object:
@@ -913,6 +916,7 @@ class DecisionCore:
         g = self.ground.get(Source.DEPTH_CAMERA)
         level = self._ok(g) and g.ground in (Ground.FLAT, Ground.RAMP)
         static = self.close.update(self.now, (g.stamp, g.seen_to_m, g.clear_m) if level else None)
+        static = static | self._surround_static()
         with self._obstacles_only(set(self.obstacles) - static):
             if self._obstacle_within(self.obstacle_stop_m() + past_m, self.moving_speed):
                 return True
@@ -920,13 +924,22 @@ class DecisionCore:
         near = bool(static) and self.close.front_m(self.now) <= self.static_stop_m() + past_m
         return near or self.close.blind is not None
 
+    def _surround_static(self) -> set:
+        """{Source.SURROUND} when the all-round view's report is the face the 3D sensors agreed on
+        (CloseApproach.surround_is_face), else none: it keeps the full margin."""
+        r = self.obstacles.get(Source.SURROUND)
+        ok = (
+            r is not None and self._ok(r) and self.close.surround_is_face(r, r.distance_m, self.now)
+        )
+        return {Source.SURROUND} if ok else set()
+
     def _cap_near_structure(self) -> None:
         """The stopping-distance cap for all but static structure, then the crawl: static structure
         within the full stop distance at the speed about to be sent caps it at `crawl`. Said as
         CLOSE_TO_WALL only in place of a plain reason (PLAIN): a change of mode, which a host acts
         on, is kept. Only ever lowers the speed."""
         lim = self.limits
-        static = self.close.credited
+        static = self.close.credited | self._surround_static()
         with self._obstacles_only(set(self.obstacles) - static):
             self._cap_to_stop_in_time()
         d = self.decision
@@ -2386,6 +2399,30 @@ class CloseApproach:
         """A stop was sent: the crawl after a face let go counts from when the device moves."""
         if self.let_go(now):
             self.released_at = now
+
+    def surround_is_face(self, r: ObstacleReport, front_m: float, now: float) -> bool:
+        """Whether an all-round view's report (Source.SURROUND, front_m from the front) is the
+        face credited now: at its place along the way within AGREE_M, by odometry, and on its
+        side across within AGREE_SIDE_M. Its bearing is from the device's own point (Mount), its
+        distance from the front. Only an unlabelled report or one of structure (WALL_LABELS): a
+        walker coming into the path (WALKER), anything beside or behind (STILL_LABELS) or beside
+        the way (PASSING) keeps the full margin. The SURROUND sees the same wall as the two 3D
+        sensors from the same front; counted apart, it stopped SAHARA 0.8 m off it."""
+        odo = self.odometer(now)
+        if (
+            r.source != Source.SURROUND
+            or r.label not in ("", *WALL_LABELS)
+            or not self.credited
+            or self.watch is None
+            or self.agreed is None
+            or odo is None
+        ):
+            return False
+        across = (front_m + self.mount.sensor_m(Source.SURROUND)) * math.tan(r.bearing_rad)
+        return (
+            abs(odo + front_m - self.watch[0]) <= AGREE_M  # False for NaN
+            and abs(across - self.agreed[2]) <= AGREE_SIDE_M
+        )
 
     def front_m(self, now: float) -> float:
         """How far the static face is from the front now, by odometry: inf when there is none."""
