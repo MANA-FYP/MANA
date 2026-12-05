@@ -24,3 +24,10 @@ bool behind false
 # with stop: stand still, without the turn on the spot or the slow reverse a host may allow after a
 # stop: what stopped the device is beside or behind it, in the way of those (decision.STILL_LABELS)
 bool still false
+
+# the user's own choices as the core holds them (decision.on_command): automatic mode or manual,
+# and for manual mode the undercarriage (WHEELS or TRACKS) and the speed (0.25 to 1.0 of the top
+# speed). A driver that changes them for a while, as go_to does in a stairwell, puts them back
+bool automatic true
+uint8 user_mode 0
+float32 user_speed 1.0

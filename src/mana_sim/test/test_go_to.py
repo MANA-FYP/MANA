@@ -3,11 +3,13 @@ its door that shuts on whatever is in it, the stairs on tracks, and what happens
 blocked. No ROS, no Gazebo: `Sim` is a few lines of kinematics on campus5's own graph."""
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from mana_core.decision import Command, DecisionCore, Mode
 from mana_sim.floor_graph import FloorGraph
-from mana_sim.go_to import ASK_DOWN, TICK_S, GoTo, Mana, Profile, Robot, wrap
+from mana_sim.go_to import ASK_DOWN, TICK_S, GoTo, Mana, Profile, Robot, post_allowed, wrap
 
 CONFIG = Path(__file__).parents[1] / "config" / "campus5"
 GRAPH = FloorGraph.load(CONFIG)
@@ -21,6 +23,7 @@ DOORS = {n.x for n in GRAPH.nodes.values() if n.kind == "door"} | {STAIRS["stop"
 UPSTAIRS = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, -math.pi / 2)
 ASK_TURN = "Stairs ahead. Turn the chair round to climb them backwards"  # mana_core ASK_TURN
 SPEED = ("slower", "faster")  # the user's speed with MANA, a step: left out of the lists below
+REAR_STOP_M = 0.96  # the core's stop before what is behind a backing chair, at the lowest speed
 
 
 class Sim(Robot):
@@ -61,7 +64,9 @@ class Sim(Robot):
         self.tight = None  # (x, y, r): the gate holds every turn of a chair turning within r
         self.no_left_turn = False  # the gate holds a turn to the left (a thing beside the chair)
         self.nav_fails_at_walls = False  # facing a corridor wall, MANA holding: Nav2 gives up
-        self.two_way = False  # MANA stops a backing chair 0.94 m before what is behind it
+        # MANA stops a backing chair 0.96 m before what is behind it (the core's rear stop at the
+        # lowest speed, by its settings), on a landing as in the corridor
+        self.two_way = False
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -82,6 +87,7 @@ class Sim(Robot):
         self.asks_when_held = False
         self.phase, self.phase_t, self.taking, self.still = "drive", 0.0, None, 0.0
         self.manual = None  # the user's choice held with MANA ("wheels", "tracks"); None: its own
+        self.user_mode, self.user_speed = "wheels", 1.0  # as the core keeps them, for manual mode
         self.astray = False  # the gate took a flight the chair was not lined up on
         self.down_ok = False  # the user's yes for the flight in sight
         self.calls = []
@@ -207,7 +213,7 @@ class Sim(Robot):
                 w = 0.0
         if self.mana().stop and v > 0:
             v = 0.0
-        if v < 0 and self.two_way and self._wall_behind() < 0.94:
+        if v < 0 and self.two_way and self._wall_behind() < REAR_STOP_M:
             v = 0.0  # MANA looks behind a backing chair too ("Obstacle behind, stopping")
         if asked and not v and self.phase == "drive":
             self.held_s += dt  # asked to go by its driver, held by MANA
@@ -381,14 +387,16 @@ class Sim(Robot):
                     return math.cos(self.yaw - n.yaw) > 0.7
         return False
 
-    def _stairwell_wall_ahead(self):
-        """On a landing, on wheels: metres from the nose to the stairwell wall it points at (the
-        north one's door and the flights are not walls)."""
+    def _stairwell_wall_ahead(self, back=False):
+        """On a landing, on wheels: metres from the nose (back: from the rear, the way a backing
+        chair goes) to the stairwell wall it points at (the north one's door and the flights are
+        not walls)."""
         if not self._in_stairwell() or self._flight() is not None or self.tracks:
             return math.inf
         x0, x1, y0, y1 = STAIRS["box"]
-        c, s = math.cos(self.yaw), math.sin(self.yaw)
-        nx, ny = self.x + c * self.p.front_m, self.y + s * self.p.front_m
+        h, reach = (self.yaw + math.pi, self.p.rear_m) if back else (self.yaw, self.p.front_m)
+        c, s = math.cos(h), math.sin(h)
+        nx, ny = self.x + c * reach, self.y + s * reach
         out = [math.inf]
         if c > 0.5:
             out.append((x1 - nx) / c)
@@ -407,6 +415,8 @@ class Sim(Robot):
         from it, the door open behind the chair)."""
         if self._in_stairwell() and math.sin(self.yaw) < -0.9 and self._flight() is None:
             return STAIRS["box"][3] - (self.y + self.p.rear_m)
+        if self._in_stairwell():  # its side walls, and a half landing's end wall
+            return self._stairwell_wall_ahead(back=True)
         if not (WALLS[0] < self.y < WALLS[1]) or abs(math.sin(self.yaw)) < 0.9:
             return math.inf
         if math.sin(self.yaw) > 0:
@@ -428,14 +438,21 @@ class Sim(Robot):
                 return True
         return False
 
-    def mana(self):
+    def mana(self):  # and the user's own choices, as the core publishes them with its decision
+        tracks = self.user_mode == "tracks"
+        auto = self.manual is None
+        return replace(
+            self._decision(), automatic=auto, user_speed=self.user_speed, user_tracks=tracks
+        )
+
+    def _decision(self):
         if self.lone_step and self.gate and self.phase == "back" and self.manual != "tracks":
             f, up, _back = self.taking
             if (f["foot"][1] - self.y) * up < 1.15:  # as in Gazebo: 0.67 m from riser to rear
                 return Mana(True, "Step ahead, stopping", self.tracks)
         if self.lone_step and not self.tracks and self.manual != "tracks" and self._riser_near():
             return Mana(True, "Step ahead, stopping", self.tracks)
-        if self.two_way and self.asked_v < 0 and self._wall_behind() < 0.94:
+        if self.two_way and self.asked_v < 0 and self._wall_behind() < REAR_STOP_M:
             return Mana(True, "Obstacle behind, stopping", self.tracks)
         if self.gate and self.phase == "drive" and self._up_ahead() is not None:
             return Mana(True, ASK_TURN, False)  # the core's climb_reverse: a stop and a question
@@ -461,11 +478,15 @@ class Sim(Robot):
     def command(self, name):
         self.commands.append((round(self.t, 1), name))
         if name in ("tracks", "wheels"):  # the user's choice: MANA's manual mode
-            self.manual = name
+            self.manual = self.user_mode = name
             if (name == "tracks") != self.tracks and self.phase == "drive":
                 self.switch_to, self.switch_until = name == "tracks", self.t + SWITCH_S
         if name == "automatic":
             self.manual = None
+        if name in SPEED:  # as the core: a quarter of the top speed a step, in manual mode
+            step = 0.25 if name == "faster" else -0.25
+            self.user_speed = min(1.0, max(0.25, self.user_speed + step))
+            self.manual = self.user_mode
         if name == "yes" and self.sees_down and self._at_top():
             self.down_ok = True  # MANA's yes holds for the flight in sight: the tracks come
             if not self.gate:  # down (with the gate: when the driver says go on)
@@ -917,6 +938,31 @@ def test_a_lift_not_gone_into_is_called_again_from_where_the_chair_stands():
     assert again - first < 20.0 and go.reroutes == 0
 
 
+CABIN = (LIFT["stop"]["x"], LIFT["stop"]["y"] + LIFT["cabin_m"] + Profile().pivot_m, 0.3)
+
+
+def test_a_turn_held_in_the_lift_is_made_again_once_it_is_there():
+    """Review of #387: in the cabin the chair turns round to face the door while the lift goes,
+    and a turn MANA's gate holds (something beside the chair) went unnoticed: it then made for
+    the way out facing the cabin's back wall. Held while the lift goes, it is made again there."""
+    go, sim = trip("room 205")
+    sim.tight = CABIN
+
+    def each():
+        if sim.lift_floor == 1 and sim.door > 0.0:
+            sim.tight = None  # whatever held it has moved by the time the door opens
+
+    assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
+
+
+def test_a_turn_held_for_good_in_the_lift_is_said_and_nothing_driven():
+    go, sim = trip("room 205")
+    sim.tight = CABIN
+    assert run(go, sim) == "failed" and safe(sim)
+    assert sim.said[-1] == "I could not turn round in the lift. I am in the lift"
+    assert sim.y > DOOR_Y + 0.5 and sim.level == 1
+
+
 def test_a_lift_that_does_not_come_is_left_for_the_stairs():
     go, sim = trip("room 205")
     sim.lift_dead = True
@@ -994,6 +1040,91 @@ def test_in_the_stairwell_manas_user_speed_is_at_its_lowest_and_put_back_after()
     assert names[:4] == ["wheels", "slower", "slower", "slower"]
     assert names[-4:] == ["faster", "faster", "faster", "automatic"]
     assert names.count("slower") == names.count("faster")
+    assert sim.manual is None and sim.user_speed == 1.0
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_a_user_in_manual_mode_at_half_speed_has_both_back_after_the_stairs(gate):
+    """Review of #387: three steps down and three up gave a user who had chosen 0.5 the full
+    speed after the stairs (the core stops at 0.25 on the way down), and AUTOMATIC took a user
+    in manual mode out of it. The steps sent are those that change the speed, the same number
+    goes back, and AUTOMATIC only to a user who was in it (MANA's gate, which takes a flight
+    in automatic mode only, is lent it for the flight)."""
+    go, sim = trip("room 205", use=("stairs",), gate=gate)
+    sim.manual, sim.user_speed = "wheels", 0.5
+    held = []
+    each = lambda: held.append(sim.user_speed) if sim._in_stairwell() and sim.manual else None  # noqa: E731
+    assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
+    assert sim.manual == "wheels" and sim.user_speed == 0.5
+    assert held and set(held) == {0.25}  # at the lowest in the stairwell all the same
+    names = [name for _t, name in sim.commands]
+    assert names[:2] == ["wheels", "slower"] and names[-1] == "faster"
+    assert names.count("slower") == names.count("faster")
+
+
+NAMES = {  # go_to's commands as go_to_node sends them to MANA
+    "tracks": Command.TRACKS,
+    "wheels": Command.WHEELS,
+    "automatic": Command.AUTOMATIC,
+    "yes": Command.YES,
+    "no": Command.NO,
+    "slower": Command.SLOW_DOWN,
+    "faster": Command.SPEED_UP,
+}
+
+
+class Wired(Robot):
+    """go_to's commands to MANA's own core at trust 1.0, as go_to_node sends them; the user's
+    choices back as the core publishes them (core_node: DriveRequest automatic, user_mode,
+    user_speed) and go_to_node reads them."""
+
+    def __init__(self, *before):
+        self.core, self.sent = DecisionCore(), []
+        for command in before:
+            self.core.on_command(command, 1.0)
+
+    def command(self, name):
+        self.sent.append(name)
+        self.core.on_command(NAMES[name], 1.0)
+
+    def mana(self):
+        c = self.core
+        tracks = c.user_mode == Mode.TRACKS
+        return Mana(automatic=c.automatic, user_speed=c.user_speed, user_tracks=tracks)
+
+    def user(self):
+        return self.core.automatic, self.core.user_speed, self.core.user_mode
+
+
+SLOWER = Command.SLOW_DOWN
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        (),  # automatic, full speed
+        (SLOWER, SLOWER),  # manual at 0.5
+        (SLOWER, SLOWER, SLOWER),  # manual at 0.25: nothing to take off
+        (Command.MANUAL,),  # manual at full speed
+        (Command.TRACKS, SLOWER),  # manual on tracks at 0.75
+        (SLOWER, Command.AUTOMATIC),  # automatic, 0.75 kept for manual mode
+    ],
+)
+def test_on_manas_own_core_the_users_speed_and_mode_are_put_back_as_they_were(before):
+    """Review of #387: _hold then _release wired to the real DecisionCore.on_command."""
+    robot = Wired(*before)
+    was = robot.user()
+    go = GoTo(GRAPH, robot)
+    go._hold()
+    assert robot.user() == (False, 0.25, Mode.WHEELS)  # held: manual, on wheels, the lowest
+    go._release(automatic=True)  # a flight for MANA's gate: its own choice, the speed back
+    assert robot.core.automatic and robot.core.user_speed == was[1]
+    go._hold()
+    assert robot.user() == (False, 0.25, Mode.WHEELS)
+    go._release()
+    assert robot.user() == was
+    steps = round((was[1] - 0.25) / 0.25)
+    assert robot.sent.count("slower") == robot.sent.count("faster") == 2 * steps
 
 
 @pytest.mark.parametrize("gate", [False, True])
@@ -1007,6 +1138,22 @@ def test_on_a_landing_the_chair_goes_across_rear_first(goal, level, gate):
     go, sim = trip(goal, level=level, pose=start, use=("stairs",), gate=gate, auto_yes=True)
     sim.landing_walls = True
     assert run(go, sim, seconds=3000) == "arrived" and safe(sim) and go.reroutes == 0
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_held_behind_as_ahead_on_a_landing_the_stairs_are_given_up_and_said_so(gate):
+    """The failure seen in Gazebo (5 Dec), until the core has a rule for walls at a crawl: MANA
+    holds a backing chair 0.96 m before what is behind it, as it holds one 0.94 m before what
+    is ahead, and on a landing 2.5 m deep with a flight's line 0.9 m from the side wall no move
+    onto the line is left. The chair is not taken up a flight off its line: the stairs are
+    given up, the trip says so, and it stands on the landing on its wheels."""
+    go, sim = trip("room 205", use=("stairs",), gate=gate)
+    sim.two_way = sim.landing_walls = True
+    assert run(go, sim) == "failed" and safe(sim)
+    assert not sim.flight_log and not sim.tracks and sim.level == 0 and sim._in_stairwell()
+    assert go.blocked == {"stairs"}
+    assert "I could not get onto the stairs. Looking for another way" in sim.said
+    assert sim.said[-1] == "There is no way to room 205 (stairs blocked)"
 
 
 def test_a_stop_of_manas_before_a_flight_is_not_overridden():
@@ -1122,6 +1269,26 @@ def test_down_the_stairs_where_mana_does_not_see_them_the_tracks_are_asked_for()
     assert names == ["wheels", "tracks", "wheels", "tracks", "wheels", "automatic"]
 
 
+def test_on_a_flight_up_manas_question_before_stairs_down_is_not_answered():
+    """Review of #387: the user's yes was passed on whenever the chair went forward on a
+    flight, taken for down. Nose first up a flight (a chair that does not climb backwards)
+    that is forward too: with MANA asking "Stairs down ahead", go_to answered it though the
+    user was never asked. A yes goes to MANA only on the way down, after the user's own."""
+    (fx, fy), (_tx, ty) = STAIRS["flights"][0]["foot"], STAIRS["flights"][0]["top"]
+    up = math.atan2(ty - fy, 0.0)
+    sim = Sim(pose=(fx, fy + 0.3, up))
+    sim.tracks = True
+    sim.stops = [(0.0, math.inf, ASK_DOWN)]
+    go = GoTo(GRAPH, sim, profile=Profile(climbs_backwards=False, gate_flights=False))
+    go._place(*sim.pose())
+    flight = go._flight(fx, ty - 0.55, up, go.profile.stair_mps, abs(ty - fy))
+    for _ in range(40):
+        next(flight)
+        sim.step()
+    go._yes()  # nor at any other time before the user's yes
+    assert "yes" not in [name for _t, name in sim.commands] and go.state == "idle"
+
+
 def test_a_no_at_the_stairs_is_obeyed():
     start = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, 0.0)
     go, sim = trip("lobby", level=1, pose=start, use=("stairs",))
@@ -1175,6 +1342,32 @@ def test_a_stop_of_manas_on_the_way_is_waited_out_not_taken_for_a_blocked_way():
     sim.nav_state = nav_state
     assert run(go, sim) == "arrived" and at(sim, "room_105")
     assert "Waiting: Obstacle ahead, stopping" in sim.said and go.reroutes == 0
+
+
+@pytest.mark.parametrize(
+    "kind, origin, ok",
+    [
+        ("application/json", None, True),  # not from a browser (curl, a script)
+        ("application/json", "http://127.0.0.1:8095", True),  # the page itself
+        ("application/json; charset=utf-8", "http://localhost:8095", True),
+        ("Application/JSON", "http://localhost:8095", True),
+        ("text/plain", None, False),  # a POST a page elsewhere can send without asking
+        ("text/plain", "http://127.0.0.1:8095", False),
+        ("application/x-www-form-urlencoded", None, False),
+        ("multipart/form-data; boundary=x", None, False),
+        (None, None, False),
+        ("application/json", "http://evil.example", False),
+        ("application/json", "http://127.0.0.1:8096", False),  # another port: another page
+        ("application/json", "https://localhost:8095", False),
+        ("application/json", "http://localhost:8095.evil.example", False),
+        ("application/json", "null", False),  # a sandboxed frame, a file
+    ],
+)
+def test_the_pages_post_is_taken_only_as_json_and_only_from_the_page(kind, origin, ok):
+    """Review of #387: /api/go took {"to": "yes"} from any web page in the same browser, and a
+    yes answers the question before stairs down. JSON makes a browser ask first (CORS), which
+    the server never answers; an Origin other than the page's own is refused."""
+    assert post_allowed(kind, origin, 8095) is ok
 
 
 def test_a_place_nobody_knows_and_a_cancelled_trip():

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
 
 TICK_S = 0.1
+SPEED_STEP = 0.25  # one SLOW_DOWN or SPEED_UP of the user's speed with MANA (decision.SPEED_STEP)
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # as MANA's own question
 ASK_TURN = "Turn the chair round"  # in MANA's question at stairs up ahead (core: climb_reverse)
 
@@ -62,11 +63,16 @@ class Profile:
 
 @dataclass(frozen=True)
 class Mana:
-    """MANA's last decision, as the gate got it."""
+    """MANA's last decision, as the gate got it, and the user's own choices it holds
+    (DriveRequest automatic, user_mode, user_speed): automatic mode or manual, and for manual
+    mode the undercarriage and the speed, 0.25 to 1.0 of the top speed."""
 
     stop: bool = False
     reason: str = ""
     tracks: bool = False
+    automatic: bool = True
+    user_speed: float = 1.0
+    user_tracks: bool = False
 
 
 class Robot:
@@ -209,9 +215,9 @@ class GoTo:
     _yes_at: float = -math.inf  # when MANA's question was last answered
     _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
     _held: bool = False  # the choice of wheels or tracks is held with MANA (_hold)
+    _user: Mana | None = None  # the user's choices as MANA had them before this trip's first hold
+    _down_yes: bool = False  # the user has said yes to the stairs down being taken (_ask_down)
     _go_on: bool = False  # lined up before a flight: MANA's question to turn round is answered
-
-    SPEED_STEPS = 3  # MANA's user speed goes from 1.0 to 0.25 in steps of 0.25
 
     # ---- the user's side
     def start(self, text: str) -> bool:
@@ -226,6 +232,7 @@ class GoTo:
         self.goal, self.state, self.reroutes, self.blocked = name, "running", 0, set()
         self.stepwise, self.cuts = set(), {}
         self.legs, self.leg, self._answer = [], 0, None
+        self._user, self._down_yes = None, False
         self._run = self._trip(name)
         return True
 
@@ -365,20 +372,34 @@ class GoTo:
         its gate turns the chair round where it stands and backs it up the flight."""
         if not self._held:
             self._held = True
+            if self._user is None:  # what is to be put back: read before go_to changes any of it
+                self._user = self.robot.mana()
             self.robot.command("wheels")
-            # and the user's speed at its lowest (three steps down, a quarter of the top speed):
-            # MANA's stop distance grows with the speed it allows, 1.47 m at the user's full
-            # speed, and on a landing 2.5 m deep everything is nearer than that; 0.94 m then
-            for _ in range(self.SPEED_STEPS):
+            # and the user's speed at its lowest (a quarter of the top speed): MANA's stop
+            # distance grows with the speed it allows, 1.47 m at the user's full speed, and on
+            # a landing 2.5 m deep everything is nearer than that; 0.94 m then. Only the steps
+            # that change it: the core does not go below the lowest, and as many go back after
+            for _ in range(self._steps()):
                 self.robot.command("slower")
 
-    def _release(self) -> None:
-        """MANA's own choice of wheels or tracks again (and the user's speed as it was)."""
+    def _steps(self) -> int:
+        """The user's speed in steps above the lowest."""
+        return max(0, round((self._user.user_speed - SPEED_STEP) / SPEED_STEP))
+
+    def _release(self, automatic: bool = False) -> None:
+        """The user's speed and mode as they were before the hold: the steps taken off given
+        back, AUTOMATIC only to a user who was in automatic mode, and to one in manual mode on
+        tracks the tracks (held, it was on wheels). automatic: MANA's own choice whatever the
+        user's, for a flight its gate takes (it takes none in manual mode); the next hold and
+        release put the user's mode back."""
         if self._held:
             self._held = False
-            for _ in range(self.SPEED_STEPS):
+            for _ in range(self._steps()):
                 self.robot.command("faster")
-            self.robot.command("automatic")
+            if automatic or self._user.automatic:
+                self.robot.command("automatic")
+            elif self._user.user_tracks:
+                self.robot.command("tracks")
 
     def _place(self, x: float, y: float, yaw: float) -> None:
         """The chair is at this map pose now: later moves are measured from here by odometry."""
@@ -759,12 +780,16 @@ class GoTo:
         # the level, and round to face the door while the lift goes
         self._note(f"In the lift. Going to {name}")
         r.lift_call(c, leg.to_level)
-        yield from self._turn(wrap(yaw + math.pi))
+        turned = yield from self._turn(wrap(yaw + math.pi))
         there = lambda: r.lift_level(c) == leg.to_level  # noqa: E731
         if not (yield from self._until(there, self.lift_wait_s)):
             r.lift_call(c, leg.to_level)
             if not (yield from self._until(there, self.lift_wait_s)):
                 raise Failed(f"The lift did not reach {name}. I am in the lift")
+        # a turn MANA's gate held (something beside the chair): again where the lift stands.
+        # Never out facing the cabin's back wall
+        if not turned and not (yield from self._turn(wrap(yaw + math.pi))):
+            raise Failed("I could not turn round in the lift. I am in the lift")
         reported = r.now()
         self.level = leg.to_level
         r.set_level(self.level, *self._here())
@@ -976,6 +1001,7 @@ class GoTo:
         c = self.graph.connectors[leg.connector]
         up = leg.to_level > leg.level
         flights = c["flights"] if up else c["flights"][::-1]
+        self._down_yes = False
         self._hold()
         if not (yield from self._fix(c)):
             raise Blocked(leg.connector, "I cannot find my place in the stairwell")
@@ -1002,6 +1028,7 @@ class GoTo:
         self.state = "running"
         if not self._answer:
             raise Blocked(leg.connector, "Not going down the stairs")
+        self._down_yes = True  # for this leg's flights: _stairs takes it back at the next
 
     def _asked(self) -> bool:
         m = self.robot.mana()
@@ -1009,7 +1036,9 @@ class GoTo:
 
     def _yes(self) -> None:
         """Answer MANA's question at the top of a flight with the yes the user gave for these
-        stairs (once a second while it asks)."""
+        stairs (once a second while it asks). No yes of the user's for stairs down, no yes."""
+        if not self._down_yes:
+            return
         if self._asked() and self.robot.now() - self._yes_at >= 1.0:
             self._yes_at = self.robot.now()
             self.robot.command("yes")
@@ -1095,16 +1124,17 @@ class GoTo:
             yield
         return False
 
-    def _flight(self, x: float, y: float, yaw: float, v: float, length: float):
+    def _flight(self, x: float, y: float, yaw: float, v: float, length: float, down=False):
         """On tracks along a flight to (x, y); a stop of MANA's is waited out. False: no progress
-        for a minute."""
+        for a minute. down: a flight down, where MANA asks at the top edge and the user's yes is
+        passed on (forward is not down: a chair that climbs nose first goes up forwards)."""
         r = self.robot
         seconds = length / abs(v) * 2.0 + 60.0
         t0, last, at = r.now(), r.now(), self._here()
         gen = self._line(x, y, yaw, v, seconds)
         for _ in gen:
-            if v > 0:
-                self._yes()  # going down: MANA asks at the top edge
+            if down:
+                self._yes()
             here = self._here()
             if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
                 at, last = here, r.now()
@@ -1157,7 +1187,7 @@ class GoTo:
         taking = lambda: r.flight() not in ("", "drive")  # noqa: E731
         if not (yield from self._to_line(c, fx, fy, h)):
             return None
-        self._release()
+        self._release(automatic=True)
         offered = lambda: self._asked_to_turn() or r.mana().reason.endswith("changing to tracks")  # noqa: E731
         yield from self._until(offered, 3.0)
         # forward, slowly: the gate starts a flight only while the driver says go on (with the
@@ -1217,7 +1247,18 @@ class GoTo:
         elif not near or not (yield from self._mode(True)):
             return False
         length = abs(ty - fy) + p.top_gap_m + p.foot_clear_m
-        ok = yield from self._flight(own, fy + down * p.foot_clear_m, yaw, p.down_mps, length)
+        to = fy + down * p.foot_clear_m
+        ok = yield from self._flight(own, to, yaw, p.down_mps, length, down=True)
         if not ok:
             return False
         return (yield from self._mode(False))
+
+
+def post_allowed(content_type: str | None, origin: str | None, port: int) -> bool:
+    """Whether go_to_node's page server takes a POST (/api/go: a place, "cancel", "yes"). Only
+    JSON, which a page on another site cannot send without asking the server first (a CORS
+    preflight, never answered here), and from no browser page but the server's own: a yes
+    there answers the question before stairs down."""
+    kind = (content_type or "").split(";")[0].strip().lower()
+    pages = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+    return kind == "application/json" and (origin is None or origin in pages)

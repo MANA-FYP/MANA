@@ -19,7 +19,8 @@ Nav2, a map server and AMCL):
 
 Topics: go_to (std_msgs/String in: a place, "cancel", "yes", "no"; "<place> by stairs" or
 "by lift" to choose), go_to/status (std_msgs/String out, JSON, latched), and the page's
-/api/status, /api/places, /api/go on web_port (0: no page; 127.0.0.1 only).
+/api/status, /api/places, /api/go on web_port (0: no page; 127.0.0.1 only; /api/go takes JSON
+from the page's own origin only, go_to.post_allowed).
 
 Parameters: graph_dir (destinations.yaml, floor_graph.yaml and the level maps), level, x, y, yaw
 (where the chair starts), use ("lift,stairs"), auto_yes, the topics
@@ -53,7 +54,7 @@ from tf2_ros import Buffer, TransformListener
 from mana_msgs.msg import DriveRequest, UserCommand, UserMessage
 from mana_sim import scan_checks
 from mana_sim.floor_graph import FloorGraph
-from mana_sim.go_to import TICK_S, GoTo, Mana, Profile, Robot
+from mana_sim.go_to import TICK_S, GoTo, Mana, Profile, Robot, post_allowed
 
 COMMANDS = {
     "tracks": UserCommand.TRACKS,
@@ -248,10 +249,18 @@ class GoToNode(Node, Robot):
         return getattr(self, "_pitch", 0.0)
 
     def mana(self) -> Mana:
-        if self._request is None or self.now() - self._request[0] > FRESH_S:
+        if self._request is None:
             return Mana(True, "MANA is silent", False)
         m = self._request[1]
-        return Mana(m.stop, m.reason, m.mode == DriveRequest.TRACKS)
+        # the user's choices as MANA last told them, also once it has gone silent
+        user = dict(
+            automatic=m.automatic,
+            user_speed=m.user_speed,
+            user_tracks=m.user_mode == DriveRequest.TRACKS,
+        )
+        if self.now() - self._request[0] > FRESH_S:
+            return Mana(True, "MANA is silent", False, **user)
+        return Mana(m.stop, m.reason, m.mode == DriveRequest.TRACKS, **user)
 
     def drive(self, v: float, w: float) -> None:
         m = Twist()
@@ -456,6 +465,10 @@ def serve(node: GoToNode, port: int, page: str | None = None) -> ThreadingHTTPSe
                 self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            # JSON from the page itself only: a page on another site could send a yes
+            if not post_allowed(self.headers.get("Content-Type"), self.headers.get("Origin"), port):
+                self._send(403, b"forbidden", "text/plain")
+                return
             length = int(self.headers.get("Content-Length", 0))
             if self.path != "/api/go" or not 0 < length <= MAX_BODY:
                 self._send(400, b"bad request", "text/plain")
