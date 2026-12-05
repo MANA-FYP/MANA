@@ -97,3 +97,32 @@ def test_a_person_coming_out_from_behind_a_corner_is_tracked_once_a_beam_passes_
     # their centre's line of sight clears the corner at y 1.2; they are tracked by then (their
     # far edge shows first) and still beside the path (half-width 0.37 m plus their radius)
     assert 0.37 + PERSON_R < first <= 1.2 + PERSON_R, f"first tracked at y {first:.2f}"
+
+
+def ring(x, y, r=PERSON_R, n=12):
+    a = np.linspace(0.0, 2 * math.pi, n, endpoint=False)
+    return np.stack([x + r * np.cos(a), y + r * np.sin(a)], 1)
+
+
+def told_after(v: float) -> float | None:
+    """Seconds from setting off until the tracker has them as a walker going to the path: a
+    person stands 2 s at (3.0, 1.8), then walks to the robot's path at v."""
+    tr = sr.Tracker()
+    for k in range(60):
+        t = 0.1 * k
+        tr.update(t, ring(3.0, 1.8 - v * max(0.0, t - 2.0)))
+        if t > 2.0 and any(w.vy < -0.2 for w in tr.moving()):
+            return round(t - 2.0, 1)
+    return None
+
+
+def test_a_person_who_stood_and_sets_off_is_told_soon():
+    """komail0's review of #371 (point 18): the window's line still held their standing places,
+    and one setting off at 0.6 m/s was told 0.7 s after (1.0 and 1.4 m/s: 0.4 s). The last
+    0.4 s's line counts once they have gone 0.15 m: 0.3 s and 0.2 s. At 0.4 m/s, the slowest a
+    walker counts (TrackSettings.min_mps), it stays 0.9 s; such a person is still the path's
+    obstacle (test_gate_walker_lidar's slow approacher). The wall's end and the door jamb stay
+    standing (test_tracker_still)."""
+    assert told_after(0.6) <= 0.3
+    assert told_after(1.0) <= 0.2 and told_after(1.4) <= 0.2
+    assert told_after(0.4) <= 1.0

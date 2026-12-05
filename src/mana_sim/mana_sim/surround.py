@@ -303,6 +303,7 @@ class TrackSettings:
     # centroid of a still thing at the edge of the scan wanders, its "speed" pointed at the chair,
     # and the chair stood stopped for a walker that was not there (Gazebo, campus5, 5 Dec)
     max_mps: float = 3.0  # faster is a bad match, not a person
+    short_s: float = 0.4  # the line through the last this long, for one who starts walking (update)
     horizon_s: float = 4.0  # how far ahead a walker's way is followed (2 m at 0.5 m/s)
     step_s: float = 0.1
 
@@ -400,6 +401,20 @@ class Tracker:
                 # (Gazebo, campus5, 5 Dec)
                 ts, xs, ys = (np.array(c) for c in zip(*best.path, strict=True))
                 best.vx, best.vy = np.polyfit(ts, xs, 1)[0], np.polyfit(ts, ys, 1)[0]
+                # one who stood and starts walking: the window's line still holds the standing
+                # places, and a person setting off to the path at 0.6 m/s was told 0.7 s after
+                # (komail0's review of #371). The last short_s's line counts when it is faster
+                # and they have gone min_walked_m from where they were first seen (moving())
+                short = ts >= now - st.short_s - 1e-9
+                if short.sum() >= 4 and math.hypot(best.x - best.x0, best.y - best.y0) >= (
+                    st.min_walked_m
+                ):
+                    svx, svy = (
+                        np.polyfit(ts[short], xs[short], 1)[0],
+                        np.polyfit(ts[short], ys[short], 1)[0],
+                    )
+                    if math.hypot(svx, svy) > math.hypot(best.vx, best.vy):
+                        best.vx, best.vy = svx, svy
         return self.tracks
 
     def moving(self) -> list[Track]:
