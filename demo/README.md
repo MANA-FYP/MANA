@@ -235,8 +235,8 @@ their thresholds are the phone's:
 
 Each report is the one the server's own core is given, stamped with the simulation's time. That
 core still runs, but the dashboard shows `core_node`'s `drive_request`, speaks its `user_message`,
-and says "No decision from core_node" when nothing has come for 3 s. The server publishes no drive
-request.
+and says "No decision from core_node" when nothing has come for 3 s. A stop said while `core_node`
+was not there is sent again when it comes. The server publishes no drive request.
 
 - Motion, position, link, presence and health reach `core_node` from the simulation's own nodes,
   not from the server. On SAHARA, standing still, the server's phone rules read rough ground.

@@ -69,6 +69,7 @@ class CoreLink:
         self.mw, self.publish, self.msg = mw, publish, msg
         self.clock = SimClock()
         self.drive = None  # (DriveRequest, when it came, on the server's clock)
+        self.again_until = 0.0  # until then, a user's stop core_node does not show is sent again
         self.said: deque = deque(maxlen=50)  # core_node's user messages not yet shown
         self.own = None  # what this server's own core last decided: shown and said nowhere
         core = mw.core
@@ -142,7 +143,18 @@ class CoreLink:
     # -- back from core_node
 
     def on_drive(self, message) -> None:
-        self.drive = (message, self.mw.clock())
+        now = self.mw.clock()
+        if self.drive is None or now - self.drive[1] > NO_WORD_S:
+            self.again_until = now + NO_WORD_S
+        self.drive = (message, now)
+        # a stop said while core_node was not there reached no one, and it would drive off: sent
+        # again as it comes. Only ever a stop, and only while this server's own core holds one
+        if now < self.again_until and message.reason != STOPPED_BY_USER:
+            if self.mw.core.stopped_by_user:
+                kind = self.msg.UserCommand
+                again = kind(command=kind.STOP, trust=1.0, source=kind.BUTTON)
+                self._stamp(again, now)
+                self.publish("user_command", again)
 
     def decision(self, now: float) -> d.Decision:
         """core_node's last drive request as a decision to show."""

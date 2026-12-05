@@ -203,6 +203,27 @@ def test_the_server_reports_core_node_decides_and_the_server_shows_it(ros):
         sim.destroy_node()
 
 
+def test_a_stop_said_before_core_node_starts_reaches_it(ros):
+    sim = rclpy.create_node("sim")
+    executor = SingleThreadedExecutor()
+    executor.add_node(sim)
+    mw = Middleware()
+    link, stop = ros_core.connect(mw)
+    mw.on_word("stop", 0.9)  # nobody there to hear it
+    core = CoreNode()
+    executor.add_node(core)
+    try:
+        end, reason = time.monotonic() + 20.0, ""
+        while reason != "Stopped by you" and time.monotonic() < end:
+            executor.spin_once(timeout_sec=0.02)
+            reason = mw.tick()["decision"]["reason"]
+        assert reason == "Stopped by you" and core.core.stopped_by_user
+    finally:
+        stop()
+        core.destroy_node()
+        sim.destroy_node()
+
+
 class Sent:
     def __init__(self, mw):
         self.messages = []
@@ -248,6 +269,31 @@ def test_a_command_is_sent_even_before_the_simulation_clock_is_heard():
     assert (topic, m.command, m.source) == ("user_command", UserCommand.STOP, UserCommand.VOICE)
     mw.on_command(d.Command.GO, source="dashboard")
     assert sent.messages[-1][1].source == UserCommand.BUTTON
+
+
+def test_a_stop_said_while_core_node_was_away_is_sent_again_when_it_comes():
+    now = [10.0]
+    mw = Middleware(clock=lambda: now[0])
+    sent = Sent(mw)
+    from mana_msgs.msg import DriveRequest
+
+    mw.on_word("stop", 0.9)  # no core_node yet to hear it
+    sent.messages.clear()
+    sent.link.on_drive(DriveRequest(reason="Level ground"))
+    assert [(topic, m.command) for topic, m in sent.messages] == [
+        ("user_command", UserCommand.STOP)
+    ]
+    sent.messages.clear()
+    for _ in range(50):  # there all along from then: a GO given to it elsewhere is left alone
+        now[0] += 0.1
+        sent.link.on_drive(DriveRequest(reason="Stopped by you", stop=True))
+    sent.link.on_drive(DriveRequest(reason="Level ground"))
+    assert sent.messages == []
+    mw.on_word("go", 0.9)
+    sent.messages.clear()
+    now[0] += ros_core.NO_WORD_S + 0.1
+    sent.link.on_drive(DriveRequest(reason="Level ground"))  # back, and nothing to say again
+    assert sent.messages == []
 
 
 def test_core_nodes_silence_is_shown_as_such():
