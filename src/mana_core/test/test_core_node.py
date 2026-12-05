@@ -402,3 +402,32 @@ def test_reports_are_written_to_the_report_log(ros, tmp_path):
     cols = first.split(",")[1:]
     assert cols[:5] == ["obstacle", "DETECTOR", "person", "2.40", "0.80"]
     assert cols[5:] == ["nan", "nan", "nan"]  # step, seen to and pitch belong to other reports
+
+
+def test_a_person_the_lidar_also_has_is_not_named_something_on_the_floor(ros):
+    """Game, campus5, a1 (5 Dec): a person 2.5 m ahead; the 3D camera saw only their lower part
+    and reported "something on the floor", and the side was told as "Something on the floor ahead,
+    move right a little.". The lidar, whose plane passes over anything on the floor, had them as
+    near: the thing stands taller than the floor, and it is not named so. A bottle only the 3D
+    camera sees keeps its name."""
+    from mana_msgs.msg import ObstacleReport
+
+    core = CoreNode()
+
+    def report(source, distance, label):
+        m = ObstacleReport(source=source, distance_m=distance, label=label, trust=0.9)
+        m.header.stamp = core.get_clock().now().to_msg()
+        core.on_obstacle(m)
+
+    def name():
+        return core.ahead_name(core.get_clock().now().nanoseconds / 1e9)
+
+    report(ObstacleReport.DEPTH_CAMERA, 2.2, "something on the floor")
+    assert name() == "something on the floor"  # a bottle: only the 3D camera has it
+    report(ObstacleReport.LIDAR, 3.6, "")
+    assert name() == "something on the floor"  # something else, further on
+    report(ObstacleReport.LIDAR, 2.3, "")
+    assert name() == ""  # the person: "Obstacle ahead, move right a little."
+    report(ObstacleReport.DETECTOR, 2.4, "person")
+    assert name() == "person"
+    core.destroy_node()

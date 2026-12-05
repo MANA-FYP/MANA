@@ -58,6 +58,9 @@ from mana_msgs.msg import (
 # a decision that the steer line ("Obstacle ahead, move left a little.") already tells: said before
 # it, it held the side back until the way was clear and the side was dropped (Gazebo, 1 Dec)
 STEER_SAYS = frozenset({"Obstacle ahead, slowing down"})
+# ahead_name: another sensor's report this close to a low thing's (or nearer) is the same thing,
+# standing taller than the floor
+FLOOR_NAME_M = 0.3
 # the parts of the Mount that differ behind the device (rear_sensors)
 REAR_MOUNT = ("front_wheels_m", "front_tracks_m", "camera_m", "depth_camera_m", "lidar_m")
 # rear_sensors: with nothing asked after this long, say so: a wrong remap leaves the rear unread
@@ -307,6 +310,23 @@ class CoreNode(Node):
             and r.label not in d.PASSING
             and r.trust >= lim.min_trust
             and 0.0 <= now - r.stamp <= lim.max_age_s
+        ]
+        # a low thing on the floor that another sensor also has, as near or nearer, stands taller
+        # than the floor: a person 2.5 m ahead was told as "Something on the floor ahead" (the
+        # 3D camera saw only their lower part, the lidar had them; game, campus5, 5 Dec)
+        others = [
+            r.distance_m
+            for r in self.core.obstacles.values()
+            if r.label != steer.ON_FLOOR
+            and r.label not in d.PASSING
+            and r.trust >= lim.min_trust
+            and 0.0 <= now - r.stamp <= lim.max_age_s
+        ]
+        named = [
+            r
+            for r in named
+            if r.label != steer.ON_FLOOR
+            or not any(x <= r.distance_m + FLOOR_NAME_M for x in others)
         ]
         if not named:
             return ""

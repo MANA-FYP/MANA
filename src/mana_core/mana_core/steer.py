@@ -62,6 +62,8 @@ GENERIC = frozenset({"obstacle", "wall", "overhang", "narrow opening"})
 # the 3D camera's label for a low thing across the whole path with no move round it (a cable, a
 # hose: mana_perception.floor_hazard.ACROSS): no side, so said in place of "Way ahead blocked, ..."
 ACROSS = "something low across the path"
+# the 3D camera's label for a low thing on the floor (mana_perception.floor_hazard.LABEL)
+ON_FLOOR = "something on the floor"
 ACROSS_TEXT = "Something low across the path, no way round. Stop."
 _CLEAR = None  # a frame's verdict: the way ahead is clear; 0 is blocked with no side open
 
