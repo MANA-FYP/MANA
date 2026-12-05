@@ -1,4 +1,4 @@
-"""MANA's sensors on SAHARA: the mounts, the overlay xacro, the test world and the modes."""
+"""MANA on SAHARA: the mounts, the overlay xacro, the test world, modes, host and worlds."""
 
 import importlib.util
 import math
@@ -10,7 +10,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from mana_core.decision import Mode, Mount
+from mana_core.decision import ASK_DOWN, Mode, Mount
+from mana_core.two_way import said_behind
+from mana_sim.sahara import DOWN_REASON
+from mana_sim.world_variants import for_sahara
 
 from mana_sim import sahara
 
@@ -226,3 +229,170 @@ def test_the_test_world_has_sahara_s_own_stairs_and_a_gps():
     assert {"obstacle", "curb", "platform"} <= set(ours)
     assert any("navsat" in p.get("filename") for p in world.findall("plugin"))
     assert world.find("spherical_coordinates") is not None
+
+
+# ---- SAHARA's host (issue #375): the simulated chair's gate with SAHARA's profile
+
+
+def request(mode=Mode.WHEELS, stop=False, limit=1.0, behind=True, reason="Level ground"):
+    return (mode, stop, limit, behind, reason)
+
+
+def drive(host, r, now=10.0, chair=sahara.DRIVE, share=0.0, asked=(-1.0, 0.0), age=0.0):
+    return host.drive(r, now - age, now, chair, share, asked, now)
+
+
+@pytest.mark.parametrize(
+    "r, asked, forward",
+    [
+        (request(), (-1.0, 0.0), -0.3),  # reversing on wheels: the simulated chair's 0.3 m/s
+        (request(limit=0.1), (-1.0, 0.0), -0.1),  # MANA's speed limit
+        (request(), (-0.05, 0.0), -0.05),  # a driver slower than that
+        (request(behind=False), (1.0, 0.0), 1.0),  # forward on wheels: 1.0 m/s
+        (request(behind=False, limit=0.3), (1.0, 0.0), 0.3),
+        (request(stop=True), (-1.0, 0.0), 0.0),
+        (request(limit=float("nan")), (-1.0, 0.0), 0.0),
+        (request(), (float("nan"), 0.0), 0.0),
+        # a request decided for one way is not applied to a command the other way
+        (request(), (1.0, 0.0), 0.0),
+        (request(behind=False), (-1.0, 0.0), 0.0),
+        # a step behind, still on wheels: on to it at the tracks' speed
+        (request(Mode.TRACKS, limit=0.3), (-1.0, 0.0), -0.15),
+        # SAHARA does not climb forwards: it does not drive at a step on its wheels
+        (request(Mode.TRACKS, limit=0.3, behind=False), (1.0, 0.0), 0.0),
+        (None, (-1.0, 0.0), 0.0),
+    ],
+)
+def test_the_host_puts_mana_s_request_on_what_is_asked(r, asked, forward):
+    assert drive(sahara.SaharaHost(), r, asked=asked)[0] == pytest.approx(forward)
+
+
+def test_the_host_stands_still_on_an_old_request_and_without_a_driver():
+    host = sahara.SaharaHost()
+    assert drive(host, request(), age=0.6) == (0.0, 0.0)
+    assert host.drive(request(), 10.0, 10.0, sahara.DRIVE, 0.0, (-1.0, 0.5), 9.4) == (0.0, 0.0)
+    assert host.drive(request(), 10.0, 10.0, sahara.DRIVE, 0.0, None, 0.0) == (0.0, 0.0)
+
+
+def test_after_a_stop_it_may_turn_but_not_drive_the_way_that_was_stopped():
+    assert drive(sahara.SaharaHost(), request(stop=True), asked=(-1.0, 0.5)) == (0.0, 0.5)
+
+
+def test_on_tracks_it_goes_at_the_tracks_speed_whichever_way():
+    host, share = sahara.SaharaHost(), 1.0
+    drive(host, request(Mode.TRACKS), now=10.0, chair=sahara.STAIR, share=share)  # then 4 s
+    for r, asked, forward in (
+        (request(Mode.TRACKS, limit=0.3), (-1.0, 0.0), -0.15),
+        (request(Mode.TRACKS, limit=0.1), (-1.0, 0.0), -0.1),
+        (request(Mode.TRACKS, behind=False), (1.0, 0.0), 0.15),
+        (request(Mode.WHEELS), (-1.0, 0.0), -0.15),  # still on tracks: ModeMap waits for level
+    ):
+        got = drive(host, r, now=20.0, chair=sahara.STAIR, share=share, asked=asked)
+        assert got[0] == pytest.approx(forward), r
+
+
+def test_a_change_of_mode_holds_the_chair_for_the_arms_time_and_until_they_arrive():
+    host = sahara.SaharaHost()
+    drive(host, request(Mode.TRACKS), now=10.0, chair=sahara.STAIR, share=1.0)
+    back = request(Mode.WHEELS)
+    for now, share in ((20.0, 1.0), (23.0, 0.2), (24.1, 0.1)):
+        assert drive(host, back, now=now, chair=sahara.DRIVE, share=share) == (0.0, 0.0), now
+    assert drive(host, back, now=24.2, chair=sahara.DRIVE, share=0.0)[0] == pytest.approx(-0.3)
+
+
+def test_going_into_stair_mode_it_holds_the_chair_until_the_arms_are_there():
+    host = sahara.SaharaHost()
+    r = request(Mode.TRACKS, limit=0.3)
+    assert drive(host, r, now=10.0)[0] == pytest.approx(-0.15)  # on to the step
+    # ModeMap has sent "stair": still for 4 s whatever the arms say, and until they are there
+    for now, share in ((11.0, 0.0), (12.0, 0.5), (14.9, 0.97), (15.1, 0.9)):
+        got = drive(host, r, now=now, chair=sahara.STAIR, share=share, asked=(-1.0, 0.7))
+        assert got == (0.0, 0.0), now
+    assert drive(host, r, now=15.2, chair=sahara.STAIR, share=1.0)[0] == pytest.approx(-0.15)
+    # once arrived, a joint that gives a little under load does not stop it on the flight
+    assert drive(host, r, now=16.0, chair=sahara.STAIR, share=0.95)[0] == pytest.approx(-0.15)
+
+
+@pytest.mark.parametrize("behind", [True, False])
+def test_it_never_goes_down_stairs(behind):
+    host = sahara.SaharaHost()
+    asked = (-1.0 if behind else 1.0, 0.0)
+    ask = ASK_DOWN if not behind else said_behind(ASK_DOWN)
+    for r in (
+        request(stop=True, behind=behind, reason=ask),
+        # after a yes the core asks for tracks, with no stop; SAHARA must not go to the edge on
+        # its wheels, nor on its tracks over it
+        request(Mode.TRACKS, limit=0.3, behind=behind, reason=DOWN_REASON),
+        request(Mode.TRACKS, behind=behind, reason="On tracks until the ground is level"),
+        request(Mode.WHEELS, stop=True, behind=behind, reason="Stopped by you"),
+    ):
+        assert drive(host, r, asked=asked)[0] == 0.0, r
+    # back on wheels with no stop: past it, or going away from it
+    assert drive(host, request(behind=behind), asked=asked)[0] != 0.0
+
+
+def test_the_words_for_going_down_are_the_core_s():
+    text = (SRC / "mana_core" / "mana_core" / "decision.py").read_text()
+    assert f'"{DOWN_REASON}"' in text
+
+
+# ---- world.launch.py chair:=sahara
+
+
+@pytest.mark.parametrize("name", ["mana_route", "mana_city", "mana_indoor", "mana_floor_hazards"])
+def test_a_mana_world_for_sahara_has_its_physics_and_no_other_chair(name):
+    sdf = (ROOT / "worlds" / f"{name}.sdf").read_text()
+    text, (x, y, z, yaw) = for_sahara(sdf)
+    world = ET.fromstring(text).find("world")
+    assert not [i for i in world.findall("include") if "mana_chair" in i.findtext("uri", "")]
+    theirs = ET.parse(SRC / "sahara_bringup" / "worlds" / "stairs.sdf").getroot()
+    assert canonical(world.find("physics")) == canonical(theirs.find("world/physics"))
+    before = ET.fromstring(sdf).find("world")
+    assert [m.get("name") for m in world.findall("model")] == [
+        m.get("name") for m in before.findall("model")
+    ]
+    chair = next(
+        i for i in before.findall("include") if i.findtext("uri").strip() == "model://mana_chair"
+    )
+    at = [float(v) for v in chair.findtext("pose").split()]
+    assert (x, y, z) == pytest.approx((at[0], at[1], at[2] - 0.35))
+    assert math.cos(yaw - at[5]) == pytest.approx(-1.0, abs=1e-4)  # turned round
+
+
+def test_a_world_without_the_simulated_chair_keeps_sahara_at_its_origin():
+    _, pose = for_sahara((ROOT / "worlds" / "sahara_sensors.sdf").read_text())
+    assert pose == (0.0, 0.0, 0.03, 0.0)
+
+
+@pytest.mark.parametrize("name", ["mana_route", "mana_city", "mana_indoor", "mana_floor_hazards"])
+def test_what_a_mana_world_is_made_of_gets_sahara_s_friction_where_it_sets_none(name):
+    sdf = (ROOT / "worlds" / f"{name}.sdf").read_text()
+    before = ET.fromstring(sdf).findall("world/model/link/collision")
+    after = ET.fromstring(for_sahara(sdf)[0]).findall("world/model/link/collision")
+    assert before and len(after) == len(before)
+    for was, now in zip(before, after, strict=True):
+        if was.find("surface") is None:
+            ode = now.find("surface/friction/ode")
+            assert (ode.findtext("mu"), ode.findtext("mu2")) == ("2.0", "2.0"), was.get("name")
+        else:
+            assert canonical(now.find("surface")) == canonical(was.find("surface"))
+
+
+def test_the_world_bridge_gives_sahara_s_topics_mana_s_names():
+    def bridge(path):
+        return {b["gz_topic_name"]: b for b in yaml.safe_load(path.read_text())}
+
+    ours = bridge(ROOT / "config" / "sahara_world_bridge.yaml")
+    theirs = bridge(SRC / "sahara_bringup" / "config" / "gz_bridge.yaml")
+    sensors_ = bridge(ROOT / "config" / "sahara_bridge.yaml")
+    assert set(ours) == set(theirs) | set(sensors_)
+    for topic, entry in ours.items():
+        was = {**sensors_, **theirs}[topic]
+        for key in ("ros_type_name", "gz_type_name", "direction"):
+            assert entry[key] == was[key], (topic, key)
+    names = {topic: b["ros_topic_name"] for topic, b in ours.items()}
+    assert names["/sahara/odom"] == "odom" and names["/sahara/imu"] == "imu_raw"
+    # what fault_node relays comes out raw, as the simulated chair's does (config/bridge.yaml)
+    chair = {b["ros_topic_name"] for b in bridge(ROOT / "config" / "bridge.yaml").values()}
+    raw = {n for n in names.values() if n.endswith("_raw")}
+    assert raw == {n for n in chair if n.endswith("_raw")} - {"joint_states_raw"}

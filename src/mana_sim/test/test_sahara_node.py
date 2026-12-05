@@ -57,3 +57,56 @@ def test_the_way_down_after_a_yes_still_reaches_the_mode_map_going_forward(node)
         assert node.request[0] == passed, reason
     decision = Path(__file__).resolve().parents[2] / "mana_core" / "mana_core" / "decision.py"
     assert f'"{sahara.DOWN_REASON}"' in decision.read_text()
+
+
+@pytest.fixture
+def host(request):
+    rclpy.init()
+    node = SaharaNode(
+        parameter_overrides=[
+            Parameter("mounts", value=MOUNTS),
+            Parameter("drive", value=True),
+            Parameter("follow_driver", value=request.param),
+        ]
+    )
+    sent = []
+    node.out.publish = lambda m: sent.append(("cmd", round(m.linear.x, 3), round(m.angular.z, 3)))
+    node.mode_pub.publish = lambda m: sent.append(("mode", m.data))
+    if not request.param:
+        node.wish.publish = lambda m: sent.append(("wish", m.linear.x))
+    yield node, sent
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+@pytest.mark.parametrize("host", [False], indirect=True)
+def test_with_no_driver_it_reverses_at_mana_s_limit_and_changes_mode_at_the_step(host):
+    node, sent = host
+    clock = [0.0]
+    node.now = lambda: clock[0]
+    tracks = DriveRequest(mode=DriveRequest.TRACKS, speed_limit=0.3, behind=True)
+    for i in range(40):
+        clock[0] = 1.0 + i / 20
+        node.on_request(tracks)
+        node.tick()  # odom never says it moves: it is against the step
+    assert sent[0] == ("wish", -1.0) and ("cmd", -0.15, 0.0) in sent
+    at = sent.index(("mode", "stair"))
+    # the arms move: the chair is held still
+    assert {s for s in sent[at:] if s[0] == "cmd"} == {("cmd", 0.0, 0.0)}
+
+
+@pytest.mark.parametrize("host", [True], indirect=True)
+def test_with_a_driver_it_follows_the_driver_under_mana_s_request(host):
+    node, sent = host
+    clock = [1.0]
+    node.now = lambda: clock[0]
+    node.on_driver(Twist(linear=Vector3(x=0.5), angular=Vector3(z=0.2)))
+    node.on_request(DriveRequest(speed_limit=0.3))
+    node.tick()
+    node.on_request(DriveRequest(stop=True))
+    node.tick()
+    assert sent == [("cmd", 0.3, 0.2), ("cmd", 0.0, 0.2)]
+
+
+def test_without_drive_it_publishes_no_command(node):
+    assert not hasattr(node, "out") and not hasattr(node, "wish")
