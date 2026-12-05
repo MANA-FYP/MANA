@@ -61,8 +61,8 @@ class Chair:
     def scan(self, t, chair, forward, turn=0.0, driven=False, circles=(), walls=()):
         front = cast("lidar_link", chair, circles, walls)
         rear = cast("lidar_rear_link", chair, circles, walls)
-        band = c.nearest_in_path(front, A_MIN, INC, 0.6, 4.0, 0.3, 0.45, 0.25)
-        parts = [ar.points(front, A_MIN, INC, 0.3, 12.0, "lidar_link")]
+        band = c.nearest_in_path(front, A_MIN, INC, 0.6, 4.0, 0.1, 0.45, 0.25)
+        parts = [ar.points(front, A_MIN, INC, 0.1, 12.0, "lidar_link")]
         parts.append(ar.points(rear, A_MIN, INC, 0.3, 12.0, "lidar_rear_link"))
         x, y, yaw = chair
         found = [
@@ -192,6 +192,15 @@ def test_stairs_reaching_in_between_the_tracks_are_not_someone_beside():
     risers = [((0.8 + 0.3 * k, -1.0), (0.8 + 0.3 * k, 1.0)) for k in range(6)]
     got, _ = Chair().scan(0.0, (0.0, 0.0, 0.0), 0.36, walls=risers)
     assert got is not None and got[2] == ""
+
+
+def test_someone_walking_through_the_front_of_the_footprint_holds_the_stop():
+    """The drawn person in Gazebo walking through the chair 0.41 m ahead of its centre, across
+    it, after the chair stopped for them: the stop held until they were out of it."""
+    chair = Chair()
+    for k in range(1, 12):  # 1 m/s across, from the right side to the left
+        got, dec = chair.scan(0.1 * k, (0.0, 0.0, 0.0), 0.0, circles=[(0.41, -0.6 + 0.1 * k, 0.15)])
+        assert dec.stop, k  # the front lidar sees from 0.1 m: blind only 0.2 s of the way
 
 
 def test_the_wheels_lifted_on_tracks_are_the_chair_not_someone_beside():

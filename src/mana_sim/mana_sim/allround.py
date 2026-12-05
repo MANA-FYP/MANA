@@ -18,7 +18,7 @@ Now a lidar at each end of the chair (model.sdf), 270 degrees each, sees all rou
 - swept(): whether the footprint, carried along a turn or a reverse that is asked for, comes within
   margin_m of a return it is not already that near;
 - report(): the one obstacle the core is told of for a scan (it keeps one per source); a return
-  inside the footprint beside the seat is always one, at 0 m.
+  inside the footprint is always one, at 0 m (beside the seat, or ahead).
 
 A meeting is told as an obstacle as far off as the chair's front goes before it, so the core's own
 stop distance decides, as for anything ahead; standing, that is 0. Beside or behind the chair, or in
@@ -44,7 +44,7 @@ SEAT = (SENSORS["lidar_rear_link"][0], SENSORS["lidar_link"][0], 0.2)  # x from,
 # the wheels, lifted 0.35 m on tracks, reach 0.03 m over the lidars' plane: their returns are the
 # chair. In Gazebo (the route's stairs) they stopped it for good as "Obstacle beside" once it was on
 # tracks. Centre (x, |y|) of each and half its length and width, with a margin
-WHEELS = (0.32, 0.35, 0.2, 0.07)
+WHEELS = (0.32, 0.35, 0.12, 0.05)
 
 
 @dataclass(frozen=True)
@@ -96,11 +96,6 @@ def gap(xy: np.ndarray) -> np.ndarray:
     dx = np.maximum(0.0, np.abs(xy[:, 0]) - FRONT_M)
     dy = np.maximum(0.0, np.abs(xy[:, 1]) - HALF_M)
     return np.hypot(dx, dy)
-
-
-def _beside_the_seat(xy: np.ndarray) -> np.ndarray:
-    """Points inside the footprint between the two lidars (the seat itself is left out already)."""
-    return (gap(xy) <= 0.0) & (xy[:, 0] >= SEAT[0]) & (xy[:, 0] <= SEAT[1])
 
 
 def _moved(t: float, forward: float, turn: float) -> tuple[float, float, float]:
@@ -293,12 +288,17 @@ def report(
     met = meeting(walkers, pose, forward, turn, st)
     if met is not None:
         found.append((max(0.0, forward) * met[0], 0.0, met[1]))
-    if len(xy) and np.any(_beside_the_seat(xy)):
+    inside = gap(xy) <= 0.0 if len(xy) else np.zeros(0, dtype=bool)
+    if np.any(inside & (xy[:, 0] >= SEAT[0]) & (xy[:, 0] <= SEAT[1])):
         # inside the footprint at the lidars' height, beside the seat: a person against the
-        # chair's side, or walking through the drawn one in Gazebo. Only there: ahead of the front
-        # lidar the tracks' ends reach under the first risers at the foot of a flight, which the
-        # band and the core's step rules read
+        # chair's side, or walking through the drawn one in Gazebo
         found.append((0.0, 0.0, BESIDE))
+    elif np.any(inside & (xy[:, 0] > SEAT[1])):
+        # between the front tracks: as any obstacle ahead, so that the core's step rules still
+        # read the first risers of a flight there, which the tracks' ends reach under. In Gazebo
+        # the drawn person walking through the chair 0.41 m ahead of its centre was only seen
+        # here, and the stop let go while they were still in it
+        found.append((0.0, 0.0, ""))
     if driven and (turn != 0.0 or forward < 0.0) and swept(xy, forward, turn, st):
         found.append((0.0, 0.0, BEHIND if forward < 0.0 and abs(turn) < 0.2 else BESIDE))
     if found:

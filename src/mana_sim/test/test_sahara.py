@@ -191,10 +191,11 @@ def test_the_sensors_are_the_simulated_chair_s_with_the_rear_ones_under_rear():
     ours = sensors(overlay())
     for name in ("camera", "depth_camera", "gps"):
         assert plain(ours[name]) == plain(chair[name]), name
-    # the lidar but for its field: mana_chair's sees 270 degrees, all round the chair with its rear
-    # lidar (allround.py); SAHARA's the front half
+    # the lidar but for its field: mana_chair's sees 270 degrees from 0.1 m, all round the chair
+    # with its rear lidar (allround.py); SAHARA's the front half from 0.3 m
     half = {"samples": "180", "min_angle": "-1.5708", "max_angle": "1.5708"}
     half = {f"lidar/scan/horizontal/{k}": v for k, v in half.items()}
+    half["lidar/range/min"] = "0.3"
     assert plain(ours["lidar"]) == plain(chair["lidar"], **half)
     for name, frame in (("camera", "rear_camera_link"), ("depth_camera", "rear_depth_link")):
         rear = ours[f"rear_{name}"]
