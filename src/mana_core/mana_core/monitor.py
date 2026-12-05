@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from mana_core.decision import (
     NARROW_PASSAGE,
     SENSOR_OF,
+    STILL_LABELS,
     CloseApproach,
     Command,
     Ground,
@@ -32,6 +33,7 @@ from mana_core.decision import (
     Mount,
     ObstacleReport,
     Source,
+    obstacle_key,
 )
 
 LIDAR_ON_STEPS_M = (
@@ -93,7 +95,7 @@ class Monitor:
 
     def on_obstacle(self, report: ObstacleReport) -> None:
         self.close.on_obstacle(report, self._from_front(report, body=True))
-        self._keep(self.obstacles, report.source, report)
+        self._keep(self.obstacles, obstacle_key(report), report)
 
     def on_detector_frame(self, report: ObstacleReport) -> None:
         self.close.on_frame(report, self._from_front(report, body=True))
@@ -239,8 +241,12 @@ class Monitor:
             and math.isfinite(g.distance_m)
         ]
         for o in self.obstacles.values():
-            on_step = o.source == Source.LIDAR and any(
-                o.distance_m + self._sensor_m(o.source) >= s - LIDAR_ON_STEPS_M for s in steps
+            on_step = (
+                o.source == Source.LIDAR
+                and o.label not in STILL_LABELS
+                and any(
+                    o.distance_m + self._sensor_m(o.source) >= s - LIDAR_ON_STEPS_M for s in steps
+                )
             )
             near = self._from_front(o, body=True) <= lim.obstacle_stop_m + reach
             # a return beside the path, outside the swept width (a door jamb): the core slows for

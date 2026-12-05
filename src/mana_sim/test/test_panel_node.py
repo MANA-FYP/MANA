@@ -11,7 +11,7 @@ import rclpy
 from mana_sim.panel_node import PanelNode
 from rclpy.executors import SingleThreadedExecutor
 
-from mana_msgs.msg import DriveRequest, UserCommand
+from mana_msgs.msg import DriveRequest, ObstacleReport, UserCommand
 
 
 @pytest.fixture
@@ -101,3 +101,17 @@ def test_a_fault_with_no_simulation_running_says_so(panel):
     node, _, _ = panel
     code, body = http(node, "/api/fault", {"label": "Lose GPS", "active": True})
     assert code == 200 and "no set_fault service" in body
+
+
+def test_the_lidars_line_ahead_stays_with_nothing_beside(panel):
+    """Review of #395, B: the lidar's report ahead and then its empty beside one (sensors_node
+    sends both each scan): the only lidar line left was "Lidar: beside at inf m"."""
+    node, _probe, _spin = panel
+    ahead = ObstacleReport(source=ObstacleReport.LIDAR, distance_m=0.75, trust=0.9)
+    nothing = ObstacleReport(source=ObstacleReport.LIDAR, distance_m=float("inf"), trust=0.9)
+    nothing.label = "beside"
+    for m in (ahead, nothing):
+        m.header.stamp = node.get_clock().now().to_msg()
+        node.on_obstacle(m)
+    text = json.dumps(node.state())
+    assert "Lidar: obstacle at 0.8 m" in text and "inf" not in text
