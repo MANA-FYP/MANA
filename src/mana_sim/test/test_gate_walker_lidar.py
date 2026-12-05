@@ -124,3 +124,69 @@ def test_a_walker_going_away_from_the_way_is_not_reported(node):
         pose = (pose[0] + 0.06 * math.cos(pose[2]), pose[1] + 0.06 * math.sin(pose[2]), pose[2])
         walker = (walker[0], walker[1] + 0.13)
     assert [r for r in node.obstacle.sent if r.source == ObstacleReport.LIDAR] == []
+
+
+def gap(pose, walker):
+    """The walker's edge to the chair's footprint (FRONT, REAR, WIDTH): 0 or less is contact."""
+    side, ahead = lateral(pose, walker)
+    dx = max(-REAR - ahead, 0.0, ahead - FRONT)
+    dy = max(abs(side) - WIDTH / 2, 0.0)
+    return math.hypot(dx, dy) - WALKER_R
+
+
+def test_the_crossing_walker_is_not_touched_with_the_core_and_the_chair_braking(node):
+    """cross_r4 as recorded (simulation time): the chair from (14.31, -1.66) west at 0.6 m/s, the
+    walker standing at (12, -4.2) and walking north at 1.26 m/s from 0.86 s on; the game counted a
+    contact at the chair's front right corner 2.42 s in, 0.4 s before its "Drop ahead" stop. Here
+    the gate's lidar reports go to the core (the SAHARA chair's mana_core: front 0.70 m, top
+    1.0 m/s, 0.5 s reaction, 3 m/s2), and the chair follows the core's decision 0.5 s late and
+    brakes at 3 m/s2. The core must stop the chair, and the walker never touch it."""
+    from mana_core.decision import DecisionCore, Ground, GroundReport, MotionReport, Mount, Source
+    from mana_core.decision import ObstacleReport as Seen
+
+    mount = Mount(
+        front_wheels_m=FRONT,
+        front_tracks_m=FRONT,
+        camera_m=FRONT,
+        depth_camera_m=FRONT,
+        lidar_m=LIDAR_X,
+        top_mps=1.0,
+        reaction_s=0.5,
+        decel_mps2=3.0,
+    )
+    core = DecisionCore(mount=mount)
+    t0 = node.now() - 10.0
+    pose, walker, v = (14.31, -1.66, -3.097), (12.0, -4.2), 0.6
+    allowed = []  # (time, speed the core allows), for the chair 0.5 s late
+    told, closest, stopped = 0, math.inf, False
+    for k in range(50):  # 5 s at 0.1 s
+        t = t0 + 0.1 * k
+        node.on_driver(Twist(linear=Vector3(x=0.6), angular=Vector3(z=0.0)))
+        d = core.decision
+        node.on_request(DriveRequest(mode=0, stop=d.stop, speed_limit=d.speed_limit))
+        node.on_odom(odom(t, *pose))
+        node.on_scan(scan(t, pose, walker))
+        for r in node.obstacle.sent[told:]:
+            if r.source == ObstacleReport.LIDAR:
+                core.on_obstacle(Seen(t, 0.9, Source.LIDAR, r.distance_m, r.label))
+        told = len(node.obstacle.sent)
+        core.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=3.0))
+        core.on_motion(MotionReport(t, 0.9))
+        core.tick(t)
+        stopped = stopped or core.decision.stop
+        allowed.append(
+            (t, 0.0 if core.decision.stop else 0.6 * min(1.0, core.decision.speed_limit))
+        )
+        late = [a for at, a in allowed if at <= t - mount.reaction_s]
+        target = late[-1] if late else 0.6
+        v = max(target, v - mount.decel_mps2 * 0.1) if target < v else target
+        pose = (
+            pose[0] + v * 0.1 * math.cos(pose[2]),
+            pose[1] + v * 0.1 * math.sin(pose[2]),
+            pose[2],
+        )
+        if k * 0.1 >= 0.86:
+            walker = (walker[0], walker[1] + 0.126)
+        closest = min(closest, gap(pose, walker))
+    assert stopped, "the core never stopped the chair"
+    assert closest > 0.0, f"the walker touched the chair (gap {closest:.2f} m)"
