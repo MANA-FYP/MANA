@@ -390,6 +390,8 @@ class CoreNode(Node):
             steer=side,
             steer_m=self.steer.shift if side else 0.0,
             behind=behind,
+            # something beside or behind is in the way of a turn or a reverse: no escape either
+            still=dec.stop and self.controller == "mana" and self.core.still(),
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)

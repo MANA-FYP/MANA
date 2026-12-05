@@ -12,6 +12,7 @@ from mana_msgs.msg import (
     DriveRequest,
     GroundReport,
     LinkReport,
+    ObstacleReport,
     PresenceReport,
     SoundReport,
     UserCommand,
@@ -118,6 +119,37 @@ def test_a_person_sensed_by_wifi_slows_down_and_never_stops(ros):
     assert warned and warned[0].priority == UserMessage.WARNING
     slowed = [d for d in drives if d.reason == said]
     assert slowed and all(d.speed_limit == pytest.approx(0.3) and not d.stop for d in slowed)
+
+
+def test_a_stop_for_something_beside_tells_the_host_to_stand_still(ros):
+    """DriveRequest.still: with something beside the chair (mana_sim allround.py) the host is not
+    to turn on the spot or reverse either; with an obstacle ahead it may, as before."""
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    drives = []
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    obstacle = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    seen = {}
+    for label, reason in (
+        ("beside", "Obstacle beside, stopping"),
+        ("", "Obstacle ahead, stopping"),
+    ):
+        end = time.monotonic() + 5.0
+        while time.monotonic() < end and reason not in seen:
+            r = ObstacleReport(source=ObstacleReport.LIDAR, distance_m=0.1, label=label, trust=0.9)
+            r.header.stamp = core.get_clock().now().to_msg()
+            obstacle.publish(r)
+            executor.spin_once(timeout_sec=0.05)
+            seen.update({d.reason: d for d in drives if d.stop})
+        time.sleep(0.6)  # past hold_s: the next label's own stop
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+
+    assert seen["Obstacle beside, stopping"].still
+    assert not seen["Obstacle ahead, stopping"].still
 
 
 def test_a_siren_heard_slows_down_and_never_stops(ros):

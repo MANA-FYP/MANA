@@ -137,6 +137,14 @@ TIP_SLOW = "Tilting, slowing down"
 # the label of a return beside the device, outside its swept width but within a hand of it (a door
 # jamb 0.1 m from the chair): it slows the device and never stops it
 NARROW_PASSAGE = "narrow passage"
+# the labels of an obstacle the device would meet turning or reversing, or of a person walking into
+# its side: it stops the device as any obstacle does, and the stop also holds the turn on the spot
+# and the reverse a host allows after a stop (DriveRequest.still). The simulated chair's two lidars
+# see all round it (mana_sim allround.py): a person who walked at its side was not seen (#390)
+BESIDE = "beside"
+BEHIND = "behind"
+STILL_LABELS = (BESIDE, BEHIND)
+STILL_REASONS = ("Obstacle beside, stopping", "Obstacle behind, stopping")
 _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
@@ -711,7 +719,11 @@ class DecisionCore:
         too, while the 3D camera read the flight as stairs (readiness review). What is really on
         the stairs, a person, the 3D camera's structure reading still reports as an obstacle;
         an obstacle of the lidar's nearer than the step still stops."""
-        if report.source != Source.LIDAR or not math.isfinite(report.distance_m):
+        if (
+            report.source != Source.LIDAR
+            or not math.isfinite(report.distance_m)
+            or report.label in STILL_LABELS  # beside or behind: never the steps ahead
+        ):
             return False
         if self._descending():  # pitched nose down on a flight, the plane meets the steps below
             pitch, h = self.motion.pitch_rad, self.mount.lidar_height_m
@@ -831,6 +843,13 @@ class DecisionCore:
             self.step_seen_at = self.slip_seen_at = -math.inf
             self._fault_open.clear()
         self._seen_at.update({name: now for name, s in seen.items() if s})
+        if any(
+            self._ok(r)
+            and r.label in STILL_LABELS
+            and r.distance_m <= self.obstacle_stop_m() + past["obstacle"]
+            for r in self.obstacles.values()
+        ):
+            self._seen_at["still"] = now  # still(): held for hold_s, as the stop is
         self._hold_drive_faults()
         self._update_latch(seen)
         if any(
@@ -1325,6 +1344,24 @@ class DecisionCore:
             or self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
         )
 
+    def still(self) -> bool:
+        """The device stops for something beside or behind it (STILL_LABELS), seen within hold_s:
+        the host is to stand still, without the turn on the spot or the reverse it allows after
+        other stops, which would swing a corner or back the device into it."""
+        return self.decision.stop and self._still_seen()
+
+    def _still_seen(self) -> bool:
+        at = self._seen_at.get("still", -math.inf)
+        return 0.0 <= self.now - at < self.limits.hold_s
+
+    def _obstacle_reason(self) -> str:
+        if not self._still_seen():
+            return "Obstacle ahead, stopping"
+        near = {r.label for r in self.obstacles.values() if self._ok(r)}
+        if not near & set(STILL_LABELS) and self.decision.reason in STILL_REASONS:
+            return self.decision.reason  # held after its report went: said as it was
+        return STILL_REASONS[1] if BEHIND in near else STILL_REASONS[0]
+
     def _position_lost(self) -> bool:
         """A position module reports, but neither GPS nor the lidar map has a recent, trusted
         position. Odometry does not count: it drifts, so it cannot tell a helper where the user
@@ -1660,7 +1697,7 @@ class DecisionCore:
                 branch(
                     "obstacle",
                     lambda: self._held("obstacle"),
-                    lambda: self._stop("Obstacle ahead, stopping"),
+                    lambda: self._stop(self._obstacle_reason()),
                 ),
                 branch(  # above manual too: a driving command does not roll onto it
                     "lone step",
