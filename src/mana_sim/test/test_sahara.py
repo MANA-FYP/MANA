@@ -93,6 +93,10 @@ def test_the_rear_depth_camera_in_stair_mode_follows_from_its_mount_and_the_lean
         (0.1, 0.0, 2.5, 0.0, 0.5, False),  # on level ground
         (0.3, 0.0, 2.5, 0.55, 0.5, False),  # nose up the other way: going down
         (math.nan, 0.0, 2.5, -0.55, 0.5, False),  # of unknown depth
+        (0.85, 0.0, 2.5, -0.55, 1.4, True),  # just before the chair tips level onto it
+        # still pitched past where it tips at the top the risers gave: a riser was not read, and
+        # a ledge 0.15 to 0.27 m deep reads as that landing (#401 review)
+        (0.85, 0.0, 2.5, -0.55, 1.5, False),
         (0.2, 0.0, 2.5, math.nan, 0.5, False),  # on an unknown slope
         (0.2, 0.0, math.nan, -0.55, 0.5, False),  # with no ground measured past it
     ],
@@ -100,7 +104,13 @@ def test_the_rear_depth_camera_in_stair_mode_follows_from_its_mount_and_the_lean
 def test_only_the_landing_at_the_top_of_a_flight_is_not_told_as_a_drop(
     drop, distance, seen, slope, past, hidden
 ):
-    assert sahara.landing_under_camera(drop, distance, seen, slope, past) is hidden
+    tip = sahara.rear_stair_settings(CONFIG)["stair_tip_m"]
+    assert sahara.landing_under_camera(drop, distance, seen, slope, past, tip) is hidden
+
+
+def test_the_chair_tips_at_the_top_with_the_camera_its_distance_behind_base_link_past_it():
+    ahead = sahara.stair_camera(CONFIG, "rear_depth_link")[0]
+    assert sahara.rear_stair_settings(CONFIG)["stair_tip_m"] == pytest.approx(-ahead, abs=1e-3)
 
 
 def update(modes, times, request, command, speed, slope=0.0):

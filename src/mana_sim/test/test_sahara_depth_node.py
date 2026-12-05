@@ -92,12 +92,19 @@ def test_in_stair_mode_distances_are_told_from_where_the_camera_is_in_drive_mode
     assert m.distance_m == pytest.approx(0.1 + shift, abs=1e-5)
 
 
-def odometer(node, metres):
-    """The chair has travelled this far from where it began, in a line."""
-    m = Odometry()
-    m.pose.pose.position.x = metres
-    m.pose.pose.orientation.w = 1.0
-    node.on_odom(m)
+def odometer(node, metres, jump=False):
+    """The chair has travelled this far from where it began, in a line: in steps it can make on
+    its tracks (0.04 m each 0.3 s), or with jump in one message, as a reset or a slip gives."""
+    x0 = metres if node.position is None else node.position[0]
+    n = 1 if jump else max(1, math.ceil(abs(metres - x0) / 0.04 - 1e-9))
+    for k in range(1, n + 1):
+        node.odometer_s = getattr(node, "odometer_s", 1.0) + 0.3
+        m = Odometry()
+        m.header.stamp.sec = int(node.odometer_s)
+        m.header.stamp.nanosec = int((node.odometer_s % 1.0) * 1e9)
+        m.pose.pose.position.x = x0 + (metres - x0) * k / n
+        m.pose.pose.orientation.w = 1.0
+        node.on_odom(m)
 
 
 def at_the_top(node, past):
@@ -123,6 +130,24 @@ def test_the_landing_under_the_camera_is_sent_as_unknown_and_a_real_drop_as_a_dr
     m = ground(GroundReport.DROP, 0.0, step=0.3, seen=2.5)
     node.correct_ground(m)
     assert (m.ground, m.distance_m, m.seen_to_m) == (GroundReport.DROP, 0.0, 2.5)
+
+
+@pytest.mark.parametrize("jump", [False, True])
+def test_an_odometry_jump_forgets_where_the_top_is_so_the_drop_is_sent(node, jump):
+    """#401 review: every odometry step was added, so a reset or a slip near the top moved the
+    top's place, and a drop there could be hidden as the landing. 0.9 m in one message is no
+    travel on the tracks: the top is forgotten and the drop goes out as one."""
+    arms(node, 1.0)
+    node.slope = -0.55
+    at_the_top(node, 0.2)
+    odometer(node, 1.4, jump=jump)  # the camera 1.1 m past the riser read: a landing is 0.67 m
+    m = ground(GroundReport.DROP, 0.0, step=0.6, seen=2.5)
+    node.correct_ground(m)
+    assert m.ground == (GroundReport.DROP if jump else GroundReport.UNKNOWN)
+    odometer(node, 1.5)  # on again in steps: where the top is is still not known
+    m = ground(GroundReport.DROP, 0.0, step=0.6, seen=2.5)
+    node.correct_ground(m)
+    assert m.ground == (GroundReport.DROP if jump else GroundReport.UNKNOWN)
 
 
 def test_with_no_riser_read_there_is_no_telling_a_landing_from_a_drop(node):
@@ -347,6 +372,19 @@ def test_a_ledge_at_the_top_of_a_flight_stops_the_chair_before_its_tracks_pass_t
     gap, why = backing_up(node, 0.55, 0.17, 0.28, 3.08, drop=ledge)
     assert why == "Drop ahead, stopping"
     assert gap > 0.3, gap
+
+
+@pytest.mark.parametrize("ledge", [0.15, 0.17, 0.2, 0.21])
+def test_a_shallow_ledge_at_the_top_stops_the_chair_before_it_tips_over_the_edge(node, ledge):
+    """#401 review: a ledge 0.15 to 0.21 m deep hides the top riser from the camera, and reads as
+    the landing one tread nearer. Backing off it in the stair posture is not known to be safe
+    (the chair would tip back past level onto the floor below), so the chair stops: once it is
+    still pitched past where it would tip level at the top the risers gave, before base_link is
+    over the real top nosing (the camera stair_tip_m past it), with room to brake (0.1 m)."""
+    gap, why = backing_up(node, 0.55, 0.17, 0.28, 3.08, drop=ledge)
+    assert why == "Drop ahead, stopping"
+    past = CAM_TO_TRACKS_M - gap  # where the camera stood past the top nosing
+    assert past < PARAMS["stair_tip_m"] - 0.1, past
 
 
 @pytest.mark.parametrize("ledge", [0.3, 0.4, 0.5, 0.6])
