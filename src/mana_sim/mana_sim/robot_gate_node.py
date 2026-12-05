@@ -380,15 +380,15 @@ class RobotGate(Node):
         self.clouds["lidar"] = (_stamp(m) or self.now(), pts, True)
         t = _stamp(m) or self.now()
         ranges = np.hypot(pts[:, 0] - self.lidar_mount.x, pts[:, 1] - self.lidar_mount.y)
-        self.narrow = (t, self.tracker.clusters(pts[:, :2], ranges))
+        beams = sr.scan_beams(m.ranges, m.range_min, min(m.range_max, self.obstacle_max_m))
+        self.narrow = (t, self.tracker.clusters(pts[:, :2], ranges, beams))
         pose = self.pose_at(t)
         if pose is None:
             return
         x, y, yaw = pose
         c, s = math.cos(yaw), math.sin(yaw)
         world = np.stack([x + c * pts[:, 0] - s * pts[:, 1], y + s * pts[:, 0] + c * pts[:, 1]], 1)
-        ranges = np.hypot(pts[:, 0] - self.lidar_mount.x, pts[:, 1] - self.lidar_mount.y)
-        self.tracker.update(t, world, ranges)
+        self.tracker.update(t, world, ranges, beams)
 
 
 def main(args=None):

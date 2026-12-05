@@ -128,12 +128,18 @@ def points(
 def scan_points(
     ranges, angle_min: float, angle_increment: float, mount: Mount, min_m: float, max_m: float
 ) -> np.ndarray:
-    """A planar lidar scan as (N, 3) points in the base frame."""
+    """A planar lidar scan as (N, 3) points in the base frame (the beams scan_beams keeps)."""
     r = np.asarray(ranges, dtype=np.float64)
     a = angle_min + angle_increment * np.arange(r.size) + mount.yaw_rad
-    ok = np.isfinite(r) & (r >= min_m) & (r <= max_m)
+    ok = scan_beams(r, min_m, max_m)
     r, a = r[ok], a[ok]
     return np.stack([mount.x + r * np.cos(a), mount.y + r * np.sin(a), np.full(r.size, mount.z)], 1)
+
+
+def scan_beams(ranges, min_m: float, max_m: float) -> np.ndarray:
+    """The index of each beam scan_points keeps (a return within min_m to max_m), in order."""
+    r = np.asarray(ranges, dtype=np.float64)
+    return np.flatnonzero(np.isfinite(r) & (r >= min_m) & (r <= max_m))
 
 
 def gap(xy: np.ndarray, fp: Footprint) -> np.ndarray:
@@ -302,24 +308,36 @@ class Tracker:
         self.tracks: list[Track] = []
 
     def clusters(
-        self, xy: np.ndarray, ranges: np.ndarray | None = None
+        self, xy: np.ndarray, ranges: np.ndarray | None = None, beams: np.ndarray | None = None
     ) -> list[tuple[float, float, float]]:
         """(x, y, radius) of each cluster no wider than max_width_m, from points in scan order.
         ranges (each point's range from the lidar, the same order): a cluster with a nearer return
-        just past either end lies in the shadow of that nearer thing and is left out. A short
-        piece of wall showing between a person's legs or beside them moves with their shadow: in
-        the campus corridor such pieces "walked" at 1.3 to 1.7 m/s along the wall and the chair
-        was stopped for them (Gazebo, 5 Dec)."""
+        on the very next beam past either end lies in the shadow of that nearer thing and is left
+        out. A short piece of wall showing between a person's legs or beside them moves with their
+        shadow: in the campus corridor such pieces "walked" at 1.3 to 1.7 m/s along the wall and
+        the chair was stopped for them (Gazebo, 5 Dec). beams (each point's beam index, from
+        scan_beams): only a return on the neighbouring beam counts. Without it the point before a
+        person could be one many beams off, past beams with no return: a thin post 1 m from the
+        lidar on the other side hid a person walking to the path in every scan (komail0's review
+        of #371). With ranges and no beams, the points are taken as neighbouring beams."""
         if not len(xy):
             return []
         cuts = np.flatnonzero(np.hypot(*np.diff(xy, axis=0).T) > self.st.gap_m) + 1
         out = []
         starts = np.concatenate([[0], cuts])
+
+        def next_to(i: int, j: int) -> bool:  # points i and j come from neighbouring beams
+            return beams is None or abs(int(beams[i]) - int(beams[j])) == 1
+
         for i0, part in zip(starts, np.split(xy, cuts), strict=True):
             i1 = i0 + len(part)  # one past its last point
             if ranges is not None and (
-                (i0 > 0 and ranges[i0 - 1] < ranges[i0] - self.st.gap_m)
-                or (i1 < len(ranges) and ranges[i1] < ranges[i1 - 1] - self.st.gap_m)
+                (i0 > 0 and next_to(i0 - 1, i0) and ranges[i0 - 1] < ranges[i0] - self.st.gap_m)
+                or (
+                    i1 < len(ranges)
+                    and next_to(i1, i1 - 1)
+                    and ranges[i1] < ranges[i1 - 1] - self.st.gap_m
+                )
             ):
                 continue
             width = float(np.hypot(*(part[-1] - part[0]))) if len(part) > 1 else 0.0
@@ -328,11 +346,17 @@ class Tracker:
                 out.append((float(c[0]), float(c[1]), max(0.15, width / 2.0)))
         return out
 
-    def update(self, now: float, xy: np.ndarray, ranges: np.ndarray | None = None) -> list[Track]:
+    def update(
+        self,
+        now: float,
+        xy: np.ndarray,
+        ranges: np.ndarray | None = None,
+        beams: np.ndarray | None = None,
+    ) -> list[Track]:
         st = self.st
         self.tracks = [t for t in self.tracks if 0.0 <= now - t.at <= st.keep_s]
         free = list(self.tracks)
-        for x, y, r in self.clusters(xy, ranges):
+        for x, y, r in self.clusters(xy, ranges, beams):
             best, d_best = None, st.match_m
             for t in free:
                 dt = now - t.at
