@@ -353,6 +353,56 @@ def test_the_laptops_microphone_is_read_from_the_recorder(monkeypatch):
     assert asked == [16000]  # as the phone page with a speech model and no sounds
 
 
+def test_the_recorder_is_parec_then_arecord_then_none(monkeypatch):
+    have = set()
+    monkeypatch.setattr(rs.shutil, "which", lambda name: name if name in have else None)
+    assert rs.recorder_command(16000) is None
+    have.add("arecord")
+    command = rs.recorder_command(16000)
+    assert command[0] == "arecord" and "16000" in command
+    have.add("parec")
+    command = rs.recorder_command(32000)
+    assert command[0] == "parec" and "--rate=32000" in command
+
+
+def test_with_no_recorder_installed_the_rest_of_the_phone_goes_on(monkeypatch):
+    """Neither parec nor arecord: the server is told the microphone is off and runs on."""
+    monkeypatch.setattr(rs, "recorder_command", lambda rate: None)
+    ears = Ears()
+
+    async def test(app, dash):
+        await watch(
+            dash,
+            lambda s: (
+                state(s, "camera") == "active"
+                and app["mw"].sensors["microphone"].why_not == "No microphone"
+            ),
+        )
+        assert ears.pcm == b""  # nothing reached the recogniser
+
+    asyncio.run(running(rs.SimPhone(), "laptop", test, recognizer=ears))
+
+
+def test_a_recorder_that_cannot_open_leaves_the_server_running(monkeypatch):
+    """parec with PulseAudio gone, or the source unplugged: it ends at once with no audio."""
+    monkeypatch.setattr(
+        rs, "recorder_command", lambda rate: [sys.executable, "-c", "raise SystemExit(1)"]
+    )
+    ears = Ears()
+
+    async def test(app, dash):
+        await watch(
+            dash,
+            lambda s: (
+                state(s, "camera") == "active"
+                and app["mw"].sensors["microphone"].why_not == "No microphone"
+            ),
+        )
+        assert ears.pcm == b""
+
+    asyncio.run(running(rs.SimPhone(), "laptop", test, recognizer=ears))
+
+
 def test_the_wav_stands_in_at_the_rate_asked_for_and_starts_again(tmp_path):
     ramp = write_wav(tmp_path / "ramp.wav", np.linspace(-0.5, 0.5, 3000), 16000)
 
