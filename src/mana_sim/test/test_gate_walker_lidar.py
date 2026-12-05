@@ -246,3 +246,27 @@ def test_a_person_coming_slowly_is_no_walker_but_gets_the_full_obstacle_stop(nod
     assert distance >= stop_m - 0.09
     gap_m = person[0] - pose[0] - FRONT - WALKER_R
     assert gap_m > 0.3, f"the chair stood {gap_m:.2f} m from the person"
+
+
+def test_letting_go_of_the_stick_keeps_a_walker_stop_that_holds(node):
+    """komail0's review of #371 (point 17): a person comes from the side towards the robot's way;
+    while the driver pushes forward, the walker is reported in the path (the stop). The driver
+    lets go: the report stays, so the core's stop is not released and the next push sends no
+    forward tick towards the walker. Without a walker stop held, a standing robot is still not
+    reported for people walking by (test_a_walker_going_away_from_the_way_is_not_reported)."""
+    t0 = node.now() - 10.0
+    pose, walker = (0.0, 0.0, 0.0), (2.0, 2.4)  # standing; they walk towards its way at 0.6 m/s
+    pushed, let_go = [], []
+    for k in range(26):  # 2.6 s at 0.1 s
+        t = t0 + 0.1 * k
+        asked = 0.6 if k < 20 else 0.0  # the driver lets go at 2.0 s
+        node.on_driver(Twist(linear=Vector3(x=asked), angular=Vector3(z=0.0)))
+        node.on_request(DriveRequest(mode=0, stop=False, speed_limit=1.0))
+        node.on_odom(odom(t, *pose))
+        before = len(node.obstacle.sent)
+        node.on_scan(scan(t, pose, walker))
+        new = [r for r in node.obstacle.sent[before:] if r.source == ObstacleReport.LIDAR]
+        (pushed if k < 20 else let_go).append(bool(new))
+        walker = (walker[0], walker[1] - 0.06)
+    assert pushed[-1], "the walker was not reported while the driver pushed"
+    assert all(let_go), f"the walker report stopped when the driver let go: {let_go}"

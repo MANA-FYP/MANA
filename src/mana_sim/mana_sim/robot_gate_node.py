@@ -90,6 +90,7 @@ class RobotGate(Node):
         self.obstacle_trust = p("obstacle_trust", 0.9).value
         self.scan_max_tilt_rad = p("scan_max_tilt_rad", 0.17).value
         self.driver, self.driver_at = None, 0.0
+        self.walker_held = None  # the move a walker report holds a stop against (walker_motion)
         self.request, self.request_at = None, 0.0
         self.tilt = None  # (pitch, roll, time) from the IMU
         self.sent = (0.0, 0.0)  # the last command the robot was sent
@@ -237,14 +238,16 @@ class RobotGate(Node):
         if found == sr.NOTHING:
             found = self.narrow_beside(now)
         pose = self.pose_at(now)
-        fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
-        motion = sr.walker_check(self.driver if fresh else (0.0, 0.0))
+        motion = self.walker_motion(now)
+        met = False
         if pose is not None and motion is not None:
             if sr.turn_meets_walker(self.tracker.moving(), pose, self.fp, motion[1], self.sst):
                 self.turn_walker = now
             ahead = sr.meeting(self.tracker.moving(), pose, self.fp, *motion, self.sst)
             if ahead < found.distance_m or (found.label and ahead <= self.sst.ahead_max_m):
                 found = sr.Report(ahead, 0.0, "")  # a walker coming into the path
+                met = True
+        self.walker_held = motion if met else None
         r = ObstacleReport()
         r.header.stamp = _to_msg(at)  # as old as the oldest input
         r.header.frame_id = "base_link"
@@ -351,8 +354,8 @@ class RobotGate(Node):
         A turn that swings the robot into a walker's way is held, as with the view (tick)."""
         pose = self.pose_at(t)
         now = self.now()
-        fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
-        motion = sr.walker_check(self.driver if fresh else (0.0, 0.0))
+        motion = self.walker_motion(now)
+        self.walker_held = None
         if pose is None or motion is None:
             return found
         walkers = self.tracker.moving()
@@ -363,8 +366,20 @@ class RobotGate(Node):
             return found
         ahead += max(0.0, self.fp.front_m - self.lidar_mount.x)  # from the front to the lidar's
         if found is None or ahead < found[0]:
+            self.walker_held = motion
             return ahead, 0.0, False
         return found
+
+    def walker_motion(self, now: float) -> tuple[float, float] | None:
+        """The move walkers are checked against: the driver's asked move (surround.walker_check),
+        or, while the driver stands with a walker report already holding the stop, the move it
+        holds against, until the walker no longer meets it. Let go of the stick, the stop was
+        released, and the next push went out as one tick of 0.5 m/s towards the walker before the
+        stop came back (komail0's review of #371). A robot that stands with no walker stop held
+        is still not stopped for people walking by."""
+        fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
+        asked = sr.walker_check(self.driver if fresh else (0.0, 0.0))
+        return asked if asked is not None else self.walker_held
 
     def track(self, m: LaserScan) -> None:
         """The scan into the all-round view (as points) and the walker tracker (in the odometry
