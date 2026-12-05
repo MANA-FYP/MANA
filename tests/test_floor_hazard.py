@@ -254,3 +254,31 @@ def test_the_simulated_chair_gives_nav2_the_low_things_on_the_floor():
         assert src["marking"] and not src["clearing"]
         assert src["min_obstacle_height"] < -0.4  # its points lie below base_link
         assert "floor" not in p["obstacle_layer"]["observation_sources"]
+
+
+def test_no_way_round_is_said_only_when_every_way_round_was_seen_blocked():
+    """The game's c1_r2: the SAHARA chair (camera 0.55 m up, 0.45 rad down, 1.2 rad wide, at the
+    chair's front; 0.75 m wide, 0.25 m pass margin) stands 1.1 m from a 1.6 m cable on open paving.
+    The cable spans the corridor and no move is found, as on 2eb6b3e, which said "no way round";
+    but the moves past its ends go into floor the standing camera does not see, so it is only
+    "something on the floor". The same cable from wall to wall of a 2.2 m corridor is across."""
+    from mana_perception import structure
+
+    cam = dp.Camera.from_fov(320, 240, 1.2, 0.55, 0.45)
+    st = structure.Settings(device_width_m=0.75, pass_margin_m=0.25)
+    fl = replace(fh.Settings(device_width_m=0.75), noise_per_m2=0.0)
+    side_m = structure.side_reach_m(st)
+
+    def see(boxes):
+        image = syn.render_boxes(boxes, cam, rows=240, cols=320)
+        a, y, b = fh.hits(image, cam, fl, across_m=side_m)
+        low = fh.nearest(a, y, b, fl)
+        w = structure.lanes(image, cam, st, low=(a, y))
+        return fh.spans(y[a <= low.distance_m + 0.3], fl), w
+
+    spanning, w = see([(1.1, 1.13, -0.8, 0.8, 0.0, 0.02)])
+    assert spanning and not (w.left_shift_m or w.right_shift_m)  # 2eb6b3e's ACROSS
+    assert w.round_unseen and fh.label(spanning, w) == fh.LABEL
+    walls = [(0.3, 4.0, 1.1, 1.3, 0.0, 1.5), (0.3, 4.0, -1.3, -1.1, 0.0, 1.5)]
+    spanning, w = see([(1.1, 1.13, -1.1, 1.1, 0.0, 0.02), *walls])
+    assert spanning and not w.round_unseen and fh.label(spanning, w) == fh.ACROSS
