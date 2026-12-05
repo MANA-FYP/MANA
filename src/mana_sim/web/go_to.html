@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MANA: go to</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1c2430; }
+  main { max-width: 34rem; margin: 0 auto; padding: 1rem; }
+  h1 { font-size: 1.2rem; margin: .4rem 0 1rem; }
+  form { display: flex; gap: .5rem; }
+  input, select, button { font: inherit; padding: .6rem .7rem; border-radius: .5rem; border: 1px solid #b8c2cc; }
+  input { flex: 1; min-width: 0; }
+  button { background: #0f6f6a; color: #fff; border-color: #0f6f6a; cursor: pointer; }
+  button.plain { background: #fff; color: #1c2430; border-color: #b8c2cc; }
+  button.no { background: #a33; border-color: #a33; }
+  #say { background: #fff; border-radius: .6rem; padding: 1rem; margin: 1rem 0; font-size: 1.25rem; min-height: 3.4rem; }
+  #say.failed { border-left: .4rem solid #a33; } #say.arrived { border-left: .4rem solid #2a8a4a; }
+  #say.asking { border-left: .4rem solid #c98a00; }
+  #ask { display: none; gap: .5rem; margin-bottom: 1rem; } #ask.on { display: flex; }
+  #ask button { flex: 1; font-size: 1.2rem; padding: .9rem; }
+  ol { padding-left: 1.3rem; } li.done { color: #7b8794; } li.now { font-weight: 600; }
+  small { color: #52606d; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Where to?</h1>
+  <form id="go">
+    <input id="to" list="places" placeholder="room 305" autocomplete="off" required>
+    <datalist id="places"></datalist>
+    <select id="by" aria-label="by lift or stairs">
+      <option value="">lift first</option><option value=" by stairs">stairs</option>
+      <option value=" by lift">lift only</option>
+    </select>
+    <button>Go</button>
+  </form>
+  <div id="say" role="status" aria-live="polite">Waiting for go_to.</div>
+  <div id="ask"><button id="yes">Yes</button><button id="no" class="no">No</button></div>
+  <ol id="legs"></ol>
+  <p><button id="cancel" class="plain">Cancel the trip</button></p>
+  <small id="mana"></small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const send = to => fetch('/api/go', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                     body: JSON.stringify({to})});
+const words = leg => {
+  const [kind, levels, place] = leg.split(' ');
+  const [a, b] = levels.split('>').map(Number);
+  if (kind === 'lift') return `The lift, floor ${a + 1} to floor ${b + 1}`;
+  if (kind === 'stairs') return `The stairs ${b > a ? 'up' : 'down'}, floor ${a + 1} to floor ${b + 1}`;
+  return 'Drive to ' + place.split('@')[0].replaceAll('_', ' ');
+};
+$('go').addEventListener('submit', e => { e.preventDefault(); send($('to').value + $('by').value); });
+$('yes').addEventListener('click', () => send('yes'));
+$('no').addEventListener('click', () => send('no'));
+$('cancel').addEventListener('click', () => send('cancel'));
+fetch('/api/places').then(r => r.json()).then(list => {
+  for (const name of list) {
+    const o = document.createElement('option');
+    o.value = name.replaceAll('_', ' ');
+    $('places').appendChild(o);
+  }
+});
+async function poll() {
+  try {
+    const s = await (await fetch('/api/status')).json();
+    $('say').textContent = s.text || 'Ready. Name a place.';
+    $('say').className = s.state;
+    $('ask').className = s.state === 'asking' ? 'on' : '';
+    $('legs').replaceChildren(...s.legs.map((leg, i) => {
+      const li = document.createElement('li');
+      li.textContent = words(leg);
+      const done = s.state === 'arrived' || i < s.leg;
+      li.className = done ? 'done' : i === s.leg && s.state !== 'failed' ? 'now' : '';
+      return li;
+    }));
+    const m = s.mana || {};
+    $('mana').textContent = `MANA: ${m.stop ? 'STOP' : 'go'}${m.reason ? ', ' + m.reason : ''}` +
+      `. Floor ${s.level + 1}` + (s.reroutes ? `. Re-routed ${s.reroutes} time(s)` : '');
+  } catch (e) {
+    $('say').textContent = 'go_to does not answer.';
+  }
+}
+setInterval(poll, 1000); poll();
+</script>
+</body>
+</html>
