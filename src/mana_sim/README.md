@@ -471,6 +471,10 @@ MANA, which stays the safety authority (Nav2's commands go out on `cmd_vel/autop
   goal. `tools/route_drive.py` sends the goals, records the trace, and after a stop backs the
   chair away as the supervisor and hands back (D3). The recorded run and its marks are in
   [docs/results.md](../../docs/results.md).
+- `tools/run_city_route.sh OUTDIR [legs...]` runs all of the below in one go on a loaded laptop:
+  it gates the bring-up on the wheel controller really being active (relaunching up to three
+  times), kills orphaned nodes between tries so a stale odometry or tf publisher never fights
+  the live one, and writes the logs, the ground readings and the trace under `runs/OUTDIR`.
 
 ```bash
 python3 -m mana_sim.city --start street > /tmp/city.sdf
