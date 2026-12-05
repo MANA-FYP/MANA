@@ -49,6 +49,7 @@ class HostNode(Node):
         self.follow_driver = self.declare_parameter("follow_driver", False).value
         self.sidestep = Sidestep() if self.declare_parameter("steer", False).value else None
         self.steer_side = 0
+        self.still = False  # DriveRequest.still: with a stop, no turn and no reverse either
         self.steer_m = 0.0
         self.pose: tuple[float, float, float] | None = None  # x, y, yaw from odom
         self.host = Host()
@@ -89,6 +90,7 @@ class HostNode(Node):
                 throttle_duration_sec=5.0,
             )
         self.request = (int(m.mode), bool(m.stop), float(m.speed_limit))
+        self.still = bool(m.still)
         self.steer_side = max(-1, min(int(m.steer), 1))
         self.steer_m = max(0.0, float(m.steer_m))
         self.received_at = self.now()
@@ -114,7 +116,14 @@ class HostNode(Node):
             turn = 0.0 if stop and not self.steer_side else turn  # forward: none after a stop
             driver, driver_at, follow = (limit * TOP_SPEED, turn), now, True
         command = self.host.follow(
-            self.request, self.received_at, now, self.watchdog_s, driver, driver_at, follow
+            self.request,
+            self.received_at,
+            now,
+            self.watchdog_s,
+            driver,
+            driver_at,
+            follow,
+            self.still,
         )
         self.send(self.track(command))
 
