@@ -141,7 +141,7 @@ def setup(context):
         k: LaunchConfiguration(k).perform(context)
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "models")
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
-        + ("detector_weights", "glass_weights", "mounts")
+        + ("detector_weights", "glass_weights", "mounts", "report_log")
     }
     share = get_package_share_directory("mana_sim")
     bring = get_package_share_directory("sahara_bringup")
@@ -238,7 +238,9 @@ def setup(context):
             )
     if with_mana or shadow:
         config = sahara.load(mounts)
-        out += mana_nodes(params, mounts, config, shadow, a["stairs_weights"], a["torch_path"])
+        out += mana_nodes(
+            params, mounts, config, shadow, a["stairs_weights"], a["torch_path"], a["report_log"]
+        )
         out += detector(config, a["detector_weights"], a["glass_weights"], a["torch_path"])
     return out
 
@@ -270,7 +272,13 @@ def detector(config: dict, weights: str, glass: str, torch_path: str) -> list:
 
 
 def mana_nodes(
-    params: str, mounts: str, config: dict, shadow: bool, weights: str, torch_path: str = ""
+    params: str,
+    mounts: str,
+    config: dict,
+    shadow: bool,
+    weights: str,
+    torch_path: str = "",
+    report_log: str = "",
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -386,7 +394,7 @@ def mana_nodes(
         ],
     )
     # two ground sensors (the camera and the 3D camera) with the classifiers, as on MANA's chair
-    sensors = {"ground_sensors": 2 if weights else 1}
+    sensors = {"ground_sensors": 2 if weights else 1, "report_log": report_log}
     core = Node(
         package="mana_core",
         executable="core_node",
@@ -420,6 +428,7 @@ def generate_launch_description():
         "detector_weights": "",
         "glass_weights": "",
         "mounts": "",
+        "report_log": "",  # a file: the core writes every ground and obstacle report to it (CSV)
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]

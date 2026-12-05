@@ -236,8 +236,11 @@ class TrackSettings:
     keep_s: float = 0.5  # a track not seen for this long is dropped
     smooth: float = 0.5  # weight of the newest velocity
     min_seen: int = 3  # scans before a velocity counts
-    min_mps: float = 0.3  # slower than this is standing: a door jamb beside the robot, its visible
-    # part shifting as it passed, drifted at 0.21 m/s (Gazebo, campus5, 5 Dec); people walk faster
+    min_mps: float = 0.4  # slower than this is standing: a door jamb beside the robot, its visible
+    # part shifting as it passed, drifted at 0.21 m/s, a wall's end at 0.32 m/s (Gazebo, campus5,
+    # 5 Dec); people walk 0.5 m/s and faster
+    counted_s: float = 0.8  # a walker counts once its line fit spans this long (a wall's end
+    # "walked" for 0.5 s)
     window_s: float = 1.0  # the velocity is the line through the last this many seconds of places
     min_walked_m: float = 0.15  # and it must have gone this far from where it was first seen: the
     # centroid of a still thing at the edge of the scan wanders, its "speed" pointed at the chair,
@@ -333,7 +336,7 @@ class Tracker:
             # its parallax changing as the robot passed, "came" at 0.44 m/s towards the path
             # (Gazebo, campus5, 5 Dec)
             and len(t.path) > 1
-            and t.path[-1][0] - t.path[0][0] >= self.st.window_s / 2
+            and t.path[-1][0] - t.path[0][0] >= self.st.counted_s
             and math.hypot(t.vx, t.vy) >= self.st.min_mps
             and not math.hypot(t.x - t.x0, t.y - t.y0) < self.st.min_walked_m
         ]

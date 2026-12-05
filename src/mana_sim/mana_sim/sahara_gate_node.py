@@ -329,7 +329,12 @@ class SaharaGate(RobotGate):
         at, low, rev = self.drops
         if not self.surround or not 0.0 <= now - at <= self.max_age_s or rev != self.reversed:
             return None
-        return sv.room(low, sv.contact(self.arm, self.reversed))
+        edges = sv.room(low, sv.contact(self.arm, self.reversed))
+        at, xy, rev = self.solid  # and what stands: a wall ahead or behind
+        if not 0.0 <= now - at <= self.max_age_s or rev != self.reversed:
+            return edges
+        things = sv.room(xy, self.footprint())
+        return min(edges[0], things[0]), min(edges[1], things[1])
 
     # ---- the gate
 
@@ -383,6 +388,8 @@ class SaharaGate(RobotGate):
         self.sent = (fwd, turn)
         out = -fwd if self.reversed else fwd
         self.out.publish(Twist(linear=Vector3(x=out), angular=Vector3(z=turn)))
+        if not why and 0.0 <= now - self.flight.gave_up_at <= 5.0:
+            why = "no room to turn round here: steer the chair"  # sahara_flight, FACE
         self.note.publish(String(data=why))
         if plan.mode != self.mode_sent or now - self.mode_at >= 1.0:
             self.mode_pub.publish(String(data=plan.mode))

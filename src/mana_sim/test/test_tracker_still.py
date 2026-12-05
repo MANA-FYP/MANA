@@ -98,3 +98,18 @@ def test_a_doorway_drifting_at_a_fifth_of_a_metre_a_second_is_standing():
     for k in range(12):  # a slow walker, 0.5 m/s
         w.update(k * 0.1, np.array([[36.93 - 0.05 * k, 17.0]]))
     assert len(w.moving()) == 1
+
+
+def test_a_wall_end_seen_half_a_second_at_a_third_of_a_metre_a_second_is_no_walker():
+    """b14n t16 (campus, 5 Dec, 20.0 s): a piece of the corridor's south wall beside the chair
+    (28.15, 15.04), seen 6 scans, its visible part shifting at 0.32 m/s as the chair turned away:
+    a 0.8 s stop with nothing within 1 m. A walker counts after 0.8 s of the line fit and at 0.4
+    m/s or more (people walk 0.5 m/s and faster)."""
+    t = sr.Tracker()
+    for k in range(6):
+        t.update(k * 0.1, np.array([[28.15 + 0.02 * k, 15.04 + 0.025 * k]]))
+    assert t.moving() == []
+    w = sr.Tracker()
+    for k in range(10):  # a walker at 0.5 m/s, seen 0.9 s
+        w.update(k * 0.1, np.array([[28.0 + 0.05 * k, 17.0]]))
+    assert len(w.moving()) == 1

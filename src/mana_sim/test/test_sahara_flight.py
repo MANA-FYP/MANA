@@ -283,3 +283,29 @@ def test_a_turn_held_by_an_edge_moves_to_the_middle_first():
     p = plan((0.55, 0.6))  # about the middle: it turns
     assert p.forward == 0.0 and p.turn != 0.0
     assert plan((0.25, 0.9), held=False).turn != 0.0  # not held: it just turns
+
+
+def test_turning_round_after_a_climb_with_no_room_is_given_up_and_said():
+    """b14n (campus flight A, 5 Dec): on the landing, turning round held both ways, it stood half
+    turned 35 s with nothing said. After the tries it hands over to the driver (drive)."""
+    f = fl.Flight()
+    f.phase, f.target, f.side, f.since = fl.FACE, math.pi, 1.0, 0.0
+    t = 0.0
+    p = None
+    while t < 60.0 and f.phase == fl.FACE:
+        p = f.step(
+            fl.Sensed(
+                now=t,
+                driver=(0.3, 0.0),
+                request=(fl.WHEELS, False, "Level"),
+                status="DRIVE",
+                pitch=0.0,
+                yaw=1.55,
+                xy=(0.0, 0.0),
+                speed=0.0,
+                held=True,
+                room=(0.5, 0.5),
+            )
+        )
+        t += 0.1
+    assert f.phase == fl.DRIVE and p.phase == fl.DRIVE and f.gave_up_at > 0.0

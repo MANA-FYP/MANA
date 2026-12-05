@@ -76,6 +76,7 @@ class FlightSettings:
     backoff_s: float = 3.0  # held both ways: back away this long at back_mps, then try again
     flip_s: float = 0.5  # the driver's other way asked this long, standing, turns the view round
     centre_m: float = 0.15  # turning round held: closer to the middle than this, it turns
+    tries: int = 2  # turning round after a climb held both ways this many times: given up
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,8 @@ class Flight:
         self.still_since: float | None = None
         self.flips = 0  # turns held one way, then the other
         self.backoff_until = -math.inf
+        self.backoffs = 0  # times backed away from a turn held both ways round
+        self.gave_up_at = -math.inf  # turning round after a climb given up: no room
         self.last = ""  # the last thing done, for the log
         self.back = False  # in manual tracks: going backwards
         self.other_since: float | None = None  # the driver asking the other way, since
@@ -135,7 +138,7 @@ class Flight:
     def _go(self, phase: str, s: Sensed) -> None:
         self.phase, self.since = phase, s.now
         self.held_since = self.slow_since = self.still_since = None
-        self.flips, self.backoff_until = 0, -math.inf
+        self.flips, self.backoff_until, self.backoffs = 0, -math.inf, 0
         self.other_since = None
         self.start_xy = s.xy
         if phase in (TURN, FACE):
@@ -260,8 +263,16 @@ class Flight:
             centre = self._centre(s) if not done and s.held else 0.0
             if centre:
                 return Plan(centre, 0.0, "drive", False, p)
+            if not done and self.flips >= 2 and p == FACE and self.backoffs >= st.tries:
+                # no room to turn round on this landing (b14n, campus flight A, 5 Dec: it stood
+                # half turned 35 s with nothing said): the driver steers from here, MANA's
+                # all-round view still holding what would touch or go over an edge
+                self.gave_up_at = s.now
+                self._go(DRIVE, s)
+                return Plan(0.0, 0.0, "drive", False, DRIVE)
             if not done and self.flips >= 2:
                 self.flips, self.backoff_until = 0, s.now + st.backoff_s
+                self.backoffs += 1
                 return Plan(-st.back_mps, 0.0, "drive", False, p)
             if not done:
                 return Plan(0.0, w, "drive", False, p)
