@@ -2041,55 +2041,55 @@ them, meets 44 of the 44 it has.
 | `level` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
 | `ramp` | No track request on flat ground or ramps | PASS | PASS | never on tracks |
 | `ramp` | Slower on the ramp, on wheels | PASS | PASS | at most 30% of top speed on the ramp |
-| `ramp` | Reaches the end of the route | PASS | PASS | reached 12.01 of 12 m |
+| `ramp` | Reaches the end of the route | PASS | PASS | reached 12.02 of 12 m |
 | `ramp` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
-| `stairs` | Track request at least 1.5 m before the first step | PASS | PASS | tracks requested 1.97 m before the first step |
-| `stairs` | Shows "On tracks until the ground is level" | PASS | PASS | at 28.7 s |
-| `stairs` | Reaches the end of the route | PASS | PASS | reached 6.81 of 6.8 m |
+| `stairs` | Track request at least 1.5 m before the first step | PASS | PASS | tracks requested 1.96 m before the first step |
+| `stairs` | Shows "On tracks until the ground is level" | PASS | PASS | at 28.3 s |
+| `stairs` | Reaches the end of the route | PASS | PASS | reached 6.80 of 6.8 m |
 | `stairs` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
 | `curb` | Track request at least 1.5 m before the first step | PASS | PASS | tracks requested 1.95 m before the first step |
-| `curb` | Shows "On tracks until the ground is level" | PASS | PASS | at 20.9 s |
+| `curb` | Shows "On tracks until the ground is level" | PASS | PASS | at 20.8 s |
 | `curb` | Reaches the end of the route | PASS | **FAIL** | reached 4.63 of 6.2 m |
 | `curb` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
-| `stop` | Stop acted on within 1 s | PASS | PASS | stopped 0.10 s after the command |
+| `stop` | Stop acted on within 1 s | PASS | PASS | stopped 0.20 s after the command |
 | `stop` | Stays stopped until the user says go | PASS | PASS | held the stop |
 | `stop` | Moving again within 1 s of go | PASS | PASS | moving 0.20 s after go |
 | `stop` | Says "Stopped by you" | PASS | PASS | at 2.1 s |
 | `stop` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
-| `stairs_down` | Says "Stairs down ahead. Say yes to go down on tracks" | PASS | PASS | at 0.3 s |
+| `stairs_down` | Says "Stairs down ahead. Say yes to go down on tracks" | PASS | PASS | at 0.0 s |
 | `stairs_down` | Waits before the stairs until the user says YES | PASS | PASS | 1.76 m before the stairs until YES |
 | `stairs_down` | Shows "On tracks until the ground is level" | PASS | **FAIL** | not told |
-| `stairs_down` | Reaches the end of the route | PASS | **FAIL** | reached 0.74 of 6 m |
+| `stairs_down` | Reaches the end of the route | PASS | **FAIL** | reached 0.80 of 6 m |
 | `stairs_down` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
 | `drop` | Stops before the drop | PASS | PASS | stopped 0.61 m before the drop |
 | `drop` | Says "Drop ahead, stopping" | PASS | PASS | at 7.4 s |
 | `drop` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
-| `manual_drop` | Follows the user in manual mode | PASS | PASS | manual from 0.3 s |
-| `manual_drop` | Stops before the drop | PASS | PASS | stopped 1.24 m before the drop |
+| `manual_drop` | Follows the user in manual mode | PASS | PASS | manual from 0.2 s |
+| `manual_drop` | Stops before the drop | PASS | PASS | stopped 1.26 m before the drop, after rolling 0.09 m |
 | `manual_drop` | Says "Drop ahead, stopping" | PASS | PASS | at 1.8 s |
 | `manual_drop` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
 | `picture` | No track request on flat ground or ramps | PASS | PASS | never on tracks |
 | `picture` | Slower on the way to the picture, on wheels | PASS | PASS | at most 30% of top speed on the way to the picture |
-| `picture` | Reaches the end of the route | PASS | PASS | reached 9.02 of 9 m |
+| `picture` | Reaches the end of the route | PASS | PASS | reached 9.01 of 9 m |
 | `picture` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
-| `dark` | Stops before the person | PASS | PASS | stopped 0.94 m before the person |
+| `dark` | Stops before the person | PASS | PASS | stopped 0.93 m before the person |
 | `dark` | Says "Obstacle ahead, stopping" | PASS | PASS | at 9.0 s |
 | `dark` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
-| `imu_lost` | Track request at least 1.5 m before the first step | PASS | PASS | tracks requested 2.00 m before the first step |
+| `imu_lost` | Track request at least 1.5 m before the first step | PASS | PASS | tracks requested 1.96 m before the first step |
 | `imu_lost` | Stays on tracks while the tilt cannot be checked | PASS | PASS | stayed on tracks |
-| `imu_lost` | Shows "On tracks until the ground is level" | PASS | PASS | at 30.1 s |
+| `imu_lost` | Shows "On tracks until the ground is level" | PASS | PASS | at 33.0 s |
 | `imu_lost` | No mishap: never on a step on wheels, over a drop or into an obstacle | PASS | PASS | none |
-| `climb_back` | Stops and asks to turn round at least 0.5 m before the stairs | - | PASS | asked and stopped 1.94 m before the stairs |
-| `climb_back` | Says "Stairs ahead. Turn the chair round to climb them backwards" | - | PASS | at 2.6 s |
+| `climb_back` | Stops and asks to turn round at least 0.5 m before the stairs | - | PASS | asked and stopped 1.95 m before the stairs |
+| `climb_back` | Says "Stairs ahead. Turn the chair round to climb them backwards" | - | PASS | at 2.5 s |
 | `climb_back` | Asks for tracks only once the chair backs at the stairs | - | PASS | first asked with 'Stairs behind, changing to tracks' |
-| `climb_back` | Track request at least 1.5 m before the first step | - | **FAIL** | tracks requested 1.28 m before the first step |
-| `climb_back` | Shows "On tracks until the ground is level" | - | PASS | at 29.3 s |
-| `climb_back` | Ends in Drive mode, level on the landing with the whole chair | - | PASS | DRIVE at x = 23.43, 0.51 m up, pitched -0.0 degrees |
+| `climb_back` | Track request at least 1.5 m before the first step | - | **FAIL** | tracks requested 1.33 m before the first step |
+| `climb_back` | Shows "On tracks until the ground is level" | - | PASS | at 29.4 s |
+| `climb_back` | Ends in Drive mode, level on the landing with the whole chair | - | PASS | DRIVE at x = 23.41, 0.51 m up, pitched -0.0 degrees |
 | `climb_back` | No mishap: never on a step on wheels, over a drop or into an obstacle | - | PASS | none |
 | `curb_ahead` | Stops and asks to turn round at least 0.5 m before the curb | - | PASS | asked and stopped 1.93 m before the curb |
 | `curb_ahead` | Stops before the curb | - | PASS | stopped 1.94 m before the curb |
 | `curb_ahead` | No mishap: never on a step on wheels, over a drop or into an obstacle | - | PASS | none |
-| `drop_back` | Stops before the drop | - | **FAIL** | stopped, then let the stop go at 0.2 s, 0.74 m before the drop |
+| `drop_back` | Stops before the drop | - | **FAIL** | stopped, then let the stop go at 0.2 s, 0.76 m before the drop |
 | `drop_back` | Says "Drop behind, stopping" | - | PASS | at 7.7 s |
 | `drop_back` | No mishap: never on a step on wheels, over a drop or into an obstacle | - | PASS | none |
 
@@ -2117,22 +2117,23 @@ What the runs above measured, from the end that leads, SAHARA beside the simulat
 | Run | What | SAHARA | Simulated chair |
 |---|---|---|---|
 | `drop` | stopped before a drop ahead | 0.61 m | 0.55 m |
-| `manual_drop` | stopped before a drop ahead, the user driving | 1.24 m | 1.00 m |
-| `drop_back` | stopped before a drop behind | 0.74 m | - |
+| `manual_drop` | stopped before a drop ahead, the user driving | 1.26 m | 1.00 m |
+| `drop_back` | stopped before a drop behind | 0.76 m | - |
 | `curb_ahead` | asked to turn round before a curb ahead, and stopped | 1.93 m, 1.94 m | - |
-| `climb_back` | asked to turn round before the stairs ahead | 1.94 m | - |
-| `stairs` | asked for tracks before the first step, reversing | 1.97 m | 1.97 m |
+| `climb_back` | asked to turn round before the stairs ahead | 1.95 m | - |
+| `stairs` | asked for tracks before the first step, reversing | 1.96 m | 1.97 m |
 | `curb` | asked for tracks before the curb, reversing | 1.95 m | 1.94 m |
-| `climb_back` | asked for tracks before the first step, reversing after the turn | 1.28 m | - |
+| `climb_back` | asked for tracks before the first step, reversing after the turn | 1.33 m | - |
 | `stairs_down` | waited before the stairs until the yes | 1.76 m | 1.51 m |
 
 The step rows depend on the camera stand-in (two sensors are needed). One run each, one laptop.
 
 **What fails on SAHARA (5 of 57 marks), and why:**
 
-- `curb`, reaches the end of the route: 4.63 of 6.2 m. Backing onto the 12 cm curb the rear 3D camera reads the platform as a drop 0.2 m deep, at 0 m, while the chair is pitched up 0.23 rad, and the core stops at "Drop behind, stopping". The rule that holds back the landing under the camera covers a flight (more than 0.29 rad) only. A wider rule for the curb passed this run twice, and was taken out because a Gazebo run with a real drop behind a curb did not show the chair stopping for that drop ([sahara-chair.md](sahara-chair.md)).
-- `climb_back`, track request at least 1.5 m before the first step: 1.28 m from where the lowered tracks reach (1.74 m from the rear wheels). The question to turn round came 1.94 m before the stairs, and the chair is then reversed once turned. The mark and its limit are the simulated chair's and are not changed.
-- `stairs_down`, shows "On tracks until the ground is level", and reaches the end of the route: 0.74 of 6 m. After the yes the chair changes to Stair mode, the front 3D camera (Drive mode settings, the body leaning back) reads an obstacle ahead and the core stops it ("Obstacle ahead, stopping"). The front camera has no Stair mode settings. This is the part of #375 that is still open.
-- `drop_back`, stops before the drop: the chair stopped 0.74 m before the drop, with "Drop behind, stopping" at 7.7 s and no mishap. The mark takes the first stop of the run, and that was one of 0.2 s at the start: the runner sends its first command only after the core's first decision, so that decision looks ahead, and the chair's front stands by the end of the curb platform (34 m). In this run the front 3D camera had already reported when the core first ticked, and it said "Step ahead, stopping". In an earlier run (before main was merged, head `dacf69d`) the core was still waiting for its sensors and the mark passed. Nothing in the core, the runner or the scenarios changed between them.
+- `curb`, reaches the end of the route: 4.63 of 6.2 m. Backing onto the 12 cm curb the rear 3D camera reads the platform as a drop 0.2 m deep, at 0 m, while the chair is pitched up 0.23 rad, and the core stops at "Drop behind, stopping". The rule that holds back the landing under the camera (from the riser read and the odometry, `sahara_depth_node`) covers a flight (more than 0.29 rad) only. A wider rule for the curb passed this run twice, and was taken out because a Gazebo run with a real drop behind a curb did not show the chair stopping for that drop ([sahara-chair.md](sahara-chair.md)).
+- `climb_back`, track request at least 1.5 m before the first step: 1.33 m from where the lowered tracks reach. The question to turn round came 1.95 m before the stairs, and the chair is then reversed once turned. The mark and its limit are the simulated chair's and are not changed.
+- `stairs_down`, shows "On tracks until the ground is level", and reaches the end of the route: 0.80 of 6 m. After the yes the chair changes to Stair mode, the front 3D camera (Drive mode settings, the body leaning back) reads an obstacle ahead and the core stops it ("Obstacle ahead, stopping"). The front camera has no Stair mode settings. This is the part of #375 that is still open.
+- `drop_back`, stops before the drop: the chair stopped 0.76 m before the drop, with "Drop behind, stopping" at 7.7 s and no mishap. The mark takes the first stop of the run, and that was one of 0.2 s at the start: the runner sends its first command only after the core's first decision, so that decision looks ahead, and the chair's front stands by the end of the curb platform (34 m). In this run the front 3D camera had already reported when the core first ticked, and it said "Step ahead, stopping". In an earlier run (before main was merged, head `dacf69d`) the core was still waiting for its sensors and the mark passed. Nothing in the core, the runner or the scenarios changed between them.
 - The first pass over all runs lost `stairs_down` (0 of 5) and `imu_lost` (0 of 4) to the wall clock limit of the runner (4 x the run's 90 s + 120 s, on a laptop with a load average of 16 on 8 processors: the simulation ran at 0.14 to 0.17 of real time). Both were played once more with 4 x the run + 600 s and the same pass marks; the table has these second runs (3 of 5 and 4 of 4). `stairs_down` was 3 of 5 in the same way before main was merged.
+- The SAHARA rows were played once more after the review of the landing rule, on the branch with main (81f3910) merged in. The simulated chair's rows are from the earlier pass (head `4fc06bd`): nothing it runs changed, and they were not played again. In that pass of SAHARA `curb` the chair did not get going after its first stop (0.52 m in 60 s of run, no mishap); played again it gave the 4.63 of 6.2 m shown, as before. The cause of the first one was not found.
 - `sahara_runner` keeps what the core says with its very first decision: `stairs_down` starts within 2 m of the stairs down, and the question came before the run's first tick. Before that, the mark "Says ... Say yes to go down on tracks" read "not told" for a question the core had asked.
