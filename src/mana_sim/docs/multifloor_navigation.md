@@ -61,9 +61,20 @@ within 0.45 m of for 3 s is finished by go_to the same way (round, straight, rou
 that lies nearer a wall than MANA lets the chair go (the lift's, 0.4 m before its door; a room's,
 a metre before its furniture) is reached as near as MANA allows.
 
+So is turning at the start: a chair facing more than 0.6 rad away from its way is turned on
+the spot before Nav2 gets the goal. Left to Nav2, a chair facing east with the stairwell to the
+west was swung round forwards, nose to the corridor's wall, where MANA stopped it. A turn that
+MANA's gate holds for 3 s (a corner of the chair would touch something beside it) is made the
+other way round.
+
 Nav2 left standing with MANA holding the chair (it had swung the chair at the corridor's far
 wall on its way round a bottle on the floor) is helped the same way: after 6 s go_to turns the
-chair towards the next point of its route and gives Nav2 the goal again. Nav2's costmaps keep
+chair towards the next point of its route and gives Nav2 the goal again. A goal that fails
+while MANA holds the chair off its way is treated alike: that stop is not over by waiting.
+
+go_to's own short moves are not insisted on. MANA stops a chair for what is ahead of it and,
+backing, for what is behind it; a short move it holds for 3 s ends there, as near as MANA lets
+the chair go. Nav2's costmaps keep
 it as clear of things as MANA slows for: half the lethal cost 0.67 m from the chair's centre
 line (MANA slows for a thing within 0.25 m of its side), nothing past 1.2 m.
 
@@ -78,12 +89,16 @@ the opening in the wall ahead (its middle, its width, the chair's turn from squa
 wall) and the chair takes its place across the door from that. The localisation had the chair
 0.37 m beside the stairwell door's axis, and MANA held it before the door's post. Where no
 opening is found (the door's leaf hides the wall from inside a room) the chair goes by the
-place it has.
+place it has. Only what the chair is off across the door's line is made up: it does not back
+for a place it is already past, nor step at a slant towards the door's wall (MANA held both).
 
 **The localisation** (AMCL on the level's map) is within 0.1 m while Nav2 drives (measured
 against Gazebo's pose). It lags a turn on the spot: 0.2 m and 0.16 rad out after one, 1.2 m
 after three. So go_to makes its own short moves by odometry from where the localisation had
-the chair before them, and afterwards tells the localisation where they left it.
+the chair before them, and afterwards tells the localisation where they left it. Nav2 gets its
+next goal only once the localisation agrees with the place told (within 0.3 m, up to 10 s):
+inside the stairwell it had the chair 5.6 m away, was still there 0.8 s after it was told, and
+Nav2's planner, which starts from where the localisation has the chair, said "Start occupied".
 
 **The lift** (Gazebo's Elevator; it has no door sensors, its door shuts on whatever is in it):
 
@@ -93,13 +108,18 @@ the chair before them, and afterwards tells the localisation where they left it.
    open.
 2. Call the lift. Wait until the lidar has seen the door shut and then open with the way clear
    through to the cabin's back wall. A door found open is not trusted: it may shut at any moment.
+   It is the door that is watched (`scan_checks.sees_past`: open when the lidar sees past the
+   door's plane into the cabin), so somebody standing in an open doorway is not taken for a
+   shut door, and the door's 12 s count from when it was seen to open.
 3. Straight in, by the time the door has left (it stays open 12 s; `open_s`): not into the
-   doorway without time for all of it twice over; on while backing out would still be in time;
+   doorway without time for all of it and a second more, at the pace of the last second (MANA
+   slows the chair between the jambs); on while backing out would still be in time;
    held by MANA in the doorway for 1.5 s, out again; at the last moment to back out, out unless
    MANA lets the chair go and the way on takes less than half the time left. Past that moment a
    hold of MANA's can leave the chair in the doorway: only door sensors would help. A passage
-   given up is backed straight out of and the lift called again; three tries, then the lift
-   counts as blocked.
+   given up before the doorway leaves the chair where it stands (MANA holds a chair backing
+   towards the corridor's wall); one given up in it is backed out of, just clear of the door.
+   The lift is called again from there; three tries, then the lift counts as blocked.
 4. Ask for the level, turn round in the cabin while the door shuts and the lift goes.
 5. On arrival the level's map is loaded and AMCL told where the chair is. Out, nose first, when
    the door is open and the way out clear; not through in time: back into the cabin, ask for the
@@ -116,10 +136,16 @@ landing):
    its question before stairs down hold as ever. The speed matters because MANA's stop
    distance grows with the speed it allows: 1.47 m from the nose at the user's full speed,
    more than a landing 2.5 m deep leaves, 0.94 m at the lowest. On landings the chair finds
-   itself from the stairwell's walls with the lidar (Nav2 has no map of a half landing), turns
-   about the landing's middle and goes across rear first: a flight's line is 0.9 m from the
-   side wall, nearer than MANA lets the nose go, and a backing chair it lets as near as its
-   footprint check does.
+   itself from the stairwell's walls with the lidar (Nav2 has no map of a half landing): across
+   the stairwell and its heading from the side walls, along it from an end wall where one is in
+   the lidar's sight (it looks ahead, 240 degrees: nose to a flight none is), else by odometry.
+   It turns about the landing's middle and goes across rear first. **That move was written for
+   a core that looked ahead only and does not work with the core as it is now** (5 Dec): MANA
+   holds a backing chair for what is behind it too (0.96 m off at the lowest speed, by its
+   settings), and on a
+   landing 2.5 m deep with the flight's line 0.9 m from the side wall no move onto the line is
+   left. It waits for MANA's rule for coming close to walls at a crawl. No flight has been
+   taken through go_to with MANA in Gazebo yet.
 2. Up a flight: onto the flight's line, nose to it, MANA's own choice given back (`AUTOMATIC`),
    and slowly forward, no nearer than 0.45 m. MANA says "Stairs ahead, changing to tracks" and
    its gate takes the flight (round, back to the first riser, tracks, up, wheels 0.8 m past the
