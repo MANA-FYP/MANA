@@ -306,3 +306,28 @@ def test_the_all_round_view_changes_nothing_when_far_or_without_a_bearing():
     assert close_side(1.0, 1.0, (0.5, 0.5), 0.9, math.nan) == (1.0, 1.0, (0.5, 0.5))
     assert close_side(1.0, 1.0, (0.5, 0.5), 0.9, 0.0) == (1.0, 1.0, (0.5, 0.5))
     assert close_side(1.0, 1.0, (0.5, 0.5), math.nan, 0.3) == (1.0, 1.0, (0.5, 0.5))
+
+
+def test_no_go_ahead_when_no_side_was_ever_said():
+    """Game, campus5, cross_r3 (5 Dec, 375.5 s): "Narrow passage, slowing down" went out; the
+    corridors read a side, then the other, while that line was being said, and both lines were
+    dropped as the way cleared, unsaid; "Way clear, go ahead." followed with no side ever said.
+    Only the first line's being dropped was checked."""
+    narrow = "Narrow passage, slowing down"
+    q, g = MessageQueue(), SteerGuide()
+    q.push(Message(narrow, Priority.WARNING, True, 375.52), 375.52)
+    assert q.release(375.52).text == narrow  # 29 characters: said until 377.6
+    heard, t = [], 375.6
+    while t < 378.5:
+        if t < 376.3:
+            frame = (inf, 1.5, 1.0)  # left open
+        elif t < 377.2:
+            frame = (1.0, 1.5, inf)  # then right open
+        else:
+            frame = (inf, inf, inf)  # clear
+        if m := g.on_frame(*frame, t, q):
+            q.push(m, t)
+        if out := q.release(t):
+            heard.append(out.text)
+        t = round(t + HZ, 2)
+    assert GO_AHEAD not in heard

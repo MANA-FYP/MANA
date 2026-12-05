@@ -236,9 +236,20 @@ class SteerGuide:
         if queue is not None:
             dropped = [m for m in queue.waiting if m.kind == NOTICE and _ours(m.text)]
             queue.waiting = [m for m in queue.waiting if m not in dropped or m.text == text]
-            if text == GO_AHEAD and any(m.stamp == self._first_at for m in dropped):
-                text = None  # the side was never said: nothing to go ahead from
+            if text == GO_AHEAD and not self._side_heard(queue):
+                text = None  # no side of this way round was said: nothing to go ahead from
         return self._tell(text, now, ahead) if text else None
+
+    def _side_heard(self, queue: MessageQueue) -> bool:
+        """The last of this guide's lines that went out is a side, said on this way round. Only
+        the first line's being dropped was checked: a side that changed while its line waited
+        behind "Narrow passage, slowing down" dropped the first, then the second, and "Way clear,
+        go ahead." followed with no side ever said (game, campus5, cross_r3, 5 Dec)."""
+        ours = [(at, text) for text, at in queue.said_at.items() if _ours(text)]
+        if not ours:
+            return False
+        at, text = max(ours)
+        return text != GO_AHEAD and at >= self._first_at
 
     def _tell(self, text: str, now: float, ahead: float = math.inf) -> Message:
         self._told_at, self._told_ahead = now, ahead

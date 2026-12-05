@@ -61,6 +61,8 @@ STEER_SAYS = frozenset({"Obstacle ahead, slowing down"})
 # ahead_name: another sensor's report this close to a low thing's (or nearer) is the same thing,
 # standing taller than the floor
 FLOOR_NAME_M = 0.3
+# the slow-down line waits this long at most for a side about to be told (tick's hold)
+STEER_HOLD_S = 0.5
 # the parts of the Mount that differ behind the device (rear_sensors)
 REAR_MOUNT = ("front_wheels_m", "front_tracks_m", "camera_m", "depth_camera_m", "lidar_m")
 # rear_sensors: with nothing asked after this long, say so: a wrong remap leaves the rear unread
@@ -109,6 +111,7 @@ class CoreNode(Node):
         else:
             self.monitor = Monitor(limits, mount)
         self.last_reason = None
+        self.held_since = None  # when the slow-down line began to wait for a side (tick)
         path = self.declare_parameter("report_log", "").value
         self.report_log = open(path, "w", buffering=1) if path else None  # noqa: SIM115
         if self.report_log:
@@ -445,6 +448,14 @@ class CoreNode(Node):
         # a side about to be told (seen, not yet confirmed): the slow-down line waits a tick or
         # two, so the side is said first and not queued behind it (2 of 15 automatic runs, #359)
         hold = dec.reason in STEER_SAYS and not side and self.steer.pending(seconds)
+        # a tick or two, not more: with the corridors flickering between a side and clear, the
+        # side was "about to be told" for 2 s and "Obstacle ahead, slowing down" was never said
+        # while the decision showed it (game, campus5, cross_r3, 5 Dec)
+        if hold and dec.reason != self.last_reason:
+            self.held_since = self.held_since if self.held_since is not None else seconds
+            hold = seconds - self.held_since < STEER_HOLD_S
+        else:
+            self.held_since = None
         if dec.reason != self.last_reason and not hold:
             speak = dec.priority >= d.Priority.WARNING
             if not (side and dec.reason in STEER_SAYS):  # the steer line says it (on_way)

@@ -467,3 +467,42 @@ def test_going_round_at_the_slow_speed_says_why_not_level_ground(ros):
         r.speed_limit == pytest.approx(0.3) and r.reason == "Obstacle ahead, slowing down"
         for r in going_round
     )
+
+
+def test_the_slow_down_line_waits_for_a_side_only_a_moment(ros):
+    """Game, campus5, cross_r3 (5 Dec, 375.6 s): the decision went to "Obstacle ahead, slowing
+    down" and was not said in the 2.2 s it showed it. The line waits for a side about to be told
+    (steer.pending, so the side is said first) only STEER_HOLD_S: here a side stays about to be
+    told and is never told, as with corridors that keep changing their side."""
+    from mana_msgs.msg import ObstacleReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    core.steer.pending = lambda now: True  # a side about to be told, never told
+    messages, drives = [], []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    probe.create_subscription(DriveRequest, "drive_request", drives.append, 10)
+    ground = probe.create_publisher(GroundReport, "ground", 10)
+    seen = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    slow = "Obstacle ahead, slowing down"
+    end, slowed_at, said_at = time.monotonic() + 4.0, None, None
+    while time.monotonic() < end and said_at is None:
+        stamp = core.get_clock().now().to_msg()
+        for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA):
+            flat = GroundReport(source=source, ground=GroundReport.FLAT, trust=0.9)
+            flat.header.stamp = stamp
+            ground.publish(flat)
+        o = ObstacleReport(source=ObstacleReport.LIDAR, distance_m=1.8, trust=0.9)
+        o.header.stamp = stamp
+        seen.publish(o)
+        executor.spin_once(timeout_sec=0.05)
+        if slowed_at is None and any(r.reason == slow for r in drives):
+            slowed_at = time.monotonic()
+        if said_at is None and any(m.text == slow for m in messages):
+            said_at = time.monotonic()
+    for node in (core, probe):
+        node.destroy_node()
+    assert slowed_at is not None, "the decision never slowed for the obstacle"
+    assert said_at is not None and said_at - slowed_at < 1.5

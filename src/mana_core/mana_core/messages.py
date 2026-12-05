@@ -73,6 +73,7 @@ class MessageQueue:
         self._last_urgent_at = -math.inf  # when an URGENT message went out last
         self._last_priority = Priority.INFO  # of the message that went out last
         self._last_text = ""  # and its text
+        self.said_at: dict[str, float] = {}  # text -> when it last went out
 
     def _clock(self, now: float) -> None:
         if now < self._now:
@@ -179,6 +180,7 @@ class MessageQueue:
             spoken_s = len(best.text) / self.chars_per_s if best.speak else 0.0
             self._free_at = now + max(self.gap_s, spoken_s)
             self._said[best.kind] = (best.text, now)
+            self.said_at[best.text] = now
             self._last_priority, self._last_text = best.priority, best.text
             if best.priority == Priority.URGENT:
                 self._last_urgent_at = now
