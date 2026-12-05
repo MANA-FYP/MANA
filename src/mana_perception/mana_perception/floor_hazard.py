@@ -156,6 +156,16 @@ def spans(y, settings: Settings = DEFAULTS) -> bool:
     )
 
 
+def label(spanning: bool, way) -> str:
+    """ACROSS ("no way round") for a low thing across the whole corridor only when no move gets
+    round it and every move looked at went into a corridor seen blocked; else LABEL. A 1.6 m cable
+    1.1 m ahead on an open plaza filled the SAHARA chair's view, the moves past its ends went into
+    floor the standing chair could not see, and the chair said "no way round" with paving clear for
+    metres either side (Gazebo, campus5 game, 5 Dec). way: structure.lanes() of the same frame."""
+    no_move = not (way.left_shift_m or way.right_shift_m)
+    return ACROSS if spanning and no_move and not way.round_unseen else LABEL
+
+
 def hits(
     depth: np.ndarray,
     cam: Camera,

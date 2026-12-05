@@ -142,14 +142,35 @@ TIP_SLOW = "Tilting, slowing down"
 NARROW_PASSAGE = "narrow passage"
 # a return alongside the device, between its back and its front, within a hand of its side (a
 # person the device is passing): only SURROUND sees there. It slows the device and never stops it,
-# as a narrow passage does; what would be touched is the adapter's to hold (robot_gate.swept)
-BESIDE = "close beside"
-PASSING = (NARROW_PASSAGE, BESIDE)  # beside the path: slow for, never stop
+# as a narrow passage does; what would be touched is the adapter's to hold (mana_sim surround.hold).
+# Not BESIDE below, which is in the way of a turn and stops the device
+CLOSE_BESIDE = "close beside"
+PASSING = (NARROW_PASSAGE, CLOSE_BESIDE)  # beside the path: slow for, never stop
+BESIDE_SLOW = "Something close beside, slowing down"
+PASSAGE_SLOW = "Narrow passage, slowing down"
 DROP_REASONS = (
     "Stairs down ahead, stopping",
     "Drop ahead, stopping: ground sensors not available",
     "Drop ahead, stopping",
 )
+# the labels of an obstacle the device would meet turning or reversing, or of a person walking into
+# its side: it stops the device as any obstacle does, and the stop also holds the turn on the spot
+# and the reverse a host allows after a stop (DriveRequest.still). The simulated chair's two lidars
+# see all round it (mana_sim allround.py): a person who walked at its side was not seen (#390)
+BESIDE = "beside"
+BEHIND = "behind"
+STILL_LABELS = (BESIDE, BEHIND)
+STILL_REASONS = ("Obstacle beside, stopping", "Obstacle behind, stopping")
+
+
+def obstacle_key(report) -> object:
+    """Where a core keeps an obstacle report: the latest of each source, and a source's beside or
+    behind report apart from its report ahead. Kept together, a thing close ahead replaced a person
+    behind in the one report, and the reverse into them was allowed (review of #395). A sender
+    clears its beside or behind report with one at an infinite distance."""
+    return (report.source, "still") if report.label in STILL_LABELS else report.source
+
+
 _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
@@ -660,9 +681,11 @@ class DecisionCore:
         return self.travelled_m + self.mount.sensor_m(source) + own
 
     def on_obstacle(self, report: ObstacleReport) -> None:
-        if self._newer(self.obstacles.get(report.source), report) and self.mount.top_mps > 0:
-            self._track(report)
-        self._keep(self.obstacles, report.source, self._from_front(report, body=True))
+        key = obstacle_key(report)
+        if key == report.source and self._newer(self.obstacles.get(key), report):
+            if self.mount.top_mps > 0:
+                self._track(report)
+        self._keep(self.obstacles, key, self._from_front(report, body=True))
 
     def _track(self, report: ObstacleReport) -> None:
         """Where the obstacle is along the way, as the distance from its sensor (fixed on the
@@ -716,8 +739,8 @@ class DecisionCore:
         speed limit. Not the lidar's, at a step up the 3D camera sees: that is the step. Not a
         narrow passage's (NARROW_PASSAGE), unless passage: that is beside the path, to slow for."""
         return any(
-            r.distance_m <= distance_m + self._approach_m(source, speed_limit)
-            for source, r in self.obstacles.items()
+            r.distance_m <= distance_m + self._approach_m(key, speed_limit)
+            for key, r in self.obstacles.items()
             if self._ok(r) and (passage or r.label not in PASSING) and not self._lidar_on_steps(r)
         )
 
@@ -729,7 +752,11 @@ class DecisionCore:
         too, while the 3D camera read the flight as stairs (readiness review). What is really on
         the stairs, a person, the 3D camera's structure reading still reports as an obstacle;
         an obstacle of the lidar's nearer than the step still stops."""
-        if report.source != Source.LIDAR or not math.isfinite(report.distance_m):
+        if (
+            report.source != Source.LIDAR
+            or not math.isfinite(report.distance_m)
+            or report.label in STILL_LABELS  # beside or behind: never the steps ahead
+        ):
             return False
         if self._descending():  # pitched nose down on a flight, the plane meets the steps below
             pitch, h = self.motion.pitch_rad, self.mount.lidar_height_m
@@ -849,6 +876,13 @@ class DecisionCore:
             self.step_seen_at = self.slip_seen_at = -math.inf
             self._fault_open.clear()
         self._seen_at.update({name: now for name, s in seen.items() if s})
+        if any(
+            self._ok(r)
+            and r.label in STILL_LABELS
+            and r.distance_m <= self.obstacle_stop_m() + past["obstacle"]
+            for r in self.obstacles.values()
+        ):
+            self._seen_at["still"] = now  # still(): held for hold_s, as the stop is
         self._hold_drive_faults()
         self._update_latch(seen)
         if any(
@@ -1186,9 +1220,9 @@ class DecisionCore:
         """Stairs down that stop the device are called stairs, not a drop, when no sensor sees a
         drop: in Gazebo, the 3D camera alone read the campus flight as stairs down, step 0.17 m,
         and the user heard "Drop ahead" at the top of a staircase they could see.
-        Kept while the stop holds: at a 0.2 m ledge, turning on the spot, the 3D camera's reading
-        went from a drop to stairs down and back several times a second, and so did the reason
-        (Gazebo, mws2, 4 Dec)."""
+        A drop is kept while the stop holds: at a 0.2 m ledge, turning on the spot, the 3D camera's
+        reading went from a drop to stairs down and back several times a second, and so did the
+        reason (Gazebo, mws2, 4 Dec). Stairs down are never kept against a drop."""
         kinds = {r.ground for r in self.ground.values() if self._ok(r)}  # as the sensors said
         if Ground.STAIRS_DOWN in kinds and Ground.DROP not in kinds:
             fresh = DROP_REASONS[0]
@@ -1196,9 +1230,10 @@ class DecisionCore:
             return DROP_REASONS[1]  # the sensors that saw it are gone: said as it happens
         else:
             fresh = DROP_REASONS[2]
-        last = self.decision.reason
-        if self._was_stop and last in (DROP_REASONS[0], DROP_REASONS[2]):
-            return last  # not flipped between stairs down and a drop while the stop holds
+        if self._was_stop and self.decision.reason == DROP_REASONS[2]:
+            # a drop is not taken back for stairs down while the stop holds; stairs down always
+            # give way to a drop (komail0's review of #371: a drop must not be called stairs)
+            return DROP_REASONS[2]
         return fresh
 
     def _lone_step_at_edge(self, edge_m: float | None = None) -> bool:
@@ -1376,6 +1411,25 @@ class DecisionCore:
             or name in self._edge
             or self.now - self._seen_at.get(name, -math.inf) < self.limits.hold_s
         )
+
+    def still(self) -> bool:
+        """The device stops for something beside or behind it (STILL_LABELS), seen within hold_s:
+        the host is to stand still, without the turn on the spot or the reverse it allows after
+        other stops, which would swing a corner or back the device into it."""
+        return self.decision.stop and self._still_seen()
+
+    def _still_seen(self) -> bool:
+        at = self._seen_at.get("still", -math.inf)
+        return 0.0 <= self.now - at < self.limits.hold_s
+
+    def _obstacle_reason(self) -> str:
+        if not self._still_seen():
+            return "Obstacle ahead, stopping"
+        stop = self.obstacle_stop_m() + self.limits.release_m
+        near = {r.label for r in self.obstacles.values() if self._ok(r) and r.distance_m <= stop}
+        if not near & set(STILL_LABELS) and self.decision.reason in STILL_REASONS:
+            return self.decision.reason  # held after its report went: said as it was
+        return STILL_REASONS[1] if BEHIND in near else STILL_REASONS[0]
 
     def _position_lost(self) -> bool:
         """A position module reports, but neither GPS nor the lidar map has a recent, trusted
@@ -1567,10 +1621,8 @@ class DecisionCore:
         if self._obstacle_within(lim.obstacle_slow_m, 1.0):
             return "Obstacle ahead, slowing down"
         if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
-            beside = any(r.label == BESIDE for r in self.obstacles.values() if self._ok(r))
-            return (
-                "Something close beside, slowing down" if beside else "Narrow passage, slowing down"
-            )
+            beside = any(r.label == CLOSE_BESIDE for r in self.obstacles.values() if self._ok(r))
+            return BESIDE_SLOW if beside else PASSAGE_SLOW
         near = [
             r for r in self._grounds() if not r.distance_m > lim.step_m
         ]  # unknown distance counts
@@ -1715,7 +1767,7 @@ class DecisionCore:
                 branch(
                     "obstacle",
                     lambda: self._held("obstacle"),
-                    lambda: self._stop("Obstacle ahead, stopping"),
+                    lambda: self._stop(self._obstacle_reason()),
                 ),
                 branch(  # above manual too: a driving command does not roll onto it
                     "lone step",

@@ -1,0 +1,230 @@
+"""ROS 2 node: MANA on the SAHARA wheelchair (mana_sim.sahara).
+
+- drive_request (the core) -> sahara/mode: WHEELS is "drive", TRACKS is "stair", sent once the
+  chair is reversing against the step on a request decided for reversing (behind) that asks for
+  no stop. A request for tracks decided for forward is for SAHARA only the way down after the
+  user's yes (sahara.DOWN_REASON); any other is not passed to the mode map. With drive false (the
+  default) it sends nothing else to the chair: it neither drives nor stops it.
+- With drive true it is also SAHARA's host (sahara.SaharaHost, issue #375): drive_request ->
+  sahara/cmd_vel, which sahara_controller must be remapped to follow. With follow_driver true it
+  follows cmd_vel from whoever drives, capped by MANA. Without it, it reverses at MANA's speed
+  limit, since SAHARA climbs backwards, and says so on cmd_vel, from which the core knows which
+  way to look.
+- sahara/imu and joint_states -> motion, for the core: the slope the chair is on, without the lean
+  of Stair mode. And front/motion and rear/motion, for the two depth nodes: the pitch of the body
+  the cameras are fixed to, mirrored for the one looking back.
+- rear/ground and rear/obstacle, from the readers that look behind (a second depth_node, and the
+  rear camera's classifier) -> ground and obstacle, marked behind, as the core reads them while
+  the chair reverses. The rear 3D camera's only in Drive mode (sahara.rear_depth_reads).
+- scan (the front lidar) -> obstacle, read as the simulated chair's (sensors_node, converters),
+  only while the body is level.
+
+All topic names are relative, so a namespace moves them.
+
+Parameters:
+  mounts         config/sahara_mounts.yaml (default: the one installed with mana_sim)
+  drive          true: drive the chair as MANA's host (default false)
+  follow_driver  with drive: follow cmd_vel; false (default): reverse at MANA's speed limit
+  mode_map       true (default): the core's mode requests as SAHARA's modes (ModeMap) on
+                 sahara/mode. false: another node sends sahara/mode (sahara_gate's flight in
+                 launch/sahara_campus.launch.py) and the host takes the chair's mode from it
+"""
+
+import math
+import os
+
+import rclpy
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import Twist, Vector3
+from mana_core.decision import NARROW_PASSAGE, Mode
+from nav_msgs.msg import Odometry
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from sensor_msgs.msg import Imu, JointState, LaserScan
+from std_msgs.msg import String
+
+from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleReport
+from mana_sim import converters as conv
+from mana_sim import sahara
+
+FRESH_S = 0.5  # a drive request or a command older than this is not acted on
+
+
+class SaharaNode(Node):
+    def __init__(self, **kwargs):
+        super().__init__("mana_sahara", **kwargs)
+        default = os.path.join(
+            get_package_share_directory("mana_sim"), "config", "sahara_mounts.yaml"
+        )
+        config = sahara.load(self.declare_parameter("mounts", default).value)
+        chair = config["chair"]
+        self.lean = chair["stair_lean_rad"]
+        self.lidar_half_m = chair["width_m"] / 2.0 + 0.05  # as sensors_node: a clearance each side
+        self.map = sahara.ModeMap()
+        self.mode_map = self.declare_parameter("mode_map", True).value
+        self.sent_mode = sahara.DRIVE  # what sahara/mode last said, from whichever node
+        self.share = 0.0  # of Stair mode, from the rear arm
+        self.slope = 0.0
+        self.speed = 0.0
+        self.tilt: tuple[float, float, float] | None = None  # the body's (pitch, roll, time)
+        self.request: tuple[int | None, bool, float, str] | None = None  # mode, stop, when, reason
+        self.command: tuple[float, float] = (0.0, 0.0)  # forward speed commanded, when
+        self.host = sahara.SaharaHost() if self.declare_parameter("drive", False).value else None
+        self.follow_driver = self.declare_parameter("follow_driver", False).value
+        self.asked: tuple[float, float] | None = None  # forward, turn from whoever drives
+        self.asked_at = 0.0
+        self.decided: tuple[int, bool, float, bool, str] | None = None  # the last drive request
+        self.decided_at = 0.0
+
+        self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
+        self.create_subscription(String, "sahara/mode", self.on_mode, 10)
+        self.motion = self.create_publisher(MotionReport, "motion", 10)
+        self.front = self.create_publisher(MotionReport, "front/motion", 10)
+        self.rear = self.create_publisher(MotionReport, "rear/motion", 10)
+        self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
+        self.ground = self.create_publisher(GroundReport, "ground", 10)
+        self.create_subscription(GroundReport, "rear/ground", self.on_rear_ground, 10)
+        self.create_subscription(ObstacleReport, "rear/obstacle", self.on_rear_obstacle, 10)
+        self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
+        if self.host is None:  # whoever drives the chair: what is commanded
+            self.create_subscription(Twist, "cmd_vel", self.on_command, 10)
+        else:
+            self.out = self.create_publisher(Twist, "sahara/cmd_vel", 10)
+            if self.follow_driver:
+                self.create_subscription(Twist, "cmd_vel", self.on_driver, 10)
+            else:  # the way the chair is driven, for the core
+                self.wish = self.create_publisher(Twist, "cmd_vel", 10)
+        self.create_subscription(Odometry, "odom", self.on_odom, 10)
+        self.create_subscription(JointState, "joint_states", self.on_joints, 10)
+        self.create_subscription(Imu, "sahara/imu", self.on_imu, 10)
+        self.create_subscription(LaserScan, "scan", self.on_scan, 10)
+        self.create_timer(0.05, self.tick)
+
+    def now(self) -> float:
+        return self.get_clock().now().nanoseconds / 1e9
+
+    def on_request(self, m: DriveRequest) -> None:
+        mode = int(m.mode)
+        # SAHARA climbs backwards: a request for tracks decided for forward is not one to change
+        # for, but for the way down after the user's yes, which is taken forward
+        if mode == Mode.TRACKS and not m.behind and m.reason != sahara.DOWN_REASON:
+            mode = None
+        self.request = (mode, bool(m.stop), self.now(), m.reason)
+        self.decided = (int(m.mode), bool(m.stop), float(m.speed_limit), bool(m.behind), m.reason)
+        self.decided_at = self.now()
+
+    def on_mode(self, m: String) -> None:
+        if m.data in (sahara.DRIVE, sahara.STAIR):
+            self.sent_mode = m.data
+
+    def chair(self) -> str:
+        """The mode SAHARA was told: the mode map's, or with mode_map false what was sent."""
+        return self.map.mode if self.mode_map else self.sent_mode
+
+    def on_command(self, m: Twist) -> None:
+        self.command = (float(m.linear.x), self.now())
+
+    def on_driver(self, m: Twist) -> None:
+        self.asked, self.asked_at = (float(m.linear.x), float(m.angular.z)), self.now()
+
+    def drive(self, now: float) -> None:
+        """MANA's request, as the command sahara_controller follows."""
+        if not self.follow_driver:
+            self.asked, self.asked_at = (-sahara.WHEELS_TOP, 0.0), now
+            self.wish.publish(Twist(linear=Vector3(x=-sahara.WHEELS_TOP)))
+        forward, turn = self.host.drive(
+            self.decided,
+            self.decided_at,
+            now,
+            self.chair(),
+            self.share,
+            self.asked,
+            self.asked_at,
+            self.slope if conv.fresh_tilt(self.tilt, now)[0] is not None else math.nan,
+            self.speed,
+        )
+        self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
+        self.command = (forward, now)
+
+    def on_odom(self, m: Odometry) -> None:
+        self.speed = float(m.twist.twist.linear.x)
+
+    def on_joints(self, m: JointState) -> None:
+        if "rear_arm_left_joint" in m.name:
+            self.share = sahara.climb_share(m.position[list(m.name).index("rear_arm_left_joint")])
+
+    def behind(self, m, to) -> None:
+        """A report from a reader that looks behind the chair, passed on as one."""
+        if m.source == m.DEPTH_CAMERA and not sahara.rear_depth_reads(self.share):
+            return
+        m.behind = True
+        to.publish(m)
+
+    def on_rear_ground(self, m: GroundReport) -> None:
+        self.behind(m, self.ground)
+
+    def on_rear_obstacle(self, m: ObstacleReport) -> None:
+        self.behind(m, self.obstacle)
+
+    def on_imu(self, m: Imu) -> None:
+        q = m.orientation
+        pitch, roll = conv.tilt(q.x, q.y, q.z, q.w)
+        self.tilt = (pitch, roll, self.now())
+        self.slope = sahara.ground_pitch(pitch, self.share, self.lean)
+        slope_trust = 0.0 if sahara.arms_moving(self.share) else 1.0
+        for pub, trust, p, r in (
+            (self.motion, slope_trust, self.slope, roll),
+            (self.front, 1.0, pitch, roll),
+            (self.rear, 1.0, -pitch, -roll),
+        ):
+            out = MotionReport(trust=trust, pitch_rad=p, roll_rad=r)
+            out.header.stamp, out.header.frame_id = m.header.stamp, "base_link"
+            pub.publish(out)
+
+    def on_scan(self, m: LaserScan) -> None:
+        if not conv.scan_is_level(*conv.fresh_tilt(self.tilt, self.now()), 0.17):
+            return
+        found = conv.nearest_in_path(
+            list(m.ranges),
+            m.angle_min,
+            m.angle_increment,
+            0.6,
+            4.0,
+            m.range_min,
+            self.lidar_half_m,
+            0.25,
+        )
+        if found is None:
+            return
+        r = ObstacleReport(trust=0.9, source=ObstacleReport.LIDAR)
+        r.header = m.header
+        r.distance_m, r.bearing_rad, passage = found
+        r.label = NARROW_PASSAGE if passage else ""
+        self.obstacle.publish(r)
+
+    def tick(self) -> None:
+        now = self.now()
+        request, stop, reason = None, False, ""
+        if self.request is not None and 0.0 <= now - self.request[2] <= FRESH_S:
+            request, stop, _at, reason = self.request
+        command = self.command[0] if 0.0 <= now - self.command[1] <= FRESH_S else 0.0
+        send = None
+        if self.mode_map:
+            send = self.map.update(now, request, command, self.speed, self.slope, stop, reason)
+        if send:
+            self.get_logger().info(f"t={now:.2f} sahara/mode {send} (slope {self.slope:.2f} rad)")
+            self.mode_pub.publish(String(data=send))
+        if self.host is not None:  # after the mode: a change holds the chair from this tick on
+            self.drive(now)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = SaharaNode()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()

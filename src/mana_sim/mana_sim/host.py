@@ -14,7 +14,8 @@ With no driver, the chair drives straight at the speed limit, as the scripted sc
 driver (the supervisor's keyboard, or the autopilot), the driver steers and sets the speed, and the
 drive request caps it: never faster forward than the speed limit, always in MANA's mode, and after a
 stop only turning on the spot or reversing slowly, so the chair can move away from what stopped it
-(docs/decisions.md, D3).
+(docs/decisions.md, D3); not when the request says still, for something beside or behind the chair
+that the turn or the reverse would meet.
 
 A change of mode first stops the chair and moves the slides; the new set drives once they are done.
 A request that changes back before the slides have finished is followed at once.
@@ -48,6 +49,11 @@ class HostCommand:
 
 
 class Host:
+    # this chair's; a host of another chair has its own (mana_sim.sahara.SaharaHost)
+    top_speed = TOP_SPEED
+    switch_s = SWITCH_S
+    reverse_max = REVERSE_MAX
+
     def __init__(self, mode: int = WHEELS):
         self.mode = mode  # the undercarriage that is down (or going down)
         self._switching_until: float | None = None
@@ -62,14 +68,15 @@ class Host:
         speed_limit: float,
         now: float,
         driver: tuple[float, float] | None = None,
+        still: bool = False,
     ) -> HostCommand:
         """driver is (forward m/s, turn rad/s) from whoever drives, or None to drive straight at
-        the speed limit."""
+        the speed limit. still, with stop: no turn and no reverse either."""
         if mode not in (WHEELS, TRACKS):
             return self.halt()  # a mode this host does not have: stand still, change nothing
         if mode != self.mode:
             self.mode = mode
-            self._switching_until = now + SWITCH_S
+            self._switching_until = now + self.switch_s
         switching = self._switching_until is not None and now < self._switching_until
         if not switching:
             self._switching_until = None
@@ -79,12 +86,15 @@ class Host:
         if switching:
             speed = turn = 0.0  # the slides are moving
         elif driver is None:
-            speed, turn = (0.0 if stop else limit * TOP_SPEED), 0.0
+            speed, turn = (0.0 if stop else limit * self.top_speed), 0.0
         else:
             forward, turn = (v if math.isfinite(v) else 0.0 for v in driver)
-            top = 0.0 if stop else limit * TOP_SPEED  # after a stop: back off or turn, no forward
-            speed = max(-REVERSE_MAX, min(forward, top))
+            # after a stop: back off or turn, no forward
+            top = 0.0 if stop else limit * self.top_speed
+            speed = max(-self.reverse_max, min(forward, top))
             turn = max(-TURN_MAX, min(turn, TURN_MAX))
+            if stop and still:
+                speed = turn = 0.0
         on_wheels = self.mode == WHEELS
         return HostCommand(
             wheel_lift,
@@ -104,6 +114,7 @@ class Host:
         driver: tuple[float, float] | None = None,
         driver_at: float = -math.inf,
         follow_driver: bool = False,
+        still: bool = False,
     ) -> HostCommand:
         """The command for this moment. request is (mode, stop, speed_limit) of the last drive
         request, or None; received_at is when it arrived. An old request is never replayed: after
@@ -121,7 +132,7 @@ class Host:
             )
         else:
             driver = None
-        return self.update(int(mode), bool(stop), float(speed_limit), now, driver)
+        return self.update(int(mode), bool(stop), float(speed_limit), now, driver, still)
 
     def halt(self) -> HostCommand:
         """Nothing is asking for anything: stand still on the current undercarriage."""

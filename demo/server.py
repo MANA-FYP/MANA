@@ -2,6 +2,7 @@
 
     python -m demo.server                      # http://localhost:8000/dashboard
     python -m demo.usb                         # the phone then opens http://localhost:8000/phone
+    python -m demo.server --source sim         # the simulation as the phone (demo/ros_source.py)
 
 The phone page opens /phone and streams its real sensors over a WebSocket. The dashboard opens
 /dashboard and watches. Everything between them is the middleware and the decision layer. A
@@ -1423,8 +1424,15 @@ def main(argv=None) -> None:
     p.add_argument("--sounds", metavar="EFFICIENTAT",
                    help="EfficientAT checkout, to hear sirens and horns")  # fmt: skip
     p.add_argument("--depth", nargs="?", const=dz.MODEL, metavar="MODEL",
-                   help="depth from the camera image (Depth Anything V2 by default)")  # fmt: skip
-    p.add_argument("--depth-size", type=int, default=266, help="depth model input; 518 is finer")
+                   help="depth from the camera image: Depth Anything V2 by default, or 'vda' for "
+                        "Video Depth Anything Small (streaming; falls back to V2)")  # fmt: skip
+    p.add_argument("--vda-repo", default=dz.VDA_REPO, help="checkout of Video-Depth-Anything")
+    p.add_argument("--vda-ckpt", help="metric VDA Small checkpoint (default: in --vda-repo)")
+    p.add_argument("--gpu-gb", type=float, default=10.0,
+                   help="GPU memory this process may use with --depth vda (taken off again "
+                        "when it falls back to V2)")  # fmt: skip
+    p.add_argument("--depth-size", type=int, default=266,
+                   help="depth model input; 518 is finer (vda always takes 518)")  # fmt: skip
     p.add_argument("--depth-ground", action="store_true",
                    help="also send the ground read from the depth's shape (unreliable on "
                         "real frames, see docs/results.md)")  # fmt: skip
@@ -1458,7 +1466,21 @@ def main(argv=None) -> None:
     )
     p.add_argument("--directions", action="store_true",
                    help="also say what is ahead, for a smart cane or glasses host")  # fmt: skip
+    p.add_argument("--source", choices=("phone", "sim"), default="phone",
+                   help="phone: a real phone; sim: Gazebo's sensors sent as a phone's messages "
+                        "(demo/ros_source.py), with core_node deciding (demo/ros_core.py); "
+                        "needs the built workspace sourced")  # fmt: skip
+    p.add_argument("--sim-mic", default="laptop", metavar="laptop|off|WAV",
+                   help="with --source sim: the laptop's microphone (read only with --kws, "
+                        "--vosk-model or --sounds), off, or a WAV file played instead")  # fmt: skip
     a = p.parse_args(argv)
+    if a.source == "sim":
+        from demo import ros_source
+
+        # the simulated chair's camera, unless --camera-height or --camera-fov say otherwise
+        p.set_defaults(**ros_source.CAMERA_DEFAULTS)
+        a = p.parse_args(argv)
+        ros_source.check(a.sim_mic)
 
     try:  # before the models, which take a while to load
         recorder = recording.Recorder(a.record) if a.record else None
@@ -1473,7 +1495,9 @@ def main(argv=None) -> None:
         from demo import kws
 
         recognizer = kws.Spotter.load(a.kws, a.kws_threshold, a.kws_stop_threshold)
-    depth = dz.DepthModel.load(a.depth, a.depth_size) if a.depth else None
+    depth = (
+        dz.load_depth(a.depth, a.depth_size, a.vda_repo, a.vda_ckpt, a.gpu_gb) if a.depth else None
+    )
     listener = sounds.Listener(sounds.load(a.sounds)) if a.sounds else None
     if listener is not None and recognizer is None:
         print(
@@ -1530,6 +1554,14 @@ def main(argv=None) -> None:
     print("The key (k) lets anyone with it drive the device: share it with no one.")
     for name, on in models_status(app).items():
         print(f"model {name}: {'loaded' if on else 'not available'}")
+    if a.source == "sim":
+        from demo import ros_core
+
+        to = "127.0.0.1" if host in ("0.0.0.0", "127.0.0.1") else host
+        scheme_ws = "wss" if a.https else "ws"
+        ros_source.attach(app, f"{scheme_ws}://{to}:{a.port}/ws/phone", key, a.sim_mic)
+        ros_core.attach(app)  # the reports go to core_node, which decides (#380)
+        print("source: the simulation's sensors (a phone is refused); core_node decides")
     web.run_app(app, host=host, port=a.port, ssl_context=ssl_context, print=None)
 
 

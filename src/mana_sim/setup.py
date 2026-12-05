@@ -64,6 +64,7 @@ setup(
             "hil_bridge = mana_sim.hil_bridge:main",
             "level_frame_node = mana_sim.level_frame_node:main",
             "robot_gate = mana_sim.robot_gate_node:main",
+            "sahara_node = mana_sim.sahara_node:main",
             "game_node = mana_sim.game_node:main",
         ]
     },

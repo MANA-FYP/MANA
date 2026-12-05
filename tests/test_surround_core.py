@@ -1,12 +1,12 @@
 """The core with an all-round view (Source.SURROUND: a host's side 3D cameras and lidar, fused by
 its adapter, mana_sim robot_gate_node): its distances are from the front, something alongside
-(BESIDE) slows and never stops, and with Mount.surround an obstacle stop holds until that view
+(CLOSE_BESIDE) slows and never stops, and with Mount.surround an obstacle stop holds until that view
 reports the path clear. Pure Python."""
 
 import math
 
 from mana_core.decision import (
-    BESIDE,
+    CLOSE_BESIDE,
     DecisionCore,
     Ground,
     GroundReport,
@@ -54,18 +54,18 @@ def test_a_surround_distance_is_from_the_front_already():
 
 def test_something_close_beside_slows_and_never_stops():
     for d in (0.0, 0.3):
-        dec = fed(MEGABOT, seen(d, label=BESIDE)).decision
+        dec = fed(MEGABOT, seen(d, label=CLOSE_BESIDE)).decision
         assert (dec.stop, dec.reason) == (False, "Something close beside, slowing down")
         assert dec.speed_limit < 1.0
 
 
 def test_something_close_beside_is_said_as_such():
-    c = fed(MEGABOT, seen(0.0, label=BESIDE))
+    c = fed(MEGABOT, seen(0.0, label=CLOSE_BESIDE))
     assert direction(c, NOW).text == "Something close beside."
 
 
 def test_the_monitor_stops_for_a_surround_obstacle_and_not_for_one_beside():
-    for label, stops in (("", True), (BESIDE, False)):
+    for label, stops in (("", True), (CLOSE_BESIDE, False)):
         m = Monitor(mount=MEGABOT)
         m.on_ground(flat())
         m.on_obstacle(seen(0.3, label=label))

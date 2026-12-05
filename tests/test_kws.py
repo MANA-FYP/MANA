@@ -128,6 +128,35 @@ def test_stop_can_have_a_threshold_of_its_own():
     ]
 
 
+def test_the_server_takes_a_phones_audio_with_the_spotter():
+    """The server asks its recogniser for a phrase after every piece of audio: without one the
+    spotter lost the phone's connection on its first sound (#379)."""
+    pytest.importorskip("aiohttp")
+    import asyncio
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from demo.server import build_app
+
+    def score(wave):
+        p = np.zeros(len(kws.LABELS))
+        p[kws.LABELS.index("stop")] = 1.0
+        return p
+
+    async def go():
+        app = build_app(recognizer=kws.Spotter(score))
+        async with TestClient(TestServer(app)) as client:
+            phone = await client.ws_connect("/ws/phone")
+            await phone.send_json({"type": "hello", "audio_rate": 16000})
+            await phone.send_bytes(b"\x02" + np.zeros(kws.RATE, np.float32).tobytes())
+            await phone.send_json({"type": "ping", "t": 1})
+            while (await asyncio.wait_for(phone.receive_json(), 3))["type"] != "pong":
+                pass
+            assert app["mw"].core.stopped_by_user
+
+    asyncio.run(go())
+
+
 def test_a_checkpoint_that_cannot_be_read_gives_no_spotter(tmp_path):
     assert kws.Spotter.load(str(tmp_path / "missing.pt")) is None
 

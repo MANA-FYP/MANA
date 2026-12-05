@@ -35,3 +35,6 @@ mana_gate:
     device_width_m: 0.75
     front_m: 0.70
     rear_m: 0.79
+    # the 2D lidar from base_link (urdf/sahara_mana.urdf.xacro, mana_lidar_joint): the gate
+    # places the scan and the walkers it follows from here
+    lidar_pose: [0.70, 0.0, 0.30, 0.0]
