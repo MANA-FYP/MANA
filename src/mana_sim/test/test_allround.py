@@ -173,6 +173,18 @@ def test_a_reverse_into_someone_behind_is_held_and_driving_on_is_not():
     assert Chair().scan(0.0, (0.0, 0.0, 0.0), 0.3, 0.0, True, circles=person)[0] is None
 
 
+def test_someone_against_the_chairs_side_holds_it_while_they_are_there():
+    """Beside the seat, inside the footprint (the wheels reach 0.41 m out): a person pressed
+    against the chair, or the drawn person walking through it in Gazebo. Standing still, with no
+    driver: still a stop, and the turn and the reverse held."""
+    chair = Chair()
+    for k in range(10):
+        got, dec = chair.scan(0.1 * k, (0.0, 0.0, 0.0), 0.0, circles=[(0.0, 0.5, PERSON_M)])
+    assert got[2] == BESIDE and dec.stop and chair.core.still()
+    got, dec = chair.scan(1.0, (0.0, 0.0, 0.0), 0.0)
+    assert got is None
+
+
 def test_the_seat_between_the_lidars_is_never_a_return():
     # the rear lidar looking forward (pi from its own straight ahead): 0.31 and 0.5 m are over the
     # seat, 2 m is past the chair's front

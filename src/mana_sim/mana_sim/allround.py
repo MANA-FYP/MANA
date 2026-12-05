@@ -17,7 +17,8 @@ Now a lidar at each end of the chair (model.sdf), 270 degrees each, sees all rou
   footprint, the chair going on as it is asked to; and where on the chair (ahead, beside, behind);
 - swept(): whether the footprint, carried along a turn or a reverse that is asked for, comes within
   margin_m of a return it is not already that near;
-- report(): the one obstacle the core is told of for a scan (it keeps one per source).
+- report(): the one obstacle the core is told of for a scan (it keeps one per source); a return
+  inside the footprint is always one, at 0 m.
 
 A meeting is told as an obstacle as far off as the chair's front goes before it, so the core's own
 stop distance decides, as for anything ahead; standing, that is 0. Beside or behind the chair, or in
@@ -279,6 +280,10 @@ def report(
     met = meeting(walkers, pose, forward, turn, st)
     if met is not None:
         found.append((max(0.0, forward) * met[0], 0.0, met[1]))
+    if len(xy) and np.any(gap(xy) <= 0.0):
+        # inside the footprint at the lidars' height (the seat is left out): a person against the
+        # chair, or walking through the drawn one in Gazebo. Nothing still is ever there
+        found.append((0.0, 0.0, BESIDE))
     if driven and (turn != 0.0 or forward < 0.0) and swept(xy, forward, turn, st):
         found.append((0.0, 0.0, BEHIND if forward < 0.0 and abs(turn) < 0.2 else BESIDE))
     if found:
