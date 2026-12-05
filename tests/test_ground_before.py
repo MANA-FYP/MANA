@@ -14,7 +14,7 @@ INF = math.inf
 
 def test_a_rise_at_or_past_an_obstacle_is_the_obstacle_not_the_ground():
     # Gazebo, mws2, 4 Dec: a person standing close in front read as a step and a ramp
-    for kind in (dp.STAIRS_UP, dp.CURB, dp.RAMP):
+    for kind in (dp.STAIRS_UP, dp.RAMP):
         r = dp.ground_before(dp.Reading(kind, 0.9, 0.25, seen_to_m=0.9), 0.6)
         assert r.ground == dp.FLAT and r.seen_to_m == pytest.approx(0.4)
 
@@ -27,6 +27,33 @@ def test_a_drop_or_stairs_down_is_never_taken_away():
             assert dp.ground_before(r, post) == r
         r = dp.Reading(dp.STAIRS_DOWN, 0.9, 0.17, seen_to_m=0.9)
         assert dp.ground_before(r, post) == r
+
+
+def test_a_small_step_down_read_as_a_curb_before_an_obstacle_still_stops():
+    """komail0's review of #371 (point 1): a step down no taller than a curb reads as CURB, with its
+    height and not its way. With something standing just past it, the filter made it level ground,
+    and the megabot creeping on stopped as read and moved on after the filter. Kept, it stops."""
+    from mana_core.decision import DecisionCore, Ground, GroundReport, MotionReport, Mount, Source
+
+    megabot = Mount(
+        front_wheels_m=0.35, front_tracks_m=0.35, camera_m=0.26, depth_camera_m=0.26, lidar_m=0.26
+    )
+
+    def decided(r):
+        core = DecisionCore(mount=megabot)
+        ground = Ground.CURB if r.ground == dp.CURB else Ground.FLAT
+        core.on_ground(
+            GroundReport(100.0, 0.9, Source.DEPTH_CAMERA, ground, r.distance_m, 0.08, r.seen_to_m)
+        )
+        core.on_motion(MotionReport(100.0, 0.9))
+        core.tick(100.0)
+        return core.decision
+
+    for edge in (0.2, 0.3, 0.4, 0.5):
+        read = dp.Reading(dp.CURB, edge, 0.08, seen_to_m=edge)
+        assert decided(read).stop, edge  # as read: a stop
+        kept = dp.ground_before(read, edge + 0.1)  # a person standing just past the edge
+        assert kept == read and decided(kept).stop, (edge, kept)
 
 
 def test_an_edge_in_the_blind_zone_with_an_obstacle_close_in_view_is_not_known():
