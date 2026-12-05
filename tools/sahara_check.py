@@ -5,6 +5,12 @@
     python3 tools/sahara_check.py look          # what the sensors read at the start of each lane
     python3 tools/sahara_check.py climb         # reverse to the stairs under MANA's requests
 
+`route` watches MANA drive SAHARA along mana_route (issue #375):
+
+    ros2 launch mana_sim world.launch.py chair:=sahara headless:=true
+    ros2 run mana_core core_node --ros-args --params-file <as the launch says>
+    python3 tools/sahara_check.py route         # watch, and stand in for the camera classifiers
+
 `look` moves the chair to a few places in worlds/sahara_sensors.sdf and prints what each sensor
 reader reported there.
 
@@ -16,6 +22,13 @@ reader reported there.
   ahead; behind, stairs up until the chair is on the landing (--no-cameras: no stand-in). The 3D
   cameras are the real simulated ones, read by depth_node.
 It writes one line a second and every change of request, reason and mode.
+
+`route` commands nothing: MANA's host drives the chair. The program only stands in for the two
+cameras' ground classifiers as above (level ground ahead of the front camera; behind, what lies
+on mana_route within 5 m of the rear camera, and stairs up until the chair is on their top), and
+writes what happens. The run ends well when SAHARA has climbed, is in Drive mode again and the
+core asks about the stairs down; it ends badly when the chair leaves the route, falls, is on
+wheels on the stairs, or the time runs out.
 """
 
 import argparse
@@ -24,9 +37,13 @@ import math
 import statistics
 import subprocess
 import sys
+import time
 
 import rclpy
 from geometry_msgs.msg import Twist, Vector3
+from mana_core.decision import ASK_DOWN, Ground
+from mana_core.world import Route, Stretch
+from mana_sim.gazebo_scenarios import camera_ground
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -49,6 +66,16 @@ LOOKS = [
 FIRST_RISER_X = -1.3
 TOP_NOSING_X = FIRST_RISER_X - 7 * 0.28
 LANDING_Z = 1.4
+# worlds/mana_route.sdf, in world x: what a camera looking along +x can name (route)
+ROUTE = (
+    (8.0, 12.0, Ground.RAMP),
+    (14.0, 18.0, Ground.RAMP),
+    (26.0, 26.66, Ground.STAIRS_DOWN),
+    (31.0, 31.3, Ground.CURB),
+    (38.0, 46.0, Ground.DROP),
+)
+RISER_1_X, TOP_RISER_X, TOP_Z = 22.0, 22.66, 0.51
+REAR_CAMERA_M, REAR_M = 0.45, 0.46  # behind base_link (config/sahara_mounts.yaml)
 
 
 class Check(Node):
@@ -236,6 +263,81 @@ def climb(node: Check, seconds: float, speed: float, cameras: bool) -> int:
     return 0 if ok else 1
 
 
+def route_camera(camera_x: float, on_top: bool) -> Ground:
+    """What the stand-in for the rear camera's classifier names, looking along +x."""
+    stairs = () if on_top else (Stretch(RISER_1_X, TOP_RISER_X + 5.0, Ground.STAIRS_UP),)
+    stretches = tuple(Stretch(*s) for s in ROUTE)
+    return camera_ground(Route(46.0, stretches + stairs), camera_x)
+
+
+def route(node: Check, seconds: float, cameras: bool) -> int:
+    state = {"stand_in": -math.inf, "line": -math.inf, "top": False, "asked": None, "end": ""}
+    cmd = [0.0]
+    node.create_subscription(Twist, "sahara/cmd_vel", lambda m: cmd.__setitem__(0, m.linear.x), 10)
+
+    def each() -> None:
+        if node.odom is None:
+            return
+        now, x, z = node.now(), node.x(), node.z()
+        p, q = node.odom.pose.pose.position, node.odom.pose.pose.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        state.setdefault("start", (now, time.monotonic()))
+        state["top"] = state["top"] or (z > TOP_Z - 0.1 and x > TOP_RISER_X + 0.45)
+        if cameras and now - state["stand_in"] >= 0.1:
+            state["stand_in"] = now
+            behind = route_camera(x - REAR_CAMERA_M * math.cos(yaw), state["top"])
+            for pub, ground in ((node.ground, Ground.FLAT), (node.rear_ground, behind)):
+                m = GroundReport(
+                    trust=0.9,
+                    source=GroundReport.CAMERA,
+                    ground=int(ground),
+                    distance_m=math.nan,
+                    step_height_m=math.nan,
+                )
+                m.header.stamp = node.get_clock().now().to_msg()
+                pub.publish(m)
+        r = node.request
+        asking = r is not None and r.stop and r.reason.startswith(ASK_DOWN.split(" ahead")[0])
+        if not (asking and state["top"] and node.status == "DRIVE"):
+            state["asked"] = None
+        elif state["asked"] is None:
+            state["asked"] = now
+        elif now - state["asked"] >= 8.0:
+            state["end"] = "ok"
+        if abs(p.y) > 1.35:
+            state["end"] = f"left the route (y={p.y:+.2f})"
+        elif z < -0.3:
+            state["end"] = "fell off the route"
+        elif node.status == "DRIVE" and not state["top"] and x > RISER_1_X - REAR_M + 0.3:
+            state["end"] = "on the stairs on wheels"
+        elif state["top"] and x > 26.0 - REAR_M:
+            state["end"] = "reached the stairs down"
+        if now - state["line"] >= 2.0:
+            state["line"] = now
+            rear = [m for m in node.seen if m.behind and m.source == 1]
+            node.seen.clear()
+            node.say(
+                f"[{node.status}] y={p.y:+.2f} yaw={math.degrees(yaw):+.0f} cmd={cmd[0]:+.2f} "
+                f"slope={math.degrees(node.slope):+.1f} deg | rear 3D: " + brief(rear)
+            )
+        if state["end"]:
+            raise StopIteration
+
+    try:
+        node.spin(seconds, each)
+    except StopIteration:
+        pass
+    sim0, wall0 = state.get("start", (0.0, time.monotonic()))
+    sim, wall = node.now() - sim0, time.monotonic() - wall0
+    ok = state["end"] == "ok"
+    node.say(
+        f"{'DROVE THE ROUTE' if ok else 'DID NOT FINISH'}: {state['end'] or 'time ran out'}; "
+        f"top reached={state['top']}, mode {node.status}, "
+        f"{sim:.0f} s of simulation in {wall:.0f} s ({sim / max(wall, 1e-9):.2f} of real time)"
+    )
+    return 0 if ok else 1
+
+
 def brief(reports) -> str:
     if not reports:
         return "-"
@@ -258,11 +360,11 @@ def back(speed_mps: float) -> Twist:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("what", choices=("look", "climb"))
+    p.add_argument("what", choices=("look", "climb", "route"))
     p.add_argument("--seconds", type=float, help="simulation seconds (look: per place)")
     p.add_argument("--speed", type=float, default=0.15, help="climb: the speed asked, backwards")
     p.add_argument(
-        "--no-cameras", action="store_true", help="climb: no stand-in, the 3D cameras alone"
+        "--no-cameras", action="store_true", help="climb, route: no stand-in, the 3D cameras alone"
     )
     a = p.parse_args()
     rclpy.init()
@@ -270,6 +372,8 @@ def main() -> int:
     try:
         if a.what == "look":
             return look(node, a.seconds or 5.0)
+        if a.what == "route":
+            return route(node, a.seconds or 300.0, not a.no_cameras)
         return climb(node, a.seconds or 150.0, a.speed, not a.no_cameras)
     finally:
         node.destroy_node()
