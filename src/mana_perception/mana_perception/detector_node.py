@@ -30,9 +30,17 @@ Parameters:
   glass_weights   the glass model (mana_perception.glass, tools/train_glass_seg.py --arch
                   pretrained); empty for none (default). Glass in the middle third for 3 frames
                   in a row is an obstacle labelled "glass", where it meets the floor
-  camera_height_m the camera's height above the floor, for that distance (default 1.0, the
-                  simulated chair's)
+  camera_height_m the camera's height above the floor, for that distance and, with box_on_floor,
+                  for where a box's bottom edge meets the floor (default 1.0, the simulated
+                  chair's)
   camera_pitch_rad how far the camera looks below level (default 0.3, the simulated chair's)
+  box_on_floor    a box whose bottom edge is in the picture stands where that edge meets the
+                  floor (detection.to_obstacles ground), from camera_height_m and
+                  camera_pitch_rad (default false: the size estimate). Only for a camera whose
+                  mount those give and where feet are seen: a person behind a counter or a table
+                  has a box ending at its top, and reads far too far (1.5 m behind a 0.8 m
+                  counter: 5.5 m, no stop; komail0's review of #371). The SAHARA chair's front
+                  camera sets it, for people cut by the top of its frame (campus5, 5 Dec)
   floor_weights   the cable and litter model (mana_perception.floor_hazards, from
                   tools/floor_hazards.py); empty for none (default). Its detections over their
                   class's confidence in the path become obstacles labelled "floor cable" or
@@ -61,6 +69,7 @@ class DetectorNode(Node):
         glass_weights = self.declare_parameter("glass_weights", "").value
         self.camera_height_m = self.declare_parameter("camera_height_m", 1.0).value
         self.camera_pitch_rad = self.declare_parameter("camera_pitch_rad", 0.3).value
+        self.box_on_floor = self.declare_parameter("box_on_floor", False).value
         floor_weights = self.declare_parameter("floor_weights", "").value
         self.floor = floor_model or (
             floor_hazards.FloorHazards.load(floor_weights) if floor_weights else None
@@ -109,8 +118,12 @@ class DetectorNode(Node):
         found = self.detector.detect_image(image, self.conf)
         fx, fy = self.info.k[0], self.info.k[4]
         hfov = detection.hfov_from(fx, m.width)
+        cy = self.info.k[5] if self.info.k[5] > 0 else m.height / 2.0
+        ground = (
+            (fy, cy, self.camera_height_m, self.camera_pitch_rad) if self.box_on_floor else None
+        )
         obstacles = detection.to_obstacles(
-            found, m.width, m.height, fy, self.min_confidence, hfov, self.path_half_m
+            found, m.width, m.height, fy, self.min_confidence, hfov, self.path_half_m, ground
         )
         pane = self.glass_ahead(image, m.width, m.height, fy, hfov)
         if pane is not None:
