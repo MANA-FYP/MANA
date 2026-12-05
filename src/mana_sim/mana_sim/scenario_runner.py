@@ -104,7 +104,7 @@ class ScenarioRunner(Node):
             return
         now = self.now_s()
         if self.centre is not None:  # the core finds the camera's reports waiting
-            self.report_ground(self.centre + gs.CAMERA_M)
+            self.stand_in()
         if self.ready_at is None:
             if self.settled():
                 self.ready_at = now
@@ -121,7 +121,7 @@ class ScenarioRunner(Node):
         t = now - self.t0
         r = self.request
         mode = Mode(int(r.mode))
-        x = gs.front_m(self.centre, mode)
+        x = self.place(mode)
         while self.says and self.says[0].at_s <= t:
             say = self.says.pop(0)
             self.command.publish(
@@ -131,25 +131,48 @@ class ScenarioRunner(Node):
         self.switch_faults(t, x)
         speed = round(float(r.speed_limit), 4)  # a float32 0.3 is not 0.3
         self.rec.trace.samples.append(Sample(t, x, mode, r.stop, speed, r.reason))
-        self.rec.add_mishaps(gs.mishaps_at(x, self.z, mode, self.run_.start_x, self.run_.boxes))
+        self.rec.add_mishaps(self.mishaps(x, mode))
         self.rec.trace.end_m = x
+        self.drive(t)
         if self.rec.trace.mishaps:
             self.finish("mishap: " + self.rec.trace.mishaps[0])
-        elif x >= self.run_.length_m:
+        elif self.reached(x):
             self.finish("reached the end of the route")
         elif t >= self.run_.duration_s:
             self.finish("time limit")
 
-    def report_ground(self, x: float) -> None:
+    # ---- what is the chair's own: sahara_runner.py has SAHARA's
+
+    def stand_in(self) -> None:
+        """The camera's ground classifier, from the chair's true place."""
+        self.report_ground(gs.camera_ground(self.run_.camera, self.centre + gs.CAMERA_M))
+
+    def place(self, mode: Mode) -> float:
+        """The chair's place in the trace and in the marks: its front."""
+        return gs.front_m(self.centre, mode)
+
+    def mishaps(self, x: float, mode: Mode) -> list[str]:
+        return gs.mishaps_at(x, self.z, mode, self.run_.start_x, self.run_.boxes)
+
+    def drive(self, t: float) -> None:
+        """A user who drives the chair; the simulated chair drives itself."""
+
+    def reached(self, x: float) -> bool:
+        return x >= self.run_.length_m
+
+    def trace_text(self) -> str:
+        return gs.trace_to_json(self.rec.trace)
+
+    def report_ground(self, ground: int, publisher=None, mean_pixel: float | None = None) -> None:
         g = GroundReport(
-            trust=gs.camera_trust(self.mean_pixel),
+            trust=gs.camera_trust(self.mean_pixel if mean_pixel is None else mean_pixel),
             source=GroundReport.CAMERA,
-            ground=int(gs.camera_ground(self.run_.camera, x)),
+            ground=int(ground),
             distance_m=float("nan"),
             step_height_m=float("nan"),
         )
         g.header.stamp = self.get_clock().now().to_msg()
-        self.ground.publish(g)
+        (publisher or self.ground).publish(g)
 
     def switch_faults(self, t: float, x: float) -> None:
         due = [
@@ -173,18 +196,18 @@ class ScenarioRunner(Node):
         else:
             self.get_logger().info(f"run over: {why}")
             with open(self.out, "w") as f:
-                f.write(gs.trace_to_json(self.rec.trace))
+                f.write(self.trace_text())
         raise SystemExit
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="scenario_runner")
-    parser.add_argument("scenario", choices=sorted(gs.RUNS))
+def main(runner=ScenarioRunner, runs=gs.RUNS, prog: str = "scenario_runner") -> None:
+    parser = argparse.ArgumentParser(prog=prog)
+    parser.add_argument("scenario", choices=sorted(runs))
     parser.add_argument("--out", required=True, help="where to write the trace (JSON)")
     parser.add_argument("--ready", required=True, help="a file to write when the chair has settled")
     ours, ros_args = parser.parse_known_args(sys.argv[1:])
     rclpy.init(args=ros_args)
-    node = ScenarioRunner(gs.RUNS[ours.scenario], ours.out, ours.ready)
+    node = runner(runs[ours.scenario], ours.out, ours.ready)  # sahara_runner.py passes its own
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, SystemExit):
