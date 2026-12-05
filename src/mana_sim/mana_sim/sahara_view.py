@@ -155,3 +155,13 @@ def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:
     if abs(fwd) < 1e-3 and abs(turn) < 1e-3:
         return None
     return fwd, turn
+
+
+def turn_meets_walker(
+    walkers: list, pose: tuple[float, float, float], fp: sr.Footprint, turn: float, st: sr.Settings
+) -> bool:
+    """Whether turning on the spot (the turn asked) swings the chair into a walker's way. The
+    core's stop holds the chair's forward speed, not its turn: in Gazebo (campus5, floor 2
+    corridor, 5 Dec) the chair, stopped, turned its front corner into the walkers' lane and a
+    person walking along it met the corner. Such a turn is held."""
+    return bool(turn) and sr.meeting(walkers, pose, fp, 0.0, turn, st) == 0.0

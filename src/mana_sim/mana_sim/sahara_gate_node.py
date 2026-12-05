@@ -123,6 +123,7 @@ class SaharaGate(RobotGate):
         self.heights: dict[str, float] = {}
         self.solid = (-math.inf, np.zeros((0, 2)), False)  # (time, travel-frame points, reversed)
         self.asked = (0.0, 0.0)
+        self.turn_walker = -math.inf  # when a turn asked last swung the chair into a walker's way
         self.seen3d: dict[str, tuple[float, float, str]] = {}  # 3D reports: (time, m, label)
         self.drops = (-math.inf, np.zeros((0, 2)), False)  # the same for edges (sahara_view.drops)
         pub = self.create_publisher
@@ -272,6 +273,8 @@ class SaharaGate(RobotGate):
         if pose is not None and motion is not None:
             x, y, yaw = pose
             yaw += math.pi if self.reversed else 0.0
+            if sv.turn_meets_walker(self.tracker.moving(), (x, y, yaw), fp, motion[1], st):
+                self.turn_walker = now
             ahead = sr.meeting(self.tracker.moving(), (x, y, yaw), fp, *motion, st)
             if ahead < found.distance_m or (found.label and ahead <= st.ahead_max_m):
                 found = sr.Report(ahead, 0.0, "")
@@ -351,6 +354,8 @@ class SaharaGate(RobotGate):
             sr.HELD_TURN,
             sr.HELD_TURN.replace("touch something", "go over an edge"),
         )
+        if turn and 0.0 <= now - self.turn_walker <= self.max_age_s:
+            turn, why = 0.0, why or "turn held: a person coming"  # sahara_view.turn_meets_walker
         if turn and self.flight.pitched(self.pitch, stair):
             turn, why = 0.0, why or "turn held: on the tracks"
         self.sent = (fwd, turn)

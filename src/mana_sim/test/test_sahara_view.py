@@ -119,3 +119,15 @@ def test_walkers_are_checked_against_the_move_the_driver_asks_for():
     assert sv.walker_check((0.0, 0.0)) is None
     assert sv.walker_check((0.4, 0.0)) == (0.4, 0.0)
     assert sv.walker_check((0.0, 0.3)) == (0.0, 0.3)
+
+
+def test_a_turn_on_the_spot_into_a_walkers_way_is_held():
+    """Gazebo, campus5, floor 2 corridor, 5 Dec (v12): stopped, the chair turned its front corner
+    into the walkers' lane and a person walking along it met the corner (contact at 134.4 s)."""
+    fp = sr.Footprint(0.80, 0.50, 0.371)
+    walker = sr.Track(31.4, 16.25, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)
+    pose = (30.25, 16.95, -2.4)
+    assert sv.turn_meets_walker([walker], pose, fp, 0.3, sr.Settings())
+    assert not sv.turn_meets_walker([walker], pose, fp, 0.0, sr.Settings())
+    far = sr.Track(31.4, 15.5, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)  # the lane further off
+    assert not sv.turn_meets_walker([far], pose, fp, 0.3, sr.Settings())
