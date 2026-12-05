@@ -1,0 +1,78 @@
+<?xml version="1.0"?>
+<!--
+  The SAHARA wheelchair (sahara_description, as delivered) with the sensors MANA reads, for the
+  browser game (launch/game.launch.py). Nothing of the chair itself is changed: this adds two
+  fixed links on base_link and their Gazebo sensors.
+
+    mana_camera_link  0.70 m ahead of base_link (the front of the footrest), 0.55 m up, tilted
+                      0.45 rad down: a colour camera
+                      (/camera/image, 15 Hz) and a 3D camera (/depth/image, 10 Hz), each with
+                      its camera_info beside it
+    mana_lidar_link   0.70 m ahead, 0.30 m up, level: a 2D lidar over the front half (/scan)
+
+  The 3D camera and the lidar see through glass (visibility mask without the campus world's
+  glass flag 0x2), as real ones do; the colour camera sees it.
+-->
+<robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:include filename="$(find sahara_description)/urdf/sahara.urdf.xacro"/>
+  <xacro:property name="no_glass_mask" value="4294967293"/>
+
+  <link name="mana_camera_link">
+    <visual><geometry><box size="0.04 0.12 0.04"/></geometry></visual>
+    <inertial><mass value="0.1"/><inertia ixx="1e-4" iyy="1e-4" izz="1e-4" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="mana_camera_joint" type="fixed">
+    <parent link="base_link"/><child link="mana_camera_link"/>
+    <origin xyz="0.70 0 0.55" rpy="0 0.45 0"/>
+  </joint>
+  <link name="mana_lidar_link">
+    <visual><geometry><cylinder radius="0.035" length="0.05"/></geometry></visual>
+    <inertial><mass value="0.1"/><inertia ixx="1e-4" iyy="1e-4" izz="1e-4" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="mana_lidar_joint" type="fixed">
+    <parent link="base_link"/><child link="mana_lidar_link"/>
+    <origin xyz="0.70 0 0.30" rpy="0 0 0"/>
+  </joint>
+
+  <gazebo reference="mana_camera_link">
+    <sensor name="mana_camera" type="camera">
+      <gz_frame_id>mana_camera_link</gz_frame_id>
+      <topic>/camera/image</topic>
+      <update_rate>15</update_rate>
+      <always_on>true</always_on>
+      <camera>
+        <horizontal_fov>1.2</horizontal_fov>
+        <image><width>480</width><height>360</height><format>R8G8B8</format></image>
+        <clip><near>0.1</near><far>40</far></clip>
+      </camera>
+    </sensor>
+    <sensor name="mana_depth" type="depth_camera">
+      <gz_frame_id>mana_camera_link</gz_frame_id>
+      <topic>/depth/image</topic>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <camera>
+        <horizontal_fov>1.2</horizontal_fov>
+        <image><width>320</width><height>240</height><format>R_FLOAT32</format></image>
+        <clip><near>0.2</near><far>6</far></clip>
+        <visibility_mask>${no_glass_mask}</visibility_mask>
+      </camera>
+    </sensor>
+  </gazebo>
+  <gazebo reference="mana_lidar_link">
+    <sensor name="mana_lidar" type="gpu_lidar">
+      <gz_frame_id>mana_lidar_link</gz_frame_id>
+      <topic>/scan</topic>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <lidar>
+        <scan><horizontal>
+          <samples>181</samples><resolution>1</resolution>
+          <min_angle>-1.5708</min_angle><max_angle>1.5708</max_angle>
+        </horizontal></scan>
+        <range><min>0.2</min><max>12</max><resolution>0.01</resolution></range>
+        <visibility_mask>${no_glass_mask}</visibility_mask>
+      </lidar>
+    </sensor>
+  </gazebo>
+</robot>

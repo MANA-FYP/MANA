@@ -1,0 +1,115 @@
+# The campus drive: MANA on the SAHARA chair, played in a web page
+
+A game made of the simulation: the SAHARA wheelchair in the campus5 world (docs/campus5_world.md),
+driven from a web page with the keyboard and the mouse. With MANA on, every drive command goes
+through MANA's gate (launch/robot_gate.launch.py), so the player sees MANA slow and stop the chair;
+with MANA off the commands go straight to the chair.
+
+```bash
+python3 -m mana_sim.campus_world --models <models> --out /tmp/campus5
+ros2 launch mana_sim game.launch.py world:=/tmp/campus5/campus5.sdf \
+    resources:=<models>:/tmp/campus5 key_file:=<file with the access key>
+# then open http://127.0.0.1:8450/?k=<key> (once; the key is then kept in a cookie)
+```
+
+Do not run the game near a real robot. The launch keeps ROS on this machine
+(`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`) and Gazebo in a partition of its own (`GZ_PARTITION`),
+but the game node publishes `/cmd_vel` about 20 times a second, and with MANA off that is the
+page's command as it is.
+
+## How it works
+
+| Part | File | What it does |
+|---|---|---|
+| Chair | `urdf/sahara_mana.urdf.xacro` | sahara_description as delivered, plus a colour camera, a 3D camera and a 2D lidar on a bracket at the front of the footrest |
+| MANA | `config/robot_gate_sahara.yaml` | the chair's size and sensor mounting for the core, the 3D camera reader and the gate |
+| Launch | `launch/game.launch.py` | Gazebo (server, headless rendering), the chair and its controllers, the bridge, MANA, the cars, the game node; optionally the object detector |
+| Game node | `mana_sim/game_node.py` | the web server and websocket, the Twist on `cmd_vel_driver`, the switch that sends the chair (`/cmd_vel`) MANA's output (`/mana/cmd_vel`) or the driver's command (`game.chair_command`), the chase camera, objects dropped in Gazebo, start points, missions, "go to" (tests with ROS, Gazebo and the web server stubbed: `test/test_game_node.py`) |
+| Rules | `mana_sim/game.py` | keys to speeds, the switch, the HUD's reading of the drive request, posture changes, the chase camera, contacts and counters, missions, a path on one floor's map, the access key (tests: `test/test_game.py`) |
+| Page | `web/game.html` | the chase view, the chair's camera, the 3D camera, the floor map, MANA's decision, spoken lines (subtitles and the browser's voice), counters |
+
+The chase camera is a camera model that the game node moves behind the chair 30 times a second
+(it stays on the chair's side of walls on the floor map and under the ceiling indoors); Gazebo
+renders it. Frames go to the page as JPEGs over the websocket; the page acknowledges each one and
+at most 6 are on the way, so a slow link gets fewer frames rather than older ones. Gazebo's
+service calls (moving the camera, dropping objects, start points) run in a process of their own:
+in a thread, the Python binding held the interpreter's lock while it waited and starved the image
+callbacks (about 1 frame a second).
+
+Posture changes go through `game.mode_allowed` with MANA on: stand and recline only at a
+standstill on level ground, stair mode only at a standstill where MANA sees a step, stairs or a
+drop; with no drive request from MANA (not started, or quiet for over a second) only drive mode
+is allowed. "Go to" plans on the floor's map (`game.plan_path`, same floor only) and drives the
+path through MANA like a player would. A driving key, Space, or the page going quiet for 0.6 s
+(it sends its keys every 150 ms, so this is also a closed page) ends "go to" and stops the chair.
+Dropping objects, clearing them, start points, missions, posture changes and "go to" run one at a
+time, in order, off the websocket loop, so a slow Gazebo call or path plan does not hold up the
+keys or the MANA switch.
+
+X takes the dropped objects away; a dropped person stays (Gazebo refuses to remove an actor:
+"is not a model or a light") and is still counted if the chair drives into them. A dropped person
+uses the standing clip's file as its skin: with the walking skin and the standing clip added to it,
+the renderer did not find the clip and the person walked on the spot. A start point or a mission,
+once the chair has been moved there, begins a new scene (a failed move keeps the old one): the notes of the set-up go off the screen, the counters start from zero (a
+stop already going on, say for something dropped during the set-up, is not counted), and nothing
+is counted in the first second (the odometry can still give the pose from before the move).
+Notes leave the screen after 6 s. For recordings, `chase_width:=`, `chase_height:=`, `chase_hz:=`
+and `jpeg_quality:=` set the chase view (defaults 800, 450, 30, 60).
+
+What the page shows at the bottom is the drive itself: the keys held (W A S D, the arrows light
+the same keys, and Space), and a line with what the player asks for and what MANA lets through to
+the chair, for example "You: forward 0.60 m/s · MANA lets: 0.00 m/s" ("MANA is holding the chair"
+under it). The chair's mode ("Chair: on wheels") comes from sahara_controller's status; the rest
+of that status is the seat joystick's tilt, not the drive command, and is not shown. MANA's
+decision, its reason and the line it speaks are together at the top. Frame rates and delays are
+shown only with `?debug=1` in the address.
+
+`log_file:=<file>` makes the game node append a JSON line every tick (20 a second): the time
+(wall and simulated), the keys held (`"W"`, `"W+A"`), whether "go to" drives, the command asked
+for (`asked`, m/s and rad/s), the gate's latest output (`gate`, null when it is silent), what the
+chair was sent (`sent`), MANA on or off, MANA's decision, the chair's speed and whether MANA held
+back the speed asked for (`holds`). Set-up actions (drops with where, clears, start points, MANA on
+or off, modes, "go to") are lines with an `event` and the same times.
+
+## Measured (in simulation, lab PC, 5 Dec 2026)
+
+Gazebo rendered on the lab's GPU (RTX 4000 Ada, EGL) in a container. Page in Chrome on a laptop
+over Tailscale (direct connection, ping about 50 ms).
+
+| | |
+|---|---|
+| Real-time factor, the chair driving | 0.95 to 1.0 |
+| Chase camera from Gazebo | 20 to 24 frames/s (800 x 450) |
+| Chair's camera / 3D camera on the page | 5.5 to 8.5 frames/s each (capped at 10) |
+| Frame delay (image from Gazebo at the game node to shown in the page) | median 37 to 46 ms in the last runs, 110 to 172 ms in earlier ones |
+| Websocket round trip | 48 to 170 ms |
+| Key press at the game node to the chair moving | median 71 to 163 ms |
+| Load | about 2.1 CPU cores and 2.8 GB of memory for the container; about 0.6 GB of GPU memory |
+
+A Chrome window that is not on screen draws far fewer frames (about 1 a second): Chrome slows
+pages it does not show.
+
+Played from Chrome by script, one run each: a person dropped 2.5 m ahead on the plaza, W held,
+MANA on: MANA slowed the chair to 30 % and stopped it after 0.54 m, no contact; MANA off: the
+chair drove at 0.6 m/s through the person (people hit 1; actors have no collision in Gazebo).
+"Go to room 305" on floor 3 drove the corridor through MANA, which stopped it for a bottle lying
+in the path and later for a person walking into it. At floor 2's stairs MANA stopped the chair at
+the top ("Drop ahead" or "Stairs down ahead").
+
+## Not done or not working
+
+- "Go to" stays on one floor (the lift and the stairs are not used); the multi-floor navigation
+  will replace it.
+- MANA stopped the chair at the x 12 curb cut ("Step ahead") in the one run there.
+- The object detector (`detector_weights:=`) reported an obstacle 0.6 m ahead in a clear corridor
+  and held a stop in one run, so it is off by default.
+- The SAHARA model climbs stairs backwards and up only; going down the stairs is not possible, so
+  the stairs mission ends when MANA holds the chair at the top.
+- The counters are the game's own: contacts are footprint overlaps with the walkers' scripted
+  positions and the dropped objects; "people hit" counts a person only when the chair moves
+  towards them (not a walker who walks into it standing, or overtakes it from behind: walkers
+  do not avoid the chair); "people avoided" counts a person MANA stopped or slowed for in the
+  path once the chair has moved forward, along the way it faced when MANA stopped or slowed, at
+  least as far as where they were and they are level with or behind it (turning away on the spot,
+  or a person walking round a standing chair, does not count); anyone the chair touched, or who
+  walked into it, since the counting began is never counted as avoided.
