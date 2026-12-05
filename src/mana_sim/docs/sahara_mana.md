@@ -118,4 +118,16 @@ There is no rider in the model: nothing stands for the rider's legs in front of 
   walked 0.15 m; its velocity is a line fit over the last second (one leg's swing is not a turn);
   clusters in the shadow of something nearer are dropped. A walker is checked against the move the
   driver asks for: a chair asked to stand is not stopped for people passing it.
-- Edges beside the wheels hold a turn; no turning on the tracks while the chassis is pitched.
+- Edges beside the wheels hold a turn; no turning on the tracks while the chassis is pitched; a
+  turn on the spot that swings the chair into a walker's way within 1 s is held.
+- The camera's stairs, kept with their place (`flight_witness.py`): turned round at the foot of a
+  flight, the rear camera sees the steps close up, filling the frame, and the stairs models call
+  that level ground (Gazebo, campus5 flight A). The front camera's stairs, seen with the 3D
+  camera's step going forwards, are kept with the riser line (odometry), its height and the way
+  in; backing onto that same riser, with the rear 3D camera reading a step of that height there,
+  they count as the camera's report behind (`Source.CAMERA`). Anywhere else, another height, more
+  than 60 s or 3 m on, the rear 3D camera's step stays a lone step and the core stops.
+- The core stops for the chair's braking: SAHARA's model sets no acceleration limit on the wheels,
+  so the launch sets the controller's (`max_linear_accel` 1.0, `max_linear_decel` 1.5 m/s2, a
+  powered wheelchair with a rider; sources in the launch file) and `sahara_core.yaml`'s
+  `decel_mps2` is the same.
