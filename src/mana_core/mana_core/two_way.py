@@ -215,6 +215,7 @@ class TwoWayMonitor(_TwoWay, Monitor):
         "mount",
         "ground",
         "obstacles",
+        "places",  # the distances each way's sensors read, for close approach (Monitor._static)
         "said_yes",
         "foot_ok",
         "stairs_seen",
@@ -222,7 +223,7 @@ class TwoWayMonitor(_TwoWay, Monitor):
         "asking",
         "asked_at",
     )
-    SHARED = ("lim", "links", "user_stop", "manual", "motion", "now", "overrides")
+    SHARED = ("lim", "links", "user_stop", "manual", "motion", "now", "overrides", "asked")
 
     def __init__(self, limits=None, mount=None, rear_mount=None):
         super().__init__(limits, mount)

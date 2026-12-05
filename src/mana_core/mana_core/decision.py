@@ -16,6 +16,7 @@ trusted enough are ignored. The thresholds are defaults, to be tuned in simulati
 """
 
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import IntEnum
 
@@ -137,6 +138,13 @@ TIP_SLOW = "Tilting, slowing down"
 # the label of a return beside the device, outside its swept width but within a hand of it (a door
 # jamb 0.1 m from the chair): it slows the device and never stops it
 NARROW_PASSAGE = "narrow passage"
+# what the lidar (no class) and the 3D camera (structure.py: across the whole corridor, a door frame
+# too narrow) report for structure; its "obstacle" stands free in the path and may be a person
+STRUCTURE = ("", "wall", "narrow opening")
+# the detector's names that never move by themselves; any other within obstacle_slow_m (a person,
+# an animal, a vehicle, glass, an unsure "obstacle") keeps the full stop distance for every sensor
+FIXED = ("wall", "door", "stairs", "pole")
+CLOSE_TO_WALL = "Close to the wall, going slowly"
 _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
@@ -333,6 +341,22 @@ class Limits:
     # speed, so it binds only for a lidar obstacle between (tests/test_stopping_cap.py pins it).
     brake_mps2: float = 0.5
     margin_m: float = 0.3
+    # close approach to static structure (_static_sources): a wall, a lift wall or a door frame
+    # that the 3D camera or the lidar sees standing still is stopped for static_clear_m from the
+    # front plus the travel while stopping, instead of obstacle_stop_m, and only at the crawl
+    # speed (a share of top speed) within the full stop distance. Reasons: a person's own motion
+    # is most of a protective distance (ISO 13855, ISO/TS 15066), a wall's is none; a safety
+    # scanner adds about 0.1 m for its distance error (SICK, Leuze manuals). 0: off,
+    # everything keeps obstacle_stop_m, as on the phone and the chair. SAHARA held 0.96 m off
+    # every wall without it, with almost no legal move on a 2.5 m landing.
+    static_clear_m: float = 0.0
+    crawl: float = 0.15
+    # static: over the last APPROACH_WINDOW_S its place along the way read no more than
+    # static_nearer_m nearer than before (the sensor's noise) and wandered no more than
+    # static_spread_m in all (the device's travel is from the speeds it allowed, which a chair
+    # starting off or braking lags: about 0.2 m away at SAHARA's crawl)
+    static_nearer_m: float = 0.1
+    static_spread_m: float = 0.3
 
 
 def stopping_cap_mps(
@@ -734,6 +758,93 @@ class DecisionCore:
         at = report.distance_m + self.mount.front_m(self.mode, sw, body=True)
         return any(at >= start - LIDAR_ON_STEPS_M for start in steps)
 
+    # ---- close approach to static structure (Limits.static_clear_m)
+
+    @contextmanager
+    def _obstacles_only(self, keep: set):
+        """Only the obstacle reports of the sources in keep, for the rules run inside: every filter
+        of theirs (a narrow passage, the lidar on steps, an approach) then holds for both kinds."""
+        held = self.obstacles
+        self.obstacles = {s: r for s, r in held.items() if s in keep}
+        try:
+            yield
+        finally:
+            self.obstacles = held
+
+    def _static_sources(self) -> set:
+        """The sources whose obstacle is static structure: a wall, a lift wall, a door frame. All
+        of: the setting on, with a top speed (else no travel and no tracks); the 3D camera's or the
+        lidar's, labelled as structure (STRUCTURE); steady (_steady); and nothing the detector
+        names within obstacle_slow_m that moves or that the 3D sensors may miss (not FIXED: a
+        person, an animal, glass, an unsure "obstacle"). Anything else keeps obstacle_stop_m."""
+        lim = self.limits
+        if not (lim.static_clear_m > 0 and self.mount.top_mps > 0):
+            return set()
+        if any(
+            r.source == Source.DETECTOR and r.distance_m <= lim.obstacle_slow_m
+            for r in self.obstacles.values()
+            if self._ok(r) and r.label not in FIXED
+        ):
+            return set()
+        return {
+            s
+            for s, r in self.obstacles.items()
+            if s in (Source.DEPTH_CAMERA, Source.LIDAR)
+            and r.label in STRUCTURE
+            and self._ok(r)
+            and self._steady(s)
+        }
+
+    def _steady(self, source: Source) -> bool:
+        """Its place along the way (the track _approach_m reads) over the last APPROACH_WINDOW_S:
+        at least 3 reports over APPROACH_SPAN_S, never more than static_nearer_m nearer than it
+        was, and within static_spread_m in all. A jump restarts the track: not steady at once."""
+        lim = self.limits
+        recent = [p for p in self.tracks.get(source, ()) if p[0] >= self.now - APPROACH_WINDOW_S]
+        if len(recent) < 3 or recent[-1][0] - recent[0][0] < APPROACH_SPAN_S:
+            return False
+        track = [a for _, a in recent]
+        nearer = max(max(track[:i]) - a for i, a in enumerate(track) if i)  # came closer
+        return nearer <= lim.static_nearer_m and max(track) - min(track) <= lim.static_spread_m
+
+    def static_stop_m(self) -> float:
+        """How near static structure stops the device: static_clear_m plus the way it still goes
+        before it stands, at the speed it goes as far as the core knows, and at least at the crawl
+        (it may still be slowing to it). obstacle_stop_m with the setting off."""
+        lim, mount = self.limits, self.mount
+        if not (lim.static_clear_m > 0 and mount.top_mps > 0):
+            return self.obstacle_stop_m()
+        return lim.static_clear_m + mount.travel_m(max(lim.crawl, self._own_mps() / mount.top_mps))
+
+    def _obstacle_stop_seen(self, past_m: float) -> bool:
+        """An obstacle within its stop distance, past_m further while the stop holds: static
+        structure's static_stop_m, everything else's obstacle_stop_m (as before)."""
+        static = self._static_sources()
+        with self._obstacles_only(set(self.obstacles) - static):
+            if self._obstacle_within(self.obstacle_stop_m() + past_m, self.moving_speed):
+                return True
+        with self._obstacles_only(static):
+            return self._obstacle_within(self.static_stop_m() + past_m, self.moving_speed)
+
+    def _cap_near_structure(self) -> None:
+        """The stopping-distance cap for all but static structure, then the crawl: static structure
+        within the full stop distance at the speed about to be sent caps it at `crawl`, said as
+        CLOSE_TO_WALL unless the decision changes the mode. Only ever lowers the speed."""
+        lim = self.limits
+        static = self._static_sources()
+        with self._obstacles_only(set(self.obstacles) - static):
+            self._cap_to_stop_in_time()
+        d = self.decision
+        reach = lim.obstacle_stop_m + self.mount.travel_m(d.speed_limit)
+        if d.speed_limit > lim.crawl and any(
+            self.obstacles[s].distance_m <= reach and not self._lidar_on_steps(self.obstacles[s])
+            for s in static
+        ):
+            said = CLOSE_TO_WALL if d.mode == self.mode else d.reason
+            self.decision = replace(
+                d, speed_limit=lim.crawl, reason=said, priority=max(d.priority, Priority.WARNING)
+            )
+
     def on_motion(self, report: MotionReport) -> None:
         if self._newer(self.motion, report):
             self.motion = report
@@ -813,9 +924,7 @@ class DecisionCore:
         reach = self.mount.travel_m(self.moving_speed)  # the stop distances hold at standstill
         seen = {
             "drop": self._drop_at_edge(self.drop_stop_m()),
-            "obstacle": self._obstacle_within(
-                self.obstacle_stop_m() + past["obstacle"], self.moving_speed
-            ),
+            "obstacle": self._obstacle_stop_seen(past["obstacle"]),
             "lone step": self._lone_step_at_edge(lim.edge_m + reach + past["lone step"]),
             "stairs down": self._stairs_down(lim.step_m + past["stairs down"]),
         }
@@ -892,7 +1001,7 @@ class DecisionCore:
             self.mode_changed_at = now
         if not self.decision.stop:
             self.moving_speed = self.decision.speed_limit  # the stop distances stay as before
-            self._cap_to_stop_in_time()
+            self._cap_near_structure()
         self._send(self.decision.stop, self.decision.speed_limit)
         self.mode = self.decision.mode
         self.asking_down = self.decision.reason == ASK_DOWN
