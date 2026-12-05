@@ -30,6 +30,10 @@ Parameters:
   device_width_m    the device's width, for the corridor checked for obstacles (default 0.7)
   body_m            the device's own front, ahead of the camera along the device: nearer, the
                     camera sees the device itself (default 0.0; the simulated chair's tracks: 0.75)
+  pass_margin_m     the clearance each side that a move round something must leave, when more
+                    than the corridor's own 0.05 m (default 0.0: that margin)
+  ground_before_obstacle  read the ground only up to what stands in the path (depth.ground_before;
+                    default false: the ground as read, sent before the obstacle reading)
   motion_max_age_s  a motion report older than this (by its header stamp, as the core ages it) is
                     not used (default 0.5, as max_age_s); an untrusted or NaN report clears the
                     pitch. Without a pitch from motion (the IMU lost), the chair's pitch comes
@@ -78,7 +82,10 @@ class DepthNode(Node):
             device_width_m=self.declare_parameter("device_width_m", 0.7).value,
             body_m=self.declare_parameter("body_m", 0.0).value,
             max_range_m=self.settings.max_range_m,
+            # the clearance each side a move round something must leave (structure.lanes)
+            pass_margin_m=self.declare_parameter("pass_margin_m", 0.0).value,
         )
+        self.ground_before = self.declare_parameter("ground_before_obstacle", False).value
         self.floor = floor_hazard.Settings(
             device_width_m=self.structure.device_width_m,
             body_m=self.structure.body_m,
@@ -251,6 +258,16 @@ class DepthNode(Node):
             self.hold.after_climb,
             self.rate_now(now),
         )
+        roll = self.roll_now(now)
+        pts = found = None
+        if self.ground_before:
+            # the ground up to what stands in the path (dp.ground_before); not under an overhang.
+            # Off by default: the ground report then goes out before the obstacle reading, as
+            # always (komail0's review of #371)
+            pts = structure.way_points(image, self.cam, pitch, roll)
+            found = structure.find(image, self.cam, self.structure, pitch, roll, pts=pts)
+            face = found.distance_m if found is not None and found.label != "overhang" else math.inf
+            r = dp.ground_before(r, face, self.settings)
         msg = GroundReport(
             trust=0.0 if r.ground == dp.UNKNOWN else self.trust,
             source=GroundReport.DEPTH_CAMERA,
@@ -264,20 +281,20 @@ class DepthNode(Node):
         # a frame stamped 0 (1970) would make the core drop every report as stale
         msg.header.stamp = m.header.stamp if stamped else now.to_msg()
         self.ground.publish(msg)
-        roll = self.roll_now(now)
+        if pts is None:
+            pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
+            found = structure.find(image, self.cam, self.structure, pitch, roll, pts=pts)
         # low things on the floor out to the side corridors: they block a corridor as anything
         # standing does, once seen in 3 of the last 5 frames (floor_hazard.Persist)
         # as far out as the furthest corridor lanes() looks at: a cable seen only part of the way
         # out read a move past its seen end as free (Gazebo, 2 Dec)
-        width = self.structure.device_width_m + 2.0 * self.structure.margin_m
-        side_m = (structure.SHIFT_MAX + 0.5) * width
+        side_m = structure.side_reach_m(self.structure)
         a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
         if seen is not None:
             self.publish_cloud(a, y, b, msg.header.stamp)
         turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9, self.stopped)
         low_pts = None if seen is None else (a, y)
-        pts = structure.way_points(image, self.cam, pitch, roll)  # once, for lanes and find
         w = structure.lanes(
             image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned, pts=pts
         )
@@ -285,17 +302,13 @@ class DepthNode(Node):
         way.left_shift_m, way.right_shift_m = w.left_shift_m, w.right_shift_m
         way.header = msg.header
         self.way.publish(way)
-        found = structure.find(image, self.cam, self.structure, pitch, roll, pts=pts)
         low = self.floor_seen.see(floor_hazard.nearest(a, y, b, self.floor))
         if low is not None and (found is None or low.distance_m < found.distance_m):
-            # across the whole corridor and no move to either side gets round it: a cable or a
-            # hose across the path, said as such (the stop is the core's, as for anything else)
+            # across the whole corridor, no move to either side gets round it and every move looked
+            # at was seen blocked: a cable or a hose across the path, said as such (the stop is the
+            # core's, as for anything else; floor_hazard.label)
             across = floor_hazard.spans(y[a <= low.distance_m + 0.3], self.floor)
-            label = (
-                floor_hazard.ACROSS
-                if across and not (w.left_shift_m or w.right_shift_m)
-                else floor_hazard.LABEL
-            )
+            label = floor_hazard.label(across, w)
             found = structure.Obstacle(low.distance_m, label, low.height_m, low.bearing_rad)
         if found is not None:  # the core keeps one report per source: the nearer of the two
             block = ObstacleReport(

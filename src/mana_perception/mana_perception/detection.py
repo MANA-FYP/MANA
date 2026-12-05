@@ -139,6 +139,17 @@ def side_gap_m(
     return distance_m * abs(math.tan(bearing_rad(edge, image_width_px, hfov_rad)))
 
 
+def floor_m(row_px: float, fy: float, cy: float, height_m: float, pitch_rad: float) -> float | None:
+    """How far along the floor the floor seen at this image row is, from the camera's height and
+    tilt (positive looks down); None at or above the horizon (as glass.floor_distance)."""
+    yn = (row_px - cy) / fy
+    c, s = math.cos(pitch_rad), math.sin(pitch_rad)
+    down = yn * c + s
+    if down <= 0.02:
+        return None
+    return height_m * (c - yn * s) / down
+
+
 def cut_by_frame(d: Detection, image_height_px: float) -> bool:
     """True when the box runs off the top or the bottom of the frame."""
     margin = max(2.0, EDGE * image_height_px)
@@ -153,6 +164,7 @@ def to_obstacles(
     min_confidence: float = 0.4,
     hfov_rad: float = DEFAULT_HFOV_RAD,
     path_half_m: float | None = None,
+    ground: tuple[float, float, float, float] | None = None,
 ) -> list[Obstacle]:
     """Keep the classes that count as obstacles and estimate where they are, nearest first.
     With path_half_m, only those whose nearer side is within it of the line straight ahead: the
@@ -164,6 +176,16 @@ def to_obstacles(
     far, and a person filling the frame never reads closer than about 1.6 m. For such a box the
     width is used too, where the class has a typical width, and the nearer of the two is kept.
     Each obstacle is labelled said_as(d): its class only when the detector is sure enough of it.
+
+    ground: (fy, cy, camera height m, camera tilt rad, positive down) of a camera whose mount is
+    known. A box whose bottom edge is in the picture then stands where that edge meets the floor,
+    which holds for any size of person: on the SAHARA chair's camera, pitched 0.4 rad down, people
+    walking past in the corridor's other half were cut by the top of the frame, their width gave
+    0.7 m, and they were "in the path" (Gazebo, campus5, 5 Dec: 9 stops in 40 s with nothing in
+    the chair's lane). A box cut by the bottom of the frame keeps the estimate above. A box whose
+    bottom is not the feet reads too far: a person 1.5 m behind a 0.8 m counter ends at the
+    counter's top, which "meets the floor" 5.5 m away (komail0's review of #371). So only for a
+    camera that sees feet: detector_node passes ground only with box_on_floor.
     """
     focal = focal_px or focal_from_fov(image_height_px)
     found = []
@@ -175,6 +197,10 @@ def to_obstacles(
         width = OBSTACLE_WIDTH_M.get(d.label)
         if width is not None and cut_by_frame(d, image_height_px):
             dist = min(dist, distance_m(d.x2 - d.x1, width, focal))  # square pixels
+        if ground is not None and d.y2 < image_height_px - max(2.0, EDGE * image_height_px):
+            on_floor = floor_m(d.y2, *ground)
+            if on_floor is not None:
+                dist = on_floor
         if math.isinf(dist):
             continue
         if path_half_m is not None and side_gap_m(d, dist, image_width_px, hfov_rad) > path_half_m:
