@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("launch")
+# not "launch": this package's own launch/ folder imports as that name without ROS
+pytest.importorskip("ament_index_python")
 SIM = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "dashboard_launch", SIM / "launch" / "dashboard.launch.py"

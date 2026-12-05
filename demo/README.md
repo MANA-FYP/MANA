@@ -279,6 +279,13 @@ that overlaps a first box of the same label (IoU at least 0.5) is left out, and 
 are said as the demo's own (pedestrian as person, vehicle as car), so they are obstacles with a
 typical height. Each frame then costs both detectors' time.
 
+Its stairs and poles reach `core_node` too, under the thresholds chosen for YOLOE: stairs at 0.3
+(`STAIRS_CONFIDENCE`) become the camera's stairs report, and poles at 0.4 are obstacles
+(`ON_THE_FLOOR`). These thresholds were not checked for this model. On SANPO's near objects the
+fine-tuned YOLO26n has a stairs precision of 0.16 at 0.3, and a pole precision of 0.45 at 0.3
+(`docs/results.md`, scored at 640), so expect more false stairs and poles than with `--weights`
+alone.
+
 The rates are set for a CPU-only laptop: `frame_ms:=250` (four frames a second asked for),
 `depth_size:=224` (the server's own default is 266) and `threads:=3` (OMP_NUM_THREADS for the
 server's models, which otherwise each start one thread per hardware thread and starve the
@@ -298,6 +305,11 @@ With the heavier choices first tried (yolo26s_best, depth 266, no thread cap) an
 the laptop, the snapshots slowed to 0.6 a second and the worst decision took 2.99 s to show;
 that is why these are the defaults. The probe times every changed `drive_request` until the
 dashboard socket carries that decision; the page renders each snapshot as it comes.
+
+This times the decision to the dashboard. The time from a camera frame to `core_node`'s decision
+was not measured. With both detectors, a frame's reports reach `core_node` about a second (wall
+time) after the frame, and `core_node` ignores a report older than 0.5 s of simulation time
+(`max_age_s`). Whether they still count depends on how far below real time the simulation runs.
 
 ## The phone screen
 
