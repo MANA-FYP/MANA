@@ -254,3 +254,32 @@ def test_an_edge_holds_the_forward_speed_except_on_a_flight_or_going_down():
     assert hold(fl.DRIVE, False) and hold(fl.FACE, False) and hold(fl.CLIMB, False)
     assert not hold(fl.CLIMB, True)  # pitched on the flight
     assert not hold(fl.DESCEND, False) and not hold(fl.DEPLOY_DOWN, False)
+
+
+def test_a_turn_held_by_an_edge_moves_to_the_middle_first():
+    """Gazebo, stairs.sdf, 5 Dec (v13): parked 0.2 m short of the landing's middle, turning round
+    swung a corner over the top step both ways round, and it stood half turned for 220 s."""
+    f = fl.Flight()
+    f.phase, f.target, f.side, f.since = fl.FACE, math.pi, 1.0, 0.0
+
+    def plan(room, held=True):
+        return f.step(
+            fl.Sensed(
+                now=10.0,
+                driver=(0.3, 0.0),
+                request=(fl.WHEELS, False, "Level"),
+                status="DRIVE",
+                pitch=0.0,
+                yaw=1.55,
+                xy=(0.0, 0.0),
+                speed=0.0,
+                held=held,
+                room=room,
+            )
+        )
+
+    assert plan((0.25, 0.9)).forward == -ST.creep_mps  # the top step ahead: back to the middle
+    assert plan((0.9, 0.25)).forward == ST.creep_mps
+    p = plan((0.55, 0.6))  # about the middle: it turns
+    assert p.forward == 0.0 and p.turn != 0.0
+    assert plan((0.25, 0.9), held=False).turn != 0.0  # not held: it just turns

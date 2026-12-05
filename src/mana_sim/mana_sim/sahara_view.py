@@ -172,3 +172,18 @@ def turn_meets_walker(
 
 
 TURN_HORIZON_S = 1.0
+
+
+def room(edges: np.ndarray, fp: sr.Footprint) -> tuple[float, float]:
+    """(ahead, behind): how far the nearest edge point (drops()) is from the wheels or tracks
+    (fp, contact()), straight ahead and straight behind within their width; DROP_REACH_M when
+    there is none that way."""
+    ahead = behind = DROP_REACH_M
+    if len(edges):
+        x, y = edges[:, 0], edges[:, 1]
+        inline = np.abs(y) <= fp.half_m
+        front = x[inline & (x > fp.front_m)] - fp.front_m
+        back = -x[inline & (x < -fp.rear_m)] - fp.rear_m
+        ahead = min(ahead, float(front.min())) if len(front) else ahead
+        behind = min(behind, float(back.min())) if len(back) else behind
+    return ahead, behind

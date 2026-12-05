@@ -312,6 +312,14 @@ class SaharaGate(RobotGate):
         self.seen3d["surround"] = (now, found.distance_m, found.label)
         self.obstacle.publish(r)
 
+    def room(self, now: float) -> tuple[float, float] | None:
+        """How far the edges are ahead and behind the wheels along the chair (sahara_view.room),
+        for the flight's turning round on a landing; None when the view is old."""
+        at, low, rev = self.drops
+        if not self.surround or not 0.0 <= now - at <= self.max_age_s or rev != self.reversed:
+            return None
+        return sv.room(low, sv.contact(self.arm, self.reversed))
+
     # ---- the gate
 
     def tick(self) -> None:
@@ -331,6 +339,7 @@ class SaharaGate(RobotGate):
                 speed=self.speed,
                 held=self.held,
                 sent=self.sent[0],
+                room=self.room(now),
             )
         )
         self.reversed = plan.reversed

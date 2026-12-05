@@ -134,3 +134,11 @@ def test_a_turn_on_the_spot_into_a_walkers_way_is_held():
     # one 3 m off, coming: not within the second a turn takes (b14n: turns held with nobody near)
     later = sr.Track(33.5, 16.25, 0.25, 0.0, vx=-1.0, vy=0.0, seen=30)
     assert not sv.turn_meets_walker([later], pose, fp, 0.3, sr.Settings())
+
+
+def test_the_room_to_an_edge_ahead_and_behind_along_the_chair():
+    fp = sr.Footprint(0.41, 0.40, 0.37)
+    edges = np.array([[0.7, 0.1], [0.9, 0.0], [-1.2, 0.2], [0.5, 1.0]])  # the last beside it
+    ahead, behind = sv.room(edges, fp)
+    assert abs(ahead - 0.29) < 1e-9 and abs(behind - 0.8) < 1e-9
+    assert sv.room(np.zeros((0, 2)), fp) == (sv.DROP_REACH_M, sv.DROP_REACH_M)

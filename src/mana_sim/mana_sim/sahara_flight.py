@@ -75,6 +75,7 @@ class FlightSettings:
     held_s: float = 1.5  # a turn held this long by the gate (a corner would touch): the other way
     backoff_s: float = 3.0  # held both ways: back away this long at back_mps, then try again
     flip_s: float = 0.5  # the driver's other way asked this long, standing, turns the view round
+    centre_m: float = 0.15  # turning round held: closer to the middle than this, it turns
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,9 @@ class Sensed:
     speed: float
     held: bool = False
     sent: float = 0.0  # the forward speed the gate last sent (travel frame)
+    # (ahead, behind): how far an edge is from the wheels or tracks along the chair, straight
+    # ahead and behind (the all-round view's drops); None when not known
+    room: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -168,6 +172,19 @@ class Flight:
         # the last part of the turn at a lower rate, so that it ends on the yaw
         return False, self.side * min(self.st.turn_rps, max(0.15, 1.5 * abs(err)))
 
+    def _centre(self, s: Sensed) -> float:
+        """Turning round held by an edge, with more room the other way along the chair: the
+        creep there (+ ahead, - back), 0 when it is about the middle or the room is not known. In
+        Gazebo (stairs.sdf, 5 Dec, v13) the core's drop stop parked the chair 0.2 m short of the
+        landing's middle; turning round there swung a corner over the top step, both ways round,
+        and backing off went towards the far edge: it stood half turned for 220 s."""
+        if s.room is None:
+            return 0.0
+        ahead, behind = s.room
+        if abs(ahead - behind) <= self.st.centre_m:
+            return 0.0
+        return self.st.creep_mps if ahead > behind else -self.st.creep_mps
+
     def _parked(self, s: Sensed) -> bool:
         """On the flight, then level again (tracks flat) for park_m."""
         st = self.st
@@ -240,6 +257,9 @@ class Flight:
             if s.now < self.backoff_until:  # held both ways round: back away from it
                 return Plan(-st.back_mps, 0.0, "drive", False, p)
             done, w = self._turned(s)
+            centre = self._centre(s) if not done and s.held else 0.0
+            if centre:
+                return Plan(centre, 0.0, "drive", False, p)
             if not done and self.flips >= 2:
                 self.flips, self.backoff_until = 0, s.now + st.backoff_s
                 return Plan(-st.back_mps, 0.0, "drive", False, p)
