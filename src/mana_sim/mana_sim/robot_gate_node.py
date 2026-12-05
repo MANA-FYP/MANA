@@ -27,6 +27,8 @@ down), surround_<name>_hfov (used until camera info comes), surround_prefix ("/s
 lidar_pose ([x, y, z, yaw]), front_m (0.35), rear_m (0.53), surround_hz (10), surround_max_age_s
 (0.3), surround_min_valid (0.2: the share of a camera's pixels with a reading), self_boxes (the
 robot's parts outside the footprint, 6 numbers a box), and surround.Settings' side_m, beside_m,
+person_beside_m (a person-sized thing the lidar has this near a side slows the robot, with or
+without the cameras),
 margin_m, horizon_s. With cameras named, a SURROUND report goes out only while every one of them
 has a fresh frame with readings, and the gate holds the robot still while the view is not full
 and fresh (gate_note says why).
@@ -114,6 +116,7 @@ class RobotGate(Node):
         self.sst = sr.Settings(
             side_m=p("side_m", d.side_m).value,
             beside_m=p("beside_m", d.beside_m).value,
+            person_beside_m=p("person_beside_m", d.person_beside_m).value,
             margin_m=p("margin_m", d.margin_m).value,
             horizon_s=p("horizon_s", d.horizon_s).value,
             self_boxes=_boxes(p("self_boxes", [0.0]).value),
@@ -131,6 +134,7 @@ class RobotGate(Node):
         self.tracker = sr.Tracker()
         self.odom: list[tuple[float, float, float, float]] = []  # (t, x, y, yaw), by time
         self.solid = (-math.inf, np.zeros((0, 2)))  # (time, ground-plane points of solid things)
+        self.narrow = (-math.inf, [])  # (time, the lidar's person-sized clusters, base frame)
         # the walkers are followed from the lidar and the odometry, with or without the cameras
         self.create_subscription(Odometry, "odom", self.on_odom, 20)
         if not self.surround:
@@ -230,6 +234,8 @@ class RobotGate(Node):
         xy = sr.solid(np.concatenate(clouds), self.fp, self.sst)
         self.solid = (at, xy)
         found = sr.report(xy, self.fp, self.sst)
+        if found == sr.NOTHING:
+            found = self.narrow_beside(now)
         pose = self.pose_at(now)
         fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
         motion = sr.walker_check(self.driver if fresh else (0.0, 0.0))
@@ -313,16 +319,29 @@ class RobotGate(Node):
             self.path_half_m,
             self.passage_m,
         )
+        label = ""
         if not self.surround:
             found = self.walker_ahead(_stamp(m) or self.now(), found)
+            if found is None and (side := self.narrow_beside(self.now())) != sr.NOTHING:
+                # from the front to the lidar's distance, as the core reads a lidar report
+                ahead = side.distance_m + max(0.0, self.fp.front_m - self.lidar_mount.x)
+                found, label = (ahead, side.bearing_rad, False), side.label
         if found is None:
             return
         r = ObstacleReport()
         r.header = m.header
         r.trust, r.source = self.obstacle_trust, ObstacleReport.LIDAR
         r.distance_m, r.bearing_rad, passage = found
-        r.label = NARROW_PASSAGE if passage else ""
+        r.label = label or (NARROW_PASSAGE if passage else "")
         self.obstacle.publish(r)
+
+    def narrow_beside(self, now: float) -> sr.Report:
+        """A person-sized thing the lidar has close beside the robot (surround.beside_narrow),
+        from a fresh scan; NOTHING otherwise. Only ever a slow-down, with or without the view."""
+        at, clusters = self.narrow
+        if not 0.0 <= now - at <= self.max_age_s:
+            return sr.NOTHING
+        return sr.beside_narrow(clusters, self.fp, self.sst)
 
     def walker_ahead(self, t: float, found):
         """Without the all-round view, the lidar's report also tells of a walker coming into the
@@ -360,6 +379,8 @@ class RobotGate(Node):
         )
         self.clouds["lidar"] = (_stamp(m) or self.now(), pts, True)
         t = _stamp(m) or self.now()
+        ranges = np.hypot(pts[:, 0] - self.lidar_mount.x, pts[:, 1] - self.lidar_mount.y)
+        self.narrow = (t, self.tracker.clusters(pts[:, :2], ranges))
         pose = self.pose_at(t)
         if pose is None:
             return

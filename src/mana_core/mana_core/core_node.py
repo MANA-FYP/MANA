@@ -58,6 +58,8 @@ from mana_msgs.msg import (
 # a decision that the steer line ("Obstacle ahead, move left a little.") already tells: said before
 # it, it held the side back until the way was clear and the side was dropped (Gazebo, 1 Dec)
 STEER_SAYS = frozenset({"Obstacle ahead, slowing down"})
+# slowing for something beside the path, not in it: no "Way clear, go ahead." over these (on_way)
+PASSING_SAYS = frozenset({d.BESIDE_SLOW, d.PASSAGE_SLOW})
 # ahead_name: another sensor's report this close to a low thing's (or nearer) is the same thing,
 # standing taller than the floor
 FLOOR_NAME_M = 0.3
@@ -275,9 +277,15 @@ class CoreNode(Node):
             left, right, shifts = steer.close_side(left, right, shifts, *self.surround_seen[1:])
         what = self.ahead_name(now)
         stopped = self.core.decision.stop
-        if said := self.steer.on_frame(
+        said = self.steer.on_frame(
             left, ahead, right, now, self.queue, what, shifts, stopped=stopped
-        ):
+        )
+        if said and said.text == steer.GO_AHEAD and self.core.decision.reason in PASSING_SAYS:
+            # the way ahead is clear, but something is close beside: the slow-down says so, and
+            # "Way clear, go ahead." is not said over it (it was, at full speed, 0.29 m from a
+            # person the SAHARA chair was passing: Gazebo, campus plaza, game take a_r2, 5 Dec)
+            said = None
+        if said:
             self.queue.push(said, now)
             if self.steer.side:  # "Obstacle ahead, move left a little." says the slow-down too
                 self.queue.waiting = [w for w in self.queue.waiting if w.text not in STEER_SAYS]

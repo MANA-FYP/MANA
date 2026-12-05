@@ -51,6 +51,12 @@ class Settings:
     side_m: float = 0.06  # the path is the footprint's width and this much each side: the 1.0 m
     # doorway of the course leaves the megabot 0.13 m each side
     beside_m: float = 0.3  # nearer than this to a side: slow down
+    # a free-standing thing no wider than a person (a lidar cluster, Tracker.clusters: a person,
+    # a post, a bin) nearer than this to a side slows the robot too: the lidar cannot tell a
+    # person standing still from a post, and a person needs more room than a wall. On the campus
+    # plaza the SAHARA chair passed a standing person at 0.60 m/s with 0.29 m between its side
+    # and them, under "Way clear, go ahead." (Gazebo, game take a_r2, 5 Dec)
+    person_beside_m: float = 0.5
     ahead_max_m: float = 2.0  # the front camera reports further on
     passage_ahead_m: float = 1.0  # just outside the path, this far ahead of the front: slow
     # above the ground under the robot: lower is floor. Litter 4 cm high beside the front corner,
@@ -176,6 +182,28 @@ def report(xy: np.ndarray, fp: Footprint, st: Settings = DEFAULTS) -> Report:
         or nearest(passing & ~in_path, NARROW_PASSAGE)
         or NOTHING
     )
+
+
+def beside_narrow(clusters, fp: Footprint, st: Settings = DEFAULTS) -> Report:
+    """The nearest free-standing thing no wider than a person (clusters: (x, y, radius) in the
+    base frame) within person_beside_m of a side, along the robot (BESIDE, at 0) or just ahead of
+    its front (NARROW_PASSAGE, out to passage_ahead_m); NOTHING without one. Only ever a
+    slow-down: one in the path is the path's report (report())."""
+    best = NOTHING
+    for x, y, r in clusters:
+        side = abs(y) - r - fp.half_m
+        if not 0.0 < side <= st.person_beside_m:
+            continue  # in the path (report() has it) or far enough to the side
+        ahead = x - r - fp.front_m
+        if x + r < -fp.rear_m or ahead > st.passage_ahead_m:
+            continue
+        if ahead < 0.0:
+            found = Report(0.0, math.copysign(math.pi / 2, y), BESIDE)
+        else:
+            found = Report(ahead, math.atan2(y, x), NARROW_PASSAGE)
+        if found.distance_m < best.distance_m:
+            best = found
+    return best
 
 
 def comes_near(

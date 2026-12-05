@@ -145,6 +145,8 @@ NARROW_PASSAGE = "narrow passage"
 # as a narrow passage does; what would be touched is the adapter's to hold (mana_sim surround.hold)
 BESIDE = "close beside"
 PASSING = (NARROW_PASSAGE, BESIDE)  # beside the path: slow for, never stop
+BESIDE_SLOW = "Something close beside, slowing down"
+PASSAGE_SLOW = "Narrow passage, slowing down"
 DROP_REASONS = (
     "Stairs down ahead, stopping",
     "Drop ahead, stopping: ground sensors not available",
@@ -1569,9 +1571,7 @@ class DecisionCore:
             return "Obstacle ahead, slowing down"
         if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
             beside = any(r.label == BESIDE for r in self.obstacles.values() if self._ok(r))
-            return (
-                "Something close beside, slowing down" if beside else "Narrow passage, slowing down"
-            )
+            return BESIDE_SLOW if beside else PASSAGE_SLOW
         near = [
             r for r in self._grounds() if not r.distance_m > lim.step_m
         ]  # unknown distance counts

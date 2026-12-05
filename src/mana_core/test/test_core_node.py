@@ -506,3 +506,54 @@ def test_the_slow_down_line_waits_for_a_side_only_a_moment(ros):
         node.destroy_node()
     assert slowed_at is not None, "the decision never slowed for the obstacle"
     assert said_at is not None and said_at - slowed_at < 1.5
+
+
+def _going_round_then_clear(beside: bool) -> list:
+    """The 3D camera's corridors: blocked ahead and open to the right (the side is told), then
+    clear ahead; with beside, the lidar has something close beside from before it clears (a_r2:
+    from 17.6 s, and the way cleared at 20.1 s)."""
+    from mana_msgs.msg import ObstacleReport, WayReport
+
+    core, probe = CoreNode(), rclpy.create_node("probe")
+    messages = []
+    probe.create_subscription(UserMessage, "user_message", messages.append, 10)
+    way = probe.create_publisher(WayReport, "way", 10)
+    ground = probe.create_publisher(GroundReport, "ground", 10)
+    seen = probe.create_publisher(ObstacleReport, "obstacle", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(core)
+    executor.add_node(probe)
+    start = time.monotonic()
+    while time.monotonic() - start < 9.0:
+        stamp = core.get_clock().now().to_msg()
+        for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA):
+            flat = GroundReport(source=source, ground=GroundReport.FLAT, trust=0.9)
+            flat.header.stamp = stamp
+            ground.publish(flat)
+        blocked = time.monotonic() - start < 3.0
+        r = WayReport(
+            trust=0.9, left_m=1.0, ahead_m=0.85 if blocked else float("inf"), right_m=float("inf")
+        )
+        r.header.stamp = stamp
+        way.publish(r)
+        if beside and time.monotonic() - start >= 2.0:  # a_r2: from 2.5 s before the way cleared
+            o = ObstacleReport(source=ObstacleReport.LIDAR, distance_m=0.0, label="close beside")
+            o.trust, o.bearing_rad, o.header.stamp = 0.9, 1.57, stamp
+            seen.publish(o)
+        executor.spin_once(timeout_sec=0.05)
+    for node in (core, probe):
+        node.destroy_node()
+    return [m.text for m in messages]
+
+
+def test_no_way_clear_while_passing_something_close_beside(ros):
+    """Game take a_r2 (campus plaza, 5 Dec): after going round a person, "Way clear, go ahead."
+    was said and the chair passed them at 0.60 m/s with 0.29 m between its side and them. With
+    the lidar telling of them close beside, the slow-down is said and the go-ahead is not."""
+    from mana_core import steer
+
+    said = _going_round_then_clear(beside=False)
+    assert "Obstacle ahead, move right a little." in said and steer.GO_AHEAD in said
+    said = _going_round_then_clear(beside=True)
+    assert "Obstacle ahead, move right a little." in said and steer.GO_AHEAD not in said
+    assert "Something close beside, slowing down" in said
