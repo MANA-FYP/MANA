@@ -1,0 +1,279 @@
+{"at": 12.7, "topic": "obstacle", "stamp": 11.984, "trust": 0.8, "source": 0, "label": "something", "distance_m": 12.098632014528448, "bearing_rad": 0.0, "behind": false}
+{"at": 12.7, "topic": "user_command", "stamp": 12.66, "trust": 0.9946322441101074, "source": 0, "command": 0}
+{"at": 13.056, "topic": "obstacle", "stamp": 12.7, "trust": 0.8, "source": 0, "label": "something", "distance_m": 3.3536028904524713, "bearing_rad": 0.0, "behind": false}
+{"at": 13.4, "topic": "user_command", "stamp": 13.4, "trust": 0.9381734132766724, "source": 0, "command": 1}
+{"at": 13.48, "topic": "obstacle", "stamp": 13.12, "trust": 0.8, "source": 0, "label": "something", "distance_m": 2.888973780088685, "bearing_rad": 0.0, "behind": false}
+{"at": 13.588000000000001, "topic": "obstacle", "stamp": 12.936, "trust": 0.7091352343559265, "source": 4, "label": "obstacle", "distance_m": 2.3015958196423325, "bearing_rad": 0.0, "behind": false}
+{"at": 13.652, "topic": "obstacle", "stamp": 13.652, "trust": 0.8531458973884583, "source": 4, "label": "person", "distance_m": 1.8546757185756924, "bearing_rad": 0.0, "behind": false}
+{"at": 13.792, "topic": "obstacle", "stamp": 13.716, "trust": 0.8616346716880798, "source": 4, "label": "person", "distance_m": 1.655102101643323, "bearing_rad": 0.0, "behind": false}
+{"at": 13.888, "topic": "ground", "stamp": 13.504, "trust": 0.8, "source": 0, "ground": 5, "distance_m": 0.0, "step_height_m": 0.2832369741055436, "seen_to_m": NaN, "behind": false}
+{"at": 13.888, "topic": "obstacle", "stamp": 13.504, "trust": 0.8, "source": 0, "label": "something", "distance_m": 2.9163137354212187, "bearing_rad": 0.0, "behind": false}
+{"at": 13.888, "topic": "obstacle", "stamp": 13.816, "trust": 0.8667713403701782, "source": 4, "label": "person", "distance_m": 1.3402000875605244, "bearing_rad": 0.0, "behind": false}
+{"at": 14.096, "topic": "obstacle", "stamp": 14.04, "trust": 0.8894156217575073, "source": 4, "label": "person", "distance_m": 1.1124452658683095, "bearing_rad": 0.0, "behind": false}
+{"at": 14.196, "topic": "obstacle", "stamp": 14.196, "trust": 0.9193152189254761, "source": 4, "label": "person", "distance_m": 1.0688207810556487, "bearing_rad": 0.0, "behind": false}
+{"at": 14.296, "topic": "user_command", "stamp": 14.276, "trust": 0.9979356527328491, "source": 0, "command": 5}
+{"at": 14.296, "topic": "obstacle", "stamp": 14.224, "trust": 0.9025881290435791, "source": 4, "label": "person", "distance_m": 1.1453946033690385, "bearing_rad": 0.0, "behind": false}
+{"at": 14.388, "topic": "obstacle", "stamp": 14.328, "trust": 0.9035177826881409, "source": 4, "label": "person", "distance_m": 1.257929564409215, "bearing_rad": 0.0, "behind": false}
+{"at": 14.396, "topic": "ground", "stamp": 14.04, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 14.396, "topic": "obstacle", "stamp": 14.04, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.248365248174133, "bearing_rad": 0.0, "behind": false}
+{"at": 14.5, "topic": "obstacle", "stamp": 14.42, "trust": 0.8575063943862915, "source": 4, "label": "person", "distance_m": 1.4109556466252513, "bearing_rad": 0.0, "behind": false}
+{"at": 14.584, "topic": "obstacle", "stamp": 14.516, "trust": 0.8610207438468933, "source": 4, "label": "person", "distance_m": 1.511727677263475, "bearing_rad": 0.0, "behind": false}
+{"at": 14.868, "topic": "ground", "stamp": 14.42, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 14.868, "topic": "obstacle", "stamp": 14.42, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.587998953252116, "bearing_rad": 0.0, "behind": false}
+{"at": 15.188, "topic": "user_command", "stamp": 15.188, "trust": 0.9239639639854431, "source": 0, "command": 4}
+{"at": 15.316, "topic": "ground", "stamp": 14.904, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.07834256404573564, "seen_to_m": NaN, "behind": false}
+{"at": 15.316, "topic": "obstacle", "stamp": 14.904, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.750859894573702, "bearing_rad": 0.0, "behind": false}
+{"at": 15.792, "topic": "ground", "stamp": 15.392, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084275446771, "seen_to_m": NaN, "behind": false}
+{"at": 15.792, "topic": "obstacle", "stamp": 15.392, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704088858, "bearing_rad": 0.0, "behind": false}
+{"at": 16.076, "topic": "user_command", "stamp": 16.076, "trust": 0.9986103773117065, "source": 0, "command": 9}
+{"at": 16.16, "topic": "ground", "stamp": 15.792, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084294870312, "seen_to_m": NaN, "behind": false}
+{"at": 16.16, "topic": "obstacle", "stamp": 15.792, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704222524, "bearing_rad": 0.0, "behind": false}
+{"at": 16.752, "topic": "ground", "stamp": 16.304, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084305976489, "seen_to_m": NaN, "behind": false}
+{"at": 16.752, "topic": "obstacle", "stamp": 16.304, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.32337370429895, "bearing_rad": 0.0, "behind": false}
+{"at": 16.984, "topic": "user_command", "stamp": 16.964, "trust": 0.9808535575866699, "source": 0, "command": 8}
+{"at": 17.1, "topic": "ground", "stamp": 16.772, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084308034548, "seen_to_m": NaN, "behind": false}
+{"at": 17.1, "topic": "obstacle", "stamp": 16.772, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704313113, "bearing_rad": 0.0, "behind": false}
+{"at": 17.596, "topic": "ground", "stamp": 17.156, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084308821086, "seen_to_m": NaN, "behind": false}
+{"at": 17.596, "topic": "obstacle", "stamp": 17.156, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704318525, "bearing_rad": 0.0, "behind": false}
+{"at": 17.892, "topic": "user_command", "stamp": 17.876, "trust": 0.9948705434799194, "source": 0, "command": 0}
+{"at": 18.096, "topic": "ground", "stamp": 17.696, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084309163806, "seen_to_m": NaN, "behind": false}
+{"at": 18.096, "topic": "obstacle", "stamp": 17.696, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704320884, "bearing_rad": 0.0, "behind": false}
+{"at": 18.496, "topic": "ground", "stamp": 18.14, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084309223542, "seen_to_m": NaN, "behind": false}
+{"at": 18.496, "topic": "obstacle", "stamp": 18.14, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704321295, "bearing_rad": 0.0, "behind": false}
+{"at": 18.816, "topic": "user_command", "stamp": 18.784, "trust": 0.9925192594528198, "source": 0, "command": 1}
+{"at": 18.984, "topic": "ground", "stamp": 18.576, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084309249993, "seen_to_m": NaN, "behind": false}
+{"at": 18.984, "topic": "obstacle", "stamp": 18.576, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704321478, "bearing_rad": 0.0, "behind": false}
+{"at": 19.396, "topic": "ground", "stamp": 19.004, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.0925308430925626, "seen_to_m": NaN, "behind": false}
+{"at": 19.396, "topic": "obstacle", "stamp": 19.004, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.32337370432152, "bearing_rad": 0.0, "behind": false}
+{"at": 19.796, "topic": "ground", "stamp": 19.404, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084309259851, "seen_to_m": NaN, "behind": false}
+{"at": 19.796, "topic": "obstacle", "stamp": 19.404, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704321545, "bearing_rad": 0.0, "behind": false}
+{"at": 20.192, "topic": "ground", "stamp": 19.84, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09253084309260479, "seen_to_m": NaN, "behind": false}
+{"at": 20.192, "topic": "obstacle", "stamp": 19.84, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.323373704321549, "bearing_rad": 0.0, "behind": false}
+{"at": 20.592, "topic": "ground", "stamp": 20.212, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 20.592, "topic": "obstacle", "stamp": 20.212, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.319803162552235, "bearing_rad": 0.0, "behind": false}
+{"at": 20.6, "topic": "sound", "stamp": 20.6, "trust": 0.9, "kind": 0, "confidence": 0.53, "bearing_rad": NaN}
+{"at": 20.604, "topic": "obstacle", "stamp": 20.6, "trust": 0.8889837265014648, "source": 4, "label": "person", "distance_m": 1.2882734992769052, "bearing_rad": 0.0, "behind": false}
+{"at": 20.684, "topic": "obstacle", "stamp": 20.684, "trust": 0.8928495645523071, "source": 4, "label": "person", "distance_m": 1.160016389979076, "bearing_rad": 0.0, "behind": false}
+{"at": 20.896, "topic": "obstacle", "stamp": 20.88, "trust": 0.8972256183624268, "source": 4, "label": "person", "distance_m": 1.1230506657423402, "bearing_rad": 0.0, "behind": false}
+{"at": 20.936, "topic": "ground", "stamp": 20.6, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 20.936, "topic": "obstacle", "stamp": 20.6, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.519091352412413, "bearing_rad": 0.0, "behind": false}
+{"at": 20.996, "topic": "obstacle", "stamp": 20.996, "trust": 0.8385875821113586, "source": 4, "label": "obstacle", "distance_m": 1.0026835666209413, "bearing_rad": 0.0, "behind": false}
+{"at": 21.14, "topic": "sound", "stamp": 21.14, "trust": 0.9, "kind": 0, "confidence": 0.55, "bearing_rad": NaN}
+{"at": 21.336, "topic": "ground", "stamp": 20.996, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 21.352, "topic": "obstacle", "stamp": 20.996, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.28553954987924, "bearing_rad": 0.0, "behind": false}
+{"at": 21.596, "topic": "obstacle", "stamp": 21.104, "trust": 0.8869225978851318, "source": 4, "label": "person", "distance_m": 1.2087812129138569, "bearing_rad": 0.0, "behind": false}
+{"at": 21.596, "topic": "sound", "stamp": 21.596, "trust": 0.9, "kind": 0, "confidence": 0.6, "bearing_rad": NaN}
+{"at": 21.696, "topic": "ground", "stamp": 21.36, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 21.696, "topic": "obstacle", "stamp": 21.36, "trust": 0.8, "source": 0, "label": "something", "distance_m": 3.4038523193608627, "bearing_rad": 0.0, "behind": false}
+{"at": 21.796, "topic": "sound", "stamp": 21.796, "trust": 0.9, "kind": 0, "confidence": 0.52, "bearing_rad": NaN}
+{"at": 21.996, "topic": "obstacle", "stamp": 21.696, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.3230745443529899, "bearing_rad": 0.0, "behind": false}
+{"at": 22.028, "topic": "sound", "stamp": 22.028, "trust": 0.9, "kind": 0, "confidence": 0.76, "bearing_rad": NaN}
+{"at": 22.18, "topic": "obstacle", "stamp": 21.596, "trust": 0.858087956905365, "source": 4, "label": "person", "distance_m": 1.4777411551403656, "bearing_rad": 0.0, "behind": false}
+{"at": 22.204, "topic": "sound", "stamp": 22.204, "trust": 0.9, "kind": 0, "confidence": 0.55, "bearing_rad": NaN}
+{"at": 22.384, "topic": "ground", "stamp": 22.028, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 22.384, "topic": "obstacle", "stamp": 22.028, "trust": 0.8, "source": 0, "label": "something", "distance_m": 2.346629292773852, "bearing_rad": 0.0, "behind": false}
+{"at": 22.592, "topic": "obstacle", "stamp": 22.196, "trust": 0.7733323574066162, "source": 4, "label": "obstacle", "distance_m": 1.9242851242700885, "bearing_rad": 0.0, "behind": false}
+{"at": 22.768, "topic": "obstacle", "stamp": 22.384, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.1964306049544373, "bearing_rad": 0.0, "behind": false}
+{"at": 23.196, "topic": "ground", "stamp": 22.88, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 23.196, "topic": "obstacle", "stamp": 22.88, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.22046381189731, "bearing_rad": 0.0, "behind": false}
+{"at": 23.196, "topic": "obstacle", "stamp": 22.64, "trust": 0.6207776665687561, "source": 4, "label": "obstacle", "distance_m": 2.0253384512302692, "bearing_rad": 0.0, "behind": false}
+{"at": 23.596, "topic": "ground", "stamp": 23.204, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 23.596, "topic": "obstacle", "stamp": 23.204, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.964155987043943, "bearing_rad": 0.0, "behind": false}
+{"at": 23.788, "topic": "obstacle", "stamp": 23.204, "trust": 0.890671968460083, "source": 4, "label": "person", "distance_m": 1.309294980732809, "bearing_rad": 0.0, "behind": false}
+{"at": 23.996, "topic": "ground", "stamp": 23.612, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 23.996, "topic": "obstacle", "stamp": 23.612, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.902365894413757, "bearing_rad": 0.0, "behind": false}
+{"at": 24.492, "topic": "ground", "stamp": 24.104, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.09909985580246472, "seen_to_m": NaN, "behind": false}
+{"at": 24.492, "topic": "obstacle", "stamp": 24.104, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.289063276634469, "bearing_rad": 0.0, "behind": false}
+{"at": 24.584, "topic": "sound", "stamp": 24.584, "trust": 0.9, "kind": 1, "confidence": 0.29, "bearing_rad": NaN}
+{"at": 25.088, "topic": "ground", "stamp": 24.62, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.06076928688443828, "seen_to_m": NaN, "behind": false}
+{"at": 25.088, "topic": "obstacle", "stamp": 24.62, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.961955947296143, "bearing_rad": 0.0, "behind": false}
+{"at": 25.492, "topic": "ground", "stamp": 25.124, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016323693617341, "seen_to_m": NaN, "behind": false}
+{"at": 25.492, "topic": "obstacle", "stamp": 25.124, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.970559308397584, "bearing_rad": 0.0, "behind": false}
+{"at": 25.992, "topic": "ground", "stamp": 25.524, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016324138340913, "seen_to_m": NaN, "behind": false}
+{"at": 25.992, "topic": "obstacle", "stamp": 25.524, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.97055931140571, "bearing_rad": 0.0, "behind": false}
+{"at": 26.092, "topic": "sound", "stamp": 26.092, "trust": 0.9, "kind": 1, "confidence": 0.31, "bearing_rad": NaN}
+{"at": 26.464, "topic": "ground", "stamp": 26.008, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016324258300772, "seen_to_m": NaN, "behind": false}
+{"at": 26.464, "topic": "obstacle", "stamp": 26.008, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.970559312217121, "bearing_rad": 0.0, "behind": false}
+{"at": 26.792, "topic": "sound", "stamp": 26.792, "trust": 0.9, "kind": 1, "confidence": 0.32, "bearing_rad": NaN}
+{"at": 26.92, "topic": "ground", "stamp": 26.464, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016324302734251, "seen_to_m": NaN, "behind": false}
+{"at": 26.92, "topic": "obstacle", "stamp": 26.464, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.970559312517671, "bearing_rad": 0.0, "behind": false}
+{"at": 27.52, "topic": "ground", "stamp": 27.032, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016324316503315, "seen_to_m": NaN, "behind": false}
+{"at": 27.52, "topic": "obstacle", "stamp": 27.032, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.970559312610805, "bearing_rad": 0.0, "behind": false}
+{"at": 27.992, "topic": "ground", "stamp": 27.616, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016324319247392, "seen_to_m": NaN, "behind": false}
+{"at": 27.992, "topic": "obstacle", "stamp": 27.616, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.9705593126293675, "bearing_rad": 0.0, "behind": false}
+{"at": 28.388, "topic": "ground", "stamp": 27.992, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016324319990795, "seen_to_m": NaN, "behind": false}
+{"at": 28.388, "topic": "obstacle", "stamp": 27.992, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.9705593126343945, "bearing_rad": 0.0, "behind": false}
+{"at": 28.704, "topic": "user_command", "stamp": 28.696, "trust": 0.9897434115409851, "source": 0, "command": 0}
+{"at": 28.828, "topic": "ground", "stamp": 28.424, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11016324320270479, "seen_to_m": NaN, "behind": false}
+{"at": 28.828, "topic": "obstacle", "stamp": 28.424, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.970559312636286, "bearing_rad": 0.0, "behind": false}
+{"at": 29.292, "topic": "ground", "stamp": 28.888, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.10785250382642847, "seen_to_m": NaN, "behind": false}
+{"at": 29.292, "topic": "obstacle", "stamp": 28.888, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.013505432163461, "bearing_rad": 0.0, "behind": false}
+{"at": 29.644, "topic": "user_command", "stamp": 29.604, "trust": 0.9996922016143799, "source": 0, "command": 1}
+{"at": 29.696, "topic": "ground", "stamp": 29.304, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.10313252012189567, "seen_to_m": NaN, "behind": false}
+{"at": 29.696, "topic": "obstacle", "stamp": 29.304, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.004504603943499, "bearing_rad": 0.0, "behind": false}
+{"at": 29.968, "topic": "obstacle", "stamp": 29.968, "trust": 0.7306303977966309, "source": 4, "label": "obstacle", "distance_m": 1.5109647001380089, "bearing_rad": 0.0, "behind": false}
+{"at": 29.98, "topic": "obstacle", "stamp": 29.968, "trust": 0.9069842100143433, "source": 4, "label": "person", "distance_m": 1.1569795579483284, "bearing_rad": 0.0, "behind": false}
+{"at": 30.12, "topic": "obstacle", "stamp": 30.02, "trust": 0.7113478183746338, "source": 4, "label": "obstacle", "distance_m": 1.221246760243648, "bearing_rad": 0.0, "behind": false}
+{"at": 30.12, "topic": "ground", "stamp": 29.752, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08027851490327764, "seen_to_m": NaN, "behind": false}
+{"at": 30.12, "topic": "obstacle", "stamp": 29.752, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.980033167235254, "bearing_rad": 0.0, "behind": false}
+{"at": 30.232, "topic": "obstacle", "stamp": 30.152, "trust": 0.7929759621620178, "source": 4, "label": "obstacle", "distance_m": 1.0522579217373236, "bearing_rad": 0.0, "behind": false}
+{"at": 30.376, "topic": "obstacle", "stamp": 30.3, "trust": 0.8524269461631775, "source": 4, "label": "person", "distance_m": 1.1208312346739906, "bearing_rad": 0.0, "behind": false}
+{"at": 30.5, "topic": "obstacle", "stamp": 30.436, "trust": 0.8197128176689148, "source": 4, "label": "obstacle", "distance_m": 1.2276362552446973, "bearing_rad": 0.0, "behind": false}
+{"at": 30.5, "topic": "user_command", "stamp": 30.5, "trust": 0.9987044334411621, "source": 0, "command": 5}
+{"at": 30.58, "topic": "ground", "stamp": 30.152, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 30.58, "topic": "obstacle", "stamp": 30.152, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.96403448844, "bearing_rad": 0.0, "behind": false}
+{"at": 31.0, "topic": "ground", "stamp": 30.62, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.06430540459958056, "seen_to_m": NaN, "behind": false}
+{"at": 31.0, "topic": "obstacle", "stamp": 30.62, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.9469471900593034, "bearing_rad": 0.0, "behind": false}
+{"at": 31.028, "topic": "obstacle", "stamp": 30.52, "trust": 0.8229303359985352, "source": 4, "label": "obstacle", "distance_m": 1.3237029451386422, "bearing_rad": 0.0, "behind": false}
+{"at": 31.48, "topic": "user_command", "stamp": 31.448, "trust": 0.9437546730041504, "source": 0, "command": 4}
+{"at": 31.48, "topic": "ground", "stamp": 31.1, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 31.48, "topic": "obstacle", "stamp": 31.1, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.7047344983672819, "bearing_rad": 0.0, "behind": false}
+{"at": 31.584, "topic": "obstacle", "stamp": 31.1, "trust": 0.8389989137649536, "source": 4, "label": "obstacle", "distance_m": 1.7440464263210023, "bearing_rad": 0.0, "behind": false}
+{"at": 31.676, "topic": "obstacle", "stamp": 31.604, "trust": 0.8873850703239441, "source": 4, "label": "person", "distance_m": 1.2290430646129453, "bearing_rad": 0.0, "behind": false}
+{"at": 31.796, "topic": "obstacle", "stamp": 31.736, "trust": 0.8589050769805908, "source": 4, "label": "person", "distance_m": 1.0409304894819493, "bearing_rad": 0.0, "behind": false}
+{"at": 31.864, "topic": "obstacle", "stamp": 31.796, "trust": 0.8980576395988464, "source": 4, "label": "person", "distance_m": 0.9796900500086431, "bearing_rad": 0.0, "behind": false}
+{"at": 31.884, "topic": "ground", "stamp": 31.5, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 31.884, "topic": "obstacle", "stamp": 31.5, "trust": 0.8, "source": 0, "label": "something", "distance_m": 2.1397238132215826, "bearing_rad": 0.0, "behind": false}
+{"at": 31.996, "topic": "obstacle", "stamp": 31.892, "trust": 0.8952100872993469, "source": 4, "label": "person", "distance_m": 1.0315181460635718, "bearing_rad": 0.0, "behind": false}
+{"at": 32.2, "topic": "obstacle", "stamp": 32.12, "trust": 0.8658214211463928, "source": 4, "label": "person", "distance_m": 1.3019173854608153, "bearing_rad": 0.0, "behind": false}
+{"at": 32.28, "topic": "obstacle", "stamp": 32.212, "trust": 0.8121872544288635, "source": 4, "label": "obstacle", "distance_m": 1.4800511046102296, "bearing_rad": 0.0, "behind": false}
+{"at": 32.284, "topic": "ground", "stamp": 31.892, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 32.284, "topic": "obstacle", "stamp": 31.892, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.784130262597207, "bearing_rad": 0.0, "behind": false}
+{"at": 32.38, "topic": "user_command", "stamp": 32.336, "trust": 0.9986785054206848, "source": 0, "command": 9}
+{"at": 32.696, "topic": "ground", "stamp": 32.304, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 32.696, "topic": "obstacle", "stamp": 32.304, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.882571388239933, "bearing_rad": 0.0, "behind": false}
+{"at": 33.192, "topic": "user_command", "stamp": 33.192, "trust": 0.9998419284820557, "source": 0, "command": 8}
+{"at": 33.268, "topic": "ground", "stamp": 32.804, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11453077418738378, "seen_to_m": NaN, "behind": false}
+{"at": 33.268, "topic": "obstacle", "stamp": 32.804, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.8431152335899315, "bearing_rad": 0.0, "behind": false}
+{"at": 33.868, "topic": "ground", "stamp": 33.464, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.10913877803954455, "seen_to_m": NaN, "behind": false}
+{"at": 33.868, "topic": "obstacle", "stamp": 33.464, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.668016911847166, "bearing_rad": 0.0, "behind": false}
+{"at": 34.096, "topic": "user_command", "stamp": 34.04, "trust": 0.9948171973228455, "source": 0, "command": 0}
+{"at": 34.296, "topic": "ground", "stamp": 33.916, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058790708887, "seen_to_m": NaN, "behind": false}
+{"at": 34.296, "topic": "obstacle", "stamp": 33.916, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.65355479065826, "bearing_rad": 0.0, "behind": false}
+{"at": 34.296, "topic": "user_command", "stamp": 34.296, "trust": 0.95062655210495, "source": 0, "command": 4}
+{"at": 34.776, "topic": "ground", "stamp": 34.392, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058854424586, "seen_to_m": NaN, "behind": false}
+{"at": 34.776, "topic": "obstacle", "stamp": 34.392, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.653554791109818, "bearing_rad": 0.0, "behind": false}
+{"at": 34.98, "topic": "user_command", "stamp": 34.92, "trust": 0.9796355962753296, "source": 0, "command": 1}
+{"at": 35.176, "topic": "ground", "stamp": 34.8, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058871685151, "seen_to_m": NaN, "behind": false}
+{"at": 35.176, "topic": "obstacle", "stamp": 34.8, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.653554791232147, "bearing_rad": 0.0, "behind": false}
+{"at": 35.56, "topic": "ground", "stamp": 35.196, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058877815059, "seen_to_m": NaN, "behind": false}
+{"at": 35.56, "topic": "obstacle", "stamp": 35.196, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.65355479127559, "bearing_rad": 0.0, "behind": false}
+{"at": 35.972, "topic": "ground", "stamp": 35.592, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058880418671, "seen_to_m": NaN, "behind": false}
+{"at": 35.972, "topic": "obstacle", "stamp": 35.592, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.653554791294041, "bearing_rad": 0.0, "behind": false}
+{"at": 36.196, "topic": "sound", "stamp": 36.196, "trust": 0.9, "kind": 0, "confidence": 0.39, "bearing_rad": NaN}
+{"at": 36.392, "topic": "sound", "stamp": 36.392, "trust": 0.9, "kind": 0, "confidence": 0.61, "bearing_rad": NaN}
+{"at": 36.56, "topic": "ground", "stamp": 36.104, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058881383488, "seen_to_m": NaN, "behind": false}
+{"at": 36.56, "topic": "obstacle", "stamp": 36.104, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.653554791300879, "bearing_rad": 0.0, "behind": false}
+{"at": 36.628, "topic": "sound", "stamp": 36.628, "trust": 0.9, "kind": 0, "confidence": 0.54, "bearing_rad": NaN}
+{"at": 36.9, "topic": "sound", "stamp": 36.9, "trust": 0.9, "kind": 0, "confidence": 0.3, "bearing_rad": NaN}
+{"at": 36.928, "topic": "ground", "stamp": 36.56, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058881537026, "seen_to_m": NaN, "behind": false}
+{"at": 36.928, "topic": "obstacle", "stamp": 36.56, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.653554791301967, "bearing_rad": 0.0, "behind": false}
+{"at": 37.396, "topic": "ground", "stamp": 37.024, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058881610356, "seen_to_m": NaN, "behind": false}
+{"at": 37.396, "topic": "obstacle", "stamp": 37.024, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.653554791302487, "bearing_rad": 0.0, "behind": false}
+{"at": 37.396, "topic": "sound", "stamp": 37.396, "trust": 0.9, "kind": 0, "confidence": 0.55, "bearing_rad": NaN}
+{"at": 37.796, "topic": "ground", "stamp": 37.404, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058881638911, "seen_to_m": NaN, "behind": false}
+{"at": 37.796, "topic": "obstacle", "stamp": 37.404, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.65355479130269, "bearing_rad": 0.0, "behind": false}
+{"at": 38.18, "topic": "sound", "stamp": 38.18, "trust": 0.9, "kind": 0, "confidence": 0.29, "bearing_rad": NaN}
+{"at": 38.264, "topic": "ground", "stamp": 37.892, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11592058881646555, "seen_to_m": NaN, "behind": false}
+{"at": 38.264, "topic": "obstacle", "stamp": 37.892, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.653554791302744, "bearing_rad": 0.0, "behind": false}
+{"at": 38.676, "topic": "ground", "stamp": 38.288, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.11363014104055263, "seen_to_m": NaN, "behind": false}
+{"at": 38.676, "topic": "obstacle", "stamp": 38.288, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.6920549407491645, "bearing_rad": 0.0, "behind": false}
+{"at": 38.796, "topic": "sound", "stamp": 38.796, "trust": 0.9, "kind": 0, "confidence": 0.68, "bearing_rad": NaN}
+{"at": 38.796, "topic": "obstacle", "stamp": 38.704, "trust": 0.8884642124176025, "source": 4, "label": "person", "distance_m": 1.4120961483913512, "bearing_rad": 0.0, "behind": false}
+{"at": 38.864, "topic": "obstacle", "stamp": 38.804, "trust": 0.8968766927719116, "source": 4, "label": "person", "distance_m": 1.273664890670298, "bearing_rad": 0.0, "behind": false}
+{"at": 38.976, "topic": "obstacle", "stamp": 38.9, "trust": 0.8967481255531311, "source": 4, "label": "person", "distance_m": 1.1761226495277444, "bearing_rad": 0.0, "behind": false}
+{"at": 39.004, "topic": "obstacle", "stamp": 38.992, "trust": 0.9176890254020691, "source": 4, "label": "person", "distance_m": 1.0822766904664134, "bearing_rad": 0.0, "behind": false}
+{"at": 39.06, "topic": "obstacle", "stamp": 39.004, "trust": 0.9216703772544861, "source": 4, "label": "person", "distance_m": 0.9945281646666536, "bearing_rad": 0.0, "behind": false}
+{"at": 39.1, "topic": "ground", "stamp": 38.704, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 39.1, "topic": "obstacle", "stamp": 38.704, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.91352205019654, "bearing_rad": 0.0, "behind": false}
+{"at": 39.188, "topic": "obstacle", "stamp": 39.132, "trust": 0.9092530608177185, "source": 4, "label": "person", "distance_m": 0.8787719088744481, "bearing_rad": 0.0, "behind": false}
+{"at": 39.264, "topic": "obstacle", "stamp": 39.204, "trust": 0.9054135084152222, "source": 4, "label": "person", "distance_m": 0.9190376363082058, "bearing_rad": 0.0, "behind": false}
+{"at": 39.388, "topic": "obstacle", "stamp": 39.32, "trust": 0.8977586030960083, "source": 4, "label": "person", "distance_m": 0.9937811408980904, "bearing_rad": 0.0, "behind": false}
+{"at": 39.5, "topic": "ground", "stamp": 39.132, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 39.5, "topic": "obstacle", "stamp": 39.132, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.621673218369532, "bearing_rad": 0.0, "behind": false}
+{"at": 39.872, "topic": "ground", "stamp": 39.592, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.06581773611759856, "seen_to_m": NaN, "behind": false}
+{"at": 39.872, "topic": "obstacle", "stamp": 39.592, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.9152036281714029, "bearing_rad": 0.0, "behind": false}
+{"at": 39.948, "topic": "obstacle", "stamp": 39.5, "trust": 0.908954381942749, "source": 4, "label": "person", "distance_m": 1.0626139844052949, "bearing_rad": 0.0, "behind": false}
+{"at": 40.076, "topic": "obstacle", "stamp": 40.012, "trust": 0.582438051700592, "source": 4, "label": "obstacle", "distance_m": 1.5117977341276068, "bearing_rad": 0.0, "behind": false}
+{"at": 40.396, "topic": "obstacle", "stamp": 40.244, "trust": 0.7606691718101501, "source": 4, "label": "obstacle", "distance_m": 1.8112239603295364, "bearing_rad": 0.0, "behind": false}
+{"at": 40.4, "topic": "ground", "stamp": 40.012, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 40.4, "topic": "obstacle", "stamp": 40.012, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.803180721155558, "bearing_rad": 0.0, "behind": false}
+{"at": 40.492, "topic": "obstacle", "stamp": 40.404, "trust": 0.823115348815918, "source": 4, "label": "obstacle", "distance_m": 1.6559217506282895, "bearing_rad": 0.0, "behind": false}
+{"at": 40.596000000000004, "topic": "sound", "stamp": 40.596, "trust": 0.9, "kind": 1, "confidence": 0.21, "bearing_rad": NaN}
+{"at": 40.784, "topic": "ground", "stamp": 40.404, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 40.784, "topic": "obstacle", "stamp": 40.404, "trust": 0.8, "source": 0, "label": "something", "distance_m": 2.3402419192318678, "bearing_rad": 0.0, "behind": false}
+{"at": 41.096, "topic": "sound", "stamp": 41.096, "trust": 0.9, "kind": 1, "confidence": 0.16, "bearing_rad": NaN}
+{"at": 41.184, "topic": "ground", "stamp": 40.832, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 41.184, "topic": "obstacle", "stamp": 40.832, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.433533404414273, "bearing_rad": 0.0, "behind": false}
+{"at": 41.192, "topic": "obstacle", "stamp": 40.596, "trust": 0.6774469614028931, "source": 4, "label": "obstacle", "distance_m": 1.5050531543330556, "bearing_rad": 0.0, "behind": false}
+{"at": 41.32, "topic": "sound", "stamp": 41.32, "trust": 0.9, "kind": 1, "confidence": 0.13, "bearing_rad": NaN}
+{"at": 41.504, "topic": "sound", "stamp": 41.504, "trust": 0.9, "kind": 1, "confidence": 0.18, "bearing_rad": NaN}
+{"at": 41.6, "topic": "obstacle", "stamp": 41.192, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.248034468928394, "bearing_rad": 0.0, "behind": false}
+{"at": 41.764, "topic": "sound", "stamp": 41.764, "trust": 0.9, "kind": 1, "confidence": 0.21, "bearing_rad": NaN}
+{"at": 42.092, "topic": "ground", "stamp": 41.624, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.12217962140026431, "seen_to_m": NaN, "behind": false}
+{"at": 42.092, "topic": "obstacle", "stamp": 41.624, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.56604277899837, "bearing_rad": 0.0, "behind": false}
+{"at": 42.496, "topic": "ground", "stamp": 42.104, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.07130969127230377, "seen_to_m": NaN, "behind": false}
+{"at": 42.496, "topic": "obstacle", "stamp": 42.104, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.68995768550578, "bearing_rad": 0.0, "behind": false}
+{"at": 42.968, "topic": "ground", "stamp": 42.504, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.0740825658270717, "seen_to_m": NaN, "behind": false}
+{"at": 42.968, "topic": "obstacle", "stamp": 42.504, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.774591984707048, "bearing_rad": 0.0, "behind": false}
+{"at": 43.436, "topic": "ground", "stamp": 43.0, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.0861218002028947, "seen_to_m": NaN, "behind": false}
+{"at": 43.436, "topic": "obstacle", "stamp": 43.0, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.7627024282957215, "bearing_rad": 0.0, "behind": false}
+{"at": 43.896, "topic": "ground", "stamp": 43.5, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08612180563906302, "seen_to_m": NaN, "behind": false}
+{"at": 43.896, "topic": "obstacle", "stamp": 43.5, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.762702431642293, "bearing_rad": 0.0, "behind": false}
+{"at": 44.392, "topic": "ground", "stamp": 43.928, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08612180718678042, "seen_to_m": NaN, "behind": false}
+{"at": 44.392, "topic": "obstacle", "stamp": 43.928, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.762702432595086, "bearing_rad": 0.0, "behind": false}
+{"at": 44.788, "topic": "user_command", "stamp": 44.788, "trust": 0.9802584648132324, "source": 0, "command": 0}
+{"at": 44.82, "topic": "ground", "stamp": 44.44, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08612180758402666, "seen_to_m": NaN, "behind": false}
+{"at": 44.82, "topic": "obstacle", "stamp": 44.44, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.762702432839636, "bearing_rad": 0.0, "behind": false}
+{"at": 45.3, "topic": "ground", "stamp": 44.888, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08612180773531233, "seen_to_m": NaN, "behind": false}
+{"at": 45.3, "topic": "obstacle", "stamp": 44.888, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.762702432932769, "bearing_rad": 0.0, "behind": false}
+{"at": 45.796, "topic": "user_command", "stamp": 45.796, "trust": 0.9995142221450806, "source": 0, "command": 1}
+{"at": 45.804, "topic": "ground", "stamp": 45.316, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.0861218077845412, "seen_to_m": NaN, "behind": false}
+{"at": 45.804, "topic": "obstacle", "stamp": 45.316, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.762702432963075, "bearing_rad": 0.0, "behind": false}
+{"at": 46.296, "topic": "ground", "stamp": 45.804, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08612180779723635, "seen_to_m": NaN, "behind": false}
+{"at": 46.296, "topic": "obstacle", "stamp": 45.804, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.76270243297089, "bearing_rad": 0.0, "behind": false}
+{"at": 46.688, "topic": "ground", "stamp": 46.332, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08612180780071085, "seen_to_m": NaN, "behind": false}
+{"at": 46.688, "topic": "obstacle", "stamp": 46.332, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.762702432973029, "bearing_rad": 0.0, "behind": false}
+{"at": 46.7, "topic": "user_command", "stamp": 46.7, "trust": 0.993809163570404, "source": 0, "command": 5}
+{"at": 47.088, "topic": "ground", "stamp": 46.724, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08612180780207312, "seen_to_m": NaN, "behind": false}
+{"at": 47.088, "topic": "obstacle", "stamp": 46.724, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.762702432973868, "bearing_rad": 0.0, "behind": false}
+{"at": 47.584, "topic": "ground", "stamp": 47.196, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.0831330692282932, "seen_to_m": NaN, "behind": false}
+{"at": 47.584, "topic": "obstacle", "stamp": 47.196, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.784283559635552, "bearing_rad": 0.0, "behind": false}
+{"at": 47.664, "topic": "user_command", "stamp": 47.616, "trust": 0.909802258014679, "source": 0, "command": 4}
+{"at": 48.0, "topic": "ground", "stamp": 47.592, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.07925398040711878, "seen_to_m": NaN, "behind": false}
+{"at": 48.0, "topic": "obstacle", "stamp": 47.592, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.879578705152356, "bearing_rad": 0.0, "behind": false}
+{"at": 48.3, "topic": "obstacle", "stamp": 48.216, "trust": 0.6811111569404602, "source": 4, "label": "obstacle", "distance_m": 2.0943440198149834, "bearing_rad": 0.0, "behind": false}
+{"at": 48.372, "topic": "ground", "stamp": 48.004, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 48.372, "topic": "obstacle", "stamp": 48.004, "trust": 0.8, "source": 0, "label": "something", "distance_m": 9.287785205713828, "bearing_rad": 0.0, "behind": false}
+{"at": 48.388, "topic": "obstacle", "stamp": 48.304, "trust": 0.6728717684745789, "source": 4, "label": "obstacle", "distance_m": 1.01279345528887, "bearing_rad": 0.0, "behind": false}
+{"at": 48.472, "topic": "obstacle", "stamp": 48.388, "trust": 0.6812564730644226, "source": 4, "label": "obstacle", "distance_m": 1.0105739667164984, "bearing_rad": 0.0, "behind": false}
+{"at": 48.504, "topic": "user_command", "stamp": 48.472, "trust": 0.9142593145370483, "source": 0, "command": 4}
+{"at": 48.58, "topic": "obstacle", "stamp": 48.504, "trust": 0.7033851742744446, "source": 4, "label": "obstacle", "distance_m": 2.1054650614121457, "bearing_rad": 0.0, "behind": false}
+{"at": 48.6, "topic": "obstacle", "stamp": 48.6, "trust": 0.663430392742157, "source": 4, "label": "obstacle", "distance_m": 0.9418452809279011, "bearing_rad": 0.0, "behind": false}
+{"at": 48.684, "topic": "obstacle", "stamp": 48.62, "trust": 0.838508129119873, "source": 4, "label": "obstacle", "distance_m": 1.138193856621335, "bearing_rad": 0.0, "behind": false}
+{"at": 48.772, "topic": "ground", "stamp": 48.388, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 48.772, "topic": "obstacle", "stamp": 48.388, "trust": 0.8, "source": 0, "label": "something", "distance_m": 10.270383629341609, "bearing_rad": 0.0, "behind": false}
+{"at": 48.78, "topic": "obstacle", "stamp": 48.704, "trust": 0.8412551879882812, "source": 4, "label": "obstacle", "distance_m": 1.194548421420489, "bearing_rad": 0.0, "behind": false}
+{"at": 48.788, "topic": "obstacle", "stamp": 48.78, "trust": 0.8537187576293945, "source": 4, "label": "person", "distance_m": 1.232976536202977, "bearing_rad": 0.0, "behind": false}
+{"at": 48.992, "topic": "obstacle", "stamp": 48.904, "trust": 0.845733642578125, "source": 4, "label": "obstacle", "distance_m": 1.3477592393044093, "bearing_rad": 0.0, "behind": false}
+{"at": 49.084, "topic": "ground", "stamp": 48.78, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.06779344831670658, "seen_to_m": NaN, "behind": false}
+{"at": 49.084, "topic": "obstacle", "stamp": 48.78, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.57829816564825, "bearing_rad": 0.0, "behind": false}
+{"at": 49.164, "topic": "obstacle", "stamp": 49.016, "trust": 0.8209656476974487, "source": 4, "label": "obstacle", "distance_m": 1.386583018449595, "bearing_rad": 0.0, "behind": false}
+{"at": 49.276, "topic": "obstacle", "stamp": 49.196, "trust": 0.8602017164230347, "source": 4, "label": "person", "distance_m": 1.3972108947466593, "bearing_rad": 0.0, "behind": false}
+{"at": 49.296, "topic": "obstacle", "stamp": 49.288, "trust": 0.8087393641471863, "source": 4, "label": "obstacle", "distance_m": 1.3286968642113863, "bearing_rad": 0.0, "behind": false}
+{"at": 49.384, "topic": "user_command", "stamp": 49.384, "trust": 0.999789297580719, "source": 0, "command": 8}
+{"at": 49.384, "topic": "obstacle", "stamp": 49.384, "trust": 0.8776258230209351, "source": 4, "label": "person", "distance_m": 1.1483675804755809, "bearing_rad": 0.0, "behind": false}
+{"at": 49.496, "topic": "obstacle", "stamp": 49.428, "trust": 0.8827910423278809, "source": 4, "label": "person", "distance_m": 1.0607914511417154, "bearing_rad": 0.0, "behind": false}
+{"at": 49.496, "topic": "ground", "stamp": 49.104, "trust": 0.8, "source": 0, "ground": 4, "distance_m": 0.0, "step_height_m": 0.08811196513954989, "seen_to_m": NaN, "behind": false}
+{"at": 49.496, "topic": "obstacle", "stamp": 49.104, "trust": 0.8, "source": 0, "label": "something", "distance_m": 1.5631526821790314, "bearing_rad": 0.0, "behind": false}
+{"at": 49.596000000000004, "topic": "obstacle", "stamp": 49.564, "trust": 0.8815709948539734, "source": 4, "label": "person", "distance_m": 1.0075633654135234, "bearing_rad": 0.0, "behind": false}
+{"at": 49.764, "topic": "obstacle", "stamp": 49.612, "trust": 0.8974877595901489, "source": 4, "label": "person", "distance_m": 0.9421220601362422, "bearing_rad": 0.0, "behind": false}
+{"at": 49.792, "topic": "obstacle", "stamp": 49.764, "trust": 0.8875982761383057, "source": 4, "label": "person", "distance_m": 1.09626236325556, "bearing_rad": 0.0, "behind": false}
+{"at": 49.892, "topic": "obstacle", "stamp": 49.82, "trust": 0.8970368504524231, "source": 4, "label": "person", "distance_m": 1.2159549278231654, "bearing_rad": 0.0, "behind": false}
+{"at": 49.892, "topic": "ground", "stamp": 49.564, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 49.892, "topic": "obstacle", "stamp": 49.564, "trust": 0.8, "source": 0, "label": "something", "distance_m": 7.783178537192359, "bearing_rad": 0.0, "behind": false}
+{"at": 49.952, "topic": "obstacle", "stamp": 49.916, "trust": 0.8760852217674255, "source": 4, "label": "person", "distance_m": 1.3582532309790727, "bearing_rad": 0.0, "behind": false}
+{"at": 50.0, "topic": "obstacle", "stamp": 49.952, "trust": 0.8423416018486023, "source": 4, "label": "obstacle", "distance_m": 1.4540749060910425, "bearing_rad": 0.0, "behind": false}
+{"at": 50.1, "topic": "user_command", "stamp": 50.1, "trust": 0.942758321762085, "source": 0, "command": 0}
+{"at": 50.276, "topic": "ground", "stamp": 49.916, "trust": 0.8, "source": 0, "ground": 0, "distance_m": NaN, "step_height_m": NaN, "seen_to_m": NaN, "behind": false}
+{"at": 50.276, "topic": "obstacle", "stamp": 49.916, "trust": 0.8, "source": 0, "label": "something", "distance_m": 8.54220541700179, "bearing_rad": 0.0, "behind": false}
