@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-BESIDE = "close beside"  # mana_core.decision.BESIDE, kept here so the module needs no ROS
+BESIDE = "close beside"  # mana_core.decision.CLOSE_BESIDE, kept here so the module needs no ROS
 NARROW_PASSAGE = "narrow passage"
 
 

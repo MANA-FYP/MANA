@@ -256,12 +256,13 @@ class SaharaHost(Host):
         asked_at: float,
         slope: float = math.nan,
         speed: float = math.nan,
+        still: bool = False,
     ) -> tuple[float, float]:
         """(forward m/s, turn rad/s). request is (mode, stop, speed_limit, behind, reason) of the
         last drive request, or None, received at received_at. chair is the mode SAHARA was last
         told, share how far its arms are into Stair mode (climb_share). asked is (forward, turn)
         from whoever drives, at asked_at. slope is the ground's (ground_pitch), NaN when not
-        known."""
+        known. still is the request's (DriveRequest.still): with its stop, no turn either."""
         on = Mode.TRACKS if chair == STAIR else Mode.WHEELS
         if chair != self.told:  # told back before the arms arrived: they are not there either
             self.told, self.there = chair, None
@@ -282,7 +283,7 @@ class SaharaHost(Host):
         if asked is not None:  # along the way MANA looked: nothing of a command the other way
             asked = (max(0.0, asked[0] * way), asked[1])
         gate = None if request is None else (on, stop, limit)
-        c = self.follow(gate, received_at, now, WATCHDOG_S, asked, asked_at, True)
+        c = self.follow(gate, received_at, now, WATCHDOG_S, asked, asked_at, True, still)
         forward = c.wheels_mps + c.tracks_mps  # the set that is up has 0
         turn = c.wheels_turn + c.tracks_turn
         if on == Mode.TRACKS and not abs(slope) < LEVEL_RAD:

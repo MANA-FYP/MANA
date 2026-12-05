@@ -185,3 +185,19 @@ def test_main_runs_the_baseline_and_rejects_unknown_options(capsys):
     assert main(["--basline"]) == 2
     assert main(["nowhere"]) == 2
     assert main(["--baseline", "level"]) == 0
+
+
+def test_the_lidars_second_report_does_not_replace_the_one_ahead():
+    """Review of #395, A: sensors_node sends the lidar's report ahead, then its beside or behind
+    one, at an infinite distance when there is nothing. Kept by source alone, the second replaced
+    the first: one report 0.05 m from the front stopped the baseline, both did not."""
+    import math
+
+    from mana_core.decision import BESIDE, ObstacleReport
+
+    b = BaselineController()
+    b.on_ground(ground(Source.CAMERA, Ground.FLAT))
+    b.on_obstacle(ObstacleReport(NOW, 0.9, Source.LIDAR, 0.05))
+    b.on_obstacle(ObstacleReport(NOW, 0.9, Source.LIDAR, math.inf, BESIDE))
+    d = b.tick(NOW)
+    assert d.stop and d.reason == "Obstacle ahead, stopping"

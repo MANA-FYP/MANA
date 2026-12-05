@@ -14,7 +14,15 @@ not URGENT is said after the one before it has finished.
 import math
 from dataclasses import dataclass
 
-from mana_core.decision import BESIDE, PASSING, STEPS, DecisionCore, Ground, Priority
+from mana_core.decision import (
+    CLOSE_BESIDE,
+    PASSING,
+    STEPS,
+    STILL_LABELS,
+    DecisionCore,
+    Ground,
+    Priority,
+)
 
 DECISION = "decision"
 DIRECTION = "direction"
@@ -262,8 +270,12 @@ def direction(core: DecisionCore, now: float) -> Message | None:
     for r in (r for r in core.obstacles.values() if good(r)):
         if r.distance_m > lim.obstacle_slow_m:
             continue
-        if r.label == BESIDE:  # alongside, not ahead: no distance ahead to tell
+        if r.label == CLOSE_BESIDE:  # alongside, not ahead: no distance ahead to tell
             found.append((Priority.WARNING, r.distance_m, "Something close beside."))
+            continue
+        if r.label in STILL_LABELS:  # a place, not a name: never "Beside ahead"
+            if r.distance_m <= lim.obstacle_stop_m:
+                found.append((Priority.URGENT, r.distance_m, f"Stop. Obstacle {r.label}."))
             continue
         label = SAID_AS.get(r.label, r.label or "obstacle").capitalize()
         if r.distance_m <= lim.obstacle_stop_m and r.label not in PASSING:  # it never stops

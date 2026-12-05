@@ -215,7 +215,8 @@ class CoreNode(Node):
         except ValueError:
             return self.ignore("obstacle report", m)
         topic = "rear obstacle" if m.behind else "obstacle"
-        self.record(topic, m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
+        if m.label not in d.STILL_LABELS or math.isfinite(m.distance_m):  # not "nothing beside"
+            self.record(topic, m, d.Source(m.source).name, m.label or "obstacle", m.distance_m)
         self.take("obstacle", report, m.behind)
 
     def record(
@@ -292,6 +293,7 @@ class CoreNode(Node):
             for r in self.core.obstacles.values()
             if r.label
             and r.label not in d.PASSING
+            and r.label not in d.STILL_LABELS  # where it is, not what: never "Beside ahead"
             and r.trust >= lim.min_trust
             and 0.0 <= now - r.stamp <= lim.max_age_s
         ]
@@ -393,6 +395,8 @@ class CoreNode(Node):
             steer=side,
             steer_m=self.steer.shift if side else 0.0,
             behind=behind,
+            # something beside or behind is in the way of a turn or a reverse: no escape either
+            still=dec.stop and self.controller == "mana" and self.core.still(),
         )
         out.header.stamp = now.to_msg()
         self.drive.publish(out)

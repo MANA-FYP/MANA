@@ -75,6 +75,7 @@ class SaharaNode(Node):
         self.asked_at = 0.0
         self.decided: tuple[int, bool, float, bool, str] | None = None  # the last drive request
         self.decided_at = 0.0
+        self.still = False  # DriveRequest.still: with its stop, no turn and no reverse either
 
         self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
         self.create_subscription(String, "sahara/mode", self.on_mode, 10)
@@ -112,6 +113,7 @@ class SaharaNode(Node):
         self.request = (mode, bool(m.stop), self.now(), m.reason)
         self.decided = (int(m.mode), bool(m.stop), float(m.speed_limit), bool(m.behind), m.reason)
         self.decided_at = self.now()
+        self.still = bool(m.still)
 
     def on_mode(self, m: String) -> None:
         if m.data in (sahara.DRIVE, sahara.STAIR):
@@ -142,6 +144,7 @@ class SaharaNode(Node):
             self.asked_at,
             self.slope if conv.fresh_tilt(self.tilt, now)[0] is not None else math.nan,
             self.speed,
+            self.still,
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)
