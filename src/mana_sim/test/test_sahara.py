@@ -79,8 +79,10 @@ def test_the_rear_depth_camera_in_stair_mode_follows_from_its_mount_and_the_lean
         (1.4, 0.0, 2.5, -0.55, False),  # deeper than the landing can be below the nosings' line
         (0.5, 0.3, 2.5, -0.55, False),  # seen further on, not in the blind zone
         (0.5, 0.0, 0.5, -0.55, False),  # no ground running on past it
+        (0.2, 0.0, 0.93, -0.227, True),  # the platform of a curb being backed onto (Gazebo)
+        (0.5, 0.0, 0.93, -0.227, False),  # deeper than that pitch can put a level platform
         (0.1, 0.0, 2.5, 0.0, False),  # on level ground
-        (0.1, 0.0, 2.5, -0.2, False),  # on a ramp
+        (0.1, 0.0, 2.5, -0.12, False),  # on a gentle ramp
         (0.5, 0.0, 2.5, 0.55, False),  # nose up the other way: going down
         (math.nan, 0.0, 2.5, -0.55, False),  # of unknown depth
     ],

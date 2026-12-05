@@ -45,9 +45,9 @@ UP_REASONS = tuple(
 )
 DOWN_REASON = "Going down the stairs on tracks"  # the core's TRACKS after the user's yes
 DOWN_REASONS = (ASK_DOWN, said_behind(ASK_DOWN), DOWN_REASON)  # all about stairs down
-RAMP_RAD = 0.29  # steeper than this the chair is on a flight, not a ramp (depth.Settings.ramp_max)
+CLIMB_RAD = 0.15  # pitched up more than this the chair is climbing a curb or a flight, behind it
 BLIND_M = 0.06  # depth.Settings.blind_m: nearest ground this far off is an edge out of view
-LANDING_SEEN_M = 1.0  # a landing under the camera is ground running on at least this far behind it
+LANDING_SEEN_M = 0.8  # a landing under the camera is ground running on at least this far behind it
 
 
 def load(path: str) -> dict:
@@ -111,17 +111,19 @@ def rear_stair_settings(config: dict) -> dict:
 def landing_under_camera(
     drop_m: float, distance_m: float, seen_to_m: float, slope_rad: float, reach_m: float
 ) -> bool:
-    """A drop read behind in Stair mode that may be the landing at the top of the flight being
-    backed up, and so is not to be told either way. The camera is reach_m behind base_link, past
-    the tracks' end: over the top it is above the landing while the tracks still lie on the
-    nosings' line, and the level landing is below that line by up to reach_m * tan(slope). Only
-    while the chair is pitched up a flight (slope_rad as the rear reader's: negative is uphill
-    behind, steeper than a ramp), for a drop in its blind zone (0 m) no deeper than that, with
+    """A drop read behind in Stair mode that may be the landing at the top of the flight, or the
+    curb, being backed up, and so is not to be told either way. The camera is reach_m behind
+    base_link, past the tracks' end: over the top it is above the landing while the tracks still
+    lie on the edge, and the level landing is below the tracks' line by up to
+    reach_m * tan(slope). Only while the chair is pitched up (slope_rad as the rear reader's:
+    negative is uphill behind), for a drop in its blind zone (0 m) no deeper than that, with
     ground running on past it. A deeper drop, one seen further on, or ground that stops stays a
-    drop. A pit that shallow right at a top reads the same: that is not told apart."""
+    drop. A pit that shallow right at a top reads the same: that is not told apart. Gazebo,
+    backing onto the 12 cm curb: pitched 0.23 rad, the platform read as a 0.20 m drop with ground
+    seen 0.93 m on."""
     uphill = -slope_rad
     return (
-        uphill > RAMP_RAD
+        uphill > CLIMB_RAD
         and distance_m == 0.0
         and 0.0 < drop_m <= reach_m * math.tan(uphill) + BLIND_M
         and seen_to_m >= LANDING_SEEN_M
