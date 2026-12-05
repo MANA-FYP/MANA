@@ -94,7 +94,10 @@ def class_name(shape: str) -> str | None:
 
 
 def object_of(shape: str) -> str:
-    return PART.sub("", shape)
+    """The object a part belongs to: the name without its part suffix, kept only when it still
+    means the same class (lamp_post_0 is one pole, not a part of a "lamp")."""
+    stripped = PART.sub("", shape)
+    return stripped if stripped != shape and class_name(stripped) == class_name(shape) else shape
 
 
 def class_of(label_id: int) -> str | None:
