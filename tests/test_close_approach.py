@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from mana_core.decision import (
+    BACK_UP,
     CLOSE_TO_WALL,
     NARROW_PASSAGE,
     CloseApproach,
@@ -34,6 +35,7 @@ from mana_core.decision import (
     ObstacleReport,
     Priority,
     Source,
+    _Seen,
 )
 from mana_core.monitor import Monitor
 from mana_core.two_way import TwoWayCore, TwoWayMonitor
@@ -97,9 +99,10 @@ class Thing:
     circles: list = field(default_factory=list)
     moves: object = None
     appears_s: float = 0.0  # not there before this
+    goes_s: float = math.inf  # nor from this on (a lift door opening)
 
     def at(self, t: float) -> tuple[list, list]:
-        if t < self.appears_s:
+        if not self.appears_s <= t < self.goes_s:
             return [], []
         dx = self.moves(t) if self.moves else 0.0
         boxes = [(x0 - dx, x1 - dx, y0, y1, z0, z1) for x0, x1, y0, y1, z0, z1 in self.boxes]
@@ -249,6 +252,8 @@ def drive(
     monitor=None,
     depth_off_below=None,  # the 3D camera stops reading obstacles once the gap is below this
     stop_until=None,  # the user's stop holds until then
+    odometry=None,  # (t, real speed) -> the (stamp, speed) messages sent; default one, as measured
+    depth_bias=0.0,  # the 3D camera reads everything this much further than it is
 ):
     """Runs the scene closed loop as core_node runs the core and the monitor; the monitor's output
     is what the chair is sent. Things stand `start` metres past the chair's front at first."""
@@ -263,6 +268,7 @@ def drive(
             [((x + dx, y), r) for (x, y), r in t.circles],
             t.moves,
             t.appears_s,
+            t.goes_s,
         )
         for t in things
     ]
@@ -288,21 +294,33 @@ def drive(
         gap = nearest_gap(boxes, chair.x)
         reports = [lidar_report(t, boxes, circles, base)]
         if depth == "on" and not (depth_off_below and gap < depth_off_below):
-            reports.append(depth_report(t, boxes, base))
+            r = depth_report(t, boxes, base)
+            reports.append(r and replace(r, distance_m=r.distance_m + depth_bias))
+        frames = []  # detector_frame: each frame looked at, and the nearest thing named
         if detector == "live":
-            reports.append(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
+            frames.append(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
         elif callable(detector):
             seen = detector(t)
             if seen is not None:
                 label, trust = seen  # "": a frame looked at with nothing found
                 d = gap + FRONT - MOUNT.camera_m if label else math.inf
-                reports.append(ObstacleReport(t, trust, Source.DETECTOR, d, label, 0.0, 0.0))
+                frames.append(ObstacleReport(t, trust, Source.DETECTOR, d, label, 0.0, 0.0))
+                if label:  # and on the obstacle topic, as detector_node sends it
+                    reports.append(frames[-1])
+        # the 3D camera measures the ground up to what stands in the way (or 3 m), from itself;
+        # with depth "blind" it reads the ground but not the wall
+        ground_to = 3.0 if depth == "blind" else min(3.0, gap + FRONT - DEPTH["xyz"][0])
+        sent = odometry(t, chair.v) if odometry else [(t, chair.v)]
         for who in (core, monitor):
-            sources = [Source.CAMERA] + ([Source.DEPTH_CAMERA] if depth != "dead" else [])
-            for src in sources:
-                who.on_ground(GroundReport(t, 0.9, src, Ground.FLAT, math.nan, seen_to_m=3.0))
+            who.on_ground(GroundReport(t, 0.9, Source.CAMERA, Ground.FLAT, seen_to_m=3.0))
+            if depth != "dead":
+                g = GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=ground_to)
+                who.on_ground(g)
             who.on_motion(MotionReport(t, 0.9))
-            who.on_odometry(t, chair.v)
+            for stamp, speed in sent:
+                who.on_odometry(stamp, speed)
+            for f in frames:
+                who.on_detector_frame(f)
             for r in reports:
                 if r is not None:
                     who.on_obstacle(r)
@@ -468,7 +486,7 @@ def test_looking_behind_with_no_lidar_there_keeps_the_full_margin():
             who.on_ground(GroundReport(t, 0.9, Source.CAMERA, Ground.FLAT), True)
             who.on_motion(MotionReport(t, 0.9))
             who.on_odometry(t, 0.0)
-            who.on_obstacle(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
+            who.on_detector_frame(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
             who.on_obstacle(
                 ObstacleReport(t, 0.9, Source.DEPTH_CAMERA, 1.0, "wall", 2.0, 0.0), True
             )
@@ -520,7 +538,7 @@ MUTATIONS = {  # the monitor's CloseApproach part made to let everything by: a s
     ),
     "_from_afar": (lambda self, s: True, dict(things=[DOOR], start=0.55, stop_until=104.0)),
     "_update_blind": (
-        lambda self, now, credited: None,
+        lambda self, now, credited, ground: None,
         dict(things=[wall(0.0)], depth_off_below=0.33),
     ),
 }
@@ -567,7 +585,7 @@ def test_each_way_keeps_its_own_close_approach_in_the_monitor():
             for behind in (False, True):
                 monitor.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT), behind)
             monitor.on_odometry(t, 1.0 if i < 16 else 0.0)
-            monitor.on_obstacle(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
+            monitor.on_detector_frame(ObstacleReport(t, 0.9, Source.DETECTOR, math.inf))
             far = max(0.4, 2.0 - 0.1 * i)  # a wall come to from afar, 0.4 m ahead from 1.6 s
             ahead = [(Source.LIDAR, "")] + ([(Source.DEPTH_CAMERA, "wall")] if i < 20 else [])
             for src, label in ahead:
@@ -645,3 +663,101 @@ def test_the_3d_camera_tells_a_long_tall_straight_face_from_a_person_or_low_thin
         found = st.find(frame, CAM, SETTINGS, pts=pts)
         face = st.face_m(pts, found.distance_m, SETTINGS, CAM)
         assert (face >= 0.6) == long, (name, found, face)
+
+
+# ---- second review of #398: nothing lets a held face go but measured backing off, turning, or the
+# ground seen past it; odometry is taken as any report
+
+
+HELD = dict(things=[wall(0.0)], depth_off_below=0.33, seconds=20.0)  # held 0.18 m off, unseen
+
+
+def held_to_the_end(run: Run) -> bool:
+    return run.least > 0.1 and all(d.stop for d in run.decisions[-40:])
+
+
+def test_a_wall_neither_sensor_sees_any_more_is_held_and_the_user_told_to_back_up():
+    run = drive(**HELD)
+    assert held_to_the_end(run) and run.decisions[-1].reason == BACK_UP
+
+
+def test_a_late_odometry_message_does_not_let_a_held_wall_go():
+    # one message stamped 0.12 s before the one before it, at 114 s
+    def late(t, v):
+        return [(t, v)] + ([(t - 0.22, v)] if abs(t - 114.0) < DT / 2 else [])
+
+    assert held_to_the_end(drive(**HELD, odometry=late))
+
+
+def test_a_clock_gone_back_does_not_let_a_held_wall_go():
+    def back(t, v):
+        return [(t - 30.0, v)] if t > 114.0 else [(t, v)]  # a bag played again from 30 s back
+
+    assert held_to_the_end(drive(**HELD, odometry=back))
+
+
+def test_a_gap_in_the_odometry_is_not_counted_as_backing_off():
+    # one reading of -0.15 m/s, then none for 8 s, then zeros: the chair never moved
+    def gap(t, v):
+        if abs(t - 114.0) < DT / 2:
+            return [(t, -0.15)]
+        return [] if 114.0 < t < 122.0 else [(t, v)]
+
+    run = drive(**{**HELD, "seconds": 26.0}, odometry=gap)
+    assert held_to_the_end(run)
+
+
+@pytest.mark.parametrize("at", [0.5, 0.8, 0.95])
+def test_a_nan_in_the_odometry_never_switches_off_the_obstacle_stop(at):
+    for who in (DecisionCore(sahara_limits(), MOUNT), Monitor(sahara_limits(), MOUNT)):
+        for i in range(20):
+            t = 100.0 + i * DT
+            who.on_ground(GroundReport(t, 0.9, Source.CAMERA, Ground.FLAT, seen_to_m=3.0))
+            who.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=3.0))
+            who.on_motion(MotionReport(t, 0.9))
+            who.on_odometry(t, math.nan if i == 2 else 0.0)
+            who.on_obstacle(ObstacleReport(t, 0.9, Source.LIDAR, at))
+            stop = (
+                who.tick(t).stop if isinstance(who, DecisionCore) else who.check(t, False, 1.0).stop
+            )
+        assert stop
+
+
+def test_a_nan_in_the_odometry_while_crawling_in_changes_nothing():
+    def nan(t, v):
+        return [(t, math.nan)] if abs(t - 104.0) < DT / 2 else [(t, v)]
+
+    run = drive([wall(0.0)], odometry=nan)
+    assert 0.12 <= run.last <= 0.3 and run.overrides == 0
+
+
+def test_the_stop_is_for_the_nearer_of_the_two_sensors():
+    # the 3D camera reads the wall 0.14 m further than it is (its mount is not measured)
+    run = drive([wall(0.0)], depth_bias=0.14)
+    assert run.least >= 0.12, run.least
+
+
+def test_a_panel_that_appears_just_before_a_followed_wall_keeps_the_full_margin():
+    # a wall 1.0 m ahead of a held chair; a panel 1.2 m wide, 2 m high appears 0.55 m ahead
+    panel = Thing([(0.0, 0.05, -0.6, 0.6, 0.0, 2.0)], appears_s=102.0)
+    run = drive([panel, wall(0.45)], start=0.55, stop_until=104.0, seconds=10.0)
+    assert run.least >= 0.5, run.least
+
+
+def test_a_lift_door_that_opens_lets_the_held_chair_go_on():
+    door = Thing(wall(0.0).boxes, goes_s=112.0)  # the 3D camera then sees the ground past it
+    run = drive([door], depth_off_below=0.33, seconds=20.0)
+    assert any(d.reason == BACK_UP for d in run.decisions)  # held, unseen, before it opened
+    assert not run.decisions[-1].stop and run.decisions[-1].reason != BACK_UP
+
+
+def test_the_3d_camera_alone_carries_on_only_with_a_long_face_at_the_same_place_and_side():
+    c = CloseApproach(sahara_limits(), MOUNT)
+    c.agreed = (100.0, 2.5, 0.0)
+
+    def seen(surface, side, label="wall"):
+        return _Seen(100.0, 0.9, 0.4, side, 2.5, label, surface)
+
+    assert c._handover(seen(0.9, 0.0), 100.0)
+    assert not c._handover(seen(0.0, 0.0, "narrow opening"), 100.0)  # no long face
+    assert not c._handover(seen(0.9, 0.5), 100.0)  # off to the side (bearing 1.0 rad)
