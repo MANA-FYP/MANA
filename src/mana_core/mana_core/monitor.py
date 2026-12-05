@@ -20,11 +20,9 @@ from dataclasses import dataclass
 from itertools import combinations
 
 from mana_core.decision import (
-    APPROACH_SPAN_S,
-    APPROACH_WINDOW_S,
-    FIXED,
     NARROW_PASSAGE,
     SENSOR_OF,
+    STATIONARY,
     STRUCTURE,
     Command,
     Ground,
@@ -42,6 +40,8 @@ LIDAR_ON_STEPS_M = (
     0.3  # as in the core: a lidar "obstacle" at the foot of a step the 3D camera sees
 )
 TOP = 1.0
+# as the core's approach trend: a thing's distances over the last WINDOW_S, spanning SPAN_S
+WINDOW_S, SPAN_S = 1.0, 0.4
 
 
 @dataclass(frozen=True)
@@ -104,7 +104,7 @@ class Monitor:
             seen.clear()  # late, the clock went back, or nothing: what it was is not known
         if math.isfinite(report.distance_m):
             seen.append((report.stamp, self._from_front(report, body=True)))
-        seen[:] = [p for p in seen if p[0] >= report.stamp - APPROACH_WINDOW_S]
+        seen[:] = [p for p in seen if p[0] >= report.stamp - WINDOW_S]
 
     def on_link(self, report: LinkReport) -> None:
         self._keep(self.links, report.link, report)
@@ -273,11 +273,11 @@ class Monitor:
     def _static(self, now: float, speed_limit: float) -> set:
         """The sources whose obstacle the monitor stops for at static_clear_m, by its own reading:
         asked to go no faster than the crawl; the 3D camera's or the lidar's, labelled as
-        structure; at least 3 distances over APPROACH_SPAN_S, none nearer than an earlier one by
+        structure; at least 3 distances over SPAN_S, none nearer than an earlier one by
         more than the device could have driven meanwhile (the fastest speed asked since, braking
         included) plus static_nearer_m; no detector name within obstacle_slow_m that is not
-        FIXED; no step up in the 3D camera's view (the lidar's wall there is that step). A thing
-        coming at the device, which the core may have taken for static, is stopped for at
+        STATIONARY; no step up in the 3D camera's view (the lidar's wall there is that step).
+        A thing coming at the device, which the core may have taken for static, is stopped for at
         obstacle_stop_m."""
         lim, top = self.lim, self.mount.top_mps
         if not (lim.static_clear_m > 0 and top > 0 and speed_limit <= lim.crawl):
@@ -285,7 +285,7 @@ class Monitor:
         fresh = [o for o in self.obstacles.values() if self._fresh(o, now)]
         if any(
             o.source == Source.DETECTOR
-            and o.label not in FIXED
+            and o.label not in STATIONARY
             and self._from_front(o, body=True) <= lim.obstacle_slow_m
             for o in fresh
         ) or any(
@@ -297,12 +297,12 @@ class Monitor:
         fastest = top * max(v for _, v in self.asked)
         static = set()
         for o in fresh:
-            seen = [p for p in self.places.get(o.source, ()) if p[0] >= now - APPROACH_WINDOW_S]
+            seen = [p for p in self.places.get(o.source, ()) if p[0] >= now - WINDOW_S]
             if (
                 o.source in (Source.DEPTH_CAMERA, Source.LIDAR)
                 and o.label in STRUCTURE
                 and len(seen) >= 3
-                and seen[-1][0] - seen[0][0] >= APPROACH_SPAN_S
+                and seen[-1][0] - seen[0][0] >= SPAN_S
                 and all(
                     a - b <= fastest * (tb - ta) + lim.static_nearer_m
                     for (ta, a), (tb, b) in combinations(seen, 2)
@@ -334,7 +334,7 @@ class Monitor:
             self.stairs_seen = self.yes_seen = self.asked_at = -math.inf
         self.now, self.asking = now, asking
         # the speeds asked while a distance in the window was read, and for a stop's length before
-        keep_s = APPROACH_WINDOW_S + self.mount.stop_s(TOP)
+        keep_s = WINDOW_S + self.mount.stop_s(TOP)
         self.asked = [p for p in self.asked if now - keep_s <= p[0] <= now]
         self.asked.append((now, 0.0 if stop or not speed_limit >= 0.0 else min(speed_limit, TOP)))
         if asking:

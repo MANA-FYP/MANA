@@ -138,13 +138,6 @@ TIP_SLOW = "Tilting, slowing down"
 # the label of a return beside the device, outside its swept width but within a hand of it (a door
 # jamb 0.1 m from the chair): it slows the device and never stops it
 NARROW_PASSAGE = "narrow passage"
-# what the lidar (no class) and the 3D camera (structure.py: across the whole corridor, a door frame
-# too narrow) report for structure; its "obstacle" stands free in the path and may be a person
-STRUCTURE = ("", "wall", "narrow opening")
-# the detector's names that never move by themselves; any other within obstacle_slow_m (a person,
-# an animal, a vehicle, glass, an unsure "obstacle") keeps the full stop distance for every sensor
-FIXED = ("wall", "door", "stairs", "pole")
-CLOSE_TO_WALL = "Close to the wall, going slowly"
 _LATCHED = {  # stop branch: the ground kinds it is held for, until their sensors clear it
     "drop": (Ground.DROP, Ground.STAIRS_DOWN),
     "lone step": (Ground.STAIRS_UP, Ground.CURB),
@@ -173,6 +166,13 @@ STOPS = ("drop", "obstacle", "lone step", "stairs down")  # the stop branches th
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
 # by more than APPROACH_JUMP_M is another obstacle, and starts its trend again
 APPROACH_WINDOW_S, APPROACH_SPAN_S, APPROACH_JUMP_M = 1.0, 0.4, 0.5
+# what the lidar (no class) and the 3D camera (structure.py: across the whole corridor, a door frame
+# too narrow) report for structure; its "obstacle" stands free in the path and may be a person
+STRUCTURE = ("", "wall", "narrow opening")
+# the detector's names that never move by themselves; any other within obstacle_slow_m (a person,
+# an animal, a vehicle, glass, an unsure "obstacle") keeps the full stop distance for every sensor
+STATIONARY = ("wall", "door", "stairs", "pole")
+CLOSE_TO_WALL = "Close to the wall, going slowly"
 
 
 @dataclass(frozen=True)
@@ -775,7 +775,7 @@ class DecisionCore:
         """The sources whose obstacle is static structure: a wall, a lift wall, a door frame. All
         of: the setting on, with a top speed (else no travel and no tracks); the 3D camera's or the
         lidar's, labelled as structure (STRUCTURE); steady (_steady); and nothing the detector
-        names within obstacle_slow_m that moves or that the 3D sensors may miss (not FIXED: a
+        names within obstacle_slow_m that moves or that the 3D sensors may miss (not STATIONARY: a
         person, an animal, glass, an unsure "obstacle"). Anything else keeps obstacle_stop_m."""
         lim = self.limits
         if not (lim.static_clear_m > 0 and self.mount.top_mps > 0):
@@ -783,7 +783,7 @@ class DecisionCore:
         if any(
             r.source == Source.DETECTOR and r.distance_m <= lim.obstacle_slow_m
             for r in self.obstacles.values()
-            if self._ok(r) and r.label not in FIXED
+            if self._ok(r) and r.label not in STATIONARY
         ):
             return set()
         return {
