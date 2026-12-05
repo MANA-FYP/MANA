@@ -44,6 +44,16 @@ def test_false_alarms_leave_out_mana_s_own_state_and_count_only_unexplained_ones
     assert [d.why for d in false] == ["Obstacle ahead, stopping", "Ramp ahead"]
 
 
+def test_a_slow_for_uncertain_ground_answers_a_drop_and_is_a_false_alarm_elsewhere():
+    why = "Uncertain ground ahead, slowing down"
+    (row,), _ = sw.score([Mark("w", "drop", 10.0, 14.0)], [Decision(11.0, "slow", why)])
+    assert row["caught"]
+    _, false = sw.score(
+        [], [Decision(5.0, "slow", why), Decision(6.0, "stop", "Drop ahead, stopping")]
+    )
+    assert [d.why for d in false] == [why, "Drop ahead, stopping"]
+
+
 def test_stairs_down_is_not_stairs_up():
     assert sw.fits("Stairs down ahead. Say yes to go down on tracks", "stairs_down")
     assert not sw.fits("Stairs down ahead. Say yes to go down on tracks", "stairs_up")

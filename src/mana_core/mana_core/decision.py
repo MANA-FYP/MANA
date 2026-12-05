@@ -131,6 +131,7 @@ BATTERY_LOW = "Battery low, charge soon"
 SPEED_STEP = 0.25  # how much one "up" or "down" changes the speed in manual mode
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
 STEP_STOP = "Step ahead, stopping"
+UNSURE = "Uncertain ground ahead, slowing down"  # a drop that one cue alone says, far enough off
 # Limits.climb_reverse: what is asked at a step up two sensors see ahead (#376)
 ASK_TURN = {
     Ground.STAIRS_UP: "Stairs ahead. Turn the chair round to climb them backwards",
@@ -251,6 +252,10 @@ class GroundReport:
     step_height_m: float = math.nan
     seen_to_m: float = math.nan  # how far ahead ground was measured; NaN when unknown
     relabelled: bool = False  # a drop the core takes for the stairs after a yes; never a sensor's
+    # a drop only one cue says (the phone's monocular depth) is not confirmed: a walker is stopped
+    # for it unconfirmed_margin_m past their own reach (_sure_stop_m), and farther out it slows with
+    # "Uncertain ground ahead"
+    confirmed: bool = True
     # the 3D camera's: how far ahead the device's whole width is seen clear (structure.clear_m)
     clear_m: float = math.nan
 
@@ -341,6 +346,12 @@ class Limits:
     obstacle_stop_m: float = 0.8
     obstacle_slow_m: float = 2.0
     step_m: float = 2.0  # react to a step, ramp or drop this close
+    # a drop one cue alone says stops a walker this far beyond their own reach (walker_reach_m plus
+    # the travel at the speed): later than a confirmed drop, never inside the reach. The guarantee
+    # is on the REPORTED distance and the phone's monocular depth is off by 10-15 per cent (0.3 m
+    # at 2.5 m), so the margin must cover that error: 0.4 m. Set it from the conformal margin for
+    # depth DROP error (#297) once the lab has numbers.
+    unconfirmed_margin_m: float = 0.4
     level_rad: float = 0.05  # about 3 degrees of tilt counts as level
     level_hold_s: float = 2.0  # level this long before going back to wheels
     # on tracks for a step or a curb, the chair stays on them this long after a sensor last
@@ -1295,8 +1306,12 @@ class DecisionCore:
         it: the classifier's stairs never make a pit a flight (#342)."""
         confirmed = self._stairs_down() or self._descending()
         edge_m = self.limits.edge_m if edge_m is None else edge_m
+        sure_m = self._sure_stop_m(edge_m)
         return any(
-            (r.distance_m <= edge_m or (self.mount.unknown_drop_stops and math.isnan(r.distance_m)))
+            (
+                r.distance_m <= (edge_m if r.confirmed else sure_m)
+                or (self.mount.unknown_drop_stops and math.isnan(r.distance_m))
+            )
             and (
                 r.ground == Ground.DROP
                 or (r.ground == Ground.STAIRS_DOWN and not confirmed and not self._the_flight(r))
@@ -1304,6 +1319,15 @@ class DecisionCore:
             )
             for r in self._grounds()
         )
+
+    def _sure_stop_m(self, edge_m: float) -> float:
+        """Where a drop that one cue alone says stops a walker: the walker's reach and the travel
+        at the speed (edge_m less the edge's own margin, which the walker's reach replaces) plus
+        unconfirmed_margin_m, so never inside the device's own reach. Farther out it slows
+        (_slow_reason). The chair (no walker reach) stops as for a confirmed drop."""
+        if self.mount.walker_reach_m <= 0.0:
+            return edge_m
+        return min(edge_m, edge_m - self.limits.edge_m + self.limits.unconfirmed_margin_m)
 
     def _no_riser(self, report: GroundReport) -> bool:
         """The 3D camera's own stairs down with a step deeper than riser_max_m. mana_perception's
@@ -1797,12 +1821,20 @@ class DecisionCore:
         if self._obstacle_within(lim.obstacle_slow_m, 1.0, passage=True):
             beside = any(r.label == CLOSE_BESIDE for r in self.obstacles.values() if self._ok(r))
             return BESIDE_SLOW if beside else PASSAGE_SLOW
-        near = [
-            r for r in self._grounds() if not r.distance_m > lim.step_m
-        ]  # unknown distance counts
-        for kind, reason in ((Ground.DROP, "Drop ahead"), (Ground.RAMP, "Ramp ahead")):
-            if any(r.ground == kind for r in near):
-                return f"{reason}, slowing down"
+        grounds = self._grounds()
+        near = [r for r in grounds if not r.distance_m > lim.step_m]  # unknown distance counts
+        if any(r.ground == Ground.DROP and r.confirmed for r in near):
+            return "Drop ahead, slowing down"
+        # an unconfirmed drop warns from as far as a confirmed one would have stopped the device
+        reach = lim.edge_m + self.mount.travel_m(self.moving_speed) + self.mount.walker_reach_m
+        warn_m = max(lim.step_m, reach)
+        if any(
+            r.ground == Ground.DROP and not r.confirmed and not r.distance_m > warn_m
+            for r in grounds
+        ):
+            return UNSURE
+        if any(r.ground == Ground.RAMP for r in near):
+            return "Ramp ahead, slowing down"
         if any(r.ground in STEPS for r in near):
             return "Possible step ahead, slowing down"
         if self._bump():  # felt, not seen: only slower, and below every stop (D17)

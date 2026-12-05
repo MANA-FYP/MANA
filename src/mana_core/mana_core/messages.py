@@ -281,13 +281,28 @@ def direction(core: DecisionCore, now: float) -> Message | None:
     for r in reports:
         # an unknown distance counts as near; a confirmed step is near by the core's own test,
         # which on wheels counts from the tracks' tip (#144)
-        near = r is step or not r.distance_m > lim.step_m
+        known = not math.isnan(r.distance_m)
+        stops_m = lim.edge_m + core.mount.travel_m(core.moving_speed) + core.mount.walker_reach_m
+        unsure = (
+            r.ground == Ground.DROP
+            and not r.confirmed
+            and known
+            and r.distance_m > core._sure_stop_m(stops_m)
+        )
+        # while the core holds a stop (a drop up to release_m past the limit, or for hold_s after
+        # it was seen) the walker is stopped: "Slow." would contradict "Stop", so nothing is said
+        if unsure and core.decision.stop:
+            continue
+        # a drop only one cue says is told from as far as the core slows for it (the warn distance
+        # stops_m), which on foot is past step_m
+        near = r is step or not r.distance_m > (max(stops_m, lim.step_m) if unsure else lim.step_m)
         if not near or r.ground not in STEPS | {Ground.DROP, Ground.RAMP}:
             continue
-        known = not math.isnan(r.distance_m)
         where = f", {metres(r.distance_m)}" if known else ""
         at_edge = known and r.distance_m <= lim.edge_m
-        if r.ground == Ground.DROP:
+        if unsure:
+            found.append((Priority.WARNING, r.distance_m, f"Uncertain ground ahead{where}. Slow."))
+        elif r.ground == Ground.DROP:
             found.append(
                 (
                     Priority.URGENT if at_edge else Priority.WARNING,

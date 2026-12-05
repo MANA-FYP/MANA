@@ -70,6 +70,7 @@ from demo import (  # noqa: E402
     sounds,
     speech,
     tiles,
+    two_cue,  # noqa: E402
     vision,
     wifi,
 )
@@ -157,6 +158,7 @@ def build_app(
     # on a glossy corridor, 60 stray drops in 3 minutes of one route walk; a real drop lasts.
     # A drop the core would stop for is never held back (depth_step).
     app["depth_hold"] = dz.Persist(*DEPTH_DROP_FRAMES)
+    app["drop_check"] = two_cue.DropCheck(3)  # a second cue for the depth's drop: 3 steady images
     # the ground read from the depth's shape goes to the core only when asked: on real phone
     # frames it took level floors for ramps and drops (docs/results.md, #131)
     app["depth_ground"] = depth_ground
@@ -1084,11 +1086,22 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
         math.inf if r is None else r.distance_m,
         mw.core.drop_stop_m(Source.CAMERA),
     )
+    # a drop that only the depth says (no floor-plane break, no steady depth, no stairs box) is told
+    # as unconfirmed: the core slows for it from afar and stops only when it is near
+    live = app["live"]
+    stairs_box = live["stairs"]
+    down_seen = (
+        stairs_box is not None
+        and stairs_box.ground == Ground.STAIRS_DOWN
+        and abs(now - stairs_box.stamp) <= 1.0
+    )
+    # only with --depth-ground, where the verdict is sent: without it the plane fit would only delay
+    # the obstacle report of a drop image (review of #306)
+    sure = app["drop_check"].update(seen, down_seen) if app["depth_ground"] else True
     if app["depth_ground"] and r is not None and r.ground != Ground.UNKNOWN:
         # a drop held back still counts for the edge kept on foot, as it does on main
         args = Source.CAMERA, Ground(r.ground), 0.8, r.distance_m, now, r.step_height_m
-        mw.on_ground(*args, send=held)
-    live = app["live"]
+        mw.on_ground(*args, confirmed=sure, send=held)
     stairs = seen.ahead_m is not None and the_stairs(
         live["stairs"], seen.ahead_m, now, stairs_confirmed(live, r)
     )
@@ -1113,6 +1126,7 @@ def depth_step(app: web.Application, jpeg: bytes, taken: float | None = None) ->
         "ahead_m": None if seen.ahead_m is None else round(seen.ahead_m, 2),
         "ahead_is_stairs": stairs,  # then not sent as an obstacle (#159)
         "why": seen.why,
+        "cues": app["drop_check"].cues,  # for a drop: which other cues agree with the depth
         "sent": app["depth_ground"],  # the ground goes to the core only with --depth-ground
     }
 

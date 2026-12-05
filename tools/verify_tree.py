@@ -343,6 +343,7 @@ BRANCH_REASONS = {
         r"(Obstacle|Drop|Ramp) ahead, slowing down",
         r"Possible step ahead, slowing down",
         r"Bumped something, slowing down",  # the bump slow-down (#307)
+        r"Uncertain ground ahead, slowing down",  # a drop one cue alone says, far off (#306)
     ],
     "sound": [r"A (siren|horn) .*, slowing down"],
     "someone near": [r"Someone may be near.*, slowing down"],
