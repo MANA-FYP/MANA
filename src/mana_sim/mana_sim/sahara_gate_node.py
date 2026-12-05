@@ -401,7 +401,7 @@ class SaharaGate(RobotGate):
             self.seen3d["surround"] = (now, found.distance_m, found.label)
         self.obstacle.publish(r)
 
-    def view(self, kept: tuple, now: float) -> np.ndarray | None:
+    def kept_view(self, kept: tuple, now: float) -> np.ndarray | None:
         """A kept view (time, points, whether turned round) in the travel frame now; None when
         old. The report's way may be other than the travel frame's: the driver backing up on the
         wheels, or the chair standing after a change of way."""
@@ -413,11 +413,11 @@ class SaharaGate(RobotGate):
     def room(self, now: float) -> tuple[float, float] | None:
         """How far the edges are ahead and behind the wheels along the chair (sahara_view.room),
         for the flight's turning round on a landing; None when the view is old."""
-        low = self.view(self.drops, now)
+        low = self.kept_view(self.drops, now)
         if low is None:
             return None
         edges = sv.room(low, sv.contact(self.arm, self.reversed))
-        xy = self.view(self.solid, now)  # and what stands: a wall ahead or behind
+        xy = self.kept_view(self.solid, now)  # and what stands: a wall ahead or behind
         if xy is None:
             return edges
         things = sv.room(xy, self.footprint())
@@ -454,10 +454,10 @@ class SaharaGate(RobotGate):
         # the plan, with what the all-round view holds; the core's decision is the host's
         fwd, turn = plan.forward, plan.turn
         why = ""
-        xy = self.view(self.solid, now)
+        xy = self.kept_view(self.solid, now)
         if xy is not None:
             fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
-        low = self.view(self.drops, now)
+        low = self.kept_view(self.drops, now)
         if low is not None:
             # an edge beside or behind: no move that brings the wheels or the tracks nearer it
             # (going down a flight and on one, only the turn: Flight.edge_holds_forward)
