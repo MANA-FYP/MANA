@@ -162,3 +162,19 @@ def test_the_two_floor_building_uses_the_same_graph(tmp_path):
     with pytest.raises(NoRoute):  # the roof is the lift's: the stairs stop a floor below it
         g.route(*LOBBY, "roof", blocked={"lift"})
     assert "<actor" not in (tmp_path / "campus2.sdf").read_text()  # no walking people
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0], [2, 0, 4, 1, 3]])
+def test_a_connectors_levels_in_any_order_join_the_same_storeys(order):
+    """A connector's levels given in another order than ascending: the stairs still join each
+    storey to the next (they were dropped), and no lift ride costs less than nothing."""
+    places = yaml.safe_load((CONFIG / "destinations.yaml").read_text())
+    spec = yaml.safe_load((CONFIG / "floor_graph.yaml").read_text())
+    spec["connectors"]["stairs"]["levels"] = order
+    spec["connectors"]["lift"]["levels"] = order + [5]
+    g = FloorGraph.from_dicts(places, spec)
+    edges = [e for out in g.adj.values() for e in out]
+    stairs = {(e.a, e.b) for e in edges if e.kind == "stairs"}
+    assert stairs == {(f"stairs@{k + d}", f"stairs@{k + 1 - d}") for k in range(4) for d in (0, 1)}
+    assert all(e.cost_s > 0 for e in edges if e.kind == "lift")
+    assert kinds(g.route(*LOBBY, "room_205", blocked={"lift"}))[1] == ("stairs", 0, 1, "stairs@1")

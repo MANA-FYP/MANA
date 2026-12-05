@@ -122,7 +122,10 @@ class FloorGraph:
         }
 
         def levels(spec) -> list[int]:
-            return roles[spec] if isinstance(spec, str) else [k for k in spec if k in g.levels]
+            if isinstance(spec, str):
+                return roles[spec]
+            # ascending, whatever order they were given in: a connector joins each to the next
+            return sorted(k for k in spec if k in g.levels)
 
         # corridor junctions, one node for each level they are on
         for name, j in graph.get("junctions", {}).items():
