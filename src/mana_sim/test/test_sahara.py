@@ -612,7 +612,7 @@ def test_after_going_down_a_flight_it_may_turn_at_the_foot():
         t += 0.1
         got = host.drive(on, t, t, sahara.STAIR, 1.0, (1.0, 0.0), t, slope, 0.15)
         assert got[0] == pytest.approx(0.15), slope
-    stop = request(Mode.TRACKS, stop=True, behind=False, reason="Stairs down ahead, stopping")
+    stop = request(Mode.TRACKS, stop=True, behind=False, reason="Stopped by you")  # not a new edge
     got = host.drive(stop, t + 0.1, t + 0.1, sahara.STAIR, 1.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
     assert got == (0.0, 0.5)
 
@@ -633,3 +633,37 @@ def test_back_on_wheels_away_from_the_edge_the_tracks_hold_ends_once_backed_away
         host.drive(wheels, t, t, sahara.DRIVE, 0.0, (-0.3, 0.0), t, 0.0, -0.3)
     got = host.drive(wheels, t + 0.1, t + 0.1, sahara.DRIVE, 0.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
     assert got[1] == 0.5
+
+
+def _down_a_flight(host, t):
+    """Front first down a flight from level tracks, on to the level below it."""
+    on = request(Mode.TRACKS, limit=0.3, behind=False, reason=DOWN_REASON)
+    for slope in (0.0, 0.3, 0.55, 0.55, 0.3, 0.0):
+        t += 0.1
+        got = host.drive(on, t, t, sahara.STAIR, 1.0, (1.0, 0.0), t, slope, 0.15)
+        assert got[0] == pytest.approx(0.15), slope
+    return t
+
+
+def test_at_the_next_flight_s_edge_after_a_landing_a_stop_holds_the_turn_again():
+    """#402 review: the way down belongs to one question; level on the tracks for LANDING_M, the
+    second flight's edge holds the turn as the first did."""
+    host = _on_tracks_at_a_stairs_down_edge()
+    t = _down_a_flight(host, 16.0)
+    on = request(Mode.TRACKS, limit=0.3, behind=False, reason=DOWN_REASON)
+    for _ in range(8):  # 0.6 m across the landing
+        t += 0.5
+        host.drive(on, t, t, sahara.STAIR, 1.0, (1.0, 0.0), t, 0.0, 0.15)
+    stop = request(Mode.TRACKS, stop=True, behind=False, reason="Drop ahead, stopping")
+    got = host.drive(stop, t + 0.1, t + 0.1, sahara.STAIR, 1.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
+    assert got == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("ask", [ASK_DOWN, "Stairs down ahead, stopping"])
+def test_a_new_question_after_a_flight_holds_the_turn_again(ask):
+    """#402 review: asked again on a short landing, the edge is a new one."""
+    host = _on_tracks_at_a_stairs_down_edge()
+    t = _down_a_flight(host, 16.0)
+    stop = request(Mode.TRACKS, stop=True, behind=False, reason=ask)
+    got = host.drive(stop, t + 0.1, t + 0.1, sahara.STAIR, 1.0, (0.0, 0.5), t + 0.1, 0.0, 0.0)
+    assert got == (0.0, 0.0)
