@@ -20,3 +20,7 @@ float32 steer_m         # how far over to that side, in metres, from the 3D came
 # decided for driving backwards, from the sensors behind (core_node rear_sensors); false: forward.
 # Do not apply a request decided for one way to a command for the other
 bool behind false
+
+# with stop: stand still, without the turn on the spot or the slow reverse a host may allow after a
+# stop: what stopped the device is beside or behind it, in the way of those (decision.STILL_LABELS)
+bool still false

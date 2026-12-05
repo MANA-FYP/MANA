@@ -153,6 +153,19 @@ def test_after_a_stop_the_driver_can_only_turn_or_back_off():
     assert h.update(WHEELS, True, 1.0, 0.2, driver=(-1.0, 0.0)).wheels_mps == -REVERSE_MAX
 
 
+def test_a_stop_for_something_beside_or_behind_holds_the_turn_and_the_reverse_too():
+    """DriveRequest.still: the turn on the spot or the reverse would swing a corner or back the
+    chair into it (in Gazebo, main, a chair stopped for a person kept turning into them)."""
+    h = Host()
+    for driver in ((0.0, 0.8), (-1.0, 0.0), (1.0, -0.5)):
+        c = h.update(WHEELS, True, 1.0, 0.0, driver=driver, still=True)
+        assert (c.wheels_mps, c.wheels_turn) == (0.0, 0.0)
+    c = h.follow((WHEELS, True, 1.0), 0.0, 0.1, driver=(0.0, 0.8), driver_at=0.1,
+                 follow_driver=True, still=True)  # fmt: skip
+    assert (c.wheels_mps, c.wheels_turn) == (0.0, 0.0)
+    assert h.update(WHEELS, False, 1.0, 0.2, driver=(0.0, 0.8), still=True).wheels_turn == 0.8
+
+
 def test_turning_and_reversing_are_capped():
     c = Host().update(WHEELS, False, 1.0, 0.0, driver=(-5.0, 9.0))
     assert (c.wheels_mps, c.wheels_turn) == (-REVERSE_MAX, TURN_MAX)
