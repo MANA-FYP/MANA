@@ -149,22 +149,29 @@ def _into(xy: np.ndarray, x: float, y: float, yaw: float) -> np.ndarray:
     return np.stack([c * dx + s * dy, -s * dx + c * dy], axis=1)
 
 
-def swept(xy: np.ndarray, forward: float, turn: float, st: Settings = DEFAULTS) -> bool:
+def swept(
+    xy: np.ndarray, forward: float, turn: float, st: Settings = DEFAULTS, for_s: float | None = None
+) -> bool:
     """Whether the footprint, carried along this turn or reverse for sweep_s, comes nearer than
     still_margin_m to a return, and nearer than it is now: a wall the chair is reversing along,
     0.05 m or more off, does not hold it; a turn that takes a corner further into a leg already
     inside the footprint does (signed_gap). Driving on, what the front meets ahead of it is left
     to the band and the core's step rules: only the sides and the back count (a wall 0.65 m past
-    the tracks, a doorway and the risers of a flight were "beside" once, review of #395)."""
+    the tracks, a doorway and the risers of a flight were "beside" once, review of #395). for_s:
+    no further than this, when the band has something ahead that the core stops the chair at."""
     if not len(xy) or (forward == 0.0 and turn == 0.0):
         return False
     now = signed_gap(xy)
-    for k in range(1, max(1, round(st.sweep_s / st.step_s)) + 1):
-        moved = _into(xy, *_moved(k * st.step_s, forward, turn))
-        then = signed_gap(moved)
+    horizon = st.sweep_s if for_s is None else min(st.sweep_s, for_s)
+    straight = np.zeros(len(xy), dtype=bool)  # what driving straight on would meet: the band's
+    for k in range(1, max(1, math.floor(horizon / st.step_s + 1e-9)) + 1):
+        t = k * st.step_s
+        then = signed_gap(_into(xy, *_moved(t, forward, turn)))
         met = (then < st.still_margin_m) & (then < now - 1e-3)
-        if forward > 0.0:  # in front of the front half, within its width: the band's
-            met &= ~((moved[:, 0] > 0.0) & (np.abs(moved[:, 1]) < HALF_M))
+        if forward > 0.0:
+            on = signed_gap(_into(xy, forward * t, 0.0, 0.0))
+            straight |= (on < st.still_margin_m) & (on < now - 1e-3)
+            met &= ~straight
         if np.any(met):
             return True
     return False
@@ -363,7 +370,13 @@ def report(
     if np.any(inside & (x < SEAT[0])) and not (forward > 0.0 and turn == 0.0):
         still.append((0.0, BEHIND))  # between the rear tracks, the chair not driving away
     if driven and (forward < 0.0 or turn != 0.0):
-        if swept(xy, forward, turn, st):
+        # driving on, the arc ends where the front meets what the band has in the path: the core
+        # stops the chair there (risers from 1.2 m, a slight turn: "beside" past them, otherwise)
+        free = math.inf
+        if band is not None and not band[2]:  # until the front is a margin short of it
+            free = band[0] - LIDAR_TO_FRONT_M - st.still_margin_m
+        for_s = max(0.0, free) / forward if forward > 0.0 else None
+        if swept(xy, forward, turn, st, for_s):
             still.append((0.0, BEHIND if forward < 0.0 and abs(turn) < 0.2 else BESIDE))
         if not rear_seen:  # nothing tells what the reverse or the corners would meet
             still.append((0.0, BEHIND))
