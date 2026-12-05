@@ -150,3 +150,8 @@ def test_a_warning_when_nothing_has_said_which_way(ros, asked):
     assert bool(bench.warnings) is not asked
     assert asked or "cmd_vel" in bench.warnings[0]
     bench.node.destroy_node()
+
+
+def test_climb_reverse_needs_the_sensors_behind(ros):
+    with pytest.raises(ValueError, match="rear_sensors"):
+        CoreNode(parameter_overrides=[Parameter("climb_reverse", value=True)])
