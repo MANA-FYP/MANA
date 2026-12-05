@@ -6,12 +6,14 @@ import math
 import pytest
 from mana_core.decision import (
     ASK_DOWN,
+    ASK_TURN,
     DRIVE_FAULT,
     Command,
     DecisionCore,
     Ground,
     GroundReport,
     HealthReport,
+    Limits,
     Mode,
     MotionReport,
     Mount,
@@ -362,3 +364,56 @@ def test_every_attribute_of_the_core_and_the_monitor_is_named_per_way_or_shared(
 )
 def test_what_is_said_of_the_way_behind(ahead, behind):
     assert said_behind(ahead) == behind
+
+
+# ---- climb_reverse: a device that climbs only backwards (SAHARA, #376)
+
+
+def climber(**limits):
+    return Drive(TwoWayCore(Limits(climb_reverse=True, **limits), AHEAD, BEHIND))
+
+
+def both(kind, d=math.nan, step=math.nan):
+    """The camera names it, the 3D camera measures it."""
+    return {Source.CAMERA: (kind,), Source.DEPTH_CAMERA: (kind, d, step)}
+
+
+@pytest.mark.parametrize("kind", [Ground.STAIRS_UP, Ground.CURB])
+def test_a_step_ahead_is_asked_to_be_climbed_backwards(kind):
+    drive = climber()
+    drive.ahead = both(kind, 1.5, 0.17)
+    d = drive.run()
+    assert (d.mode, d.stop, d.reason) == (Mode.WHEELS, True, ASK_TURN[kind])
+    drive.ahead = both(Ground.FLAT)  # turned away from it
+    d = drive.run(3.0)
+    assert (d.stop, d.reason) == (False, "Level ground")
+
+
+def test_backing_at_the_step_it_asks_for_tracks_as_for_any_step():
+    drive = climber()
+    drive.ahead = both(Ground.STAIRS_UP, 1.5, 0.17)
+    assert drive.run().reason == ASK_TURN[Ground.STAIRS_UP]
+    drive.ahead, drive.behind = both(Ground.FLAT), both(Ground.STAIRS_UP, 1.5, 0.17)
+    drive.core.look(True)
+    d = drive.run()
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Stairs ahead, changing to tracks")
+
+
+def test_without_climb_reverse_a_step_ahead_changes_to_tracks():
+    assert Limits().climb_reverse is False
+    drive = Drive(TwoWayCore(None, AHEAD, BEHIND))
+    drive.ahead = both(Ground.STAIRS_UP, 1.5, 0.17)
+    d = drive.run()
+    assert (d.mode, d.stop, d.reason) == (Mode.TRACKS, False, "Stairs ahead, changing to tracks")
+
+
+def test_one_sensor_does_not_ask_to_turn_round():
+    drive = climber()
+    drive.ahead = {Source.CAMERA: (Ground.FLAT,), Source.DEPTH_CAMERA: (Ground.STAIRS_UP, 1.5)}
+    assert drive.run().reason not in ASK_TURN.values()
+
+
+def test_stairs_down_are_asked_about_before_any_turn():
+    drive = climber()
+    drive.ahead = {Source.CAMERA: (Ground.STAIRS_DOWN,), Source.DEPTH_CAMERA: (Ground.CURB, 1.5)}
+    assert drive.run().reason == ASK_DOWN

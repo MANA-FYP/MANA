@@ -472,3 +472,23 @@ reads nose up as negative pitch (REP 103, as the Gazebo IMU reports it); the scr
 **Looked at and not done:** stopping for a siren (a false trigger would stop a chair in the street, and the stops are the ones the sensors can place); steering away from the sound (no bearing from one microphone, and the source may be behind the hazard); letting silence speed the chair up (sound alone never raises a speed). A bearing is in the message for a microphone array later.
 
 **Checked:** `tools/verify_tree.py` has a siren layer and an invariant, "a siren heard changes nothing but to slow down" (same stop, mode and never a higher speed than the same inputs without it). `tools/sound_hazards.py --rule` gives the false-trigger rate of the floors on the saved scores of UrbanSound8K (docs/results.md).
+
+## D19. A chair that climbs only backwards asks to be turned round at a step (#376)
+
+**Chosen:** the core's limit `climb_reverse`, off by default and on in `config/sahara_core.yaml`. On, a step up or a curb that two sensors confirm within `step_m` ahead stops the chair and says "Stairs ahead. Turn the chair round to climb them backwards" (or the curb's words). The chair may turn on the spot, as after any stop (D3). While it is asked to reverse, the core reads the sensors behind (`two_way.py`) and its rules for a step are as before: tracks for a step two sensors agree on, stops and slow-downs from what is behind. SAHARA's host changes into Stair mode once the rear wheels stand against the first step, as SAHARA's own climb does.
+
+**Why:** SAHARA climbs stairs backwards only. Changing to tracks for a step ahead does nothing there, and driving on would put the front wheels on the step.
+
+| Option | Problem |
+|---|---|
+| The chair turns itself round | MANA does not steer SAHARA; the room to turn is not measured |
+| Reverse the sign in the host: drive at the stairs, climb when told | The rule would live in one host, and the user would hear nothing |
+| **Stop and ask the user to turn** | The user has to do the turn |
+
+It is not asked while looking behind, not on tracks on a slope (a flight is no place to turn), and not when a sensor reports stairs down (that question comes first). One sensor alone slows or stops as before.
+
+**The landing at the top.** Backing up a flight, the rear 3D camera gets past the top while the tracks still lie on the nosings, and reads the level landing as a drop at 0 m that grows with the way past the top (0.5 m past: 0.3 m deep). Stopping there would leave the chair on the top steps. With `climb_reverse` on, `sahara_depth_node` sends such a drop as unknown only if it is no deeper than level ground would read at the camera's distance past the top nosing (that distance from where the last riser was read and the odometry since) plus 0.1 m. A ledge at the top reads its own height deeper than the landing, so it stays a drop (rendered frames: the tracks' end 0.63 to 0.67 m short of the edge at the first stop, as with `climb_reverse` off). A drop that came into view from further off stays a drop until Stair mode ends or the chair has been level for `level_hold_s`, not only until one frame of other ground.
+
+The unknown goes out on the one ground topic, so the monitor gets the same weakened report as the core. It is the one place where a stop is relaxed before the monitor sees it. A monitor rule on the raw drop would stop at every landing, so there is none.
+
+**Limits:** shown in Gazebo only, with a stand-in for both cameras' ground classifiers. The core does not check that there is room to turn. Needs `rear_sensors`: core_node refuses `climb_reverse` without it. A ledge of about 0.2 m or less at the top is not told from a landing, and a top riser that was not read puts the top one tread too near (the landing then reads 0.17 m deeper than expected). With no riser read at all, a landing is a false stop, not a hidden drop. The odometry is read as the path the chair has gone, not along the slope.

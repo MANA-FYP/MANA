@@ -95,6 +95,8 @@ class CoreNode(Node):
         # "baseline" puts the if-else baseline in place of the core, for the same drive (#81)
         controller = self.declare_parameter("controller", "mana").value
         self.two_way = self.declare_parameter("rear_sensors", False).value
+        if limits.climb_reverse and not self.two_way:
+            raise ValueError("climb_reverse needs rear_sensors: the climb is watched behind")
         if self.two_way:
             if controller != "mana":
                 raise ValueError("rear_sensors needs controller mana")
