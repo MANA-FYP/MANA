@@ -1070,21 +1070,26 @@ def corridor(s: Site, k: int) -> None:
         )
         if x % 16 == 4:
             s.lights.append((x, sum(CORR) / 2, z + 3.0, 14.0))
-    # people: a walker along the corridor, two talking by a door on even levels
+    # people: a walker along the corridor, two talking at its west end on even levels. The
+    # actors do not step aside, so they keep to the south half of the corridor and leave the north
+    # half (1.3 m) for a wheelchair: in lanes at y 16 and 17 a walker went through the SAHARA chair
+    # wherever it stood, waiting for them or stopped by MANA (Gazebo, 5 Dec); talking at x 32
+    # they left 0.35 m to pass between them and the walker. The loop ends east of the stairwell's
+    # door, so that a chair going through it does not meet a walker turning there.
     skin = ("female_walk", "male_visitor", "actor_walk", "kid_walk", "female_walk")[k]
     s.walkers.append(
         Walker(
             f"corridor_walker_{k + 1}",
             skin,
-            [(1.5, 16.0, z), (46.5, 16.0, z), (46.5, 17.0, z), (1.5, 17.0, z)],
+            [(3.0, 15.5, z), (46.5, 15.5, z), (46.5, 16.25, z), (3.0, 16.25, z)],
             1.1,
             k,
         )
     )
     if k % 2 == 0:
         s.parts += [
-            idle(f"talk_{k + 1}a", "talk", 31.5, 17.45, z, -1.9),
-            idle(f"talk_{k + 1}b", "talk", 32.2, 17.2, z, 1.2),
+            idle(f"talk_{k + 1}a", "talk", 0.9, 16.7, z, -1.2),
+            idle(f"talk_{k + 1}b", "talk", 0.9, 17.5, z, 1.9),
         ]
     # clutter: a bag by a door, a bottle on its side, a can, a cup, paper, boxes by the store
     F += [

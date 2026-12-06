@@ -66,6 +66,7 @@ setup(
             "go_to_node = mana_sim.go_to_node:main",
             "go_to = mana_sim.go_to_cli:main",
             "robot_gate = mana_sim.robot_gate_node:main",
+            "sahara_gate = mana_sim.sahara_gate_node:main",
             "sahara_node = mana_sim.sahara_node:main",
             "sahara_depth_node = mana_sim.sahara_depth_node:main",
             "sahara_runner = mana_sim.sahara_runner:main",

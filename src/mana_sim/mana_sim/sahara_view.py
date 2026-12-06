@@ -1,0 +1,246 @@
+"""The SAHARA chair's all-round view in the frame MANA reads it in. Pure Python and numpy, no ROS.
+
+- posture(): the chair's points in the ground's frame. In stair mode the chassis leans back about
+  46 degrees on level ground (its tracks lie flat), so a point's height above the chassis is not
+  its height above the ground;
+- flip(): turned half round, for the travel frame while the chair goes backwards (up a flight);
+- solid(): surround.solid() with a step up that the 3D camera has read ahead (stairs or a curb)
+  taken as ground from where it begins: from there on the floor may rise as a flight does. Before
+  it, the floor is the floor. In Gazebo (stairs.sdf, 5 Dec) the first riser, 0.175 m high, was
+  "something in the path" to the all-round view, and the core stopped the chair 0.76 m before the
+  flight that the 3D camera read as stairs up: it never asked for tracks. The core does the same
+  for its lidar at a step the 3D camera sees (mana_core.decision, _lidar_on_steps).
+"""
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from mana_core.two_way import way
+
+from mana_sim import surround as sr
+
+STEP_UP = (2, 4)  # GroundReport STAIRS_UP, CURB
+RISER_MAX_M = 0.25  # a step higher than this is not one the tracks take
+BEFORE_M = 0.15  # the step's own edge, as the 3D camera places it, may be this much nearer
+
+
+@dataclass(frozen=True)
+class Fronts:
+    """Where the chair meets things, ahead of its base origin in the travel frame on the ground:
+    (going forwards, going backwards), on the wheels and with the tracks down, from the
+    collision shapes. Ground: the front wheels, the rear wheels; the tracks' ends. Body: the
+    lidar on the footrest, the low rear camera; in stair mode the lidar and the backrest's top."""
+
+    ground_wheels: tuple = (0.408, 0.399)
+    ground_tracks: tuple = (0.24, 0.92)
+    body_wheels: tuple = (0.79, 0.50)
+    body_tracks: tuple = (0.40, 1.34)
+
+    def at(self, arm: float, reversed_: bool, body: bool) -> float:
+        """The front for this much of stair mode (0 to 1), this way."""
+        w, t = (
+            (self.body_wheels, self.body_tracks)
+            if body
+            else (self.ground_wheels, self.ground_tracks)
+        )
+        i = 1 if reversed_ else 0
+        return w[i] + max(0.0, min(1.0, arm)) * (t[i] - w[i])
+
+
+def posture(points: np.ndarray, phi: float, h0: float) -> np.ndarray:
+    """Base-frame points (N, 3) in the ground's frame: the chassis pitched phi (REP 103, nose down
+    positive) to the ground under its wheels or tracks, and its origin h0 above that ground."""
+    c, s = math.cos(phi), math.sin(phi)
+    x, z = points[:, 0], points[:, 2]
+    return np.stack([x * c + z * s, points[:, 1], -x * s + z * c + h0], axis=1)
+
+
+def flip(points: np.ndarray) -> np.ndarray:
+    """Points turned half round about the vertical (x and y negated; z, if there, kept)."""
+    out = np.array(points, dtype=float, copy=True)
+    out[:, :2] *= -1.0
+    return out
+
+
+def step_ahead(ground: int, distance_m: float, step_m: float, camera_x: float) -> float | None:
+    """Where (x in the travel frame) a step up read by the 3D camera begins, or None: a 3D camera
+    reading of stairs up or a curb no higher than RISER_MAX_M, distance_m ahead of the camera,
+    the camera camera_x ahead of the base origin."""
+    if int(ground) not in STEP_UP or not math.isfinite(distance_m) or not step_m <= RISER_MAX_M:
+        return None
+    return camera_x + distance_m
+
+
+def solid(
+    pts: np.ndarray,
+    fp: sr.Footprint,
+    st: sr.Settings,
+    on_steps: sr.Settings,
+    step_x: float | None,
+) -> np.ndarray:
+    """surround.solid() of ground-frame points, with a flight's rise from a step up at step_x on
+    (None: no step read ahead): there the floor may be on_steps.min_height_m higher, and
+    on_steps.climb_per_m more for each metre past the step (the steps' nosings rise at the
+    flight's slope from its first riser, not from the chair's front)."""
+    if step_x is None or not len(pts):
+        return sr.solid(pts, fp, st)
+    near = pts[:, 0] < step_x - BEFORE_M
+    far = pts[~near]
+    x, z = far[:, 0], far[:, 2]
+    floor = on_steps.min_height_m + on_steps.climb_per_m * np.maximum(x - step_x, 0.0)
+    keep = (z > floor) & (z < on_steps.top_m)
+    y = far[:, 1]
+    for x0, x1, y0, y1, z0, z1 in on_steps.self_boxes:  # the robot's own parts, as sr.solid()
+        keep &= ~((x >= x0) & (x <= x1) & (y >= y0) & (y <= y1) & (z >= z0) & (z <= z1))
+    xy = far[keep, :2]
+    xy = xy[sr.gap(xy, fp) > 0.0]
+    return np.concatenate([sr.solid(pts[near], fp, st), xy])
+
+
+DROP_M = 0.12  # the floor this much lower than the chair's own ground (and the slope below): a drop
+DROP_SLOPE = 0.12  # per metre out from the wheels: a 1:12 ramp down is not a drop
+DROP_REACH_M = 1.5  # drops further out than this from the wheels are left to the core
+
+
+def contact(arm: float, reversed_: bool, half_m: float = 0.371) -> sr.Footprint:
+    """Where the chair stands on the ground (wheels, or the tracks in stair mode), in the travel
+    frame: the footprint a drop must stay clear of."""
+    f = Fronts()
+    front = f.at(arm, reversed_, body=False)
+    back = f.at(arm, not reversed_, body=False)
+    half = half_m if arm < 0.5 else 0.2  # the tracks run 0.18 m each side of the middle
+    return sr.Footprint(front, back, half)
+
+
+def drops(pts: np.ndarray, fp: sr.Footprint) -> np.ndarray:
+    """The (N, 2) ground-plane points where the floor near the chair falls away: lower than the
+    chair's own ground by DROP_M and the slope, within DROP_REACH_M of where it stands. In
+    Gazebo (stairs.sdf, 5 Dec) the chair, turning round on the 1.4 m wide landing, drifted 0.4 m
+    sideways and towards the top step on its skid-steered wheels and fell off the landing: the
+    gate held a turn only for things that stand up, not for an edge."""
+    if not len(pts):
+        return np.zeros((0, 2))
+    xy = pts[:, :2]
+    out = sr.gap(xy, fp)
+    low = pts[:, 2] < -(DROP_M + DROP_SLOPE * out)
+    return xy[low & (out <= DROP_REACH_M)]
+
+
+CONFIRM_M = 1.0  # a 3D report this near the detector's distance is the same thing
+
+
+def detector_confirmed(label: str, distance_m: float, seen: list[tuple[float, str]]) -> bool:
+    """Whether a report of the RGB object detector goes on to the core: glass always (the 3D
+    cameras and the lidar see through it); anything else only where a 3D sensor (the 3D camera
+    the chair travels towards, the all-round view) reports something in the path within CONFIRM_M
+    of it. seen: their fresh (distance, label) reports. In Gazebo (campus5, 5 Dec) the detector
+    took the corridor's plain floor for a bed 0.7 m ahead, and the chair stopped 8 times in 25 s
+    with nothing in its lane; what the detector finds, a person, the 3D sensors find too: it names
+    it."""
+    if label == "glass":
+        return True
+    if not math.isfinite(distance_m):
+        return False
+    return any(
+        math.isfinite(d)
+        and abs(d - distance_m) <= CONFIRM_M
+        and lab not in (sr.BESIDE, sr.NARROW_PASSAGE)
+        for d, lab in seen
+    )
+
+
+DETECTOR_SEEN_S = 0.5  # a 3D report this recent bears a detector report out
+
+
+def detector_passes(reversed_: bool, now: float, label: str, distance_m: float, seen: dict) -> bool:
+    """Whether the gate passes an object detector report on to the core: only while the chair
+    goes forwards (the detector is on the front camera), and then as detector_confirmed() with the
+    3D reports (seen: name -> (time, distance, label)) of the last DETECTOR_SEEN_S."""
+    if reversed_:
+        return False
+    fresh = [(d, lab) for at, d, lab in seen.values() if 0.0 <= now - at <= DETECTOR_SEEN_S]
+    return detector_confirmed(label, distance_m, fresh)
+
+
+def surround_way(
+    pts: np.ndarray, fp: sr.Footprint, asked_x: float, behind: bool
+) -> tuple[bool, np.ndarray, sr.Footprint]:
+    """(behind, points, footprint) of the all-round (SURROUND) report: for the way the core looks,
+    which is the way the chair is asked to go (two_way.way on /sahara/asked's forward speed
+    asked_x, in the chair's frame; behind kept while it stands), with the chair's-frame points and
+    footprint turned half round when that way is behind. Sent always as ahead, the report went to
+    the core's memory of the way ahead while the chair reversed: a stop taken there never let go,
+    and what only the all-round view saw behind did not stop it (review of #392)."""
+    behind = way(asked_x, behind)
+    if behind:
+        return True, flip(pts), sr.Footprint(fp.rear_m, fp.front_m, fp.half_m)
+    return False, pts, fp
+
+
+def stair_rear_pick(seen: dict, now: float, max_age_s: float):
+    """The Stair-mode rear sensors' report for the core: the nearest of their fresh ones (seen:
+    name -> (time, report)), so that one sensor does not take the other's place; None when none
+    is fresh."""
+    fresh = [r for at, r in seen.values() if 0.0 <= now - at <= max_age_s]
+    return min(fresh, key=lambda r: r.distance_m) if fresh else None
+
+
+def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:
+    """The motion the walkers are checked against (surround.meeting): the motion the driver asks
+    for, not the one last sent; None when the driver asks the chair to stand. Checked against
+    the last command sent, a standing chair was stopped over and over while it stood, for people
+    walking by on the corridor's other side (Gazebo, campus5, 5 Dec): a stop changes nothing for
+    a chair that is not asked to move, and one asked to move is checked for that move."""
+    fwd, turn = asked
+    if abs(fwd) < 1e-3 and abs(turn) < 1e-3:
+        return None
+    return fwd, turn
+
+
+def turn_meets_walker(
+    walkers: list, pose: tuple[float, float, float], fp: sr.Footprint, turn: float, st: sr.Settings
+) -> bool:
+    """Whether turning on the spot (the turn asked) swings the chair into a walker's way. The
+    core's stop holds the chair's forward speed, not its turn: in Gazebo (campus5, floor 2
+    corridor, 5 Dec) the chair, stopped, turned its front corner into the walkers' lane and a
+    person walking along it met the corner. Such a turn is held, for a walker that comes into the
+    swept footprint within TURN_HORIZON_S only: followed 4 s on, a turn on the spot met some
+    walker or other most of the time (b14n, campus5, 5 Dec: "turn held: a person coming" twice
+    with nobody near), and a turn of 1 s swings a corner no more than 0.3 m."""
+    ts = sr.TrackSettings(horizon_s=TURN_HORIZON_S)
+    return bool(turn) and sr.meeting(walkers, pose, fp, 0.0, turn, st, ts) == 0.0
+
+
+TURN_HORIZON_S = 1.0
+
+
+def room(edges: np.ndarray, fp: sr.Footprint) -> tuple[float, float]:
+    """(ahead, behind): how far the nearest edge point (drops()) is from the wheels or tracks
+    (fp, contact()), straight ahead and straight behind within their width; DROP_REACH_M when
+    there is none that way."""
+    ahead = behind = DROP_REACH_M
+    if len(edges):
+        x, y = edges[:, 0], edges[:, 1]
+        inline = np.abs(y) <= fp.half_m
+        front = x[inline & (x > fp.front_m)] - fp.front_m
+        back = -x[inline & (x < -fp.rear_m)] - fp.rear_m
+        ahead = min(ahead, float(front.min())) if len(front) else ahead
+        behind = min(behind, float(back.min())) if len(back) else behind
+    return ahead, behind
+
+
+def stair_rear_gap(
+    distance_m: float,
+    sensor_xz: tuple[float, float],
+    lean_rad: float,
+    origin_m: float,
+    body_rear_m: float,
+) -> float:
+    """A distance a Stair-mode rear sensor (mounted at sensor_xz on the chassis) measured behind
+    the chair, as the gap from the chair's end: what the core takes from Source.STAIR_REAR. In
+    Stair mode on level ground (the chassis back lean_rad, its origin origin_m above the ground)
+    the sensor is -x of posture() behind base_link and the chair's body reaches body_rear_m."""
+    x, z = sensor_xz
+    behind = -float(posture(np.array([[x, 0.0, z]]), -lean_rad, origin_m)[0, 0])
+    return max(0.0, distance_m - (body_rear_m - behind))

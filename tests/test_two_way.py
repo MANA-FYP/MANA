@@ -417,3 +417,17 @@ def test_stairs_down_are_asked_about_before_any_turn():
     drive = climber()
     drive.ahead = {Source.CAMERA: (Ground.STAIRS_DOWN,), Source.DEPTH_CAMERA: (Ground.CURB, 1.5)}
     assert drive.run().reason == ASK_DOWN
+
+
+def test_the_stair_rear_sensors_are_their_own_source_measured_from_the_end():
+    """SAHARA's backrest camera and levelled lidar (Source.STAIR_REAR) report the gap from the
+    chair's end: the core stops for one 0.3 m behind while reversing, and it does not take the
+    place of the rear 3D camera's report (#401's rear reader), which says nothing is there."""
+    core = TwoWayCore(None, AHEAD, BEHIND)
+    core.on_obstacle(ObstacleReport(0.1, 0.9, Source.DEPTH_CAMERA, math.inf), True)
+    core.on_obstacle(ObstacleReport(0.1, 0.9, Source.STAIR_REAR, 0.3), True)
+    core.on_obstacle(ObstacleReport(0.1, 0.9, Source.DEPTH_CAMERA, math.inf), True)
+    core.look(True)
+    assert core.obstacles[Source.STAIR_REAR].distance_m == pytest.approx(0.3)  # no offset
+    assert core.obstacles[Source.DEPTH_CAMERA].distance_m == math.inf
+    assert core.tick(0.2).stop

@@ -29,7 +29,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64, Float64MultiArray, String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from sahara_bringup.kinematics import MODES, clamp, equations, joint_targets
+from sahara_bringup.kinematics import MODES, clamp, equations, joint_targets, ramp
 from sahara_bringup.linkage_fit import FITS, WHEEL_RADIUS, WHEEL_SEPARATION, TRACK_SEPARATION, TRACK_RADIUS
 
 WHEELS = ["front_wheel_left_joint", "front_wheel_right_joint", "rear_wheel_left_joint", "rear_wheel_right_joint"]
@@ -61,6 +61,11 @@ class SaharaController(Node):
         self.cmd_timeout = p("cmd_vel_timeout", 0.5).value
         self.skid_factor = p("skid_steer_factor", 1.6).value     # effective / geometric wheel separation
         self.creep = p("transition_creep_speed", 0.1).value     # m/s allowed (straight only) while the arms move
+        # m/s^2 on wheels, speeding up and slowing down; 0: none (the wheels' velocity controller
+        # then follows a step at once, which no real chair with a rider does)
+        self.accel = p("max_linear_accel", 0.0).value
+        self.decel = p("max_linear_decel", 0.0).value
+        self.v_out = 0.0
 
         self.F, self.S = 0.0, 0.0
         self.plan = None          # (t0, T, F0, S0, F1, S1)
@@ -154,6 +159,12 @@ class SaharaController(Node):
             self.traj_pub.publish(msg)
 
     # ---------------------------------------------------------------- driving
+    def ramp(self, v, dt, cap=math.inf):
+        """v capped at the mode's cap, then reached from the speed sent last no faster than
+        max_linear_accel / max_linear_decel (kinematics.ramp): v_out is what is sent."""
+        self.v_out = ramp(v, self.v_out, self.accel, self.decel, dt, cap)
+        return self.v_out
+
     def tick(self):
         F, S = self.current_joystick()
         stand, recline, climb, fold = equations(F, S)
@@ -167,7 +178,7 @@ class SaharaController(Node):
         if settled and climb == 0.0:
             mode = "DRIVE" if max(stand, recline, fold) == 0 else ("STAND" if stand else "RECLINE" if recline else "FOLDED")
             scale = 1.0 - 0.6 * max(stand, recline, fold)
-            v = clamp(v, -self.max_lin * scale, self.max_lin * scale)
+            v = self.ramp(v, 0.02, self.max_lin * scale)
             w = clamp(w, -self.max_ang * scale, self.max_ang * scale)
             # skid steering, +w = turn left: left side slower, right side faster
             for i, (pos, left) in enumerate((("front", True), ("front", False), ("rear", True), ("rear", False))):
@@ -176,7 +187,7 @@ class SaharaController(Node):
         elif settled and climb > 0.0:
             # full stair mode, or partly deployed tracks (used to get the tracks onto the first nosings)
             mode = "STAIR" if climb >= 1.0 else "PARTIAL-STAIR"
-            v = clamp(v, -self.stair_lin, self.stair_lin)
+            v = self.ramp(v, 0.02, self.stair_lin)
             w = clamp(w, -self.stair_ang, self.stair_ang)
             half = 0.5 * TRACK_SEPARATION
             tracks["left"], tracks["right"] = v - w * half, v + w * half
@@ -188,11 +199,12 @@ class SaharaController(Node):
             # while the arms move, allow a slow straight creep on wheels and tracks together, so the chair can
             # stay pressed against the first riser as the tracks deploy (braked wheels would push it away)
             mode = "MOVING"
-            v = clamp(v, -self.creep, self.creep)
+            v = self.ramp(v, 0.02, self.creep)
             wheels = [v / WHEEL_RADIUS[pos] for pos in ("front", "front", "rear", "rear")]
             tracks = {"left": v, "right": v}
         else:
             mode = "LOCKED"
+            self.v_out = 0.0  # nothing moves
 
         # wheel_controller: 4 wheels, then the belt-end sprockets (left front, left rear, right front, right rear)
         sprockets = [tracks[sd] / TRACK_RADIUS for sd in ("left", "left", "right", "right")]

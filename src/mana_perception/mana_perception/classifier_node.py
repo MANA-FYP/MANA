@@ -22,6 +22,9 @@ Parameters:
   threads    CPU threads for the segmenter (default 2): torch takes every core it sees, and beside
              a simulation that left its reports too late for the core (older than 0.5 s)
   rate_hz  most frames per second; frames in between are skipped (default 5.0)
+  ground_max_m  with segmenter: only stairs on the ground within this many metres count, from
+             camera_height_m, camera_pitch_rad and camera_hfov_rad (mana_perception.stair_roi);
+             0 (default): the whole picture, as on the phone
 """
 
 import math
@@ -52,6 +55,17 @@ class ClassifierNode(Node):
             torch.set_num_threads(int(threads))
             model, path = StairSegModel.load(seg, log=log), seg
         self.model = model or ground_classifier.GroundModel.load(path, log=log)
+        roi = [
+            self.declare_parameter(k, v).value
+            for k, v in (
+                ("camera_height_m", 1.0),
+                ("camera_pitch_rad", 0.3),
+                ("camera_hfov_rad", 1.2),
+                ("ground_max_m", 0.0),
+            )
+        ]
+        if roi[3] > 0.0 and hasattr(self.model, "ground_roi"):
+            self.model.ground_roi = tuple(float(v) for v in roi)
         if self.model is None:
             log(f"no ground classifier: install onnxruntime and check the model {path!r}")
         self.last: Time | None = None

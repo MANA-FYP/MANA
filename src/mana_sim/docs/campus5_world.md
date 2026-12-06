@@ -60,9 +60,11 @@ corridor's dead-end east of D on floor 4.
 
 People (animated, scripted, looping): on the pavement, on the x 12 crossing, across the plaza (a
 child), a person with a walking cane by the bus stop, from the car park up its ramp, in the lobby,
-one along each corridor; two people talking on the plaza and on floors 1, 3 and 5, one waiting at
+one along each corridor (up and down its south half, y 15.5 and 16.25, from x 3 to 46.5); two
+people talking on the plaza and at the corridor's west end on floors 1, 3 and 5, one waiting at
 the bus stop; static seated and standing people. Actors have no collision in Gazebo, so the robot
-can drive through them; the camera, the depth camera and the lidar see them.
+can drive through them; the camera, the depth camera and the lidar see them. They do not step
+aside either, so the corridor's north half (y 16.6 to 17.9) is left to a wheelchair.
 
 ## The lift
 
