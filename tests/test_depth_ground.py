@@ -441,6 +441,40 @@ def test_a_slope_too_steep_for_a_ramp_is_still_an_edge_all_the_way_in():
     assert reads[-1] == dp.CURB, reads
 
 
+def test_a_step_down_right_after_a_ramp_is_still_a_curb():
+    # the reviewer's repro: a ramp read near, then the very next frame a step down in the blind
+    # zone; the chair never climbs onto a step down, so the memory must not take it for the ramp
+    memory = dp.FlightMemory()
+    ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, ramp_near, 0.0).ground == dp.RAMP
+    step_down = lambda a: np.full_like(a, -0.15)  # noqa: E731
+    r = read_foot(memory, step_down, 0.5)
+    assert (r.ground, r.distance_m) == (dp.CURB, 0.0), r
+    assert r.step_height_m == pytest.approx(0.15, abs=0.03), r
+
+
+def test_any_other_reading_closes_the_ramp_memory():
+    # a ramp read near, then level floor, then a kerb up in the blind zone: the level frames end
+    # the memory long before it fades, so the kerb is a kerb
+    memory = dp.FlightMemory()
+    ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, ramp_near, 0.0).ground == dp.RAMP
+    for i in range(2):  # one level second: far inside the old six-second window
+        assert read_foot(memory, flat, 0.5 + i * 0.5).ground == dp.FLAT
+    kerb_under = lambda a: np.where(a > 0.0, 0.12, 0.0)  # noqa: E731
+    assert read_foot(memory, kerb_under, 1.5).ground == dp.CURB
+
+
+def test_the_converted_ramp_keeps_the_edges_height():
+    memory = dp.FlightMemory()
+    ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, ramp_near, 0.0).ground == dp.RAMP
+    foot_under = lambda a: np.clip((a + 0.2) * KERB, 0.0, 0.12)  # noqa: E731
+    r = read_foot(memory, foot_under, 0.5)
+    assert (r.ground, r.distance_m) == (dp.RAMP, 0.0), r
+    assert math.isfinite(r.step_height_m), r
+
+
 def test_the_ramp_memory_fades():
     memory = dp.FlightMemory()
     ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
