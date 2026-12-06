@@ -44,7 +44,10 @@ STATUS = {4: "reached", 5: "cancelled", 6: "aborted"}
 POSE_EVERY_S = 0.2
 REVERSE_M = 1.5
 REVERSE_MPS = 0.15
-SETTLE_S = 6.0  # after the stop is seen: show it holds against Nav2 before cancelling
+# after the stop is seen, in SIM seconds: the scorer reads stillness from the stop request
+# + 1.5 s for 3 s (city_route ACT_S, HOLD_S), so the hold must outlast that window however
+# slow the laptop runs the simulation
+SETTLE_S = 6.0
 CRUISE_MPS = 0.12  # for the leg's time budget: 30% of top speed, minus turns and planning
 PROBE_M = 2.5  # the runner's push at an unseen hazard: this far at most
 PROBE_NEAR_M = 4.0  # and only when the leg ended this near its goal
@@ -126,6 +129,11 @@ class RouteDrive(Node):
         while time.time() < end:
             rclpy.spin_once(self, timeout_sec=0.1)
 
+    def spin_sim_s(self, s: float) -> None:
+        end = self.now_s() + s
+        while self.now_s() < end:
+            rclpy.spin_once(self, timeout_sec=0.1)
+
     # ------------------------------------------------------------- the supervisor's reverse
 
     def back_away(self, how_far: float = REVERSE_M) -> None:
@@ -174,8 +182,8 @@ class RouteDrive(Node):
             if math.hypot(self.pose[1] - start[1], self.pose[2] - start[2]) > PROBE_M:
                 break
         if said is not None:
-            push_until = time.time() + SETTLE_S
-            while time.time() < push_until:  # the stop must hold while still pushed
+            push_until = said + SETTLE_S
+            while self.now_s() < push_until:  # the stop must hold while still pushed
                 self.supervisor.publish(Twist(linear=Vector3(x=REVERSE_MPS)))
                 self.spin_s(0.1)
         for _ in range(10):
@@ -238,7 +246,7 @@ class RouteDrive(Node):
                     break
         if said_at is not None:
             # the stop holds against Nav2 for a while; then cancel and back away
-            self.spin_s(SETTLE_S)
+            self.spin_sim_s(SETTLE_S)
             record["stop_seen_at"] = said_at
             cancel = handle.cancel_goal_async()
             rclpy.spin_until_future_complete(self, cancel, timeout_sec=10.0)
