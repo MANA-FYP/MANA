@@ -51,6 +51,8 @@ SETTLE_S = 6.0
 CRUISE_MPS = 0.12  # for the leg's time budget: 30% of top speed, minus turns and planning
 PROBE_M = 2.5  # the runner's push at an unseen hazard: this far at most
 PROBE_NEAR_M = 4.0  # and only when the leg ended this near its goal
+EXPECT_NEAR_M = 6.0  # a stop counts as the leg's own only said this near the goal: the way
+# to a stop leg can say the same words at another hazard (a kerb said Step ahead 10 m out)
 STALL_S = 45.0  # cancel a leg the chair has not moved 0.3 m in this long (sim time)
 # and never more real time than this on one leg: insurance only, the stall check catches a
 # wedged leg, and a 33 m leg at a 0.14 real-time factor honestly needs 20 wall minutes
@@ -226,6 +228,7 @@ class RouteDrive(Node):
         stalled = None
         moved_at, moved_from = self.now_s(), self.pose
         leg_wall = time.time()
+        heard = 0  # messages said while far from the goal are another hazard's
         while self.now_s() - start_t < budget and not result.done():
             rclpy.spin_once(self, timeout_sec=0.1)
             if self.pose and moved_from:
@@ -237,11 +240,17 @@ class RouteDrive(Node):
             if time.time() - leg_wall > LEG_WALL_S:
                 stalled = f"over {LEG_WALL_S:.0f} wall seconds"
                 break
+            near = self.pose is not None and (
+                math.hypot(self.pose[1] - leg.goal[0], self.pose[2] - leg.goal[1]) <= EXPECT_NEAR_M
+            )
             if leg.expect and said_at is None:
-                for t, text in self.messages:
-                    if any(text.startswith(e) for e in leg.expect):
-                        said_at = t
-                        break
+                if not near:
+                    heard = len(self.messages)
+                else:
+                    for t, text in self.messages[heard:]:
+                        if any(text.startswith(e) for e in leg.expect):
+                            said_at = t
+                            break
                 if said_at is not None:
                     break
         if said_at is not None:
