@@ -2217,3 +2217,39 @@ across every rising ramp in the global costmap (it now plans on the static map; 
 keeps the scan), and the runner settling by the wall clock, which cut the recorded stand-still
 short. The early runs drove with the scan layer still in the global costmap; the drive legs taken
 from them reached their goals all the same.
+
+## Each detector on frames labelled by Gazebo's cameras (#382)
+
+<!-- sim labels: made by tools/sim_label_eval.py, do not edit by hand -->
+
+The capture world (`mana_sim/city_labels.py`) is the city with one labelled visual per object and a rig carrying an RGB, a segmentation and a bounding-box camera at the chair camera's height; `tools/sim_labels.py` moved the rig over 27 views and kept the frames, headless on the laptop's processor. Ground truth is the bounding-box camera's boxes, joined per object (43 objects; a box under 18 px on both sides is ignored, far or almost hidden). A detection counts at IoU 0.5 with a box of its class, each box once, image size 416 as the SANPO tables. The segmentation maps are kept beside the frames and were not needed for the scoring.
+
+Beside each class, the same model's precision and recall on real data, **copied, not re-measured**, from the SANPO test split tables in this file (near objects; SANPO labels no chair, bench, table, backpack, bottle, bag or box, so those classes have no real row). Simulated frames are textured boxes and a frozen walking-person mesh: a sim-to-real gap in both directions is expected (#40 measured the detector on Gazebo's camera before).
+
+| Model | Class | Objects | P at 0.3 | R at 0.3 | P at 0.5 | R at 0.5 | Real P at 0.3 | Real R at 0.3 | Real P at 0.5 | Real R at 0.5 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| YOLO26n (COCO, zero-shot) | bag | 1 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | bench | 3 | 0.00 | 0.00 | 0.00 | 0.00 | - | - | - | - |
+|  | box | 3 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | chair | 0 | 0.00 | - | 0.00 | - | - | - | - | - |
+|  | person | 18 | 1.00 | 0.83 | 1.00 | 0.72 | 0.85 | 0.67 | 0.91 | 0.54 |
+|  | table | 5 | - | 0.00 | - | 0.00 | - | - | - | - |
+| YOLO26n fine-tuned on SANPO | person | 18 | 0.75 | 0.83 | 0.88 | 0.83 | 0.87 | 0.71 | 0.93 | 0.63 |
+|  | pole | 13 | 0.00 | 0.00 | 0.00 | 0.00 | 0.33 | 0.09 | 0.43 | 0.04 |
+| YOLOE-26n with the demo's names | bag | 1 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | bench | 3 | 0.00 | 0.00 | 0.00 | 0.00 | - | - | - | - |
+|  | box | 3 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | chair | 0 | 0.00 | - | 0.00 | - | - | - | - | - |
+|  | person | 18 | 1.00 | 0.50 | 1.00 | 0.11 | 0.85 | 0.67 | 0.91 | 0.49 |
+|  | pole | 13 | - | 0.00 | - | 0.00 | 0.73 | 0.01 | 0.71 | 0.00 |
+|  | table | 5 | - | 0.00 | - | 0.00 | - | - | - | - |
+
+```bash
+python3 -m mana_sim.city_labels --out /tmp/labels_city.sdf
+gz sim -s -r --headless-rendering /tmp/labels_city.sdf &
+python3 tools/sim_labels.py --out runs/labels
+~/demo-venv/bin/python tools/sim_label_eval.py --frames runs/labels \
+    --models ~/mana_models --out runs/labels/eval.json --update docs/results.md
+```
+
+<!-- end of sim labels -->
