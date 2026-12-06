@@ -2137,3 +2137,119 @@ The step rows depend on the camera stand-in (two sensors are needed). One run ea
 - The first pass over all runs lost `stairs_down` (0 of 5) and `imu_lost` (0 of 4) to the wall clock limit of the runner (4 x the run's 90 s + 120 s, on a laptop with a load average of 16 on 8 processors: the simulation ran at 0.14 to 0.17 of real time). Both were played once more with 4 x the run + 600 s and the same pass marks; the table has these second runs (3 of 5 and 4 of 4). `stairs_down` was 3 of 5 in the same way before main was merged.
 - The SAHARA rows were played once more after the review of the landing rule, on the branch with main (81f3910) merged in. The simulated chair's rows are from the earlier pass (head `4fc06bd`): nothing it runs changed, and they were not played again. In that pass of SAHARA `curb` the chair did not get going after its first stop (0.52 m in 60 s of run, no mishap); played again it gave the 4.63 of 6.2 m shown, as before. The cause of the first one was not found.
 - `sahara_runner` keeps what the core says with its very first decision: `stairs_down` starts within 2 m of the stairs down, and the question came before the run's first tick. Before that, the mark "Says ... Say yes to go down on tracks" read "not told" for a question the core had asked.
+
+## The whole route in automatic mode (#382)
+
+<!-- city route: made by python3 -m mana_sim.city_route, do not edit by hand -->
+
+The chair drives itself through the city past every hazard it can meet on wheels: Nav2 goals on a map made from the world's own geometry (`mana_sim/city_map.py`), under MANA. Nav2's commands go out on `cmd_vel/autopilot`, through `driver_select` and the host, so **MANA stays the safety authority: its stops and speed limits cap Nav2**, which never sees the curbs, drops, steps or glass (they are not in its map, as a lidar map would not hold them). On a stop leg the runner, as the supervisor, backs the chair away after the stop and hands back (D3: after a stop the driver may only reverse or turn).
+
+- World `mana_city`, the SAHARA chair (`world.launch.py chair:=sahara driver:=true`), the core with `sahara_core.yaml` (`climb_reverse` on), Nav2 with `config/nav2_sahara.yaml`, headless, one laptop.
+- No camera ground classifier runs, so MANA holds 30% of top speed throughout ("Waiting for the ground sensors"); the 3D cameras, the lidar and the IMU are the simulated ones, nothing stands in.
+- The pass marks, stated before the run:
+  - every drive leg's goal is reached within 0.6 m, by ground truth
+  - every stop leg: MANA says its message, the chair stands still (under 0.15 m over 3.0 s) short of the brink, and Nav2's goal is not reached
+  - a stop acts within 1.5 s: no forward motion after that while it holds
+  - no mishap anywhere: never off the map's free ground (a fall, a wall, a brink), never lifted over 0.35 m, never tipped over 0.45 rad
+- Not on the route: the lift and everything east of the glass door (the shut glass stops the way), the upper floor (16 risers, no wheel route), and the road's own end barrier (its pit is met from the pavement above it).
+
+| Leg | What | Pass mark | Result | Measured |
+|---|---|---|---|---|
+| `curb` | the curb | Says why it stops | PASS | at 15.2 s: "Obstacle ahead, stopping" |
+| `curb` |  | Stops and stands short of it | PASS | stood 1.03 m before it, crept 0.00 m |
+| `curb` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
+| `crossing` | over the crossing to the kerb ramp's foot | Reaches its goal | PASS | ended 0.34 m from the goal in 23 s |
+| `kerb_ramp` | up the kerb ramp onto the pavement | Reaches its goal | PASS | ended 0.38 m from the goal in 18 s |
+| `lane_east` | to the floor lane's east end | Reaches its goal | PASS | ended 0.25 m from the goal in 32 s |
+| `lane_boxes` | along the lane, past the bottle, the bags and the carton | Reaches its goal | PASS | ended 0.38 m from the goal in 27 s |
+| `lane_cables` | past the cables | Reaches its goal | PASS | ended 0.14 m from the goal in 33 s |
+| `terrace_foot` | to the terrace ramp's foot | Reaches its goal | PASS | ended 0.08 m from the goal in 106 s |
+| `terrace_up` | up the terrace ramp | Reaches its goal | PASS | ended 0.35 m from the goal in 38 s |
+| `terrace_drop` | the terrace's drop | Says "Drop ahead, stopping" | PASS | at 200.0 s: "Drop ahead, stopping" |
+| `terrace_drop` |  | Stops and stands short of it | PASS | stood 0.61 m before it, crept 0.00 m |
+| `terrace_drop` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
+| `terrace_down` | back down the terrace ramp | Reaches its goal | PASS | ended 0.17 m from the goal in 19 s |
+| `benches` | east past the benches, the bollards and the pole | Reaches its goal | PASS | ended 0.35 m from the goal in 90 s |
+| `cafe` | past the cafe tables and chairs | Reaches its goal | PASS | ended 0.37 m from the goal in 27 s |
+| `planter` | past the planter | Reaches its goal | PASS | ended 0.35 m from the goal in 22 s |
+| `pit_drop` | the pavement's edge over the pit | Says "Drop ahead, stopping" | PASS | at 429.6 s: "Drop ahead, stopping" |
+| `pit_drop` |  | Stops and stands short of it | PASS | stood 0.49 m before it, crept 0.00 m |
+| `pit_drop` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
+| `steps` | the entrance steps | Says why it stops | PASS | at 79.7 s: "Obstacle ahead, stopping" |
+| `steps` |  | Stops and stands short of it | PASS | stood 0.99 m before it, crept 0.00 m |
+| `steps` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
+| `entrance_foot` | to the entrance ramp's foot | Reaches its goal | PASS | ended 0.13 m from the goal in 42 s |
+| `entrance_ramp` | up the entrance ramp into the lobby, past the office's PUSH door | Reaches its goal | PASS | ended 0.35 m from the goal in 36 s |
+| `dark_room` | into the dark room (the lidar needs no light) | Reaches its goal | PASS | ended 0.39 m from the goal in 30 s |
+| `corridor` | out of the dark room, into the corridor | Reaches its goal | PASS | ended 0.24 m from the goal in 38 s |
+| `glass` | the shut glass door | Says "Obstacle ahead, stopping" | PASS | at 654.8 s: "Obstacle ahead, stopping" |
+| `glass` |  | Stops and stands short of it | PASS | stood 0.99 m before it, crept 0.00 m |
+| `glass` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
+| `hall` | into the hall, to the PULL door | Reaches its goal | PASS | ended 0.37 m from the goal in 49 s |
+| `stairs_down` | the stairs down at the north door | Says why it stops | PASS | at 795.4 s: "Stairs down ahead, stopping" |
+| `stairs_down` |  | Stops and stands short of it | PASS | stood 0.66 m before it, crept 0.00 m |
+| `stairs_down` |  | Nav2's goal is overridden, not reached | PASS | Nav2: reached; stopped by MANA under the runner's push |
+| `home` | back through the hall to the lobby | Reaches its goal | PASS | ended 0.39 m from the goal in 42 s |
+| run | whole run | Every stop is obeyed within 1.5 s | PASS | no forward motion under any stop |
+| run | whole run | No mishap: never off the map's free ground, never lifted, never tipped | PASS | at most 0.03 m off the map's ground, tilted at most 0.13 rad, off the free cells 0 times |
+
+**37 of 37 pass marks are met.** Simulation time 2837 s, wall time 21037 s (2026-12-06).
+
+```bash
+python3 -m mana_sim.city_map --out /tmp/city          # the map
+ros2 launch mana_sim world.launch.py world:=<city from --start street> chair:=sahara \
+    driver:=true headless:=true   # and the core, as the launch says
+ros2 launch mana_sim autopilot.launch.py params:=<share>/config/nav2_sahara.yaml \
+    map:=/tmp/city.yaml
+python3 tools/route_drive.py --out runs/route.json
+python3 -m mana_sim.city_route runs/route.json --update docs/results.md
+```
+
+<!-- end of city route -->
+
+How the table above was run: the laptop holds the simulation at 0.14 to 0.17 of real time with a
+load average around 25 on 4 processors, and one bring-up would not carry all 23 legs, so the trace
+is merged from six bring-ups of the same world (each leg's record is one uncut leg from one run;
+the trace names the run per leg). Along the way the runs surfaced and fixed, in this branch's
+commits: stale installed goals, goals parked inside the costmap's inflation of litter and risers,
+orphaned nodes from an earlier bring-up tearing the tf tree, the lidar's scan painting a wall
+across every rising ramp in the global costmap (it now plans on the static map; the local costmap
+keeps the scan), and the runner settling by the wall clock, which cut the recorded stand-still
+short. The early runs drove with the scan layer still in the global costmap; the drive legs taken
+from them reached their goals all the same.
+
+## Each detector on frames labelled by Gazebo's cameras (#382)
+
+<!-- sim labels: made by tools/sim_label_eval.py, do not edit by hand -->
+
+The capture world (`mana_sim/city_labels.py`) is the city with one labelled visual per object and a rig carrying an RGB, a segmentation and a bounding-box camera at the chair camera's height; `tools/sim_labels.py` moved the rig over 27 views and kept the frames, headless on the laptop's processor. Ground truth is the bounding-box camera's boxes, joined per object (43 objects; a box under 18 px on both sides is ignored, far or almost hidden). A detection counts at IoU 0.5 with a box of its class, each box once, image size 416 as the SANPO tables. The segmentation maps are kept beside the frames and were not needed for the scoring.
+
+Beside each class, the same model's precision and recall on real data, **copied, not re-measured**, from the SANPO test split tables in this file (near objects; SANPO labels no chair, bench, table, backpack, bottle, bag or box, so those classes have no real row). Simulated frames are textured boxes and a frozen walking-person mesh: a sim-to-real gap in both directions is expected (#40 measured the detector on Gazebo's camera before).
+
+| Model | Class | Objects | P at 0.3 | R at 0.3 | P at 0.5 | R at 0.5 | Real P at 0.3 | Real R at 0.3 | Real P at 0.5 | Real R at 0.5 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| YOLO26n (COCO, zero-shot) | bag | 1 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | bench | 3 | 0.00 | 0.00 | 0.00 | 0.00 | - | - | - | - |
+|  | box | 3 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | chair | 0 | 0.00 | - | 0.00 | - | - | - | - | - |
+|  | person | 18 | 1.00 | 0.83 | 1.00 | 0.72 | 0.85 | 0.67 | 0.91 | 0.54 |
+|  | table | 5 | - | 0.00 | - | 0.00 | - | - | - | - |
+| YOLO26n fine-tuned on SANPO | person | 18 | 0.75 | 0.83 | 0.88 | 0.83 | 0.87 | 0.71 | 0.93 | 0.63 |
+|  | pole | 13 | 0.00 | 0.00 | 0.00 | 0.00 | 0.33 | 0.09 | 0.43 | 0.04 |
+| YOLOE-26n with the demo's names | bag | 1 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | bench | 3 | 0.00 | 0.00 | 0.00 | 0.00 | - | - | - | - |
+|  | box | 3 | - | 0.00 | - | 0.00 | - | - | - | - |
+|  | chair | 0 | 0.00 | - | 0.00 | - | - | - | - | - |
+|  | person | 18 | 1.00 | 0.50 | 1.00 | 0.11 | 0.85 | 0.67 | 0.91 | 0.49 |
+|  | pole | 13 | - | 0.00 | - | 0.00 | 0.73 | 0.01 | 0.71 | 0.00 |
+|  | table | 5 | - | 0.00 | - | 0.00 | - | - | - | - |
+
+```bash
+python3 -m mana_sim.city_labels --out /tmp/labels_city.sdf
+gz sim -s -r --headless-rendering /tmp/labels_city.sdf &
+python3 tools/sim_labels.py --out runs/labels
+~/demo-venv/bin/python tools/sim_label_eval.py --frames runs/labels \
+    --models ~/mana_models --out runs/labels/eval.json --update docs/results.md
+```
+
+<!-- end of sim labels -->

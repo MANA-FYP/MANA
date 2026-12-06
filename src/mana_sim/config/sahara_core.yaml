@@ -17,7 +17,7 @@ mana_core:
     reaction_s: 0.5
     decel_mps2: 1.5
     switch_s: 4.0  # the arms take about 3.5 s to change mode: keep equal to depth_node's
-    ground_sensors: 2  # a camera and a 3D camera, each way
+    ground_sensors: 1  # the 3D camera each way: no stairs classifier runs on SAHARA's RGB camera
     depth_required: true
     # close approach to static structure (mana_core decision.CloseApproach): a wall, a lift wall
     # or a door frame that the 3D camera and the lidar both see as a long, tall, straight face
