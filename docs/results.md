@@ -2230,11 +2230,11 @@ the runner (no progress for 45 simulated seconds) instead of being replanned aro
 
 <!-- sim labels: made by tools/sim_label_eval.py, do not edit by hand -->
 
-The capture world (`mana_sim/city_labels.py`) is the city with one labelled visual per object and a rig carrying an RGB, a segmentation and a bounding-box camera at the chair camera's height; `tools/sim_labels.py` moved the rig over 27 views and kept the frames, headless on the laptop's processor. Ground truth is the bounding-box camera's boxes, joined per object (43 objects; a box under 18 px on both sides is ignored, far or almost hidden). A detection counts at IoU 0.5 with a box of its class, each box once, image size 416 as the SANPO tables. The segmentation maps are kept beside the frames and were not needed for the scoring.
+The capture world (`mana_sim/city_labels.py`) is the city with one labelled visual per object and a rig carrying an RGB, a segmentation and a bounding-box camera at the chair camera's height; `tools/sim_labels.py` moved the rig over 27 views and kept the frames, headless on the laptop's processor. Ground truth is the bounding-box camera's boxes as it gave them (43 boxes; a box under 18 px on both sides is ignored, far or almost hidden). A detection counts at IoU 0.5 with a box of its class, each box once, image size 416 as the SANPO tables. The segmentation maps are kept beside the frames and were not needed for the scoring. The GT boxes drawn on their frames sit in `runs/labels/overlays/`; the note after the table says what they show about these boxes.
 
-Beside each class, the same model's precision and recall on real data, **copied, not re-measured**, from the SANPO test split tables in this file (near objects; SANPO labels no chair, bench, table, backpack, bottle, bag or box, so those classes have no real row). Simulated frames are textured boxes and a frozen walking-person mesh: a sim-to-real gap in both directions is expected (#40 measured the detector on Gazebo's camera before).
+Beside each class, the same model's precision and recall on real data, **copied, not re-measured**, from the SANPO test split tables in this file (near objects; SANPO labels no chair, bench, table, backpack, bottle, bag or box, so those classes have no real row). Simulated frames are textured boxes and a frozen walking-person mesh: a sim-to-real gap in both directions is expected (#40 measured the detector on Gazebo's camera before). Only classes whose GT boxes are sound can say anything about that gap; see the note after the table.
 
-| Model | Class | Objects | P at 0.3 | R at 0.3 | P at 0.5 | R at 0.5 | Real P at 0.3 | Real R at 0.3 | Real P at 0.5 | Real R at 0.5 |
+| Model | Class | GT boxes | P at 0.3 | R at 0.3 | P at 0.5 | R at 0.5 | Real P at 0.3 | Real R at 0.3 | Real P at 0.5 | Real R at 0.5 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | YOLO26n (COCO, zero-shot) | bag | 1 | - | 0.00 | - | 0.00 | - | - | - | - |
 |  | bench | 3 | 0.00 | 0.00 | 0.00 | 0.00 | - | - | - | - |
@@ -2261,3 +2261,16 @@ python3 tools/sim_labels.py --out runs/labels
 ```
 
 <!-- end of sim labels -->
+
+What the overlays show (review of #408): the bounding-box camera's ground truth is broken for
+everything but the person. Same-class objects merge into one box (`cafe_0.jpg` has one "pole"
+box spanning the whole scene; `bench_west_0.jpg` one covering the bench, the litter and half
+the street), and most furniture gets no box at all: the world places 17 chairs and the capture
+holds not one chair box, 3 bench and 5 table boxes stand for far more. So for pole, bench,
+table, box, bag and chair the zeros above measure the ground truth, not the detectors; the
+"false positives" for chair and bench are plainly real detections the broken boxes cannot
+credit. The person rows stand: their boxes are sound in the overlays and the fine-tuned model
+reads 0.88/0.83 at 0.5 against them. The earlier claim of a sim-to-real gap for the furniture
+classes is withdrawn; fixing the label capture (one box per object, a label on every furniture
+visual) is follow-up work, and eval.json and the overlays are committed beside the frames'
+code so the numbers can be checked.

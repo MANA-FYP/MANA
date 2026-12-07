@@ -166,20 +166,23 @@ def to_section(out: dict) -> str:
         f"object and a rig carrying an RGB, a segmentation and a bounding-box camera at the "
         f"chair camera's height; `tools/sim_labels.py` moved the rig over "
         f"{out['frames']} views and kept the frames, headless on the laptop's processor. Ground "
-        f"truth is the bounding-box camera's boxes, joined per object "
-        f"({out['truths']} objects; a box under {out['min_px']} px on both sides is ignored, far "
+        f"truth is the bounding-box camera's boxes as it gave them "
+        f"({out['truths']} boxes; a box under {out['min_px']} px on both sides is ignored, far "
         f"or almost hidden). A detection counts at IoU {out['iou']} with a box of its class, each "
         f"box once, image size {out['imgsz']} as the SANPO tables. The segmentation maps are "
-        "kept beside the frames and were not needed for the scoring.",
+        "kept beside the frames and were not needed for the scoring. The GT boxes drawn on "
+        "their frames sit in `runs/labels/overlays/`; the note after the table says what they "
+        "show about these boxes.",
         "",
         "Beside each class, the same model's precision and recall on real data, **copied, not "
         "re-measured**, from the SANPO test split tables in this file (near objects; SANPO "
         "labels no chair, bench, table, backpack, bottle, bag or box, so those classes have no "
         "real row). Simulated frames are textured boxes and a frozen walking-person mesh: a "
         "sim-to-real gap in both directions is expected (#40 measured the detector on Gazebo's "
-        "camera before).",
+        "camera before). Only classes whose GT boxes are sound can say anything about that "
+        "gap; see the note after the table.",
         "",
-        "| Model | Class | Objects | P at 0.3 | R at 0.3 | P at 0.5 | R at 0.5 "
+        "| Model | Class | GT boxes | P at 0.3 | R at 0.3 | P at 0.5 | R at 0.5 "
         "| Real P at 0.3 | Real R at 0.3 | Real P at 0.5 | Real R at 0.5 |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
