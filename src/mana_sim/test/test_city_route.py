@@ -82,12 +82,12 @@ def test_a_stop_leg_needs_the_message_the_stop_and_the_override(grid):
         "nav_status": "cancelled by the runner after MANA's stop",
         "poses": poses,
         "messages": [[stood_at, "Curb ahead. Turn the chair round to climb it backwards"]],
-        "requests": [[0.0, False, 1.0, 0, "go"], [stood_at, True, 0.0, 0, "curb"]],
+        "requests": [[0.0, False, 1.0, 0, "go"], [stood_at, True, 0.0, 0, "Curb ahead"]],
     }
     rows = city_route.check_leg(leg)
     assert all(ok for _, ok, _ in rows), rows
     # it stood at y = -9: the leading end 0.74 ahead, 1.26 m short of the curb at -7
-    assert "1.26 m before it" in rows[1][2]
+    assert "never nearer than 1.26 m" in rows[1][2]
     without = dict(leg, messages=[])
     rows = city_route.check_leg(without)
     assert [ok for _, ok, _ in rows] == [False, False, True]
