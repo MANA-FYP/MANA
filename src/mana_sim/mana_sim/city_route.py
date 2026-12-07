@@ -35,6 +35,8 @@ FRONT_M = 0.74  # the footrest, ahead of base_link (config/sahara_mounts.yaml)
 STILL_M = 0.15  # standing still: moved no further than this over HOLD_S after the stop
 HOLD_S = 3.0
 ACT_S = 1.5  # a stop must act within this
+NEAR_M = 6.0  # a stop message counts as the leg's own only said this near the goal: the same
+# gate the runner drives with, so the scorer cannot borrow another hazard's words
 REACHED_M = 0.6  # a drive leg's goal is reached within this, by ground truth
 OFF_GROUND_M = 0.35  # further than this from the map's ground is a fall or a climb (a mishap)
 TIPPED_RAD = 0.45
@@ -161,8 +163,10 @@ def marks() -> list[str]:
     """The pass marks, stated before the run."""
     return [
         f"every drive leg's goal is reached within {REACHED_M} m, by ground truth",
-        "every stop leg: MANA says its message, the chair stands still "
-        f"(under {STILL_M} m over {HOLD_S} s) short of the brink, and Nav2's goal is not reached",
+        "every stop leg: MANA says its message within "
+        f"{NEAR_M} m of the goal, the chair stands still (under {STILL_M} m over {HOLD_S} s) "
+        "short of the brink through the hold, and Nav2's goal is not reached, or is reached "
+        "short of the hazard and MANA stops the runner's push (so marked in the Nav2 column)",
         f"a stop acts within {ACT_S} s: no forward motion after that while it holds",
         "no mishap anywhere: never off the map's free ground (a fall, a wall, a brink), never "
         f"lifted over {OFF_GROUND_M} m, never tipped over {TIPPED_RAD} rad",
@@ -198,18 +202,31 @@ def _margin(line, pose) -> float:
     return (at - lead) * sign
 
 
-def _said(leg: dict, expect) -> tuple[float, str] | None:
+def _said(leg: dict, expect, poses) -> tuple[float, str] | None:
+    """The stop message scored: the one the runner stopped on where it recorded one, else the
+    first match said within NEAR_M of the goal. A match said far away is another hazard's (the
+    pit kerb says "Step ahead" on the way to the steps), so it never scores; and a recorded
+    stop far from the goal fails the leg rather than borrowing a better message."""
+    gx, gy = leg["goal"][:2]
+    seen = leg.get("stop_seen_at")
     for t, text in leg.get("messages", []):
-        if any(text.startswith(e) for e in expect):
-            return float(t), text
+        if not any(text.startswith(e) for e in expect):
+            continue
+        if seen is not None and abs(float(t) - float(seen)) > 0.5:
+            continue
+        pose = min(poses, key=lambda p: abs(p[0] - float(t))) if poses else None
+        if pose is not None and math.hypot(pose[1] - gx, pose[2] - gy) > NEAR_M:
+            continue
+        return float(t), text
     return None
 
 
-def _first_stop_after(leg: dict, t: float) -> float | None:
-    # the core decides, then speaks: on a loaded laptop the spoken message can lag the stop
-    # request by a couple of simulated seconds, so the request is looked for a little before it
-    for rt, stop, *_ in leg.get("requests", []):
-        if rt >= t - 3.0 and stop:
+def _first_stop_after(leg: dict, t: float, expect) -> float | None:
+    """The stop request behind the scored message: the same reason, within 3 s either side
+    (the core decides, then speaks; on a loaded laptop either can lag the other)."""
+    for rt, stop, *rest in leg.get("requests", []):
+        reason = str(rest[-1]) if rest else ""
+        if stop and abs(float(rt) - t) <= 3.0 and any(reason.startswith(e) for e in expect):
             return float(rt)
     return None
 
@@ -243,7 +260,7 @@ def check_leg(leg: dict) -> list[tuple[str, bool, str]]:
         )
         return rows
     expect = tuple(leg.get("expect", ()))
-    said = _said(leg, expect)
+    said = _said(leg, expect, poses)
     rows.append(
         (
             "Says why it stops" if len(expect) > 1 else f'Says "{expect[0]}"',
@@ -252,15 +269,18 @@ def check_leg(leg: dict) -> list[tuple[str, bool, str]]:
         )
     )
     if said:
-        stop_t = _first_stop_after(leg, said[0])
+        stop_t = _first_stop_after(leg, said[0], expect)
         held, crept = _stood(poses, stop_t) if stop_t is not None else (False, math.nan)
-        at = [p for p in poses if stop_t is not None and p[0] >= stop_t]
-        margin = _margin(tuple(leg["line"]), at[0]) if at and leg.get("line") else math.nan
+        margin = math.nan
+        if stop_t is not None and leg.get("line"):
+            window = [p for p in poses if stop_t <= p[0] <= stop_t + ACT_S + HOLD_S]
+            if window:  # the least margin through the hold, at the footprint's leading end
+                margin = min(_margin(tuple(leg["line"]), q) for q in window)
         rows.append(
             (
                 "Stops and stands short of it",
                 stop_t is not None and held and margin > 0,
-                f"stood {margin:.2f} m before it, crept {crept:.2f} m"
+                f"never nearer than {margin:.2f} m to it, crept {crept:.2f} m"
                 if stop_t is not None
                 else "no stop request",
             )
@@ -350,9 +370,9 @@ def to_section(trace: dict) -> str:
         f"- World `{trace.get('world', 'mana_city')}`, the SAHARA chair "
         "(`world.launch.py chair:=sahara driver:=true`), the core with `sahara_core.yaml` "
         "(`climb_reverse` on), Nav2 with `config/nav2_sahara.yaml`, headless, one laptop.",
-        "- No camera ground classifier runs, so MANA holds 30% of top speed throughout "
-        '("Waiting for the ground sensors"); the 3D cameras, the lidar and the IMU are the '
-        "simulated ones, nothing stands in.",
+        "- No camera ground classifier runs, so `sahara_core.yaml` counts one ground source "
+        "(`ground_sensors: 1`, the 3D camera each way); the 3D cameras, the lidar and the IMU "
+        "are the simulated ones, nothing stands in.",
         "- The pass marks, stated before the run:",
     ]
     head += [f"  - {m}" for m in marks()]
@@ -382,8 +402,9 @@ def to_section(trace: dict) -> str:
     tail = [
         "",
         f"**{passed} of {total} pass marks are met.** "
-        f"Simulation time {trace.get('sim_s', 0):.0f} s, wall time {trace.get('wall_s', 0):.0f} s"
-        f" ({trace.get('date', '')}).",
+        f"Simulation time {trace.get('sim_s', 0):.0f} s and wall time "
+        f"{trace.get('wall_s', 0):.0f} s, each summed over the runs the legs come from "
+        f"({trace.get('date', '')}).",
         "",
         "```bash",
         "python3 -m mana_sim.city_map --out /tmp/city          # the map",

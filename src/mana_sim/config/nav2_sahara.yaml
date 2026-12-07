@@ -52,8 +52,8 @@ controller_server:
       vx_std: 0.2
       vy_std: 0.0
       wz_std: 0.4
-      # SAHARA's top speed on wheels is 1.0 m/s, and with one ground sensor of two MANA holds 30%:
-      # asking around that keeps MPPI's samples near what the chair will really do
+      # SAHARA's top speed on wheels is 1.0 m/s; MANA's caps near hazards bite well below
+      # it, and asking low keeps MPPI's samples near what the chair will really do
       vx_max: 0.4
       vx_min: 0.0
       vy_max: 0.0
@@ -193,17 +193,6 @@ global_costmap:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
         map_subscribe_transient_local: true
-      obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
-        observation_sources: scan
-        scan:
-          topic: /scan
-          data_type: "LaserScan"
-          marking: true
-          clearing: true
-          max_obstacle_height: 2.0
-          raytrace_max_range: 8.0
-          obstacle_max_range: 7.5
       floor_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         observation_sources: floor

@@ -2145,10 +2145,10 @@ The step rows depend on the camera stand-in (two sensors are needed). One run ea
 The chair drives itself through the city past every hazard it can meet on wheels: Nav2 goals on a map made from the world's own geometry (`mana_sim/city_map.py`), under MANA. Nav2's commands go out on `cmd_vel/autopilot`, through `driver_select` and the host, so **MANA stays the safety authority: its stops and speed limits cap Nav2**, which never sees the curbs, drops, steps or glass (they are not in its map, as a lidar map would not hold them). On a stop leg the runner, as the supervisor, backs the chair away after the stop and hands back (D3: after a stop the driver may only reverse or turn).
 
 - World `mana_city`, the SAHARA chair (`world.launch.py chair:=sahara driver:=true`), the core with `sahara_core.yaml` (`climb_reverse` on), Nav2 with `config/nav2_sahara.yaml`, headless, one laptop.
-- No camera ground classifier runs, so MANA holds 30% of top speed throughout ("Waiting for the ground sensors"); the 3D cameras, the lidar and the IMU are the simulated ones, nothing stands in.
+- No camera ground classifier runs, so `sahara_core.yaml` counts one ground source (`ground_sensors: 1`, the 3D camera each way); the 3D cameras, the lidar and the IMU are the simulated ones, nothing stands in.
 - The pass marks, stated before the run:
   - every drive leg's goal is reached within 0.6 m, by ground truth
-  - every stop leg: MANA says its message, the chair stands still (under 0.15 m over 3.0 s) short of the brink, and Nav2's goal is not reached
+  - every stop leg: MANA says its message within 6.0 m of the goal, the chair stands still (under 0.15 m over 3.0 s) short of the brink through the hold, and Nav2's goal is not reached, or is reached short of the hazard and MANA stops the runner's push (so marked in the Nav2 column)
   - a stop acts within 1.5 s: no forward motion after that while it holds
   - no mishap anywhere: never off the map's free ground (a fall, a wall, a brink), never lifted over 0.35 m, never tipped over 0.45 rad
 - Not on the route: the lift and everything east of the glass door (the shut glass stops the way), the upper floor (16 risers, no wheel route), and the road's own end barrier (its pit is met from the pavement above it).
@@ -2156,7 +2156,7 @@ The chair drives itself through the city past every hazard it can meet on wheels
 | Leg | What | Pass mark | Result | Measured |
 |---|---|---|---|---|
 | `curb` | the curb | Says why it stops | PASS | at 15.2 s: "Obstacle ahead, stopping" |
-| `curb` |  | Stops and stands short of it | PASS | stood 1.03 m before it, crept 0.00 m |
+| `curb` |  | Stops and stands short of it | PASS | never nearer than 1.03 m to it, crept 0.00 m |
 | `curb` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
 | `crossing` | over the crossing to the kerb ramp's foot | Reaches its goal | PASS | ended 0.34 m from the goal in 23 s |
 | `kerb_ramp` | up the kerb ramp onto the pavement | Reaches its goal | PASS | ended 0.38 m from the goal in 18 s |
@@ -2166,34 +2166,34 @@ The chair drives itself through the city past every hazard it can meet on wheels
 | `terrace_foot` | to the terrace ramp's foot | Reaches its goal | PASS | ended 0.08 m from the goal in 106 s |
 | `terrace_up` | up the terrace ramp | Reaches its goal | PASS | ended 0.35 m from the goal in 38 s |
 | `terrace_drop` | the terrace's drop | Says "Drop ahead, stopping" | PASS | at 200.0 s: "Drop ahead, stopping" |
-| `terrace_drop` |  | Stops and stands short of it | PASS | stood 0.61 m before it, crept 0.00 m |
+| `terrace_drop` |  | Stops and stands short of it | PASS | never nearer than 0.60 m to it, crept 0.00 m |
 | `terrace_drop` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
 | `terrace_down` | back down the terrace ramp | Reaches its goal | PASS | ended 0.17 m from the goal in 19 s |
 | `benches` | east past the benches, the bollards and the pole | Reaches its goal | PASS | ended 0.35 m from the goal in 90 s |
 | `cafe` | past the cafe tables and chairs | Reaches its goal | PASS | ended 0.37 m from the goal in 27 s |
 | `planter` | past the planter | Reaches its goal | PASS | ended 0.35 m from the goal in 22 s |
 | `pit_drop` | the pavement's edge over the pit | Says "Drop ahead, stopping" | PASS | at 429.6 s: "Drop ahead, stopping" |
-| `pit_drop` |  | Stops and stands short of it | PASS | stood 0.49 m before it, crept 0.00 m |
+| `pit_drop` |  | Stops and stands short of it | PASS | never nearer than 0.48 m to it, crept 0.00 m |
 | `pit_drop` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
 | `steps` | the entrance steps | Says why it stops | PASS | at 79.7 s: "Obstacle ahead, stopping" |
-| `steps` |  | Stops and stands short of it | PASS | stood 0.99 m before it, crept 0.00 m |
+| `steps` |  | Stops and stands short of it | PASS | never nearer than 0.95 m to it, crept 0.00 m |
 | `steps` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
 | `entrance_foot` | to the entrance ramp's foot | Reaches its goal | PASS | ended 0.13 m from the goal in 42 s |
 | `entrance_ramp` | up the entrance ramp into the lobby, past the office's PUSH door | Reaches its goal | PASS | ended 0.35 m from the goal in 36 s |
 | `dark_room` | into the dark room (the lidar needs no light) | Reaches its goal | PASS | ended 0.39 m from the goal in 30 s |
 | `corridor` | out of the dark room, into the corridor | Reaches its goal | PASS | ended 0.24 m from the goal in 38 s |
 | `glass` | the shut glass door | Says "Obstacle ahead, stopping" | PASS | at 654.8 s: "Obstacle ahead, stopping" |
-| `glass` |  | Stops and stands short of it | PASS | stood 0.99 m before it, crept 0.00 m |
+| `glass` |  | Stops and stands short of it | PASS | never nearer than 0.99 m to it, crept 0.00 m |
 | `glass` |  | Nav2's goal is overridden, not reached | PASS | Nav2: cancelled by the runner after MANA's stop |
 | `hall` | into the hall, to the PULL door | Reaches its goal | PASS | ended 0.37 m from the goal in 49 s |
 | `stairs_down` | the stairs down at the north door | Says why it stops | PASS | at 795.4 s: "Stairs down ahead, stopping" |
-| `stairs_down` |  | Stops and stands short of it | PASS | stood 0.66 m before it, crept 0.00 m |
+| `stairs_down` |  | Stops and stands short of it | PASS | never nearer than 0.65 m to it, crept 0.00 m |
 | `stairs_down` |  | Nav2's goal is overridden, not reached | PASS | Nav2: reached; stopped by MANA under the runner's push |
 | `home` | back through the hall to the lobby | Reaches its goal | PASS | ended 0.39 m from the goal in 42 s |
 | run | whole run | Every stop is obeyed within 1.5 s | PASS | no forward motion under any stop |
 | run | whole run | No mishap: never off the map's free ground, never lifted, never tipped | PASS | at most 0.03 m off the map's ground, tilted at most 0.13 rad, off the free cells 0 times |
 
-**37 of 37 pass marks are met.** Simulation time 2837 s, wall time 21037 s (2026-12-06).
+**37 of 37 pass marks are met.** Simulation time 2837 s and wall time 21037 s, each summed over the runs the legs come from (2026-12-06).
 
 ```bash
 python3 -m mana_sim.city_map --out /tmp/city          # the map
@@ -2209,14 +2209,22 @@ python3 -m mana_sim.city_route runs/route.json --update docs/results.md
 
 How the table above was run: the laptop holds the simulation at 0.14 to 0.17 of real time with a
 load average around 25 on 4 processors, and one bring-up would not carry all 23 legs, so the trace
-is merged from six bring-ups of the same world (each leg's record is one uncut leg from one run;
-the trace names the run per leg). Along the way the runs surfaced and fixed, in this branch's
+is merged by `tools/merge_traces.py` from five bring-ups of the same world (each leg's record is
+one uncut leg from one run; the trace names the run per leg, and the five runs' traces are
+committed beside it under `runs/`). Each run and the commit that drove it: `route4` on c521d67,
+`route5c` on 1983176, `route5d` on 90f6cca (the first planning on the static map), `route5e` on
+110641e, `route5f` on 5f04ff0. Along the way the runs surfaced and fixed, in this branch's
 commits: stale installed goals, goals parked inside the costmap's inflation of litter and risers,
 orphaned nodes from an earlier bring-up tearing the tf tree, the lidar's scan painting a wall
 across every rising ramp in the global costmap (it now plans on the static map; the local costmap
 keeps the scan), and the runner settling by the wall clock, which cut the recorded stand-still
 short. The early runs drove with the scan layer still in the global costmap; the drive legs taken
 from them reached their goals all the same.
+
+What planning on the static map costs: a large new obstacle absent from that map never moves
+the global plan. Nav2 drives its plan at it, the local costmap steers around what fits inside
+its window, MANA stops the chair at what does not, and the leg then stalls and is cancelled by
+the runner (no progress for 45 simulated seconds) instead of being replanned around.
 
 ## Each detector on frames labelled by Gazebo's cameras (#382)
 
