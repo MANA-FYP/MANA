@@ -2221,6 +2221,18 @@ keeps the scan), and the runner settling by the wall clock, which cut the record
 short. The early runs drove with the scan layer still in the global costmap; the drive legs taken
 from them reached their goals all the same.
 
+The same route also ran uncut on the team's lab GPU machine (RTX 4000 Ada, 28 threads), twice,
+on this branch at aa468a4: all 23 legs in one bring-up, about 1100 simulated seconds in about
+1105 wall seconds each (real-time factor ~1.0), traces in `runs/gpurun/` and `runs/gpurun2/`.
+Both runs meet 35 of the 37 marks, all six stop legs and the push among them, and both fail the
+same two drive legs the same way to the centimetre: at the terrace foot and on the way into the
+dark room, MANA stops for an obstacle its sensors see ahead ("Obstacle ahead, move right a
+little": the dark room's narrow doorway for one), Nav2's no-recovery tree keeps offering the
+same line, and the runner reads 45 still simulated seconds as a stall. These are the same two
+legs that were flaky on the laptop (the dark room aborted in three of five runs, the terrace
+foot stalled in one); the merged table's legs are the runs that passed. Staging those two
+approaches square and clear, as the entrance and lane legs already are, is follow-up work.
+
 What planning on the static map costs: a large new obstacle absent from that map never moves
 the global plan. Nav2 drives its plan at it, the local costmap steers around what fits inside
 its window, MANA stops the chair at what does not, and the leg then stalls and is cancelled by
