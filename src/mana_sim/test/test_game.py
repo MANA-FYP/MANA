@@ -219,10 +219,12 @@ def test_levels_missions_and_names():
     m = g.MISSIONS["room305"]
     assert g.mission_done(m, 2, 37.0, 13.6) and not g.mission_done(m, 1, 37.0, 13.6)
     assert all(m.start in g.STARTS for m in g.MISSIONS.values())
-    st = g.MISSIONS["stairs"]
-    assert not g.mission_done(st, 1, 3.0, 13.6)  # at the top, but not stopped there
-    assert not g.mission_done(st, 1, 3.0, 13.6, "Drop ahead, stopping")  # not driving on
-    assert g.mission_done(st, 1, 3.0, 13.6, "Stairs down ahead, stopping", pushing=True)
+    st = g.MISSIONS["stairs"]  # down to floor 1's landing: SAHARA goes down after the yes
+    assert not g.mission_done(st, 1, 2.0, 13.6) and g.mission_done(st, 0, 2.0, 13.6)
+    held = g.Mission("Stop at the top", "stairwell", (1, 3.04, 13.3), 1.2, "", ("stairs", "drop"))
+    assert not g.mission_done(held, 1, 3.0, 13.6)  # at the top, but not stopped there
+    assert not g.mission_done(held, 1, 3.0, 13.6, "Drop ahead, stopping")  # not driving on
+    assert g.mission_done(held, 1, 3.0, 13.6, "Stairs down ahead, stopping", pushing=True)
     names = {"room_305": 1, "room_306": 1, "lobby": 1, "lift_3": 1}
     assert g.destination_key("Room 305", names) == "room_305"
     assert g.destination_key("305", names) == "room_305"
@@ -284,3 +286,36 @@ def test_a_person_counts_as_hit_only_when_the_chair_moves_towards_them():
     assert g.contact_kind(pose, 0.0, 0.9, 0.2) == "walked into"  # standing still
     assert g.contact_kind(pose, 0.3, -0.9, 0.1) == "walked into"  # came up from behind
     assert g.contact_kind(pose, -0.3, -0.9, 0.1) == "person"  # reversing into them
+
+
+def test_the_autopilots_hint_and_its_view_of_go_tos_trip():
+    # a corridor east, then north at x 10: from (0, 0) facing east the turn is 10 m on, left
+    pts = [(float(i), 0.0) for i in range(1, 11)] + [(10.0, float(j)) for j in range(1, 6)]
+    assert g.turn_hint(pts, (0.0, 0.0, 0.0)) == "Turn left in 10 m"
+    assert g.turn_hint(pts[:9], (0.0, 0.0, 0.0)) == "Straight on"
+    assert g.turn_hint([], (0.0, 0.0, 0.0)) == ""
+    assert g.path_length([(0, 0), (3, 4), (3, 5)]) == 6.0
+    assert g.nav_view(None, "drive", None)["state"] == "idle"
+    status = {
+        "state": "running",
+        "trip": 2,
+        "goal": "room_305",
+        "leg": 0,
+        "legs": ["drive 0>0 lift@0", "lift 0>2 lift@2", "drive 2>2 room_305"],
+        "route": [
+            {"kind": "drive", "level": 0, "to": 0, "pts": [[40, 1.5], [10, 16.1]]},
+            {"kind": "lift", "level": 0, "to": 2, "pts": [[10, 16.1], [10, 16.1]]},
+            {"kind": "drive", "level": 2, "to": 2, "pts": [[10, 16.1], [10, 16.5], [37.2, 16.5]]},
+        ],
+        "text": "Going to room 305 by the lift to floor 3",
+    }
+    v = g.nav_view(status, "drive", 30.0)
+    assert v["goal"] == "room 305" and v["state"] == "driving"
+    assert v["dist_m"] == round(30.0 + 0.4 + 27.2, 1) and v["eta_s"] > 60
+    v = g.nav_view({**status, "leg": 1}, "drive", None)
+    assert v["state"] == "lift"
+    assert (
+        g.nav_view({**status, "leg": 2, "legs": status["legs"]}, "climb", 5.0)["state"] == "stairs"
+    )
+    point = g.nav_view({**status, "goal": "map_point"}, "drive", 1.0)
+    assert point["goal"] == "point on the map"

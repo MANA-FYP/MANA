@@ -314,6 +314,8 @@ STARTS = {
     "stairwell": (1, 3.0, 14.1, 4.05, -math.pi / 2),  # floor 2's landing, facing the down flight
     "stairs_up": (1, 1.2, 14.1, 4.05, -math.pi / 2),  # the same landing, facing the up flight
     "crossing": (0, 12.0, -3.0, 0.15, -math.pi / 2),
+    "kerb": (0, 16.0, -3.0, 0.15, -math.pi / 2),  # east of the zebra: the kerb has no cut here
+    "glass": (0, 42.2, 16.5, 0.45, 0.0),  # floor 1's corridor, facing its closed glass door
 }
 
 
@@ -528,22 +530,23 @@ def path_length(pts: list) -> float:
 def turn_hint(pts: list, pose: tuple, near: float = 1.5, far: float = 12.0) -> str:
     """The next turn along pts [(x, y)] from pose (x, y, heading), as a driver's hint: "Turn
     left in 6 m", "Straight on". The first point between near and far m along the path where
-    the way bends by more than 35 degrees from the chair's heading."""
+    the way (a piece of the path) bends by more than 35 degrees from the chair's heading."""
     if len(pts) < 2:
         return ""
     x, y, h = pose
     along, prev = 0.0, (x, y)
     for p in pts:
-        along += math.dist(prev, p)
-        prev = p
-        if along < near:
+        step = math.dist(prev, p)
+        if step < 1e-6:
             continue
+        a = math.atan2(p[1] - prev[1], p[0] - prev[0]) - h
+        a = math.atan2(math.sin(a), math.cos(a))
         if along > far:
             break
-        a = math.atan2(p[1] - y, p[0] - x) - h
-        a = math.atan2(math.sin(a), math.cos(a))
-        if abs(a) > math.radians(35):
+        if along >= near and abs(a) > math.radians(35):
             return f"Turn {'left' if a > 0 else 'right'} in {along:.0f} m"
+        along += step
+        prev = p
     return "Straight on"
 
 

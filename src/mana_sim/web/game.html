@@ -53,6 +53,13 @@
   #notes { left: 50%; bottom: 150px; transform: translateX(-50%); font-size: 18px; text-align: center; text-shadow: 0 1px 3px #000; background: none; }
   #mission { font-size: 18px; display: none; text-align: center; }
   #link { left: 50%; top: 45%; transform: translateX(-50%); font-size: 20px; display: none; }
+  /* g1: the autopilot, MANA's question and SAHARA's flight phase */
+  #flight { font-size: 20px; font-weight: 700; color: #7dd3fc; display: none; margin-top: 4px; }
+  #auto { font-size: 18px; display: none; text-align: center; border: 2px solid #38bdf8; }
+  #auto b { color: #7dd3fc; }
+  #auto button, #ask button { margin-left: 8px; padding: 4px 12px; border-radius: 8px; border: 0; font-weight: 800; cursor: pointer; }
+  #ask { font-size: 22px; display: none; text-align: center; border: 3px solid var(--slow); }
+  #ask .yes { background: var(--go); color: #fff; font-size: 22px; } #ask .no { background: #475569; color: #fff; font-size: 22px; }
 </style>
 </head>
 <body>
@@ -60,10 +67,12 @@
 <div id="off-frame"></div>
 <button id="mana" class="panel" title="M">MANA ON<small>every command goes through MANA</small></button>
 <div id="top">
-  <div id="decision" class="panel WAIT"><div id="state">...</div><div id="why">connecting</div>
+  <div id="decision" class="panel WAIT"><div id="state">...</div><div id="why">connecting</div><div id="flight"></div>
     <div id="subs"></div>
     <div id="would">MANA is OFF: this is what it would do (not connected)</div></div>
   <div id="mission" class="panel"></div>
+  <div id="ask" class="panel"><span id="asktxt"></span><button class="yes" id="yes">Y Yes</button><button class="no" id="no">N No</button></div>
+  <div id="auto" class="panel"><b>AUTOPILOT</b> <span id="autotxt"></span><button id="autostop">Cancel</button></div>
 </div>
 <div id="notes" class="panel"></div>
 <div id="drive" class="panel">
@@ -74,12 +83,12 @@
 </div>
 <div id="link" class="panel">Connection lost, trying again...</div>
 <div id="side" class="panel">
-  <div class="lbl">Chair's camera</div><img id="front" alt="">
+  <div class="lbl" id="camlbl">Chair's camera</div><img id="front" alt="">
   <div class="lbl">3D camera (near: red, far: blue)</div><img id="depth" alt="">
   <div class="lbl" id="maplbl">Map</div><canvas id="map" width="250" height="210"></canvas>
 </div>
 <div id="play" class="panel">
-  <div class="k">Go to (Enter): a room or place</div>
+  <div class="k">Autopilot (Enter): a room or place, any floor; click the map for a point</div>
   <input id="dest" placeholder="room 305, lobby, lift 3 ..." autocomplete="off">
   <div class="k" style="margin-top:8px">Missions</div><div id="missions"></div>
   <div class="k" style="margin-top:6px">Start at</div><div id="starts"></div>
@@ -98,7 +107,8 @@
 </div>
 <div id="help" class="panel"><b>Keys</b> W A S D or arrows: drive, Shift: faster, Space: stop (also ends "go to")<br>
   Mouse drag: look round, wheel: zoom, C: camera back<br>M: MANA on/off, Q stand, E recline, R stair, F drive<br>
-  1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go<br>H: hide this help</div>
+  1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go (the autopilot drives, through MANA; a drive key takes over, P: go on)<br>
+  Click the map: drive there. Y / N: answer MANA's question (stairs down)<br>H: hide this help</div>
 <script>
 "use strict";
 const DEBUG = new URLSearchParams(location.search).get("debug") === "1";  // ?debug=1: frame rates and delays
@@ -160,6 +170,14 @@ function onText(m) {
   box.className = "panel " + d.state;
   $("state").textContent = d.state === "SLOW" ? `SLOW ${d.percent}%` : d.state;
   $("why").textContent = d.why + (m.gate_note ? ` (${m.gate_note})` : "");
+  const fl = FLIGHT[m.flight] || "";
+  $("flight").style.display = fl ? "block" : "none"; $("flight").textContent = fl ? `SAHARA: ${fl}` : "";
+  $("camlbl").textContent = m.cam === "rear" ? "Chair's rear camera (it goes backwards)" : "Chair's camera";
+  $("ask").style.display = m.ask ? "block" : "none"; $("asktxt").textContent = m.ask ? `MANA asks: ${m.ask}` : "";
+  const nv = m.nav || {};
+  $("auto").style.display = m.auto ? "block" : "none";
+  if (m.auto) $("autotxt").textContent = [nv.goal ? `to ${nv.goal}` : "", NAVSTATE[nv.state] || nv.state,
+    nv.dist_m != null ? `${nv.dist_m} m` : "", nv.eta_s != null ? `about ${fmtS(nv.eta_s)}` : "", nv.next || "", nv.text || ""].filter(Boolean).join(" · ");
   $("speed").textContent = m.speed.toFixed(2);
   $("floor").textContent = m.floor;
   $("cmode").textContent = m.chair_mode ? `Chair: ${m.chair_mode}` : "";
@@ -190,6 +208,12 @@ function onText(m) {
   } else mi.style.display = "none";
   drawMap();
 }
+const FLIGHT = { turn: "turning round to climb backwards", back: "backing up to the first step", deploy: "tracks coming down",
+  climb: "climbing backwards on its tracks", top: "at the top: wheels coming down", face: "turning to face the way on",
+  "deploy down": "tracks down to go down", descend: "going down on its tracks, front first", foot: "at the foot: wheels again",
+  "manual tracks": "on its tracks (your choice)" };
+const NAVSTATE = { driving: "driving", lift: "taking the lift", stairs: "taking the stairs", asking: "waiting for your answer" };
+function fmtS(s) { return s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`; }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
 function drawMap() {
@@ -206,9 +230,9 @@ function drawMap() {
     g.globalAlpha = 0.9; g.imageSmoothingEnabled = false;
     g.drawImage(img, col, row, span / L.res, span / L.res, 0, 0, cv.width, cv.height); g.globalAlpha = 1;
   }
-  if (st.path.length) { g.strokeStyle = "#38bdf8"; g.lineWidth = 2; g.beginPath();
-    st.path.forEach(([a, b], i) => (i ? g.lineTo(px(a), py(b)) : g.moveTo(px(a), py(b)))); g.stroke(); }
-  const goal = st.goal ? [st.goal[2], st.goal[3]] : st.mission && !st.mission.done && st.mission.goal[0] === st.level ? [st.mission.goal[1], st.mission.goal[2]] : null;
+  for (const r of st.route || []) if (r.level === st.level && r.pts.length) { g.strokeStyle = "#38bdf8"; g.lineWidth = 3; g.beginPath();
+    r.pts.forEach(([a, b], i) => (i ? g.lineTo(px(a), py(b)) : g.moveTo(px(a), py(b)))); g.stroke(); }
+  const goal = st.goal ? [st.goal[2], st.goal[3]] : st.route && st.route.length && st.route[st.route.length - 1].level === st.level && st.route[st.route.length - 1].pts.length ? st.route[st.route.length - 1].pts.slice(-1)[0] : st.mission && !st.mission.done && st.mission.goal[0] === st.level ? [st.mission.goal[1], st.mission.goal[2]] : null;
   if (goal) { g.fillStyle = "#facc15"; g.beginPath(); g.arc(px(goal[0]), py(goal[1]), 6, 0, 7); g.fill(); }
   g.fillStyle = "#f472b6"; for (const [a, b] of st.people) { g.beginPath(); g.arc(px(a), py(b), 4, 0, 7); g.fill(); }
   g.fillStyle = "#fb923c"; for (const [, a, b] of st.drops) g.fillRect(px(a) - 3, py(b) - 3, 6, 6);
@@ -237,6 +261,8 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "KeyX" && !e.repeat) { send({ t: "clear" }); return; }
   if (e.code === "KeyC") { send({ t: "cam", reset: 1 }); return; }
   if (e.code === "KeyH") { document.body.classList.toggle("help"); return; }
+  if ((e.code === "KeyY" || e.code === "KeyN") && !e.repeat) { send({ t: "answer", yes: e.code === "KeyY" }); return; }
+  if (e.code === "KeyP" && !e.repeat) { send({ t: "auto", on: true }); return; }
   if (e.code === "Space") { held.clear(); spaceDown = true; drawKeys(); send(keyAxes()); send({ t: "stop" }); e.preventDefault(); return; }
   const a = ACT[e.code];
   if (a && !e.repeat) { send(a[0] === "mode" ? { t: "mode", mode: a[1] } : { t: "drop", what: a[1] }); return; }
@@ -245,11 +271,20 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keyup", (e) => { held.delete(e.code); if (e.code === "Space") spaceDown = false; drawKeys(); send(keyAxes()); });
 window.addEventListener("blur", () => { held.clear(); spaceDown = false; drawKeys(); send(keyAxes()); });
 $("dest").addEventListener("keydown", (e) => {
-  if (e.code === "Enter") { send({ t: "goto", name: e.target.value }); e.target.blur(); }
+  if (e.code === "Enter") { send({ t: "goto", place: e.target.value }); e.target.blur(); }
   if (e.code === "Escape") e.target.blur();
   e.stopPropagation();
 });
 $("mana").onclick = () => send({ t: "mana", on: !(st && st.mana_on) });
+$("yes").onclick = () => send({ t: "answer", yes: true });
+$("no").onclick = () => send({ t: "answer", yes: false });
+$("autostop").onclick = () => send({ t: "goto", cancel: true });
+$("map").addEventListener("click", (e) => {  // a point on this floor's map: the autopilot goes there
+  if (!st) return;
+  const cv = $("map"), r = cv.getBoundingClientRect(), sc = cv.width / 40;
+  const cx = (e.clientX - r.left) * cv.width / r.width, cy = (e.clientY - r.top) * cv.height / r.height;
+  send({ t: "goto", level: st.level, x: st.pose[0] + (cx - cv.width / 2) / sc, y: st.pose[1] - (cy - cv.height / 2) / sc });
+});
 $("clear").onclick = () => send({ t: "clear" });
 document.querySelectorAll("[data-drop]").forEach((b) => (b.onclick = () => send({ t: "drop", what: b.dataset.drop })));
 document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => send({ t: "mode", mode: b.dataset.mode })));
