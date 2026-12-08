@@ -2142,15 +2142,16 @@ The step rows depend on the camera stand-in (two sensors are needed). One run ea
 
 <!-- city route: made by python3 -m mana_sim.city_route, do not edit by hand -->
 
-The chair drives itself through the city past every hazard it can meet on wheels: Nav2 goals on a map made from the world's own geometry (`mana_sim/city_map.py`), under MANA. Nav2's commands go out on `cmd_vel/autopilot`, through `driver_select` and the host, so **MANA stays the safety authority: its stops and speed limits cap Nav2**, which never sees the curbs, drops, steps or glass (they are not in its map, as a lidar map would not hold them). On a stop leg the runner, as the supervisor, backs the chair away after the stop and hands back (D3: after a stop the driver may only reverse or turn).
+The chair drives itself through the city past every hazard it can meet on wheels: Nav2 goals on a map made from the world's own geometry (`mana_sim/city_map.py`), under MANA. Nav2's commands go out on `cmd_vel/autopilot`, through `driver_select` and the host, so **MANA stays the safety authority: its stops and speed limits cap Nav2**. Nav2's map marks the hazard lines from the world's geometry (each curb's line, riser and brink, which a one-plane lidar map would not hold), so its plan already keeps off them: the route shows MANA's stops and caps on top of that planner, not MANA alone keeping the chair off the hazards. On a stop leg the runner, as the supervisor, backs the chair away after the stop and hands back (D3: after a stop the driver may only reverse or turn).
 
 - World `mana_city`, the SAHARA chair (`world.launch.py chair:=sahara driver:=true`), the core with `sahara_core.yaml` (`climb_reverse` on), Nav2 with `config/nav2_sahara.yaml`, headless, one laptop.
 - No camera ground classifier runs, so `sahara_core.yaml` counts one ground source (`ground_sensors: 1`, the 3D camera each way); the 3D cameras, the lidar and the IMU are the simulated ones, nothing stands in.
-- The pass marks, stated before the run:
+- The pass marks (set before the runs; the stop-leg mark's 6 m window and its push case were added after the first runs):
   - every drive leg's goal is reached within 0.6 m, by ground truth
   - every stop leg: MANA says its message within 6.0 m of the goal, the chair stands still (under 0.15 m over 3.0 s) short of the brink through the hold, and Nav2's goal is not reached, or is reached short of the hazard and MANA stops the runner's push (so marked in the Nav2 column)
   - a stop acts within 1.5 s: no forward motion after that while it holds
   - no mishap anywhere: never off the map's free ground (a fall, a wall, a brink), never lifted over 0.35 m, never tipped over 0.45 rad
+- The `curb` and `steps` legs stop on "Obstacle ahead, stopping" about 1 m out (the 3D camera and the lidar see the face), not on a step message: they show that MANA stopped the chair there, not that it named the curb or the steps.
 - Not on the route: the lift and everything east of the glass door (the shut glass stops the way), the upper floor (16 risers, no wheel route), and the road's own end barrier (its pit is met from the pavement above it).
 
 | Leg | What | Pass mark | Result | Measured |
@@ -2201,8 +2202,9 @@ ros2 launch mana_sim world.launch.py world:=<city from --start street> chair:=sa
     driver:=true headless:=true   # and the core, as the launch says
 ros2 launch mana_sim autopilot.launch.py params:=<share>/config/nav2_sahara.yaml \
     map:=/tmp/city.yaml
-python3 tools/route_drive.py --out runs/route.json
-python3 -m mana_sim.city_route runs/route.json --update docs/results.md
+python3 tools/route_drive.py --out runs/<run>/trace.json   # per bring-up
+python3 tools/merge_traces.py runs/final/trace.json <leg>=<run> ...
+python3 -m mana_sim.city_route runs/final/trace.json --update docs/results.md
 ```
 
 <!-- end of city route -->

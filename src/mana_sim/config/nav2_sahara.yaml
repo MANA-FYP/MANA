@@ -1,8 +1,8 @@
 # Nav2 for the SAHARA wheelchair (#382): config/nav2.yaml (the simulated chair's, #78) with
 # SAHARA's footprint, speeds and sensors. Its commands go through MANA like any driver's
 # (cmd_vel/autopilot -> driver_select -> the SAHARA host, capped by the core): MANA stays the
-# safety authority, and Nav2 never sees curbs, drops, steps or glass (its map and its lidar do
-# not hold them). With `world.launch.py chair:=sahara` odometry is Gazebo's ground truth and
+# safety authority. Nav2's static map (mana_sim.city_map) marks the curbs' lines, the risers and
+# the brinks from the world's geometry; its lidar sees none of them. With `world.launch.py chair:=sahara` odometry is Gazebo's ground truth and
 # `map` is `odom` (a static transform), so the static layer takes a map in world coordinates
 # (mana_sim.city_map) from map_server (`autopilot.launch.py map:=<city>.yaml`).
 

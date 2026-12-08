@@ -26,6 +26,7 @@ so no localisation is needed between them.
 
 import argparse
 import math
+import os
 from collections import deque
 from dataclasses import dataclass
 
@@ -167,7 +168,7 @@ def write(m: CityMap, prefix: str) -> tuple[str, str]:
     with open(pgm, "wb") as f:
         f.write(f"P5\n{nx} {ny}\n255\n".encode())
         f.write(rows.tobytes())
-    name = pgm.rsplit("/", 1)[-1]
+    name = os.path.basename(pgm)
     with open(yaml_path, "w") as f:
         f.write(
             f"image: {name}\n"
