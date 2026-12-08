@@ -312,6 +312,7 @@ STARTS = {
     "lobby": (0, 20.5, 8.0, 0.45, math.pi / 2),
     "floor3": (2, 8.0, 16.5, 7.65, 0.0),
     "stairwell": (1, 3.0, 14.1, 4.05, -math.pi / 2),  # floor 2's landing, facing the down flight
+    "stairs_up": (1, 1.2, 14.1, 4.05, -math.pi / 2),  # the same landing, facing the up flight
     "crossing": (0, 12.0, -3.0, 0.15, -math.pi / 2),
 }
 
@@ -330,22 +331,36 @@ MISSIONS = {
     "room305": Mission(
         "Reach room 305", "floor3", (2, 37.2, 13.4), 1.2, "Along the corridor; mind the cable"
     ),
+    "auto305": Mission(
+        "Autopilot: plaza to room 305",
+        "plaza",
+        (2, 37.2, 13.4),
+        1.2,
+        "Type room 305 (Enter) or click it on the map (G): the chair drives itself, takes the "
+        "lift, and MANA checks every command. A drive key takes over",
+    ),
     "road": Mission(
         "Cross the road",
         "crossing",
         (0, 12.0, -16.0),
         2.0,
-        "Use the zebra crossing; cars stop for you. MANA stopped at this curb cut in our test "
-        "(it read its lower edge as a step)",
+        "Use the zebra crossing; wait for the cars",
     ),
     "stairs": Mission(
         "Go down the stairs",
         "stairwell",
-        (1, 3.04, 13.3),
-        1.2,
-        "Drive to the top of the flight: MANA must stop you at the edge (this chair model "
-        "climbs stairs backwards, up only)",
-        stop_for=("stairs", "drop"),
+        (0, 2.0, 13.6),
+        1.5,
+        "Drive to the top of the flight: MANA stops at the edge and asks. Press Y (yes): the "
+        "chair goes down on its tracks, front first. Turn round on the half landing",
+    ),
+    "climb": Mission(
+        "Climb to floor 3",
+        "stairs_up",
+        (2, 2.0, 13.6),
+        1.5,
+        "Drive at the stairs: MANA stops, the chair turns round and climbs backwards on its "
+        "tracks (SAHARA climbs that way). Keep W held",
     ),
 }
 
@@ -501,3 +516,71 @@ def finite(v, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
     return f if math.isfinite(f) else default
+
+
+# --- the autopilot's route on the page -----------------------------------------------------
+
+
+def path_length(pts: list) -> float:
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:], strict=False))
+
+
+def turn_hint(pts: list, pose: tuple, near: float = 1.5, far: float = 12.0) -> str:
+    """The next turn along pts [(x, y)] from pose (x, y, heading), as a driver's hint: "Turn
+    left in 6 m", "Straight on". The first point between near and far m along the path where
+    the way bends by more than 35 degrees from the chair's heading."""
+    if len(pts) < 2:
+        return ""
+    x, y, h = pose
+    along, prev = 0.0, (x, y)
+    for p in pts:
+        along += math.dist(prev, p)
+        prev = p
+        if along < near:
+            continue
+        if along > far:
+            break
+        a = math.atan2(p[1] - y, p[0] - x) - h
+        a = math.atan2(math.sin(a), math.cos(a))
+        if abs(a) > math.radians(35):
+            return f"Turn {'left' if a > 0 else 'right'} in {along:.0f} m"
+    return "Straight on"
+
+
+def nav_view(status: dict | None, flight: str, plan_len: float | None) -> dict:
+    """The page's "nav" (see g1_notes.md) from go_to's status JSON (go_to/status), the SAHARA
+    gate's flight phase and the length of Nav2's plan on this level (None: none)."""
+    if not status:
+        return {"goal": None, "state": "idle", "leg": "", "eta_s": None, "dist_m": None,
+                "next": "", "text": ""}  # fmt: skip
+    state = status.get("state", "idle")
+    legs, i = status.get("legs", []), status.get("leg", 0)
+    leg = legs[i] if 0 <= i < len(legs) else ""
+    kind = leg.split()[0] if leg else ""
+    if state == "running":
+        state = {"lift": "lift", "stairs": "stairs"}.get(kind, "driving")
+        if flight not in ("", "drive"):
+            state = "stairs"
+    dist = eta = None
+    if status.get("state") in ("running", "asking"):
+        dist, eta = plan_len or 0.0, 0.0
+        for k, r in enumerate(status.get("route", [])):
+            if k < i:
+                continue
+            if r["kind"] == "drive":
+                if k > i or plan_len is None:
+                    dist += path_length(r["pts"])
+            else:
+                eta += 60.0 if r["kind"] == "lift" else 75.0 * abs(r["to"] - r["level"])
+        eta = round(eta + dist / 0.45)
+        dist = round(dist, 1)
+    goal = status.get("goal") or None
+    return {
+        "goal": goal.replace("map_point", "point on the map").replace("_", " ") if goal else None,
+        "state": state,
+        "leg": leg,
+        "eta_s": eta,
+        "dist_m": dist,
+        "next": "",
+        "text": status.get("text", ""),
+    }

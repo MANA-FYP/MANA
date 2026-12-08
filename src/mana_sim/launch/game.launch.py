@@ -1,15 +1,24 @@
 """The browser game: the SAHARA chair under MANA in the campus5 world, played from a web page.
 
-    python3 -m mana_sim.campus_world --models <models> --out /tmp/campus5
-    ros2 launch mana_sim game.launch.py world:=/tmp/campus5/campus5.sdf \\
-        resources:=<models>:/tmp/campus5 key_file:=<file with the access key>
+    ros2 launch mana_sim game.launch.py models:=<campus5 models> key_file:=<file with the key>
 
-Gazebo (server only, rendering headless: on the GPU where EGL finds one), the chair from
-urdf/sahara_mana.urdf.xacro with its controllers and sahara_controller, the bridge, MANA
-(robot_gate.launch.py with config/robot_gate_sahara.yaml: the driver on /cmd_vel_driver, the
-gate's output on /mana/cmd_vel), the cars (campus_traffic), optionally the object detector, and
-game_node, which serves the page on host:port. The chair follows /cmd_vel, which game_node
-writes: MANA's output with MANA on, the driver's command with it off.
+It starts three things:
+
+- launch/sahara_campus.launch.py: Gazebo (server, rendering headless: on the GPU where EGL finds
+  one) with the campus5 world and its cars, the SAHARA chair with its front and rear cameras and
+  3D cameras, lidar and all-round view, its controllers, and MANA as on that chair: the readers,
+  the RGB stairs classifiers (stairs_weights), the object detector and its glass model
+  (detector_weights, glass_weights), the core with the rear sensors and the backward climb, the
+  SAHARA node as the chair's host and the SAHARA gate with its flight phases. Here the chair's
+  controller follows /game/chair_cmd and /game/chair_mode, which game_node writes: MANA's
+  (/sahara/cmd_vel, /sahara/mode) with MANA on, the driver's command with it off; and the front
+  3D camera's reader sends the low things on the floor to Nav2 (/floor_cloud);
+- launch/multifloor.launch.py, after nav_delay_s: Nav2 on the level's map with AMCL, and go_to,
+  which takes the chair to a place on any floor by the lift or the stairs. Its commands (Nav2's
+  and its own short moves) go to /game/auto_cmd, which game_node passes on as the driver's
+  (/cmd_vel_driver, the SAHARA gate's input) while the autopilot drives: through MANA like a
+  player's keys;
+- game_node, which serves the page on host:port (game.py has the rules).
 
 ROS stays on this machine (ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST) and Gazebo in a partition of
 its own (GZ_PARTITION, as sahara_bringup's sim.launch.py), so that the page cannot drive another
@@ -18,18 +27,15 @@ robot on the network or mix with another simulation. Do not run it near a real r
 
 import os
 
-import xacro
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
-    ExecuteProcess,
     IncludeLaunchDescription,
     OpaqueFunction,
-    RegisterEventHandler,
     SetEnvironmentVariable,
+    TimerAction,
 )
-from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -37,6 +43,7 @@ from launch_ros.actions import Node
 from mana_sim import game as g
 
 SIM = {"use_sim_time": True}
+CHAIR_CMD, CHAIR_MODE, AUTO_CMD = "/game/chair_cmd", "/game/chair_mode", "/game/auto_cmd"
 
 
 def isolation() -> list:
@@ -51,82 +58,39 @@ def isolation() -> list:
 def nodes(context):
     a = {k: LaunchConfiguration(k).perform(context) for k in ARGS}
     share = get_package_share_directory("mana_sim")
-    desc = get_package_share_directory("sahara_description")
-    bring = get_package_share_directory("sahara_bringup")
-    robot = xacro.process_file(
-        os.path.join(share, "urdf", "sahara_mana.urdf.xacro"),
-        mappings={
-            "sim_mode": "gazebo",
-            "controllers": os.path.join(bring, "config", "controllers.yaml"),
-        },
-    ).toxml()
-    _, x, y, z, yaw = g.STARTS[a["start"]]
-    resources = ":".join(p for p in (a["resources"], os.path.dirname(desc)) if p)
-    gz = ExecuteProcess(
-        cmd=["gz", "sim", "-s", "-r", "--headless-rendering", a["world"]],
-        output="screen",
-        additional_env={"GZ_SIM_RESOURCE_PATH": resources},
-    )
-    spawn = Node(
-        package="ros_gz_sim",
-        executable="create",
-        output="screen",
-        arguments=["-topic", "robot_description", "-name", "sahara", "-x", str(x), "-y", str(y),
-                   "-z", str(z + 0.05), "-Y", str(yaw)],
-    )  # fmt: skip
-    bridge = Node(
-        package="ros_gz_bridge",
-        executable="parameter_bridge",
-        output="screen",
-        parameters=[SIM],
-        arguments=[
-            "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
-            "/sahara/imu@sensor_msgs/msg/Imu[gz.msgs.IMU",
-            "/sahara/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
-            "/sahara/track_left/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
-            "/sahara/track_right/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double",
-            "/camera/image@sensor_msgs/msg/Image[gz.msgs.Image",
-            "/camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
-            "/depth/image@sensor_msgs/msg/Image[gz.msgs.Image",
-            "/depth/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
-            "/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
-        ],
-        remappings=[("/sahara/odom", "/odom")],
-    )
-    after_spawn = [
-        Node(
-            package="controller_manager",
-            executable="spawner",
-            output="screen",
-            parameters=[SIM],
-            arguments=[
-                "joint_state_broadcaster",
-                "body_controller",
-                "wheel_controller",
-                "--controller-manager-timeout",
-                "120",
-                "--switch-timeout",
-                "60",
-            ],
-        ),  # fmt: skip
-        Node(
-            package="sahara_bringup",
-            executable="sahara_controller",
-            output="screen",
-            parameters=[SIM],
-        ),
-    ]
-    mana = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(os.path.join(share, "launch", "robot_gate.launch.py")),
+    launch = os.path.join(share, "launch")
+    level, x, y, z, yaw = g.STARTS[a["start"]]
+    sahara = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(launch, "sahara_campus.launch.py")),
         launch_arguments={
-            "params": os.path.join(share, "config", "robot_gate_sahara.yaml"),
-            "cmd_in": "/cmd_vel_driver",
-            "cmd_out": "/mana/cmd_vel",
-            "depth_image": "/depth/image",
-            "camera_info": "/depth/camera_info",
-            "scan": "/scan",
-            "imu": "/sahara/imu",
-            "odom": "/odom",
+            "world": "campus5",
+            "models": a["models"],
+            "x": str(x),
+            "y": str(y),
+            "z": str(z + 0.05),
+            "yaw": str(yaw),
+            "with_mana": "true",
+            "traffic": a["traffic"],
+            "stairs_weights": a["stairs_weights"],
+            "torch_path": a["torch_path"],
+            "detector_weights": a["detector_weights"],
+            "glass_weights": a["glass_weights"],
+            "report_log": a["report_log"],
+            "chair_cmd": CHAIR_CMD,
+            "chair_mode": CHAIR_MODE,
+            "floor_cloud": "true",
+        }.items(),
+    )
+    nav = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(launch, "multifloor.launch.py")),
+        launch_arguments={
+            "level": str(level),
+            "x": str(x),
+            "y": str(y),
+            "yaw": str(yaw),
+            "cmd_topic": AUTO_CMD,
+            "web_port": "0",
+            "wait_s": a["wait_s"],
         }.items(),
     )
     game = Node(
@@ -148,65 +112,36 @@ def nodes(context):
                 "log_file": a["log_file"],
             }
         ],
-        remappings=[("gate_out", "/mana/cmd_vel"), ("sahara/mode", "/sahara/mode"),
-                    ("sahara/status", "/sahara/status")],
-    )  # fmt: skip
-    out = isolation() + [
-        gz,
-        Node(
-            package="robot_state_publisher",
-            executable="robot_state_publisher",
-            output="screen",
-            parameters=[{"robot_description": robot}, SIM],
-        ),
-        spawn,
-        bridge,
-        RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=after_spawn)),
-        mana,
-        game,
-    ]
-    if a["traffic"] == "true":
-        out.append(
-            ExecuteProcess(
-                cmd=["python3", "-m", "mana_sim.campus_traffic", "sahara"], output="screen"
-            )
-        )
-    if a["detector_weights"]:  # names what the 3D camera finds ("person"), on the colour camera
-        out.append(
-            Node(
-                package="mana_perception",
-                executable="detector_node",
-                output="screen",
-                parameters=[
-                    SIM,
-                    {
-                        "weights": a["detector_weights"],
-                        "rate_hz": 4.0,
-                        "camera_height_m": 0.55,
-                        "camera_pitch_rad": 0.45,
-                        "path_half_m": 0.5,
-                    },
-                ],  # fmt: skip
-                # on the CPU: the GPU's memory is shared with other users' jobs
-                additional_env={"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2"},
-                remappings=[
-                    ("camera/image", "/camera/image"),
-                    ("camera/camera_info", "/camera/camera_info"),
-                ],  # fmt: skip
-            )
-        )
+        remappings=[
+            ("gate_out", "/sahara/cmd_vel"),  # the SAHARA host's command: MANA's, to the chair
+            ("mana_mode", "/sahara/mode"),  # the SAHARA gate's mode for the chair
+            ("flight", "/sahara/flight"),
+            ("chair_cmd", CHAIR_CMD),
+            ("chair_mode", CHAIR_MODE),
+            ("auto_cmd", AUTO_CMD),
+        ],
+    )
+    out = isolation() + [sahara, game]
+    if a["nav"] == "true":
+        out.append(TimerAction(period=float(a["nav_delay_s"]), actions=[nav]))
     return out
 
 
 ARGS = {
-    "world": ("", "the campus5 world's SDF (mana_sim.campus_world)"),
-    "resources": ("", "GZ_SIM_RESOURCE_PATH: the models and the world's folder"),
+    "models": ("", "the campus5 models (GZ_SIM_RESOURCE_PATH; none: plain boxes)"),
     "start": ("plaza", f"where the chair starts: {', '.join(g.STARTS)}"),
     "port": ("8450", "the page's port"),
     "host": ("127.0.0.1", "the address the page listens on"),
     "key_file": ("", "a file holding the access key (no key: every request is refused)"),
     "traffic": ("true", "the cars and the cyclist"),
+    "stairs_weights": ("", "stairs segmentation weights for the RGB cameras (needs torch)"),
+    "torch_path": ("", "a folder of Python packages with torch, for the classifiers"),
     "detector_weights": ("", "YOLO weights for the object detector (none: no detector)"),
+    "glass_weights": ("", "the detector's glass model (a closed glass door)"),
+    "report_log": ("", "a CSV file: the core writes every ground and obstacle report to it"),
+    "nav": ("true", "Nav2 and go_to: the autopilot"),
+    "nav_delay_s": ("30.0", "start Nav2 this long after the simulation (a loaded machine)"),
+    "wait_s": ("25.0", "the autopilot waits out a stop of MANA's this long, then another way"),
     "chase_width": ("800", "the chase view's size in pixels (1280 x 720 for recordings)"),
     "chase_height": ("450", "the chase view's height in pixels"),
     "chase_hz": ("30", "the chase view's frames per second of simulated time"),

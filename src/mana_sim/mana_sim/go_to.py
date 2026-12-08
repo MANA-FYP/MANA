@@ -270,6 +270,16 @@ class GoTo:
             "level": self.level,
             "leg": self.leg,
             "legs": [f"{leg.kind} {leg.level}>{leg.to_level} {leg.goal.name}" for leg in self.legs],
+            # each leg's points (its start, then the nodes it passes), for a map of the route
+            "route": [
+                {
+                    "kind": leg.kind,
+                    "level": leg.level,
+                    "to": leg.to_level,
+                    "pts": [[round(n.x, 2), round(n.y, 2)] for n in (leg.start, *leg.nodes) if n],
+                }
+                for leg in self.legs
+            ],
             "text": self.text,
             "reroutes": self.reroutes,
             "blocked": sorted(self.blocked),
@@ -331,7 +341,7 @@ class GoTo:
                 self._note(f"{b.why}. Looking for another way")
 
     def _name(self, place: str) -> str:
-        return place.replace("_", " ")
+        return "the point on the map" if place == "map_point" else place.replace("_", " ")
 
     def _plan_words(self, goal: str) -> str:
         parts = []

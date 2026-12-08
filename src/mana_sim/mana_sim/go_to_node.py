@@ -18,9 +18,11 @@ Nav2, a map server and AMCL):
   says goes out as mana_msgs/UserMessage on user_message, beside MANA's own lines.
 
 Topics: go_to (std_msgs/String in: a place, "cancel", "yes", "no"; "<place> by stairs" or
-"by lift" to choose), go_to/status (std_msgs/String out, JSON, latched), and the page's
-/api/status, /api/places, /api/go on web_port (0: no page; 127.0.0.1 only; /api/go takes JSON
-from the page's own origin only, go_to.post_allowed).
+"by lift" to choose; "point <level> <x> <y>": a point on that level's map; "here <level> <x> <y>
+<yaw>": the chair was moved there, as a game's start point does), go_to/status
+(std_msgs/String out, JSON, latched), and the page's /api/status, /api/places, /api/go on
+web_port (0: no page; 127.0.0.1 only; /api/go takes JSON from the page's own origin only,
+go_to.post_allowed).
 
 Parameters: graph_dir (destinations.yaml, floor_graph.yaml and the level maps), level, x, y, yaw
 (where the chair starts), use ("lift,stairs"), auto_yes, the topics
@@ -105,6 +107,7 @@ class GoToNode(Node, Robot):
             profile=profile,
             use=use,
             auto_yes=p("auto_yes", False).value,
+            wait_s=p("wait_s", 90.0).value,
         )
         self.use = use
         self.start = (p("x", math.nan).value, p("y", math.nan).value, p("yaw", 0.0).value)
@@ -213,6 +216,8 @@ class GoToNode(Node, Robot):
             self.go.cancel()
         elif low in ("yes", "no"):
             self.go.answer(low == "yes")
+        elif low.split()[:1] in (["point"], ["here"]):
+            self.on_place(low.split())
         elif text:
             use = self.use
             for word, only in (("stairs", ("stairs",)), ("lift", ("lift",))):
@@ -220,6 +225,24 @@ class GoToNode(Node, Robot):
                     text, use = text[: -len(f" by {word}")], only
             self.go.use = use
             self.go.start(text)
+
+    def on_place(self, words: list[str]) -> None:
+        """'point <level> <x> <y>': go there; 'here <level> <x> <y> <yaw>': the chair is there
+        now (moved by hand): any trip ends and the level's map and localisation are set."""
+        try:
+            level, *xy = int(words[1]), *(float(w) for w in words[2:])
+        except (IndexError, ValueError):
+            return
+        if level not in self.graph.levels or len(xy) < 2 or not all(map(math.isfinite, xy)):
+            return
+        if words[0] == "point":
+            self.graph.set_point("map_point", level, xy[0], xy[1])
+            self.go.use = self.use
+            self.go.start("map_point")
+        elif len(xy) == 3:
+            self.go.cancel()
+            self.go.level = level
+            self.set_level(level, *xy)
 
     def publish_status(self) -> None:
         s = self.go.status()

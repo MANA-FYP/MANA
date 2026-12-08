@@ -205,6 +205,23 @@ class FloorGraph:
             yaml.safe_load((folder / "floor_graph.yaml").read_text()),
         )
 
+    def set_point(self, name: str, level: int, x: float, y: float) -> None:
+        """A place of the user's own (a point clicked on the map): `name` on that level, joined
+        to its nearest junction (on a level without junctions, to everything there), in place
+        of the one before."""
+        if name in self.nodes:
+            for e in self.adj.pop(name):
+                self.adj[e.b] = [f for f in self.adj[e.b] if f.b != name]
+            del self.nodes[name]
+        self.add(Node(name, level, x, y, None, "point"))
+        if self.nearest(level, x, y) is not None:
+            self._to_junction(name)
+        else:
+            for n in [n for n in self.nodes.values() if n.level == level and n.name != name]:
+                self.join(name, n.name)
+        if name not in self.places:
+            self.places = tuple(sorted((*self.places, name)))
+
     # ---- asking it
     def find(self, text: str) -> str | None:
         """The place a user means: "room 305", "Room_305", "305", "lift 3", "the roof"."""
