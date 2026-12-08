@@ -40,6 +40,14 @@ class Source(IntEnum):
     # behind a stair climber in its climbing posture (SAHARA's backrest 3D camera and levelled
     # lidar, fused by mana_sim sahara_gate_node): its distances are from the device's end already
     STAIR_REAR = 6
+    # a line of downward time-of-flight beams at the device's end (as a robot vacuum's cliff
+    # sensors): a drop or a step down just ahead, without light or a camera (mana_perception
+    # proximity). Ground reports only, distances from its sensor (Mount.cliff_m)
+    CLIFF = 7
+    # an ultrasonic ring at the device's end: the nearest echo in each cone, glass included, which
+    # the 3D camera and the lidar see through (mana_perception proximity). Obstacle reports only,
+    # distances from its sensor (Mount.ultrasonic_m)
+    ULTRASONIC = 8
 
 
 # The physical sensor behind each source. The classifier and the detector look at the camera's
@@ -124,6 +132,7 @@ SENSOR_NAMES = {
     Source.CAMERA: "the camera",
     Source.DEPTH_CAMERA: "the 3D camera",
     Source.LIDAR: "the lidar",
+    Source.CLIFF: "the cliff sensor",
 }
 DRIVE_FAULT = "Drive fault, stopping"
 OVERLOAD_ON_FLIGHT = "Motor overloaded, slowing down"
@@ -485,6 +494,8 @@ class Mount:
     camera_m: float = 0.0  # the camera, and the classifier and detector that run on its image
     depth_camera_m: float = 0.0
     lidar_m: float = 0.0
+    cliff_m: float = 0.0  # Source.CLIFF's sensor
+    ultrasonic_m: float = 0.0  # Source.ULTRASONIC's sensor
     # the lidar's minimum range: nearer than this it gives no echo, and a close approach hands
     # over to the 3D camera (CloseApproach). 0: not known
     lidar_min_m: float = 0.0
@@ -586,6 +597,8 @@ class Mount:
             Source.CAMERA: self.camera_m,
             Source.DEPTH_CAMERA: self.depth_camera_m,
             Source.LIDAR: self.lidar_m,
+            Source.CLIFF: self.cliff_m,
+            Source.ULTRASONIC: self.ultrasonic_m,
             # measured from the front that meets an obstacle already
             Source.SURROUND: max(self.front_wheels_m, self.front_tracks_m),
             Source.STAIR_REAR: max(self.front_wheels_m, self.front_tracks_m),

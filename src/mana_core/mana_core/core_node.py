@@ -18,9 +18,10 @@ With the parameter rear_sensors true (default false), the host drives both ways 
 that look behind it: ground and obstacle reports with behind set are read while it reverses, the
 others while it drives forward (two_way.py). The way is the sign of linear.x on cmd_vel, what the
 host is asked to do. The rear sensors' places are the parameters rear.front_wheels_m,
-rear.front_tracks_m, rear.camera_m, rear.depth_camera_m and rear.lidar_m, behind the device's
-point. A change of way is decided at once, without waiting for the next tick; the drive request
-says which way it was decided for (behind), and its reason says "behind" while looking behind.
+rear.front_tracks_m, rear.camera_m, rear.depth_camera_m, rear.lidar_m, rear.cliff_m and
+rear.ultrasonic_m, behind the device's point. A change of way is decided at once, without waiting
+for the next tick; the drive request says which way it was decided for (behind), and its reason
+says "behind" while looking behind.
 With rear_sensors false, reports with behind set are not used.
 """
 
@@ -74,7 +75,15 @@ FLOOR_NAME_M = 0.3
 # the slow-down line waits this long at most for a side about to be told (tick's hold)
 STEER_HOLD_S = 0.5
 # the parts of the Mount that differ behind the device (rear_sensors)
-REAR_MOUNT = ("front_wheels_m", "front_tracks_m", "camera_m", "depth_camera_m", "lidar_m")
+REAR_MOUNT = (
+    "front_wheels_m",
+    "front_tracks_m",
+    "camera_m",
+    "depth_camera_m",
+    "lidar_m",
+    "cliff_m",
+    "ultrasonic_m",
+)
 # rear_sensors: with nothing asked after this long, say so: a wrong remap leaves the rear unread
 NO_WAY_ASKED_S = 5.0
 # rear_sensors: the 3D camera behind is gone while the core would only say it is on tracks, or

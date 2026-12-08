@@ -1,0 +1,195 @@
+"""Close-range sensors that need no light: a cliff sensor line and an ultrasonic ring. Pure Python.
+
+Cliff sensor (as a robot vacuum's): a line of time-of-flight beams at the device's end, tilted
+down at the floor just ahead. Each beam has a range at which it meets level floor; a longer one is
+floor that is lower (a step down, a kerb, the top of a flight), no echo at all is a drop deeper
+than the sensor reaches. It reports the ground going down only: a shorter range is something on
+the floor or a step up, which it cannot tell apart, so it says nothing of those (the 3D camera
+does). Its distance is where its beams meet the floor, from the sensor: the edge is no further.
+
+Ultrasonic ring: transducers round the device's end, each giving the nearest echo in its cone (a
+range, not a bearing). Sound echoes off glass, which the 3D camera and the lidar see through. Its
+report is the nearest echo in a cone that reaches the device's path. An echo that the lidar also
+has, in that cone and at that range, is the lidar's obstacle already: with explain_m set, such
+echoes are left to the lidar, whose reports the core's close approach to walls knows (a wall
+reported again by the ring would be stopped for at the full margin).
+
+mana_perception.proximity_node turns LaserScans (Gazebo's gpu_lidar standing in for each sensor)
+into these readings and publishes them as GroundReport.CLIFF and ObstacleReport.ULTRASONIC.
+"""
+
+import math
+from dataclasses import dataclass
+
+# GroundReport codes (as mana_msgs)
+FLAT, CURB, DROP = 0, 4, 5
+
+
+@dataclass(frozen=True)
+class CliffSettings:
+    height_m: float  # the sensor above the floor, with the device on level ground
+    pitch_rad: float  # its scan plane tilted down from level (positive looks down)
+    # a floor lower than expected by less than this is level: the tilt of a 1:12 ramp's start
+    # seen 0.45 m ahead is 0.04 m, and range noise of 0.01 m is under 0.01 m of depth
+    drop_min_m: float = 0.06
+    # a step down no deeper than this is a curb, as mana_perception.depth reads a single step
+    # (depth.Settings.curb_max_m); deeper, or no echo, is a drop
+    curb_max_m: float = 0.2
+    # beams this near level meet the floor too far off to be told from no echo: not used
+    min_dip: float = 0.05
+
+
+@dataclass(frozen=True)
+class CliffReading:
+    ground: int  # FLAT, CURB or DROP
+    distance_m: float  # where the beams meet level floor, ahead of the sensor
+    step_height_m: float  # how much lower the floor is; NaN when no echo came back
+    beams: int  # beams that were read
+
+
+def floor_ahead_m(s: CliffSettings) -> float:
+    """How far ahead of the sensor its beams meet level floor: the same for every beam of a line
+    tilted down as a whole, h / tan(pitch)."""
+    return s.height_m / math.tan(s.pitch_rad)
+
+
+def cliff_read(
+    ranges: list[float],
+    angle_min: float,
+    angle_step: float,
+    range_max: float,
+    s: CliffSettings,
+    layers: int = 1,
+) -> CliffReading | None:
+    """The ground ahead from one scan of the line (ranges in the scan's order, layers stacked as
+    Gazebo's gpu_lidar bridges them). None when no beam could be read."""
+    n = len(ranges) // max(1, layers)
+    deepest, read = None, 0
+    for i in range(n):
+        a = angle_min + i * angle_step
+        dip = math.cos(a) * math.sin(s.pitch_rad)  # how steeply the beam goes down
+        if dip < s.min_dip:
+            continue
+        for k in range(max(1, layers)):
+            r = ranges[k * n + i]
+            if math.isnan(r):
+                continue
+            read += 1
+            if math.isinf(r) or r >= range_max:  # no echo: lower than the sensor reaches
+                depth = math.inf
+            else:
+                depth = r * dip - s.height_m
+            if deepest is None or depth > deepest:
+                deepest = depth
+    if deepest is None:
+        return None
+    ahead = floor_ahead_m(s)
+    if deepest < s.drop_min_m:
+        return CliffReading(FLAT, math.nan, math.nan, read)
+    if deepest <= s.curb_max_m:
+        return CliffReading(CURB, ahead, deepest, read)
+    return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read)
+
+
+@dataclass(frozen=True)
+class Cone:
+    centre_rad: float  # from the device's way (straight ahead of its end), positive to the left
+    half_rad: float
+
+
+@dataclass(frozen=True)
+class RingSettings:
+    cones: tuple[Cone, ...]
+    half_width_m: float  # half the device's width: an echo that may be within it is in the path
+    report_m: float = 2.5  # echoes further than this are not reported
+    # an echo with the lidar's nearest return in the same cone no further than this past it is
+    # the lidar's obstacle (0: every echo is reported, as behind a device with no lidar there)
+    explain_m: float = 0.0
+
+
+@dataclass(frozen=True)
+class RingReading:
+    distance_m: float  # the nearest echo in the path, from the sensor; inf when none
+    bearing_rad: float  # its cone's centre
+    cone: int  # which cone, -1 when none
+
+
+def in_path(r: float, c: Cone, half_width_m: float) -> bool:
+    """Whether an echo at range r in cone c may be within the device's path: its nearest bearing
+    to straight ahead is the cone's edge on that side, as the echo may come from anywhere in it."""
+    near = max(0.0, abs(c.centre_rad) - c.half_rad)
+    return near < math.pi / 2 and r * math.sin(near) <= half_width_m
+
+
+def explained(r: float, c: Cone, lidar: list[tuple[float, float]], explain_m: float) -> bool:
+    """Whether the lidar's nearest return in cone c (returns as range and bearing from the ring)
+    is no further than explain_m past range r: the same thing, or a nearer one the lidar reports
+    itself. A glass door has the lidar's nearest return far beyond it."""
+    near = min((rr for rr, b in lidar if abs(_wrap(b - c.centre_rad)) <= c.half_rad), default=None)
+    return explain_m > 0 and near is not None and near <= r + explain_m
+
+
+def ring_read(
+    echoes: list[float], s: RingSettings, lidar: list[tuple[float, float]] | None = None
+) -> RingReading:
+    """The nearest echo in the path that the lidar does not explain. echoes: each cone's nearest
+    range (inf for none); lidar: its returns as (range, bearing) from the ring, or None when it
+    is not there (then every echo is reported)."""
+    best = RingReading(math.inf, 0.0, -1)
+    for i, (r, c) in enumerate(zip(echoes, s.cones, strict=True)):
+        if not (math.isfinite(r) and r <= s.report_m and in_path(r, c, s.half_width_m)):
+            continue
+        if lidar is not None and explained(r, c, lidar, s.explain_m):
+            continue
+        if r < best.distance_m:
+            best = RingReading(r, c.centre_rad, i)
+    return best
+
+
+def cone_echoes(
+    ranges: list[float],
+    angle_min: float,
+    angle_step: float,
+    range_min: float,
+    cones: tuple[Cone, ...],
+    layers: int = 1,
+) -> list[float]:
+    """Each cone's nearest echo from a scan that stands in for the transducers (a gpu_lidar fan
+    over all of them): what each transducer would give, a range and no bearing."""
+    n = len(ranges) // max(1, layers)
+    out = [math.inf] * len(cones)
+    for i in range(n):
+        a = angle_min + i * angle_step
+        for j, c in enumerate(cones):
+            if abs(_wrap(a - c.centre_rad)) > c.half_rad:
+                continue
+            for k in range(max(1, layers)):
+                r = ranges[k * n + i]
+                if math.isfinite(r) and r >= range_min and r < out[j]:
+                    out[j] = r
+    return out
+
+
+def lidar_from(
+    ranges: list[float],
+    angle_min: float,
+    angle_step: float,
+    range_min: float,
+    range_max: float,
+    offset_xy: tuple[float, float],
+    yaw_rad: float = 0.0,
+) -> list[tuple[float, float]]:
+    """A planar lidar's returns as (range, bearing) from another sensor: offset_xy is the lidar's
+    place in that sensor's frame and yaw_rad its heading there."""
+    out = []
+    for i, r in enumerate(ranges):
+        if not (math.isfinite(r) and range_min <= r < range_max):
+            continue
+        a = yaw_rad + angle_min + i * angle_step
+        x, y = offset_xy[0] + r * math.cos(a), offset_xy[1] + r * math.sin(a)
+        out.append((math.hypot(x, y), math.atan2(y, x)))
+    return out
+
+
+def _wrap(a: float) -> float:
+    return math.atan2(math.sin(a), math.cos(a))
