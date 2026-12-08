@@ -33,7 +33,7 @@ setup(
             glob("config/*.yaml") + glob("config/*.rviz") + glob("config/*.xml"),
         ),
         ("share/" + package_name + "/config/campus5", glob("config/campus5/*")),
-        ("share/" + package_name + "/web", glob("web/*.html")),
+        ("share/" + package_name + "/web", glob("web/*.html") + glob("web/*.[jc]s*")),
         *tree("models", "models"),
     ],
     install_requires=["setuptools"],
