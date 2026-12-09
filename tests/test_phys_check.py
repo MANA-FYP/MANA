@@ -101,3 +101,16 @@ def test_a_tipping_stop_is_reported_with_where_it_stopped_and_whether_backing_of
     assert out["backed_m"] == pytest.approx(0.4, abs=0.01) and out["released"]
     assert out["held_s"] == pytest.approx(7.0, abs=0.01)
     assert "tip_stop" not in pc.summarise("slope", 0, {**trace, "samples": []})
+
+
+def test_the_table_says_why_a_brake_run_is_no_stop_and_how_soon_the_core_said_stop():
+    def summary(rows):
+        samples = [[r[f] for f in pc.FIELDS] for r in rows]
+        trace = {"outcome": "stopped", "why": "", "samples": samples, "messages": []}
+        return pc.summarise("brake_plain", 0.0, trace)
+
+    line = pc.CASES["brake_plain"][2]
+    said = pc.table([summary(braking(3.0, y0=line - 2.0, line=line, said_after=0.1))])
+    never = pc.table([summary(braking(3.0, y0=line - 2.0, line=line, said_after=None))])
+    assert "(said in 0.10 s)" in said
+    assert "no stop: the core did not ask to stop" in never
