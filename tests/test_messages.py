@@ -515,13 +515,23 @@ def test_an_obstacle_is_told_by_name_and_distance():
     assert direction(core_with(obstacles=[obstacle(2.6)]), 1.0) is None
 
 
-@pytest.mark.parametrize("distance", [math.nan, -math.inf])
-def test_an_obstacle_with_no_distance_is_not_told_and_does_not_raise(distance):
+def test_an_obstacle_with_no_distance_is_not_told_and_does_not_raise():
     """The core does not act on an obstacle with no distance; metres() raised on NaN, and the
     direction runs every tick on the chair and for "what is ahead"."""
-    assert direction(core_with(obstacles=[obstacle(distance)]), 1.0) is None
-    m = direction(core_with(obstacles=[obstacle(distance), obstacle(1.2)]), 1.0)
+    assert direction(core_with(obstacles=[obstacle(math.nan)]), 1.0) is None
+    m = direction(core_with(obstacles=[obstacle(math.nan), obstacle(1.2)]), 1.0)
     assert m.text == "Person ahead, 1 metre."
+
+
+def test_an_obstacle_at_minus_inf_is_told_as_the_stop_the_core_makes():
+    flat = [
+        ground(Ground.FLAT, math.nan, source=s, stamp=100.0)
+        for s in (Source.CAMERA, Source.DEPTH_CAMERA)
+    ]
+    core = core_with(ground=flat, obstacles=[obstacle(-math.inf, stamp=100.0)], now=100.0)
+    core.tick(100.0)
+    assert core.decision.stop
+    assert direction(core, 100.0).text == "Stop. Person ahead, less than a metre."
 
 
 @pytest.mark.parametrize(
