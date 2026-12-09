@@ -27,3 +27,10 @@ def test_nav2_keeps_as_clear_of_things_as_mana_slows_for(costmap):
 
     assert cost(HALF_WIDTH_M + MANA_SIDE_M + 0.05) >= 126.0
     assert cost(1.5) == 0.0
+
+
+def test_amcl_keeps_some_doubt_about_the_odometry():
+    """Gazebo, 9 Dec: with alpha1-4 at 0.01 a quick turn on the spot left AMCL's heading 0.36 rad
+    behind the odometry and further turns 1.3 rad, with no particle spread to come back by."""
+    params = CONFIG["amcl"]["ros__parameters"]
+    assert all(params[f"alpha{i}"] >= 0.1 for i in range(1, 5))
