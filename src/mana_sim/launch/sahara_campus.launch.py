@@ -29,9 +29,9 @@ Arguments:
   depth       camera (default): the front 3D camera's own depth; mono: camera-only mode, a colour
               camera where the front 3D camera is (urdf mono_rgb) and its depth from a monocular
               model (mana_perception mono_depth_node) read by the front reader in its place
-  depth_model, depth_weights, depth_device  mono_depth_node's model, weights, device (its defaults
-              when empty; docs/depth_models.md); depth_path: a folder of Python packages for the
-              model (added to its path with torch_path)
+  depth_model, depth_weights, depth_device, depth_scale  mono_depth_node's model, weights,
+              device, scale (its defaults when empty; docs/depth_models.md); depth_path: folders
+              of Python packages for the model (added to its path with torch_path)
 
 Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /cmd_vel and /odom):
   /cmd_vel_driver    geometry_msgs/Twist   the driver (keyboard, Nav2, a script): forward is the
@@ -153,7 +153,7 @@ def setup(context):
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "models")
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
         + ("detector_weights", "glass_weights", "mounts", "report_log")
-        + ("depth", "depth_model", "depth_weights", "depth_device", "depth_path")
+        + ("depth", "depth_model", "depth_weights", "depth_device", "depth_scale", "depth_path")
     }
     if a["depth"] not in ("camera", "mono"):
         raise RuntimeError(f"depth:={a['depth']} is neither camera nor mono")
@@ -283,7 +283,7 @@ def mono_depth(a: dict, config: dict) -> list:
         "camera_height_m": mount["xyz"][2],
         "camera_pitch_rad": mount["pitch"],
     }
-    for k in ("model", "weights", "device"):
+    for k in ("model", "weights", "device", "scale"):
         if a[f"depth_{k}"]:
             prm[k] = a[f"depth_{k}"]
     path = os.pathsep.join(
@@ -545,6 +545,7 @@ def generate_launch_description():
         "depth_model": "",
         "depth_weights": "",
         "depth_device": "",
+        "depth_scale": "",
         "depth_path": "",
     }
     return LaunchDescription(

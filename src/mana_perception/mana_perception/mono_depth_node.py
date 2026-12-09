@@ -26,8 +26,9 @@ Parameters:
                image's own
   scale        held (default): each frame scaled so the floor at the bottom of the image lies
                camera_height_m below the camera, but only within 15 % of a held scale
-               (mono_depth.Scale, gated: a drop at the bottom still reads as a drop); none: the
-               model's own metres
+               (mono_depth.Scale, gated: a drop at the bottom still reads as a drop); frame: each
+               frame's own floor scale always (less noise, but a drop under the camera is scaled
+               away: for comparison only, docs/depth_models.md); none: the model's own metres
   camera_height_m, camera_pitch_rad  the camera's mount, for the scale (defaults 1.2, 0.6: the
                SAHARA chair's front 3D camera's place)
 """
@@ -82,9 +83,10 @@ class MonoDepthNode(Node):
         self.period_s = 1.0 / self.declare_parameter("rate_hz", 5.0).value
         self.out_width = self.declare_parameter("out_width", 320).value
         how = self.declare_parameter("scale", "held").value
-        if how not in ("held", "none"):
-            raise ValueError(f"scale {how!r} is neither held nor none")
-        self.scale = mono_depth.Scale() if how == "held" else None
+        if how not in ("held", "frame", "none"):
+            raise ValueError(f"scale {how!r} is not held, frame or none")
+        differ = {"held": mono_depth.DIFFER, "frame": float("inf")}.get(how)
+        self.scale = None if differ is None else mono_depth.Scale(differ=differ)
         self.mount = (
             self.declare_parameter("camera_height_m", 1.2).value,
             self.declare_parameter("camera_pitch_rad", 0.6).value,
