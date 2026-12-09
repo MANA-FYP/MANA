@@ -124,6 +124,8 @@ There is no rider in the model: nothing stands for the rider's legs in front of 
   3D source (the 3D camera reader the chair travels towards or the all-round view, in the last
   0.5 s) also has something in the path within 1 m; glass always (the 3D cameras see through it).
   A detector alone mistook the corridor floor for a bed and stopped the chair in Gazebo.
+  Not at all once the arms are tilted (stair posture): there the front 3D camera looks up and
+  sees no ground, so the lidar is the only obstacle sensor ahead on the tracks.
 - Behind in stair mode on and atop a flight (backwards, the arms all down): a lidar on the
   backrest, level in that posture (`/stair_rear/scan`), and a 3D camera on the backrest's top
   (`/stair_rear/depth`, read by `mana_depth_stair_rear` as it sits then, 0.51 m above the
