@@ -37,7 +37,8 @@ class LidarGateNode(Node):
         self.create_subscription(PoseWithCovarianceStamped, "pose", self.on_pose, 10)
 
     def on_odom(self, m: Odometry) -> None:
-        self.filter.on_odom(pose_of(m.pose.pose))
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        self.filter.on_odom(pose_of(m.pose.pose), t)
 
     def on_pose(self, m: PoseWithCovarianceStamped) -> None:
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9

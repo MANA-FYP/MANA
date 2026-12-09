@@ -38,6 +38,10 @@ class Heartbeat:
         """Heartbeats missed in a row; every one counts as missed before the first answer."""
         if self.last is None:
             return MAX_MISSED
+        if now < self.last:
+            # the clock stepped back: count from now, not as up until the clock passes the last
+            # beat again (#483)
+            self.last = now
         return min(MAX_MISSED, max(0, int((now - self.last) / self.period_s - 0.5)))
 
 
@@ -52,7 +56,10 @@ class LinkSelector:
         bluetooth = Link.BLUETOOTH if bluetooth_missed < self.missed_to_leave else None
         if self.active == Link.BLUETOOTH and bluetooth and wifi_up:
             # Bluetooth carries the alerts: Wi-Fi must be steady for back_s first
-            self._steady_since = now if self._steady_since is None else self._steady_since
+            if self._steady_since is None or now < self._steady_since:
+                # a clock step back restarts the wait, or alerts would stay on Bluetooth until
+                # the clock passed the old start again (#483)
+                self._steady_since = now
             if now - self._steady_since >= self.back_s:
                 self.active, self._steady_since = Link.WIFI, None
             return self.active
@@ -90,7 +97,8 @@ class Outbox:
         out = []
         for alert_id, text in self.pending.items():
             sent = self._sent.get(alert_id)
-            if sent is None or sent[0] != link or now - sent[1] >= self.resend_s:
+            # a send time after now means the clock stepped back: send again (#483)
+            if sent is None or sent[0] != link or not 0 <= now - sent[1] < self.resend_s:
                 self._sent[alert_id] = (link, now)
                 out.append((alert_id, text))
         return out

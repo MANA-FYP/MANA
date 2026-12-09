@@ -89,3 +89,36 @@ def test_a_second_jump_the_same_way_is_not_cleared():
     drive(f, 1.0, 3, lidar_offset=-0.8, t0=2.5)
     out = drive(f, 1.6, 3, lidar_offset=-1.6, t0=4.0)  # another 0.8 m the same way
     assert out == pytest.approx([1.8, 2.0, 2.2], abs=1e-6) and f.offset[0] == pytest.approx(-1.6)
+
+
+def test_lidar_poses_pass_while_the_wheel_odometry_has_stopped_coming():
+    """#481: the wheels' last pose had no time, so with the odometry stopped the wheels read as
+    standing, every true lidar step of 0.8 m was taken as a jump, and after 5 s at 0.8 m/s the pose
+    was 0.19 m from the start instead of 4.0 m."""
+    f = JumpFilter()
+    f.on_odom((0.0, 0.0, 0.0), 0.0)
+    f.correct(0.0, (0.0, 0.0, 0.0))
+    out = [f.correct(float(i), (0.8 * i, 0.0, 0.0))[0] for i in range(1, 6)]  # wheels stopped
+    assert out == pytest.approx([0.8, 1.6, 2.4, 3.2, 4.0]) and f.jumps == 0
+
+
+def test_the_check_starts_again_once_the_wheel_odometry_is_back():
+    f = JumpFilter(fade_s=1e9)
+    f.on_odom((0.0, 0.0, 0.0), 0.0)
+    f.correct(0.0, (0.0, 0.0, 0.0))
+    f.correct(3.0, (2.4, 0.0, 0.0))  # wheels stopped coming at 0 s
+    f.on_odom((2.0, 0.0, 0.0), 3.5)  # back, in their own frame
+    assert f.correct(3.5, (2.8, 0.0, 0.0))[0] == pytest.approx(2.8)  # not checked against 0 s
+    f.on_odom((2.4, 0.0, 0.0), 4.0)
+    assert f.correct(4.0, (2.2, 0.0, 0.0))[0] == pytest.approx(3.2)  # a 1 m jump back is caught
+    assert f.jumps == 1
+
+
+def test_wheels_that_are_current_still_catch_a_jump():
+    f = JumpFilter(fade_s=1e9)
+    for i in range(6):  # wheels at 20 Hz, lidar every 0.5 s, 0.4 m/s
+        for k in range(10):
+            t = i * 0.5 + k * 0.05
+            f.on_odom((0.4 * t, 0.0, 0.0), t)
+        f.correct(i * 0.5 + 0.45, (0.4 * (i * 0.5 + 0.45) - (1.0 if i == 5 else 0.0), 0.0, 0.0))
+    assert f.jumps == 1 and f.offset[0] == pytest.approx(-1.0)
