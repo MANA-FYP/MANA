@@ -84,7 +84,7 @@ def solid(
     on_steps.climb_per_m more for each metre past the step (the steps' nosings rise at the
     flight's slope from its first riser, not from the chair's front)."""
     if step_x is None or not len(pts):
-        return sr.solid(pts, fp, st)
+        return sr.solid(level_front(pts, fp, st), fp, st)
     near = pts[:, 0] < step_x - BEFORE_M
     far = pts[~near]
     x, z = far[:, 0], far[:, 2]
@@ -96,6 +96,39 @@ def solid(
     xy = far[keep, :2]
     xy = xy[sr.gap(xy, fp) > 0.0]
     return np.concatenate([sr.solid(pts[near], fp, st), xy])
+
+
+WHEELS_M = 0.40  # the wheels' contact ahead of the base origin, either way (Fronts.ground_wheels)
+FLOOR_BIN_M = 0.1  # level_front(): the floor across the path, bin by bin out from the wheels
+FLOOR_SHARE = 20.0  # the percentile of a bin's heights that is its floor
+FLOOR_MIN_POINTS = 6
+
+
+def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarray:
+    """Ground-frame points with those between the wheels and the body's front (on the wheels:
+    surround.solid() lets the floor rise only past the front) lowered by the floor's own rise
+    there. At the foot of a slope down (a curb cut's), the chassis still pitched nose down sees
+    the level floor ahead rise from its front wheels: 0.07 m at the footrest at 1:12, and it was
+    "something in the path" at 0 m (Gazebo, 9 Dec: the zebra's curb cut held the chair at its foot
+    for good, keys or autopilot). The floor in a bin across the path is a low percentile of its
+    heights there, so a thing narrower than the path (litter beside the front corner) leaves it
+    the true floor and still stands up; and it may rise only climb_per_m from the wheels (0.06 m
+    at the front at most), so a thing as wide as the path and higher still stands up too."""
+    if not len(pts) or fp.front_m - WHEELS_M > 0.6:  # stair mode's footprint: as it was
+        return pts
+    out = np.array(pts, dtype=float, copy=True)
+    x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+    band = np.abs(y) <= fp.half_m + st.side_m
+    lo = WHEELS_M
+    while lo < fp.front_m + FLOOR_BIN_M:
+        here = (x >= lo) & (x < lo + FLOOR_BIN_M)
+        sel = here & band
+        if np.count_nonzero(sel) >= FLOOR_MIN_POINTS:
+            cap = st.climb_per_m * (lo + FLOOR_BIN_M - WHEELS_M)
+            rise = min(max(0.0, float(np.percentile(z[sel], FLOOR_SHARE))), cap)
+            out[here, 2] -= rise
+        lo += FLOOR_BIN_M
+    return out
 
 
 DROP_M = 0.12  # the floor this much lower than the chair's own ground (and the slope below): a drop

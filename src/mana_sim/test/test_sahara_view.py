@@ -152,3 +152,48 @@ def test_a_stair_mode_rear_distance_reaches_the_core_as_the_gap_from_its_end():
     assert abs(d - (1.0 - (1.34 - behind))) < 1e-9
     assert 1.1 < behind < 1.25
     assert sv.stair_rear_gap(0.05, (-0.42, 1.23), 0.80, -0.206, 1.34) == 0.0  # touching
+
+
+def floor_ahead(rise_per_m, x0=sv.WHEELS_M, x1=2.0, n=12):
+    """Level floor seen by a chassis pitched nose down at a slope's foot: rising from x0."""
+    return np.array(
+        [
+            (x, y, rise_per_m * (x - x0))
+            for x in np.arange(x0, x1, 0.05)
+            for y in np.linspace(-0.6, 0.6, n)
+        ]
+    )
+
+
+def test_level_floor_at_a_curb_cuts_foot_is_not_in_the_path():
+    """Gazebo, 9 Dec: at the foot of the zebra's 1:12 curb cut the chassis, still pitched nose
+    down, saw the road ahead rise from its front wheels, and the all-round view reported
+    something in the path at 0 m: the chair stood there for good."""
+    pts = floor_ahead(1 / 12)
+    assert len(sr.solid(pts, FP, ST))  # as it was
+    assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0
+
+
+def test_litter_beside_the_front_corner_still_stands_up_at_a_curb_cuts_foot():
+    # 4 cm litter (Gazebo, mws2, 5 Dec) just past the front corner: on the road at the cut's foot
+    # it reads 0.04 m over the road's own rise there; on level floor 0.04 m
+    def litter(rise):
+        return np.array([(0.85, y, 0.04 + rise) for y in (-0.33, -0.3, -0.27)])
+
+    xy = sv.solid(np.concatenate([floor_ahead(1 / 12), litter(0.45 / 12)]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.85))
+    xy = sv.solid(np.concatenate([floor_ahead(0.0), litter(0.0)]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.85))
+
+
+def test_a_thing_as_wide_as_the_path_and_higher_than_a_slope_still_stands_up():
+    plank = np.array([(x, y, 0.1) for x in (0.7, 0.75) for y in np.linspace(-0.45, 0.45, 12)])
+    xy = sv.solid(np.concatenate([floor_ahead(0.0), plank]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.7))
+
+
+def test_in_stair_mode_the_front_is_not_levelled():
+    stair = sr.Footprint(1.34, 0.40, 0.371)  # reversed in stair mode: the backrest's top first
+    pts = floor_ahead(1 / 12)
+    assert len(sv.level_front(pts, stair, ST)) == len(pts)
+    assert np.array_equal(sv.level_front(pts, stair, ST), pts)
