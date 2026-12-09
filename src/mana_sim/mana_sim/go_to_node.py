@@ -153,7 +153,7 @@ class GoToNode(Node, Robot):
         # neither shows Nav2, so that it plans round them instead of standing behind MANA's stop
         self.cloud = self.create_publisher(PointCloud2, "mana_cloud", 10)
         # and the 3D camera's free corridor before its nearest thing, only to clear (mana_clear)
-        self.clear = self.create_publisher(PointCloud2, "mana_clear", 10)
+        self.free_cloud = self.create_publisher(PointCloud2, "mana_clear", 10)
         self.create_subscription(ObstacleReport, "obstacle", self.on_obstacle, 20)
         # each source's distances are from its own sensor (sahara_mounts.yaml: the 3D camera and
         # the detector's camera 0.45 m ahead of base_link, the all-round view's from the lidar)
@@ -220,7 +220,9 @@ class GoToNode(Node, Robot):
         marks = None
         half = self.go.profile.half_width_m
         if depth and math.isfinite(d) and d <= DEPTH_SEES_M:
-            self._send(self.clear, [(x, y, 0.3) for x, y in scan_checks.clear_band(d, at, half)])
+            self._send(
+                self.free_cloud, [(x, y, 0.3) for x, y in scan_checks.clear_band(d, at, half)]
+            )
         if math.isfinite(d) and d <= CLOUD_REACH_M:
             marks = scan_checks.mana_marks(
                 depth, m.label, d, m.bearing_rad, at, half, None if scan is None else scan[1]

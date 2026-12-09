@@ -1,0 +1,62 @@
+"""go_to_node through ROS: what it sends Nav2's costmaps from a report of MANA's 3D camera
+(mana_cloud marks the thing; mana_clear only clears the corridor before it)."""
+
+import time
+
+import pytest
+import rclpy
+from mana_sim.go_to_node import GoToNode
+from rclpy.executors import SingleThreadedExecutor
+from sensor_msgs.msg import PointCloud2
+from sensor_msgs_py import point_cloud2 as pc
+
+from mana_msgs.msg import ObstacleReport
+
+
+@pytest.fixture
+def node():
+    rclpy.init()
+    go, probe = GoToNode(), rclpy.create_node("probe")
+    got = {"/mana_cloud": [], "/mana_clear": []}
+    for topic, seen in got.items():
+        probe.create_subscription(PointCloud2, topic, seen.append, 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(go)
+    executor.add_node(probe)
+
+    def spin(seconds=1.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            executor.spin_once(timeout_sec=0.05)
+
+    spin()  # the probe's subscriptions matched
+    yield go, got, spin
+    for n in (go, probe):
+        n.destroy_node()
+    rclpy.shutdown()
+
+
+def points(msgs):
+    return [tuple(float(v) for v in p) for m in msgs for p in pc.read_points(m, ("x", "y"))]
+
+
+def depth(distance_m, label="obstacle"):
+    m = ObstacleReport(source=ObstacleReport.DEPTH_CAMERA, distance_m=distance_m, trust=0.9)
+    m.label = label
+    return m
+
+
+def test_a_box_is_marked_and_the_corridor_before_it_cleared(node):
+    go, got, spin = node
+    go.on_obstacle(depth(1.5))
+    spin()
+    marks, cleared = points(got["/mana_cloud"]), points(got["/mana_clear"])
+    assert marks and all(abs(x - 1.95) < 1e-3 for x, _y in marks)  # 0.45 m camera + 1.5 m
+    assert cleared and all(abs(x - 1.75) < 1e-3 for x, _y in cleared)  # 0.2 m short of it
+
+
+def test_a_person_is_not_marked_but_the_way_before_them_is_cleared(node):
+    go, got, spin = node
+    go.on_obstacle(depth(1.2, "person"))
+    spin()
+    assert not got["/mana_cloud"] and points(got["/mana_clear"])
