@@ -1187,6 +1187,21 @@ def test_after_a_flight_lent_to_manas_gate_the_users_manual_mode_and_new_speed_c
     assert robot.user() == (False, 0.75, Mode.TRACKS)
 
 
+def test_a_mode_the_user_chooses_between_two_holds_is_the_one_put_back():
+    """#513, the mode: once a release has put everything back, the next hold reads the user's
+    choices afresh, so tracks chosen in manual mode between two stairwells are not undone into
+    the automatic mode of before the first."""
+    robot = Wired()  # automatic, full speed
+    go = GoTo(GRAPH, robot)
+    go._hold()
+    go._release()
+    assert robot.user() == (True, 1.0, Mode.WHEELS)
+    robot.core.on_command(Command.TRACKS, 1.0)  # the user: manual, on tracks
+    go._hold()
+    go._release()
+    assert robot.user() == (False, 1.0, Mode.TRACKS)
+
+
 def _placed_then(end) -> tuple[GoTo, Sim]:
     """A trip to room 101 placed by go_to's odometry (_frame), ended by end(go), then the chair
     moved 4 m east without its wheels' odometry seeing it (pushed with the motors free)."""
