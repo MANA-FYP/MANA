@@ -570,6 +570,7 @@ class Navigator:
         self.track = track or Track()
         self.walk_steps, self.walk_gap_s = walk_steps, walk_gap_s
         self.held: list[Step] = []  # steps not yet known to be a walk
+        self.dropped_m = 0.0  # the length of held steps let go at a pause, never on the track
         self.walking = False
         self.last_step: Step | None = None
 
@@ -582,6 +583,7 @@ class Navigator:
             return None
         last = self.held[-1] if self.held else self.last_step
         if last is None or not 0 < step.t - last.t <= self.walk_gap_s:
+            self.dropped_m += sum(s.length_m for s in self.held)
             self.held, self.walking = [], False  # a pause, or the phone's clock started again
         self.last_step = step
         if self.walking:

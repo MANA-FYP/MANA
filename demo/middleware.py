@@ -392,11 +392,12 @@ EDGE_SEEN_M = 3.0  # an edge further than this is not remembered: the phone's de
 
 @dataclass
 class Edge:
-    at_walked_m: float  # how far the person will have walked at the edge
+    at_walked_m: float  # how far the person will have walked at the edge (Middleware._walked)
     seen_walked_m: float  # how far the person had walked when it was seen
     heading: float | None  # degrees, the compass heading when it was seen
     ground: Ground  # DROP or STAIRS_DOWN
     trust: float = 1.0  # the trust it was seen with (at least the core's min_trust)
+    dropped_m: float = 0.0  # Navigator.dropped_m when it was seen
 
 
 USER_STOP_TEXT = "MANA deactivated. Press GO or say go to restart."
@@ -1344,7 +1345,7 @@ class Middleware:
         """The ground, distance and trust to report on foot: a drop seen nearer than EDGE_SEEN_M
         in two frames in a row is remembered, and while it is not cleared, reported at the
         distance left with the trust it was seen with, unless a new drop report is nearer."""
-        walked, heading = self.nav.track.step_m, self.nav.track.heading
+        walked, heading = self._walked(), self.nav.track.heading
         kept = self._kept(source, ground)
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
@@ -1352,7 +1353,9 @@ class Middleware:
                 # a farther drop never takes the place of a nearer edge still remembered, or the
                 # next level report would clear the near one with it (#256 review)
                 if source in self._edge_once and (kept is None or distance_m <= kept[1]):
-                    self._edges[source] = Edge(walked + distance_m, walked, heading, ground, trust)
+                    self._edges[source] = Edge(
+                        walked + distance_m, walked, heading, ground, trust, self.nav.dropped_m
+                    )
                 self._edge_once.add(source)
             else:
                 self._edge_once.discard(source)
@@ -1363,14 +1366,26 @@ class Middleware:
         self._edge_once.discard(source)
         return kept or (ground, distance_m, trust)
 
+    def _walked(self) -> float:
+        """How far the person has walked, for the edges: every step the counter gave, the ones
+        walk detection still holds off the track and the ones it let go at a pause too. Counted
+        from the track alone, 3 real steps toward a drop were 0 m (the first 3 of a walk are
+        held), and the next level report cleared the edge with the person 0.3 m from it; held
+        steps let go when the person then stopped would put it back 2 m off (#469)."""
+        held = sum(s.length_m for s in self.nav.held)
+        return self.nav.track.step_m + held + self.nav.dropped_m
+
     def _kept(self, source: Source, ground: Ground) -> tuple[Ground, float, float] | None:
         """The edge remembered for this source as (ground, distance left, trust), or None. It is
         forgotten here on the evidence _edge describes: ground is what the source reports now."""
         edge = self._edges.get(source)
         if edge is None:
             return None
-        walked, heading = self.nav.track.step_m, self.nav.track.heading
+        walked, heading = self._walked(), self.nav.track.heading
         left = edge.at_walked_m - walked
+        # steps let go at a pause may have been a hand shaking the phone: they bring the edge
+        # nearer, but do not walk the person past it
+        past = left + self.nav.dropped_m - edge.dropped_m < -EDGE_PAST_M
         turned = (
             heading is not None
             and edge.heading is not None
@@ -1378,7 +1393,7 @@ class Middleware:
         )
         lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
         level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag
-        if turned or level or left < -EDGE_PAST_M:
+        if turned or level or past:
             del self._edges[source]
             return None
         return edge.ground, max(0.0, left), edge.trust
