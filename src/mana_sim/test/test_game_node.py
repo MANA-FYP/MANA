@@ -120,7 +120,8 @@ def make_game(gn, mana_on=True):
     game.plan_pts, game.flight, game.mana_mode, game.posture = [], "drive", "drive", None
     game.score = lambda: None
     game.levels, game.graph = LEVELS, GRAPH
-    game.navi = gm.Navigator(GRAPH, lambda *a: [], gm.places(DEST["destinations"], LEVELS), LEVELS,
+    places = gm.places(DEST["destinations"], LEVELS)
+    game.navi = gm.Navigator(GRAPH, lambda lv, a, b: [a, b], places, LEVELS,
                              note=lambda text: game.notes.append((time.time(), text)))  # fmt: skip
     return game
 
@@ -444,7 +445,7 @@ def test_the_map_sets_a_goal_on_another_floor_and_keys_take_over_from_the_autopi
     assert game.chair_pub.last()[0] > 0  # the autopilot drives the route
     st = game.navi.state_fields()
     assert st["nav"]["goal"] == "Room 305" and st["route"][0]["level"] == 2
-    assert "_dense" not in st["route"][0]
+    assert "_follow" not in st["route"][0]
     game.keys = (0.0, 1.0, False, time.time())  # A: the player turns
     game.tick()
     assert game.navi.auto is False and game.navi.route  # the route stays on the map

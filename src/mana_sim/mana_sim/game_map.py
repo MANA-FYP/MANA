@@ -32,6 +32,7 @@ OFF_ROUTE_M = 3.0  # this far off the route on its level: plan again
 REPLAN_S = 5.0  # at most this often
 TURN_RAD = 0.7  # a bend of more than ~40 degrees is a turn to say
 TURN_SPAN_M = 2.5  # measured over this much of the path each side of the bend
+STUB_M = 1.0  # a last bend with less than this to the leg's end is not said
 SIMPLIFY_M = 0.2  # the drawn route keeps within this of the planned path
 
 # kind in destinations.yaml -> the icon the page draws; places of other kinds are not shown
@@ -201,10 +202,42 @@ def _r(v: float) -> float:
     return round(float(v), 2)
 
 
+def _thin(cells: list) -> list:
+    """A grid path (0.1 m cells) to every third cell and its end: what game.pursue follows."""
+    out = [tuple(p) for p in cells[::3]]
+    return out + [tuple(cells[-1])] if out[-1] != tuple(cells[-1]) else out
+
+
+def leg_path(plan, level: int, nodes: list) -> tuple[list, list, bool]:
+    """The path of a drive leg through its graph nodes [(x, y)]: (dense, follow, planned). The
+    whole leg in one search first; when that finds nothing (plan_path searches only 12 m round the
+    two ends), hop by hop from node to node, joined; a hop the planner cannot do is a straight
+    line, and then planned is False. dense: for drawing; follow: what the autopilot follows, grid
+    pieces thinned to every third cell, every node kept."""
+    whole = plan(level, nodes[0], nodes[-1])
+    if whole:
+        return [tuple(p) for p in whole], _thin(whole), True
+    dense, follow, planned = [nodes[0]], [nodes[0]], True
+    for a, b in zip(nodes, nodes[1:], strict=False):
+        if math.dist(a, b) < 1e-6:
+            continue
+        piece = plan(level, a, b)
+        if piece:
+            dense += [tuple(p) for p in piece[1:]]
+            follow += _thin(piece)[1:]
+        else:
+            planned = False
+        for path in (dense, follow):  # every node kept, the corners too
+            if path[-1] != tuple(b):
+                path.append(tuple(b))
+    return dense, follow, planned
+
+
 def route_from_legs(legs: list[Leg], plan, here: tuple | None = None, levels=None) -> list[dict]:
     """The page's route from floor_graph legs. plan(level, (x, y), (x, y)) -> [(x, y)] the path
-    on a level's map ([] if none: then the legs' own nodes, straight from one to the next). here:
-    the chair (x, y), the first drive leg's start. levels: level -> {"name"} for the labels."""
+    on a level's map, [] if none (leg_path). here: the chair (x, y), the first drive leg's start.
+    levels: level -> {"name"} for the labels. A drive leg says "planned": False when a piece of it
+    is only a straight line between graph nodes (the autopilot does not drive such a leg)."""
 
     def floor(k):
         return levels[k]["name"] if levels and k in levels else f"level {k}"
@@ -215,12 +248,12 @@ def route_from_legs(legs: list[Leg], plan, here: tuple | None = None, levels=Non
         if leg.kind == "drive":
             start = here if (i == 0 and here is not None) else (leg.start.x, leg.start.y)
             nodes = [tuple(start)] + [(n.x, n.y) for n in leg.nodes]
-            dense = plan(leg.level, tuple(start), (goal.x, goal.y)) or nodes
+            dense, follow, planned = leg_path(plan, leg.level, nodes)
             pts = simplify(dense)
             to = _node_label(goal, floor)
             out.append({"kind": "drive", "level": leg.level, "to_level": leg.level,
                         "pts": [[_r(a), _r(b)] for a, b in pts], "dist_m": round(length(pts), 1),
-                        "to": to, "_dense": [tuple(p) for p in dense]})  # fmt: skip
+                        "to": to, "planned": planned, "_follow": follow})  # fmt: skip
         else:
             a = leg.nodes[0]
             out.append({"kind": leg.kind, "level": leg.level, "to_level": leg.to_level,
@@ -343,6 +376,8 @@ def next_hint(route: list[dict], i: int, rest: list, heading: float | None = Non
     run = 0.0
     for j in range(1, len(pts) - 1):
         run += math.dist(pts[j - 1], pts[j])
+        if j == len(pts) - 2 and math.dist(pts[j], pts[-1]) < STUB_M:
+            continue  # a nudge onto the goal at the leg's end is no turn
         # the way in and the way out over TURN_SPAN_M each side: a sidestep round a bin is no turn
         turn = _wrap(
             _bearing(pts[j], _along(pts, j, TURN_SPAN_M))
@@ -417,8 +452,18 @@ def _init(grids, ginfo) -> None:
     _GRIDS.update(grids=grids, ginfo=ginfo)
 
 
+WIDE_M = 45.0  # a search game.plan_path's 12 m window misses: again this far round, on 0.2 m cells
+
+
+def plan_on(grid, info: dict, a: tuple, b: tuple) -> list:
+    """game.plan_path, and when its 12 m window round the two ends finds nothing (a way round a
+    building, the graph's straight join from the chair to a lift or to the goal), once more within
+    WIDE_M on 0.2 m cells (a few seconds at most on floor 1's map). [] if neither finds a way."""
+    return g.plan_path(grid, info, a, b) or g.plan_path(grid, info, a, b, 0.2, WIDE_M)
+
+
 def _plan(level: int, a: tuple, b: tuple) -> list:
-    return g.plan_path(_GRIDS["grids"][level], _GRIDS["ginfo"][level], a, b)
+    return plan_on(_GRIDS["grids"][level], _GRIDS["ginfo"][level], a, b)
 
 
 class Planner:
@@ -612,7 +657,9 @@ class Navigator:
 
     def command(self, level: int, x: float, y: float, heading: float):
         """The autopilot's (m/s, rad/s), or None: off, or not on a drive leg of this level (the
-        lift and the stairs are go_to's on the SAHARA stack; here the chair waits at them)."""
+        lift and the stairs are go_to's on the SAHARA stack; here the chair waits at them). A leg
+        the planner did not plan all through (straight lines between graph nodes) is not driven:
+        the autopilot turns off and says so."""
         with self.lock:
             if not self.auto or not self.route or self.state != "driving":
                 return None
@@ -622,9 +669,17 @@ class Navigator:
             leg = self.route[i]
             if leg["kind"] != "drive":
                 return 0.0, 0.0
-            if self.path_leg != i:
-                dense = leg.get("_dense") or leg["pts"]
-                self.path, self.path_leg = dense[::3] + dense[-1:], i
+            if not leg.get("planned", True):
+                self.auto = False
+                unplanned = True
+            else:
+                unplanned = False
+                if self.path_leg != i:
+                    self.path, self.path_leg = list(leg.get("_follow") or leg["pts"]), i
+        if unplanned:
+            self.note("No planned path for the autopilot on this floor: drive it with the keys")
+            return 0.0, 0.0
+        with self.lock:
             v, w, self.path = g.pursue(self.path, (x, y, heading))
             if not self.path:
                 self.path = [tuple(leg["pts"][-1])]
