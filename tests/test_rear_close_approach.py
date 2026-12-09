@@ -258,3 +258,11 @@ def test_only_on_wheels_level_and_not_changing():
     core.mode_changed_at = -100.0
     core.mode = Mode.TRACKS
     assert not core._close_level()
+
+
+def test_ring_face_holds_on_the_logged_east_wall():
+    """Gazebo, campus5 half landing, 9 Dec: the east wall behind, the rear ring's cones (right,
+    middle, left) read these; at a 0.1 rad tolerance every other scan lost the face."""
+    for echoes in ([1.359, 1.312, 1.389], [1.367, 1.305, 1.388], [1.354, 1.31, 1.393]):
+        face = px.ring_face(echoes, FACE)
+        assert face is not None and face.width_m >= LIMITS.static_surface_m, echoes

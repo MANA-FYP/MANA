@@ -155,9 +155,12 @@ def ring_read(
 
 
 # ring_face: the side cones' echoes may say the face's angle to the ring two ways no more apart
-# than this (range noise 0.01 m moves it about 0.04 rad at 1 m), and the face is taken only
-# this near square to the ring (a chair backing square onto a wall)
-FACE_TOL_RAD = 0.1
+# than this, and the face is taken only this near square to the ring (a chair backing square
+# onto a wall). Range noise of 0.01 m moves each about 0.03 rad at 1.3 m, and Gazebo's fan
+# samples every 0.05 rad, so a cone's nearest sample may miss its inner edge by one step: in
+# Gazebo the campus5 east wall 1.31 m behind read 1.36 and 1.39 m in the side cones, 0.1 rad
+# apart, and at 0.1 the ring lost the face every other scan (9 Dec)
+FACE_TOL_RAD = 0.2
 FACE_SQUARE_RAD = 0.2
 
 
