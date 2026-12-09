@@ -395,6 +395,9 @@ class Limits:
     # began before the device is pitched on them (_short_of_the_flight); a device whose front
     # (front_tracks_m) reaches well past its tracks tips onto the flight later (SAHARA: 1.0)
     down_over_m: float = 0.3
+    # and only this long after the yes: the tracks coming down (switch_s) and the last metre to
+    # the edge. Standing blind, the yes is not kept for good (review of #417)
+    down_hold_s: float = 10.0
     # a step down no taller than this is a flight's riser (as the 3D camera's reader has it): only
     # stairs down with such a step are the flight a yes was for (review of #318)
     riser_max_m: float = 0.25
@@ -704,7 +707,8 @@ class DecisionCore:
         self.down_start_m = 0.0  # where they begin, along the way the device has travelled
         self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
         self.down_yes_m = 0.0  # and how far the device had travelled then
-        self.down_yes_odo: float | None = None  # and its odometer then (_short_of_the_flight)
+        # and then: when, odometry's path, heading and gaps (_short_of_the_flight)
+        self.down_yes_odo: tuple[float, float, float, int] | None = None
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -1044,7 +1048,10 @@ class DecisionCore:
             self.down_ok = True  # also just after the question, which one reading can end
             self.down_flight_m = self.down_start_m
             self.down_yes_m = self.travelled_m
-            self.down_yes_odo = self.close.odometer(self.now)
+            path = self.close.path_m(self.now)
+            self.down_yes_odo = (
+                None if path is None else (self.now, path, self.close.heading, self.close.gaps)
+            )
         elif command in (Command.SPEED_UP, Command.SLOW_DOWN):
             self.automatic = False
             step = SPEED_STEP if command == Command.SPEED_UP else -SPEED_STEP
@@ -1323,27 +1330,31 @@ class DecisionCore:
 
     def _short_of_the_flight(self) -> bool:
         """After the yes, on the tracks (decided), the front not yet down_over_m past where those
-        stairs began (down_flight_m), along the way the device has travelled, and the 3D camera
-        blind: they are still there, though out of its sight. SAHARA leans back 46 degrees on its
-        tracks on level ground: its 3D camera, 0.6 rad down on the wheels, then looks 0.2 rad up
-        and sees no ground for the last metre to the top edge; the yes lapsed 1.5 s after the
-        tracks came down, MANA asked again, and the chair stood at the top for good (Gazebo,
-        campus5, 9 Dec). The way gone is by odometry where there is some (net, along the way the
-        device looks), else the speeds allowed: the yes never carries further than the flight.
-        Only while the 3D camera sees no ground at all: level ground or a drop where the stairs
-        were seen still ends the yes (#173 review)."""
-        # the way gone since the yes: by odometry where there is some (the speed allowed counts
-        # on while the chair stands with its tracks coming down: 1.4 m in Gazebo for 0.7 m gone)
-        odo = self.close.odometer(self.now)
-        gone = self.travelled_m - self.down_yes_m
-        if odo is not None and self.down_yes_odo is not None:
-            gone = abs(odo - self.down_yes_odo)
+        stairs began (down_flight_m), and the 3D camera blind: they are still there, though out of
+        its sight. SAHARA leans back 46 degrees on its tracks on level ground: its 3D camera, 0.6
+        rad down on the wheels, then looks 0.2 rad up and sees no ground for the last metre to the
+        top edge; the yes lapsed 1.5 s after the tracks came down, MANA asked again, and the chair
+        stood at the top for good (Gazebo, campus5, 9 Dec). Only as D20 trusts the way gone
+        (_seen_left_m): by odometry, unbroken since the yes (no gap), not turned more than
+        BLIND_TURN_RAD since (the flight is no longer ahead), the path counted whichever way it
+        went, and within down_hold_s of the yes. Without odometry it is not kept. Only while the
+        3D camera sees no ground at all: level ground or a drop where the stairs were seen still
+        ends the yes (#173 review)."""
+        close, yes = self.close, self.down_yes_odo
+        path = close.path_m(self.now)
+        if yes is None or path is None:
+            return False
+        at, path_then, heading, gaps = yes
         ahead = self.down_flight_m - self.down_yes_m  # where they began, from the yes's place
         return (
             self.decision.mode == Mode.TRACKS
             and not any(r.source == Source.DEPTH_CAMERA for r in self._grounds())
+            and close.gaps == gaps
+            and abs(close.heading - heading) <= BLIND_TURN_RAD
+            and self.now - at <= self.limits.down_hold_s
             and math.isfinite(ahead)
-            and gone + self.mount.front_m(Mode.TRACKS, False) <= ahead + self.limits.down_over_m
+            and path - path_then + self.mount.front_m(Mode.TRACKS, False)
+            <= ahead + self.limits.down_over_m
         )
 
     def _still_down(self) -> bool:
@@ -2319,6 +2330,7 @@ class CloseApproach:
         self.sign = 1.0  # the way looked at, in odometry's forward: -1 behind (two_way)
         self.odo: tuple[float, float, float] | None = None  # stamp, odometer, speed
         self.heading = 0.0  # from odometry's turn rate
+        self.path = 0.0  # the way gone either way, by odometry (DecisionCore._short_of_the_flight)
         self.gaps = 0  # breaks in the odometer: a gap or the clock gone back (DecisionCore._blind)
         self.seen: dict[Source, list[_Seen]] = {}  # each 3D sensor's last APPROACH_WINDOW_S
         self.start: dict[Source, float] = {}  # where each sensor's track began, from the front
@@ -2356,6 +2368,7 @@ class CloseApproach:
         else:
             self.odo = (stamp, old[1] + old[2] * (stamp - old[0]), speed_mps)
             self.heading += self._turn * (stamp - old[0])
+            self.path += abs(old[2]) * (stamp - old[0])
         self._turn = turn_rad_s
 
     def odometer(self, stamp: float) -> float | None:
@@ -2364,6 +2377,12 @@ class CloseApproach:
         if self.odo is None or not abs(stamp - self.odo[0]) <= self.lim.max_age_s:
             return None
         return self.sign * (self.odo[1] + self.odo[2] * (stamp - self.odo[0]))
+
+    def path_m(self, stamp: float) -> float | None:
+        """How far the device has gone either way, at stamp; None without fresh odometry."""
+        if self.odometer(stamp) is None:
+            return None
+        return self.path + abs(self.odo[2]) * abs(stamp - self.odo[0])
 
     def speed_mps(self, now: float) -> float:
         """The measured speed, either way; inf without fresh odometry."""

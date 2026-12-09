@@ -1210,47 +1210,119 @@ def test_the_yes_holds_while_the_device_is_still_pitched_on_the_flight():
     assert d.mode == Mode.TRACKS
 
 
+BLIND = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
+
+
+def yes_on_tracks_blind(ahead_m=1.0):
+    """The yes to stairs down ahead_m ahead, odometry on, the tracks down."""
+    c = core(*stairs_down(ahead_m))
+    c.on_odometry(NOW, 0.0)
+    c.on_command(Command.YES, 0.9)
+    c.on_odometry(NOW + 0.1, 0.0)
+    assert fed(c, stairs_down(ahead_m), NOW + 0.1).mode == Mode.TRACKS
+    return c
+
+
+def blind_for(c, start, seconds, speed=0.0, turn=0.0, motion=0.0):
+    """Ticks of 0.1 s with the 3D camera blind and odometry at speed and turn."""
+    d = None
+    for i in range(1, round(seconds * 10) + 1):
+        t = start + i / 10
+        c.on_odometry(t, speed, turn)
+        d = fed(c, BLIND, t, motion=motion)
+    return d
+
+
 def test_the_yes_holds_level_on_the_tracks_short_of_the_flight_with_the_3d_camera_blind():
     """Gazebo, campus5 flight B, 9 Dec: after the yes SAHARA's tracks came down 1 m before the top
     edge; leaning back 46 degrees on them its 3D camera looks 0.2 rad up and sees no ground, and
     1.5 s on the yes lapsed and MANA asked again, the chair level at the top for good. Short of
     where the flight began, the camera blind, the yes holds; level ground seen there ends it."""
-    c = core(*stairs_down(1.0))
-    c.on_command(Command.YES, 0.9)
-    assert fed(c, stairs_down(1.0), NOW + 0.1).mode == Mode.TRACKS
-    blind = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
-    for i in range(1, 31):  # 3 s, twice down_forget_s, nothing seen of the ground
-        d = fed(c, blind, NOW + 0.1 + i / 10)
+    c = yes_on_tracks_blind()
+    for i in range(1, 31):  # 3 s, twice down_forget_s, nothing seen of the ground, standing
+        c.on_odometry(NOW + 0.1 + i / 10, 0.0)
+        d = fed(c, BLIND, NOW + 0.1 + i / 10)
         assert d.reason != ASK_DOWN and d.mode == Mode.TRACKS and c.down_ok, i
     flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
     for i in range(1, 31):
+        c.on_odometry(NOW + 3.1 + i / 10, 0.0)
         fed(c, flat, NOW + 3.1 + i / 10)
     assert not c.down_ok  # the camera reads level ground where the stairs were: gone
 
 
 def test_with_the_3d_camera_blind_the_yes_still_lapses_past_the_flight():
-    c = core(*stairs_down(1.0))
-    c.on_command(Command.YES, 0.9)
-    fed(c, stairs_down(1.0), NOW + 0.1)
-    c.travelled_m += 5.0  # the way gone since takes the front far past where they began
-    blind = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
-    for i in range(1, 31):
-        fed(c, blind, NOW + 0.1 + i / 10)
+    c = yes_on_tracks_blind()
+    blind_for(c, NOW + 0.1, 5.0, speed=0.3)  # 1.5 m on, the front far past where they began
     assert not c.down_ok
 
 
 def test_with_the_3d_camera_blind_odometry_measures_the_way_to_the_flight():
-    """By odometry where there is some: standing while the tracks come down is no way gone."""
+    """By odometry: standing while the tracks come down is no way gone."""
+    c = yes_on_tracks_blind()
+    c.travelled_m += 5.0  # the speeds allowed would have it far past
+    blind_for(c, NOW + 0.1, 3.0)  # it stands
+    assert c.down_ok
+
+
+def test_with_the_3d_camera_blind_and_no_odometry_the_yes_is_not_kept():
+    """Without odometry neither the way gone nor a turn is known (review of #417)."""
     c = core(*stairs_down(1.0))
-    c.on_odometry(NOW, 0.0)
     c.on_command(Command.YES, 0.9)
     fed(c, stairs_down(1.0), NOW + 0.1)
-    c.travelled_m += 5.0  # the speeds allowed would have it far past
-    blind = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
     for i in range(1, 31):
-        c.on_odometry(NOW + 0.1 + i / 10, 0.0)  # it stands
-        fed(c, blind, NOW + 0.1 + i / 10)
+        fed(c, BLIND, NOW + 0.1 + i / 10)
+    assert not c.down_ok
+
+
+def test_with_the_3d_camera_blind_a_turn_after_the_yes_ends_it():
+    """Review of #417: after the yes, a turn of 90 degrees at the top and 1 m along the edge, the
+    camera blind, kept the yes and D20 could not stop the chair. A turn of BLIND_TURN_RAD or more
+    since the yes and the flight is no longer ahead."""
+    c = yes_on_tracks_blind()
+    blind_for(c, NOW + 0.1, 1.0, turn=0.5)  # 0.5 rad on the spot
+    assert not c._short_of_the_flight()
+    blind_for(c, NOW + 1.1, 1.0)  # and past down_forget_s since the flight was seen
+    assert not c.down_ok
+    assert blind_for(c, NOW + 2.1, 1.0, speed=0.3).stop  # along the edge, blind: D20 stops it
+
+
+def test_with_the_3d_camera_blind_back_and_forth_counts_as_path():
+    """Back 1.5 m and forward 1.5 m is 3 m gone, not none (review of #417)."""
+    c = yes_on_tracks_blind()
+    d = blind_for(c, NOW + 0.1, 5.0, speed=-0.3)
+    d = blind_for(c, NOW + 5.1, 5.0, speed=0.3)
+    assert not c.down_ok
+    assert d.stop
+
+
+def test_with_the_3d_camera_blind_an_odometry_gap_ends_it():
+    """A gap in odometry, the way gone in it not known (review of #417)."""
+    c = yes_on_tracks_blind()
+    blind_for(c, NOW + 0.1, 0.5)
+    c.on_odometry(NOW + 0.6 + 2.0, 0.0)  # 2 s with no odometry
+    blind_for(c, NOW + 2.6, 2.0)
+    assert not c.down_ok
+
+
+def test_with_the_3d_camera_blind_the_yes_is_not_kept_for_good():
+    """Standing blind, the yes lapses down_hold_s after it was given (review of #417)."""
+    c = yes_on_tracks_blind()
+    blind_for(c, NOW + 0.1, LIM.down_hold_s - 1.0)
     assert c.down_ok
+    blind_for(c, NOW + LIM.down_hold_s - 0.9, 2.0)
+    assert not c.down_ok
+
+
+@pytest.mark.parametrize("pitch", [0.08, 0.12], ids=["1-in-12-ramp", "1-in-8-kerb-ramp"])
+def test_with_the_3d_camera_blind_on_a_ramp_the_short_of_the_flight_hold_ends(pitch):
+    """With #418 a ramp's pitch alone no longer keeps the yes; this hold must not stand in for it:
+    it ends past the flight and after down_hold_s, pitched or not (review of #417)."""
+    c = yes_on_tracks_blind()
+    blind_for(c, NOW + 0.1, LIM.down_hold_s + 1.0, motion=pitch)
+    assert not c._short_of_the_flight()
+    c = yes_on_tracks_blind()
+    blind_for(c, NOW + 0.1, 5.0, speed=0.3, motion=pitch)
+    assert not c._short_of_the_flight()
 
 
 def test_after_the_yes_the_floor_at_the_foot_of_the_stairs_is_not_a_drop():

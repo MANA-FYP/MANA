@@ -38,4 +38,7 @@ mana_core:
     # weight is over the edge (Gazebo, campus5 flight B, 9 Dec: the yes lapsed with the body 0.4 m
     # over the edge and the chair level, and MANA asked again there)
     down_over_m: 1.0
+    # from the yes to tipping over the edge took 20 s (approach at 0.1 m/s, the arms coming down;
+    # Gazebo, campus5 flight B, 9 Dec): twice that, then the yes lapses with the camera blind
+    down_hold_s: 40.0
     lidar_min_m: 0.3  # the lidar's minimum range (sahara_sensors.urdf.xacro)
