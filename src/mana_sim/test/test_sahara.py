@@ -582,6 +582,41 @@ def test_at_the_stairs_down_edge_on_wheels_it_does_not_turn_on_the_spot():
     assert got == (0.0, 0.5)
 
 
+def test_a_new_start_ends_the_edge_turn_hold_and_an_edge_brings_it_back():
+    """Gazebo, 9 Dec (c2: the edge run, then a start at the crossing, then the lobby): the host
+    kept the stairs-down edge's turn hold across the game's new starts, and in the lobby no turn
+    on the spot went through for 95 s until the chair had backed 0.8 m."""
+    host = sahara.SaharaHost()
+    ask = request(stop=True, behind=False, reason=ASK_DOWN)
+    assert host.drive(ask, 10.0, 10.0, sahara.DRIVE, 0.0, (0.0, 0.5), 10.0, 0.0, 0.0) == (0.0, 0.0)
+    ahead = request(stop=True, behind=False, reason="Obstacle ahead, stopping")
+    # elsewhere, no new start: still held
+    got = host.drive(ahead, 20.0, 20.0, sahara.DRIVE, 0.0, (0.0, 0.5), 20.0, 0.0, 0.0)
+    assert got == (0.0, 0.0)
+    # the game's new start: a stop lets the turn on the spot through again
+    host.new_start()
+    got = host.drive(ahead, 30.0, 30.0, sahara.DRIVE, 0.0, (0.0, 0.5), 30.0, 0.0, 0.0)
+    assert got == (0.0, 0.5)
+    # a new start at an edge: the core's next ask holds the turn again
+    host.new_start()
+    got = host.drive(ask, 40.0, 40.0, sahara.DRIVE, 0.0, (0.0, 0.5), 40.0, 0.0, 0.0)
+    assert got == (0.0, 0.0)
+    # and the hold ends only by backing away, as before
+    got = host.drive(ahead, 40.1, 40.1, sahara.DRIVE, 0.0, (0.0, 0.5), 40.1, 0.0, 0.0)
+    assert got == (0.0, 0.0)
+
+
+def test_a_new_start_keeps_the_arms_and_the_mode():
+    """The arms are where they are: a start on the tracks stays on the tracks until told."""
+    host = sahara.SaharaHost()
+    up = request(Mode.TRACKS, limit=0.3, reason=UP)
+    drive(host, up, now=10.0, chair=sahara.STAIR, share=1.0)
+    there, mode = host.there, host.mode
+    host.new_start()
+    assert (host.there, host.mode) == (there, mode) == (sahara.STAIR, Mode.TRACKS)
+    assert not (host.down or host.edge or host.climbing or host.descended)
+
+
 def test_on_a_flight_after_a_climb_it_does_not_go_down_without_the_yes():
     """#394 review: on the tracks after a climb (nose down: the front faces down the flight), a
     request with no stop decided for forward took it front first down the flight at 0.15 m/s."""

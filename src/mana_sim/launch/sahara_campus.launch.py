@@ -530,6 +530,7 @@ def mana_nodes(
             ("cmd_vel", f"{pre}/sahara/gate_cmd"),
             ("sahara/cmd_vel", f"{pre}/sahara/cmd_vel"),
             ("sahara/mode", f"{pre}/sahara/mode"),
+            ("reset_flight", f"{pre}/sahara/reset_flight"),  # the game's new start, as the gate's
         ],
     )
     s = config["sensors"]
