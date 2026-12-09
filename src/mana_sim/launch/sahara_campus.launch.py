@@ -316,6 +316,7 @@ def proximity(config: dict, pre: str) -> Node:
             ("ground", "/ground"),
             ("obstacle", "/obstacle"),
             ("scan", "/scan"),
+            ("odom", "/sahara/odom"),  # the ring's near echoes: the chair's travel and heading
             *((f"{n}/scan", f"/{n}/scan") for n in EXTRAS),
         ],
     )

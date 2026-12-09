@@ -1,0 +1,23 @@
+g4's scenario suite (tools/scenarios), the SAHARA campus stack in Gazebo on the lab PC, 9 Dec, one
+run each, rtf 0.16 to 0.33 (lab load ~35). Per case: run.log (events), result.json (the score),
+trace.jsonl.gz (10 Hz: pose, flight phase, the core's reason and stop, reports by source), summary.txt.
+report.md: tools/scenarios/report.py over the folder (the report.py of that build).
+
+smoke      0800528-era runner: box (time limit, end radius then 0.5 m), kerb_edge_no_depth (new sensors)
+pri        priority subset, new sensors on: kerb_edge, stairwell_top, glass_night, person_steps_in,
+           stairs_up (held by the gate's STAIR_REAR, fixed since by #413/g6)
+noextras   new sensors off: kerb_edge_no_depth, glass_night, stairs_up
+rev        db340b6 (7-beam cliff line), old runner: kerb_edge_no_depth, glass_pane_night
+revoff     the same, new sensors off
+rev2       db340b6 with the runner's checks (held reason, moved, pkill rc, no 3D camera after):
+           kerb_edge_no_depth, new sensors on
+rev2off    the same, new sensors off
+maskon     g4-glass-mask (glass mask on every 3D camera and lidar): glass_pane_night, new sensors on
+maskoff    the same, new sensors off
+
+probe      probe.sdf/py/sh: a masked and an unmasked depth_camera, a masked rgbd_camera and a masked
+           gpu_lidar facing a glass pane (visibility_flags 2) at 2 m and a wall at 4.9 m. Gazebo 8.15
+           (gz sim --versions 8.15.0), mana-sim-b15g image, CPU rendering. Result (transparency 0.65,
+           and the same with 1.0):
+           PROBE {'depth_with_mask': 1.99, 'depth_no_mask': 1.99, 'rgbd_depth_with_mask': 1.99,
+                  'lidar_with_mask': 4.9} (glass at 2 m, wall at 4.9 m)
