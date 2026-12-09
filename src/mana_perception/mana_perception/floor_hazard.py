@@ -21,7 +21,9 @@ How it works:
    at 1.15 m and 4.2 cm at 2 m) and the spread measured in the frame itself (how far points stray
    from the floor on their sides), so a noisier sensor or floor raises the threshold by itself.
 5. A 10 cm cell of the corridor with min_points bumps or more is hit; cells beside anything taller
-   than max_height_m (a wall's foot, a person's feet) are structure.py's, not this module's. The
+   than max_height_m above the floor of the path (a wall's foot, a person's feet) are
+   structure.py's, not this module's. That floor follows a ramp (_floor_line), so on a ramp up
+   a low thing is not taken for a tall one because the floor under it is higher. The
    nearest hit is the hazard, with its bearing so the guidance can pick a side.
 6. Persist: a hazard is reported once seen in need of the last frames frames, each within gap_m
    of the one before, so a single noisy frame never stops the device.
@@ -62,6 +64,9 @@ class Settings:
     noise_per_m2: float = 0.0035  # the sensor's depth noise: sigma = this x range squared
     k_sigma: float = 3.0
     max_height_m: float = 0.15  # taller things are structure.py's: a step, a platform, a wall
+    # the steepest the floor ahead is taken to rise from the floor under the camera, when telling
+    # what is too tall: 1:6, steeper than any ramp a wheelchair route has (ADA 405.2 allows 1:12)
+    floor_rise: float = 1 / 6
     block_m: float = 0.1  # the cells counted for a hit
     min_points: int = 3
 
@@ -106,6 +111,39 @@ def _sides(top: np.ndarray, st: Settings, along: bool) -> np.ndarray:
                 side = np.fmax(side, np.where(n >= st.min_side, _box_sum(sums, *w) / n, np.nan))
         out.append(side)
     return np.maximum(out[0], out[1])  # NaN when either side is NaN
+
+
+def _floor_line(i, j, height, rows: int, cols: int, st: Settings) -> np.ndarray:
+    """The floor's height at each row of cells along the path, to tell what is too tall to be a
+    low thing: in each row the low quarter of its cells' highest points, the median of that over
+    far_m before and after the row, then the lowest of the medians over far_m before it, at most
+    a floor_rise ramp from the floor under the camera. A ramp keeps its shape in a median; a cable
+    or a bottle lying across the path fills a few rows of the window only, so it is not taken for
+    the floor. 0 where no row near is seen."""
+    top = np.full((rows, cols), -np.inf)
+    np.maximum.at(top, (i, j), height)
+    top[np.isinf(top)] = np.nan
+    seen = np.isfinite(top).sum(1) >= st.min_side
+    row = np.full(rows, np.nan)
+    if seen.any():
+        row[seen] = np.nanpercentile(top[seen], 25, axis=1)
+    n = round(st.far_m / st.cell_m)
+    line = np.full(rows, np.nan)
+    for r in range(rows):
+        w = row[max(0, r - n) : r + n + 1]
+        if np.isfinite(w).any():
+            line[r] = np.nanmedian(w)
+    # the lowest of it over far_m before the row: a riser stands above the tread before it, so
+    # stairs stay tall, while a ramp's floor is under-read by its slope over far_m only
+    out = np.zeros(rows)
+    for r in range(rows):
+        w = line[max(0, r - n) : r + 1]
+        if np.isfinite(w).any():
+            out[r] = np.nanmin(w)
+    # and never above a floor_rise ramp from the floor under the camera: rows filled by a riser
+    # or a wall from the first row on have no floor before them to fall back to
+    ahead = st.min_range_m + (np.arange(rows) + 0.5) * st.cell_m
+    return np.minimum(out, st.floor_rise * ahead)
 
 
 def find(
@@ -193,9 +231,12 @@ def hits(
     cols = math.ceil(2 * wide / st.cell_m)
     i = np.clip(((ahead - st.min_range_m) / st.cell_m).astype(int), 0, rows - 1)
     j = np.clip(((left + wide) / st.cell_m).astype(int), 0, cols - 1)
+    # tall is measured from the floor of the path, not from the level of the floor under the
+    # camera: on a ramp up the floor ahead is higher, and a low thing there would read tall
+    above = height - _floor_line(i, j, height, rows, cols, st)[i]
     tall = np.zeros((rows, cols), bool)
-    tall[i[height > st.max_height_m], j[height > st.max_height_m]] = True
-    low = height <= st.max_height_m
+    tall[i[above > st.max_height_m], j[above > st.max_height_m]] = True
+    low = above <= st.max_height_m
     i, j, ahead, left, height = i[low], j[low], ahead[low], left[low], height[low]
     if height.size == 0:
         return none
