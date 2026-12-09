@@ -111,6 +111,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "_latch",
         "_obstacle_seen_at",  # the all-round view's obstacle latch (Mount.surround), with _latch
         "_edge",
+        "_seen_to",  # where the ground its 3D camera last measured ends (D20)
         "_seen_at",
         "_depth_step",
         "_slow_last",
@@ -226,6 +227,8 @@ class TwoWayCore(_TwoWay, DecisionCore):
         # a held edge stays as far off as it was when left: the device has only gone away from it
         gone = self.travelled_m - left
         self._edge = {name: at + gone for name, at in self._edge.items()}
+        # and the end of the ground its 3D camera last measured (D20); by odometry it stays put
+        self._seen_to = (self._seen_to[0] + gone, *self._seen_to[1:])
         self.tracks.clear()  # an obstacle's approach is told from reports made while looking at it
         if self.proprio is not None:
             self.proprio = ProprioDetector()

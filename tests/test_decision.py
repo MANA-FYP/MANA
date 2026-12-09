@@ -1792,8 +1792,10 @@ def test_a_host_with_one_ground_sensor_or_none_set_does_not_wait():
 
 
 def with_depth(*reports, automatic=True):
-    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
-    c.on_ground(ground(DEPTH, Ground.FLAT, age=3.0))  # it was up three seconds ago
+    c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True, top_mps=1.2))
+    # it was up three seconds ago, and measured level ground 3 m on: the chair, which has not
+    # moved since, may still go on slowly (D20)
+    c.on_ground(replace(ground(DEPTH, Ground.FLAT, age=3.0), seen_to_m=3.0))
     if not automatic:
         c.on_command(Command.MANUAL, 1.0)
     for r in reports:
@@ -1826,13 +1828,14 @@ def test_in_manual_mode_without_the_3d_camera_the_users_speed_is_capped():
 def test_in_manual_mode_before_the_3d_camera_has_ever_reported_the_users_speed_is_capped():
     # found by tools/verify_tree.py (#303): the camera's level ground alone, the 3D camera not yet
     # up, gave the user's full speed in manual mode; automatic mode waits at the slow speed
+    # since D20 it stops: no ground measured yet by the one sensor that sees a drop
     c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
     c.on_command(Command.MANUAL, 1.0)
     c.on_ground(ground(CAM, Ground.FLAT))
     c.on_motion(level())
     d = c.tick(NOW)
-    assert d.speed_limit == LIM.slow and not d.stop
-    assert d.reason.startswith(WAITING)
+    assert d.speed_limit == 0.0 and d.stop
+    assert d.reason == "Waiting for the ground sensors (1 of 2 up: the camera), stopping"
     c.on_ground(ground(DEPTH, Ground.FLAT))  # both up: the user's speed again
     assert c.tick(NOW).reason == "Manual mode"
 
@@ -2822,12 +2825,14 @@ def test_a_sensor_that_saw_the_drop_and_went_quiet_still_holds_the_stop():
     assert not fed(c, (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT)), NOW + 5.0).stop
 
 
-def test_a_drop_never_seen_with_the_depth_camera_missing_only_slows_down():
+def test_with_the_depth_camera_never_up_the_chair_does_not_drive_forward():
+    # it only slowed down before D20, and in Gazebo (g3, the 3D camera's node out of GPU memory at
+    # start) the chair rolled at the slow speed 0.24 m past a kerb's edge
     c = DecisionCore(mount=Mount(ground_sensors=2, depth_required=True))
     c.on_ground(ground(CAM, Ground.FLAT))
     d = c.tick(NOW)
-    assert not d.stop and d.reason.startswith(WAITING)
-    assert not any(d.stop for d in _silence(c, 0.1, 5.0))
+    assert d.stop and d.reason.startswith(WAITING) and d.reason.endswith("stopping")
+    assert all(d.stop for d in _silence(c, 0.1, 5.0))
 
 
 def test_the_users_stop_and_go_are_unchanged_by_a_held_drop_stop():
