@@ -23,11 +23,13 @@ stop_all() {
 trap stop_all EXIT
 start() { local o=$1; shift; setsid "$@" >"$o" 2>&1 & PIDS+=($!); }
 WEIGHTS=""
-# the stairs classifiers' weights: rgb_mend_s1.pt (src/mana_sim/docs/sahara_mana.md, "Stairs
-# weights"), else the older stairs_plain.pt, which reads flight B from the half landing as level
-for w in rgb_mend_s1.pt stairs_plain.pt; do
-  [ -f /assets/$w ] && { WEIGHTS="stairs_weights:=/assets/$w torch_path:=/venv_sp"; break; }
-done
+# the stairs classifiers: stairs_plain.pt at 2 % or rgb_mend_s2.pt at 10 %
+# (src/mana_sim/docs/sahara_mana.md, "Stairs weights"); stairs_plain.pt alone without the second
+if [ -f /assets/stairs_plain.pt ] && [ -f /assets/rgb_mend_s2.pt ]; then
+  WEIGHTS="stairs_weights:=/assets/stairs_plain.pt@0.02,/assets/rgb_mend_s2.pt@0.10 torch_path:=/venv_sp"
+elif [ -f /assets/stairs_plain.pt ]; then
+  WEIGHTS="stairs_weights:=/assets/stairs_plain.pt torch_path:=/venv_sp"
+fi
 [ -f /weights/yolo26n.pt ] && WEIGHTS="$WEIGHTS detector_weights:=/weights/yolo26n.pt"
 [ -f /assets/glass_seg.pt ] && WEIGHTS="$WEIGHTS glass_weights:=/assets/glass_seg.pt"
 for rep in $(seq 1 "${REPS:-3}"); do

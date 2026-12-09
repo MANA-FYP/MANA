@@ -19,7 +19,7 @@ A dataset that is already on disk is skipped, and a stopped download picks up wh
 | [Speech Commands v2](#speech-commands-v2) | BC-ResNet-8 command words (#46) | CC BY 4.0 | 2.4 GB, 105,829 clips | Automatic |
 | [UrbanSound8K](#urbansound8k) | EfficientAT-mn10 siren and horn detection (#47) | CC BY-NC 4.0 (non-commercial) | 6.0 GB, 8,732 clips | Automatic |
 | [Office Localization](#office-localization-wi-fi-csi) | Wi-Fi sensing: people and their zone from ESP32 CSI (#194) | CC BY 4.0 | About 950 MB, 11 sessions | `tools/wifi_csi.py --fetch` |
-| [Mendeley RGB-D stairs](#mendeley-rgb-d-stairs) | Extra training frames for the stairs segmenter, `rgb_mend_s1.pt` (#296), the stairs weights of the chair's cameras | CC BY 4.0 (Mendeley Data); the upstream paper's licence not checked | About 2,900 frames (48 blocks of 60) | `tools/prep_mendeley_stairs.py` |
+| [Mendeley RGB-D stairs](#mendeley-rgb-d-stairs) | Extra training frames for the stairs segmenter `rgb_mend_s2.pt` (#296), one of the two stairs weights of the chair's cameras | CC BY 4.0 (Mendeley Data); the upstream paper's licence not checked | About 2,900 frames (48 blocks of 60) | `tools/prep_mendeley_stairs.py` |
 
 EfficientAT-mn10 starts from the authors' weights, which are already trained on AudioSet, so we do not download AudioSet. We only test on UrbanSound8K: both models are used as they come, with no fine-tuning (#183), and its licence (CC BY-NC 4.0) keeps it to non-commercial use.
 
@@ -82,7 +82,7 @@ EfficientAT-mn10 starts from the authors' weights, which are already trained on 
 - **Source:** "RGB-D stair dataset", Beihang University, Mendeley Data, DOI [10.17632/6kffmjt7g2.1](https://data.mendeley.com/datasets/6kffmjt7g2/1). It derives from Wang et al., *Stair dataset with depth maps*, 2023.
 - **Licence:** CC BY 4.0 on Mendeley Data; we credit the dataset and its authors here and in the weights' notes (`src/mana_sim/docs/sahara_mana.md`, "Stairs weights"). The licence of the upstream data of Wang et al. has not been checked separately: check it before any release of weights trained on it.
 - **What we use:** the train and val folders' colour images and their stair masks (riser and tread merged into one stairs class), converted by `tools/prep_mendeley_stairs.py` to SANPO's layout under `train/` only. The test folder has no masks and is not used. The frames are close-ups of stairs; they are only ever training data (`train_stair_seg.py --extra-root`), never scored.
-- **Trained on it:** `rgb_mend_s1.pt` (#296, SANPO + Mendeley, colour only), the game's and the scenario suite's stairs weights.
+- **Trained on it:** the `rgb_mend` weights of #296 (SANPO + Mendeley, colour only); `rgb_mend_s2.pt` is one of the two stairs weights of the game and the scenario suite.
 
 ## COCO
 
