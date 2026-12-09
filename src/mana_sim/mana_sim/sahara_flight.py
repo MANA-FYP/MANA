@@ -147,6 +147,9 @@ class Sensed:
     down_ahead: bool = True
     # how far that edge is from the chair's middle (the 3D camera's reading), NaN when not known
     edge_ahead_m: float = math.nan
+    # (left, right): turning half round that way keeps clear of what the all-round view has
+    # (sahara_view.turn_clears); None when not known
+    clears: tuple[bool, bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +201,11 @@ class Flight:
                 # on a landing with the stairs down beside the flight up (campus5, 9 Dec): turned
                 # towards them, the chair faced their edge, where it may not turn, and stood
                 self.side = -s.edge_side
+            if s.clears is not None and s.clears[0] != s.clears[1]:
+                # only one way round keeps clear of a wall (campus5, 9 Dec, g9: at flight A's
+                # top, 8 cm west of its middle, the turn to the right swept a corner to 5 cm off
+                # the stairwell's wall and was held there; the left kept 9 cm)
+                self.side = 1.0 if s.clears[0] else -1.0
         if phase in (CLIMB, DESCEND):
             self.on_flight, self.flat_xy, self.on_steps = False, None, False
 
@@ -314,6 +322,13 @@ class Flight:
         if p == MANUAL:
             # the user drives on the tracks: the way the driver asks (backwards up a flight as
             # the chair climbs), MANA looking that way; wheels again when the core says so
+            if s.request is None:
+                # no fresh request (the gate passes none once the core's is older than its
+                # watchdog): not the core saying wheels. Read as wheels, a late request on a
+                # flight asked for drive mode there and, back again, turned MANA's view
+                # forward (#508): stand, on the tracks, the way the chair was going
+                self.other_since = None
+                return Plan(0.0, 0.0, "stair", self.back, MANUAL)
             if mode != TRACKS:
                 self._go(DRIVE, s)
                 return Plan(fwd, turn, "drive", False, DRIVE)
@@ -331,6 +346,10 @@ class Flight:
 
         if p in (TURN, FACE):
             if not on:
+                # the driver let go: the turn stands, so no headway and no hold to count while
+                # it does (else on going on the turn flipped side at once, and two pauses backed
+                # the chair away, #509)
+                self.turn_at = self.held_since = None
                 away = p == TURN and fwd < -0.03
                 if not away:
                     self.other_since = None
@@ -340,6 +359,9 @@ class Flight:
                     self._go(DRIVE, s)  # the driver backs away, and keeps to it: not this flight
                     return Plan(fwd, turn, "drive", False, DRIVE)
                 return Plan(0.0, 0.0, "drive", False, p)
+            # going on: the driver backing away has to keep to it for flip_s from here, not
+            # from a single tick back long before (#509)
+            self.other_since = None
             if s.now < self.backoff_until:  # held both ways round: back away from it
                 return Plan(-st.back_mps, 0.0, "drive", False, p)
             done, w = self._turned(s)

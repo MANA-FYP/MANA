@@ -199,6 +199,12 @@ def track_speed(tracker, wheels, v_meas, odom_age, max_age, speed_limit, stop, p
     """
     if not (math.isfinite(v_meas) and 0.0 <= odom_age <= max_age):
         tracker.reset()
+        # the rate limit goes on from what is sent here, the host's speed: from the brake
+        # command instead, the first fresh tick cut 1.0 m/s to 0.1 in one tick (#510)
+        sent = max(0.0, wheels) if math.isfinite(wheels) else tracker.brake_cmd
+        tracker.u_prev = sent
+        if isinstance(getattr(tracker, "pid", None), _Base):
+            tracker.pid.u_prev = sent  # the MPC's fallback PID shares that bookkeeping
         return wheels, True
     u = tracker.step(wheels, v_meas, speed_limit, stop, pitch)
     return _clip(u, 0.0, wheels), False

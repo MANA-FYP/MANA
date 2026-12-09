@@ -51,3 +51,21 @@ def test_sahara_s_amcl_base_frame_is_its_turn_centre_on_every_path():
     AMCL that point. Every caller of multifloor.launch.py is a SAHARA one."""
     assert _turn_centres("multifloor.launch.py") == ["0.22"]  # the default
     assert _turn_centres("game.launch.py") == ["0.22"]
+
+
+def test_go_to_turns_about_the_point_amcl_has_for_the_turn_centre():
+    """The turn centre was in two places: AMCL's (turn_centre_x, 0.22) and go_to's own
+    Profile.pivot_m (0.19). go_to_node is given the launch's one value for both."""
+    import ast
+
+    tree = ast.parse((Path(__file__).parents[1] / "launch" / "multifloor.launch.py").read_text())
+    given = [
+        {k.value: v for k, v in zip(d.keys, d.values, strict=True) if isinstance(k, ast.Constant)}
+        for d in ast.walk(tree)
+        if isinstance(d, ast.Dict)
+    ]
+    (go_to,) = [d for d in given if "amcl_base_x_m" in d]
+    names = {k: v.id for k, v in go_to.items() if isinstance(v, ast.Name)}
+    assert names.get("pivot_m") == names.get("amcl_base_x_m") == "centre"
+    node = (Path(__file__).parents[1] / "mana_sim" / "go_to_node.py").read_text()
+    assert 'pivot_m=p("pivot_m", d.pivot_m).value' in node

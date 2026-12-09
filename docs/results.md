@@ -2310,3 +2310,81 @@ odometry where there is one.
 The run logs, scores and tracks are in `runs/g5_blind_kerb/` (`BUILDS.txt` says which core each
 ran). Run again with the final core (the strip check added after review, D20): the same, stopped
 0.59 m short of the edge after 2.06 m (`after_r1`).
+
+## Flight B from the half landing: the stairs weights (9 December 2026)
+
+In the game's stairs climb on campus5 the chair climbs flight A backwards, crosses the half landing
+and stands nose to flight B. There the front 3D camera read STAIRS_UP, but the front RGB stairs
+classifier (`stairs_plain.pt`) read level ground the whole time, so with one sensor the core
+stopped for "Step ahead" and never asked to turn the chair round. Frames from that spot show why:
+the stairwell lamp hangs over flight B's foot and the chair's own headlights light its first
+risers, so the risers are as bright as the treads, and the small U-Net, which finds stairs by
+that banding, marks well under 2 % of the picture. No preprocessing fixed it for that model: on
+the live front frame at flight B, a global contrast stretch, CLAHE, unsharp masking, high-pass,
+illumination flattening, gamma, grey and input sizes of 192 and 384 all stayed at or under 0.01 %,
+and six crops of the frame under 1.5 %.
+
+The `rgb_mend` weights of #296 (LR-ASPP, SANPO and Mendeley's RGB-D stairs, colour only) read
+flight B as stairs, but alone they fail elsewhere: in the game with `rgb_mend_s1.pt` (g7's C' run)
+the front classifier read level ground at a down flight's top edge (111 of 111 reports in the
+edge case, 440 of 440 in manual_down; `stairs_plain.pt` 18 of 18 and 138 of 139 stairs), so the
+stairs-down question never came, and it read the zebra's kerbs as stairs (28 reports on
+auto_cross), which with the 3D camera's curb made "Curb ahead. Turn the chair round". The
+stairs-down question needs the classifier's stairs: the core asks when two sensors confirm a step
+and one of them says stairs down. So the classifiers now run both weights, each against its own
+share of the picture (`stairs_weights:=stairs_plain.pt@0.02,rgb_mend_s2.pt@0.10`; provenance in
+`src/mana_sim/docs/sahara_mana.md`, "Stairs weights"): the frame is stairs when either marks its
+share.
+
+Frames called stairs, with `tools/eval_stairs_sets.py`'s sets and the same rule per model; Gazebo
+frames from the g3 probe (front camera 1.25 m up, 0.3 rad down; rear mount = probe raised 0.35 m;
+"lit" = the chair's headlights on the probe); "flat" means the 3D camera's true depth reads flat or
+a ramp there. Wanted: stairs on the flights and at the top edge, level on flat ground and curb cuts.
+
+| Frames | plain 2 % (before) | s1 2 % | s2 10 % | **plain 2 % or s2 10 %** |
+|---|---|---|---|---|
+| Flat, day (366) | 113 | 15 | 1 | 114 |
+| Flat, night (81) | 4 | 8 | 1 | 5 |
+| Flat, lit (360) | 114 | 27 | 6 | 116 |
+| Flat, rear mount (375) | 101 | 10 | 1 | 102 |
+| Flight A, front, 0.6-1.5 m, unlit / lit (36 / 36) | 26 / 21 | 36 / 35 | 36 / 36 | 36 / 36 |
+| Flight B, front, 0.6-1.2 m, unlit / lit (30 / 30) | 0 / 3 | 29 / 26 | 30 / 30 | 30 / 30 |
+| Flight A / B, rear mount, 0.6-1.5 m (36 / 36) | 20 / 4 | 33 / 35 | 35 / 36 | 35 / 36 |
+| A down flight's top edge, 0-1.6 m, day / lit (25 / 25) | 25 / 25 | 0 / 0 | 0 / 0 | 25 / 25 |
+| Curb cut, day / lit (16 / 16) | 0 / 0 | 0 / 0 | 1 / 2 | 1 / 2 |
+| Kerb down, day (40) | 0 | 18 | 0 | 0 |
+
+`stairs_plain.pt` reads the top edge at 2 to 5 % of the picture, so it stays at 2 %. The curb-cut
+frames the pair calls stairs are the three taken standing on the cut itself (0 m), at 21-36 %;
+from 0.4 m back none is. The pair's false stairs on flat ground are those of `stairs_plain.pt`
+today, plus 1 or 2 per set. The 10 % for `rgb_mend_s2.pt` was chosen on these frames, so they are
+not a held-out test of it. Frames that played no part in choosing it: the game's own camera
+frames, grabbed every 15 s (headlights on) during the Gazebo runs below with `rgb_mend_s1.pt`:
+
+| Where (game frames) | Frames | plain 2 % | s2 10 % | pair |
+|---|---|---|---|---|
+| Front, nose to flight B on the half landing | 3 | 0 | 3 | 3 |
+| Rear, backing to a flight's first riser | 22 | 6 | 20 | 20 |
+| Rear, driving on the landings | 74 | 10 | 1 | 10 |
+| Front, floor 3's landing, by the top edge of the flight just climbed | 57 | 57 | 0 | 57 |
+| Front, half landing, other headings | 14 | 2 | 3 | 4 |
+| Front, on the flight or deploying | 57 | 35 | 4 | 35 |
+
+`rgb_mend_s1.pt` alone called 58 of the 74 rear frames on the landings stairs; `rgb_mend_s2.pt`
+at 10 % called 1. SANPO held-out test walks, stair pixels (#296's runs, 1,324 frames):
+`rgb_mend_s2.pt` IoU 0.572 (precision 0.902, recall 0.609); `stairs_plain.pt` 0.334 on the test
+walks of the earlier fetch (not the same frames).
+
+Gazebo (campus5, the game, both classifiers on the weights named; keys held from the half landing
+nose to flight B, `landing_b` a lab-only start). The runs with `rgb_mend_s1.pt` alone came before
+the pair; the pair's runs are g7's (candidate C''):
+
+| Build | Case | Runs | What happened |
+|---|---|---|---|
+| affbdf4 (#480), `stairs_plain.pt` | flight B, keys, 300 s | 2 | Both: "Step ahead, stopping" all 300 s, phases drive only; front classifier FLAT in 285 of 285 reports each |
+| affbdf4 (#480), `stairs_plain.pt` | stairs up, autopilot | 2 | Both climbed flight A (back to deploy 14.3 s and 9.8 s); neither reached flight B (held on the landing by "Obstacle behind", 1156 s and 879 s) |
+| main + #518 (3d1d8e1), `rgb_mend_s1.pt` | flight B, keys, 300 s | 1 | "Stairs ahead. Turn the chair round"; turn, back, "Stairs behind, changing to tracks", deploy, climb: z 5.85 to 6.32 on flight B when the 300 s ran out |
+| main + #518 (3d1d8e1), `rgb_mend_s1.pt` | flight B, keys, 900 s | 2 | Both passed: turn, back, deploy, climb, top, face; up to z 7.65 (floor 3's landing) in 231.4 s and 216.7 s; no contacts |
+| main + #518 (3d1d8e1), `rgb_mend_s1.pt`, fresh game | stairs up, autopilot, floor 2 to floor 3 | 2 | Climbed to floor 3: 2 of 2. Both flights each time: turn, back, deploy, climb, top, face, then at flight B the same again ("Floor 3. On wheels again", z 7.65). Reached the goal point: 0 of 2. The last hop to (2.0, 13.6) was held about 0.8 m short at floor 3's top edge by "Drop ahead, stopping" (the 3D camera sees the flight just climbed), until the 1209 s limit. That hold is correct MANA behaviour; the go_to fix comes after the panel. No people or things hit |
+| 05571ab + 5963330 (C'', g7), `stairs_plain.pt@0.02,rgb_mend_s2.pt@0.10`, one fresh game | manual_up, person, mana_off, kerb, space, edge, auto_cross, manual_down | 1 each | All 8 passed. edge and manual_down asked "Stairs down ahead. Say yes to go down on tracks" (front classifier stairs in 38 of 38 and 186 of 186 reports there; with `rgb_mend_s1.pt` alone it was level in 111 of 111 and 440 of 440 and they never asked). auto_cross arrived in 191.2 s with no "Curb ahead. Turn the chair round" (7 of 63 classifier reports near the cut said stairs, none confirmed as a step). No people or things hit |
+| 05571ab + 5963330 (C'', g7), the pair, fresh game | stairs up, autopilot | 1 | Climbed to floor 3 (both flights; at flight B: turn at sim 119 s, back 129, deploy 147, climb 150, top 196; on floor 3 on wheels at 223 s). Goal point not reached: held 0.77 m short at the top edge by "Drop ahead" (the go_to hop, as with `rgb_mend_s1.pt`). No people or things hit |

@@ -210,6 +210,17 @@ def test_a_tilt_from_an_imu_gone_quiet_is_not_used():
     assert c.fresh_tilt(None, 11.0) == (None, None)
 
 
+def test_a_tilt_from_before_the_clock_went_back_is_not_used():
+    """#515: after a simulation reset the clock goes back, and a tilt stamped before it had a
+    negative age: it was kept as fresh until the clock passed its stamp again, and a nose-down
+    tilt from the stairs kept the lidar's obstacle checks off all that time."""
+    tilt = (0.5, 0.0, 300.0)
+    for now in (0.5, 60.0, 299.9):
+        assert c.fresh_tilt(tilt, now) == (None, None)
+        assert c.scan_is_level(*c.fresh_tilt(tilt, now), 0.17)
+    assert c.fresh_tilt(tilt, 300.0) == (0.5, 0.0)  # just stamped
+
+
 def test_dead_reckoning_drives_straight_and_turns():
     x, y, yaw = c.dead_reckon(0.0, 0.0, 0.0, 1.0, 0.0, 2.0)
     assert (x, y, yaw) == pytest.approx((2.0, 0.0, 0.0))

@@ -277,3 +277,24 @@ def test_nav2_marks_count_contacts_and_the_end():
     assert not ss.nav2_score(run, hit)[0][1]
     across = ss.RUNS["floor_cable_across"]  # no way round in the corridors: no contact is the mark
     assert [ok for _, ok, _ in ss.nav2_score(across, held)] == [True]
+
+
+def test_a_nan_pose_asks_for_no_turn_and_leaves_nothing_behind():
+    """#511: _clamp(NaN) is -limit, so a NaN yaw asked for a full right turn when told left, a
+    NaN first pose made the origin NaN for good, and a NaN x on the tick a new side was told
+    made the line NaN until the next side."""
+    nan = math.nan
+    s = Sidestep()
+    assert s.turn(LEFT, 0.0, 0.0, 0.0) == TURN_MAX
+    for pose in ((0.0, 0.0, nan), (nan, 0.0, 0.0), (0.0, math.inf, 0.0)):
+        assert s.turn(LEFT, *pose) == 0.0
+    s = Sidestep()
+    assert s.turn(LEFT, nan, nan, nan) == 0.0 and s.origin is None
+    assert s.turn(LEFT, 0.0, 0.0, 0.0) == TURN_MAX
+    s = Sidestep()
+    s.turn(0, 0.0, 0.0, 0.0)
+    assert s.turn(LEFT, nan, 0.0, 0.0) == 0.0
+    assert s.line == 0.0
+    assert s.turn(LEFT, 0.5, 0.0, 0.0) > 0.0  # the side taken from the next good pose
+    assert s.line == pytest.approx(SHIFT_M)
+    assert s.turn(0, 3.0, 0.0, 0.0) > 0.0  # the way clear: onto the line on the left

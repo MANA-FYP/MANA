@@ -87,28 +87,39 @@ class Pretrained(nn.Module):
 
 class StairSegModel:
     """classify(rgb) -> ("stairs" or "level", probability), as ground_classifier.GroundModel
-    says it, from one or more weights files (a pixel is stairs when any model says so)."""
+    says it, from one or more weights files: one mask, a pixel stairs when any model says so;
+    or, with shares, the frame stairs when any one model marks its own share of it."""
 
-    def __init__(self, models, min_share: float = MIN_SHARE, size: int = SIZE):
+    def __init__(self, models, min_share: float = MIN_SHARE, size: int = SIZE, shares=None):
         self.models, self.min_share, self.size = models, min_share, size
+        # each model's own share of the picture that makes a frame stairs (load's path@share):
+        # the frame is stairs when any one model marks that much of it. None: one mask, the most
+        # any model gives each pixel, against min_share
+        self.shares: list[float] | None = shares
         # (height_m, pitch_rad, hfov_rad, max_m) of the camera: only the ground within max_m
         # counts (stair_roi); None: the whole picture, as on the phone
         self.ground_roi: tuple[float, float, float, float] | None = None
 
     @classmethod
     def load(cls, path: str, log=None) -> StairSegModel | None:
-        """path: one weights file, or several separated by commas. None if one cannot be loaded."""
+        """path: one weights file, or several separated by commas, each with its own share as
+        file@share if wanted (for example a.pt@0.02,b.pt@0.10). None if one cannot be loaded."""
         try:
-            models = []
+            models, shares = [], []
             for one in path.split(","):
-                state = torch.load(one.strip(), map_location="cpu")
+                one, _, share = one.strip().partition("@")
+                shares.append(float(share) if share else None)
+                state = torch.load(one, map_location="cpu")
                 if any(k.startswith("net.") for k in state):  # --arch pretrained
                     model = Pretrained(pretrained=False)
                 else:
                     model = UNet(int(state["e1.0.weight"].shape[1]))
                 model.load_state_dict(state)
                 models.append(model.eval())
-            return cls(models)
+            given = any(v is not None for v in shares)
+            return cls(
+                models, shares=[MIN_SHARE if v is None else v for v in shares] if given else None
+            )
         except Exception as e:  # torch, torchvision or the weights missing
             if log:
                 log(f"stairs segmentation not loaded ({path}): {e}")
@@ -121,12 +132,14 @@ class StairSegModel:
 
         small = np.asarray(Image.fromarray(rgb).resize((self.size, self.size)), dtype="float32")
         x = torch.from_numpy((small / 255.0).transpose(2, 0, 1)[None].copy())
+        shares = self.shares or [self.min_share] * len(self.models)
         with torch.inference_mode():
-            probs = [
-                torch.sigmoid(m(x))[0, 0]
-                for m in self.models
+            run = [
+                (torch.sigmoid(m(x))[0, 0], share)
+                for m, share in zip(self.models, shares, strict=True)
                 if not hasattr(m, "e1") or m.e1[0].in_channels == 3
             ]
+        probs = [p for p, _ in run]
         mask = torch.stack(probs).max(0).values.numpy() if probs else np.zeros((1, 1))
         stairs = mask > 0.5
         first = 0
@@ -137,6 +150,13 @@ class StairSegModel:
             first = stair_roi.first_row(*self.ground_roi[:3], w, h, self.ground_roi[3])
             first = int(first * stairs.shape[0] / h)  # in the mask's rows
             stairs[:first] = False
+        if self.shares is not None:  # each model against its own share
+            for p, share in run:
+                own = p.numpy() > 0.5
+                own[:first] = False
+                if own.sum() / own.size >= share:
+                    return "stairs", float(p.numpy()[own].mean())
+            return "level", float(1.0 - mask[first:].mean())
         if stairs.sum() / stairs.size < self.min_share:
             return "level", float(1.0 - mask[first:].mean())
         return "stairs", float(mask[stairs].mean())

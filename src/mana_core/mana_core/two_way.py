@@ -111,6 +111,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "_latch",
         "_obstacle_seen_at",  # the all-round view's obstacle latch (Mount.surround), with _latch
         "_edge",
+        "_edge_by",
         "_seen_to",  # where the ground its 3D camera last measured ends (D20)
         "_seen_at",
         "_depth_step",

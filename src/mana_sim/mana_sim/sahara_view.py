@@ -13,7 +13,7 @@
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from mana_core.decision import PASSING
@@ -273,6 +273,79 @@ def slit(pts: np.ndarray, origins: np.ndarray, floor: np.ndarray | None = None) 
     around = count(holes, i - r, i + r, j - r, j + r)
     keep[np.flatnonzero(low)] = opening & (around == inside)
     return keep
+
+
+TURN_HYST_M = 0.03  # a move held goes again only with this much more room than margin_m
+
+
+def still_held(held: float, speed: float, views: list, turning: bool) -> bool:
+    """Whether a move stays held: held is the way (+1, -1, 0 none) the gate held it last, speed
+    the move asked now (a turn, or a forward speed, in the views' frame). That way stays held
+    until every view (points or None when not fresh, footprint, settings) is fresh and the
+    move's arc keeps margin_m plus TURN_HYST_M from what is in it. Gazebo, campus5, 9 Dec (g9):
+    at flight A's top the gate held the turn round on one tick and let it through on the next,
+    with no fresh view to hold it; the chair crept round to 5 cm off the stairwell's wall."""
+    if not speed or math.copysign(1.0, speed) != held:
+        return False
+    fwd, turn = (0.0, speed) if turning else (speed, 0.0)
+    for xy, fp, st in views:
+        wider = replace(st, margin_m=st.margin_m + TURN_HYST_M)
+        if xy is None or sr.comes_near(xy, fp, fwd, turn, wider):
+            return True
+    return False
+
+
+def gate_hold(fwd: float, turn: float, views: list, edge_forward: bool, held: tuple, way: float):
+    """The SAHARA gate's hold of the flight's plan (fwd, turn, in the travel frame): (fwd, turn,
+    why, held). views: [(solid points, footprint, settings), (edges, the wheels' or tracks'
+    footprint, settings)], points None when not fresh, in the travel frame. edge_forward: an
+    edge holds the forward speed too (sahara_flight.Flight.edge_holds_forward). held: (forward
+    way in the chair's frame, turn way) held last; way: -1 while the travel frame is turned round.
+
+    What would touch something or go over an edge is taken out (surround.hold), and a move held
+    one way stays held that way while a view is stale (still_held): the turn, and the forward
+    speed, which a back-off held at a wall otherwise took through the stale ticks (review of
+    #521)."""
+    plan_fwd, plan_turn = fwd, turn
+    why = ""
+    (xy, fp, st), (low, contact, sst) = views
+    if xy is not None:
+        fwd, turn, why = sr.hold(xy, fp, fwd, turn, st)
+    if low is not None:
+        # an edge beside or behind: no move that brings the wheels or the tracks nearer it
+        f2, t2, why2 = sr.hold(low, contact, fwd, turn, sst)
+        if not edge_forward:
+            f2 = fwd
+        if (f2, t2) != (fwd, turn):
+            fwd, turn, why = f2, t2, why or why2.replace("touch something", "go over an edge")
+    held_fwd, held_turn = held
+    ahead = views if edge_forward else views[:1]  # going down a flight: over its edge on purpose
+    if still_held(held_fwd * way, fwd, ahead, turning=False):
+        fwd, why = 0.0, why or sr.HELD_FORWARD
+    elif fwd and math.copysign(1.0, fwd) * way == held_fwd:
+        held_fwd = 0.0
+    if still_held(held_turn, turn, views, turning=True):
+        turn, why = 0.0, why or sr.HELD_TURN
+    elif turn and math.copysign(1.0, turn) == held_turn:
+        held_turn = 0.0
+    if plan_fwd and not fwd and why:
+        held_fwd = math.copysign(1.0, plan_fwd) * way
+    if plan_turn and not turn and why.startswith("turn held"):
+        held_turn = math.copysign(1.0, plan_turn)
+    return fwd, turn, why, (held_fwd, held_turn)
+
+
+def turn_clears(views: list) -> tuple[bool, bool]:
+    """(left, right): whether turning half round that way on the spot keeps the footprint
+    margin_m from what each view (points, footprint, settings) has; False without a view."""
+    out = []
+    for side in (1.0, -1.0):
+        ok = True
+        for xy, fp, st in views:
+            half = replace(st, horizon_s=math.pi, step_s=0.05)
+            ok &= xy is not None and not sr.comes_near(xy, fp, 0.0, side, half)
+        out.append(ok)
+    return out[0], out[1]
 
 
 CONFIRM_M = 1.0  # a 3D report this near the detector's distance is the same thing
