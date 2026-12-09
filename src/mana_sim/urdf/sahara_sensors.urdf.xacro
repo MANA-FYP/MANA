@@ -10,10 +10,12 @@
   Arguments, besides SAHARA's own sim_mode and controllers:
     mounts    where each sensor sits (config/sahara_mounts.yaml; assumed, not measured)
     sensors   false leaves out the cameras and the lidar
+    mono_rgb  true puts a colour camera in the front 3D camera's place (camera-only mode)
 -->
 <robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="mounts" default="$(find mana_sim)/config/sahara_mounts.yaml" />
   <xacro:arg name="sensors" default="true" />
+  <xacro:arg name="mono_rgb" default="false" />
 
   <xacro:include filename="$(find sahara_description)/urdf/sahara.urdf.xacro" />
 
@@ -73,7 +75,14 @@
 
   <xacro:if value="$(arg sensors)">
     <xacro:mana_camera frame="camera_link" sensor="camera" topic="camera/image_raw" />
-    <xacro:mana_depth frame="depth_link" sensor="depth_camera" topic="depth/image_raw" />
+    <xacro:unless value="$(arg mono_rgb)">
+      <xacro:mana_depth frame="depth_link" sensor="depth_camera" topic="depth/image_raw" />
+    </xacro:unless>
+    <!-- camera-only mode (launch depth:=mono): a colour camera in the front 3D camera's place,
+         its depth from mana_perception mono_depth_node on depth/image -->
+    <xacro:if value="$(arg mono_rgb)">
+      <xacro:mana_camera frame="depth_link" sensor="mono_camera" topic="mono/image_raw" />
+    </xacro:if>
     <xacro:mana_camera frame="rear_camera_link" sensor="rear_camera" topic="rear/camera/image_raw" />
     <xacro:mana_depth frame="rear_depth_link" sensor="rear_depth_camera"
                       topic="rear/depth/image_raw" />
