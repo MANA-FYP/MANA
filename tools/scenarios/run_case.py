@@ -190,6 +190,10 @@ class Run(Node):
         self.lift_state = None
         self.lift = None
         self.level0 = self.campus.level_of(self.sc["pose"][2])
+        # the floor the chair starts on (spawned 0.03 m above it): the plaza is 0.45 m below the
+        # ground floor's level, so a level's height would put things in the air outdoors
+        self.floor_z = self.sc["pose"][2] - 0.03
+        self.gaps = {}  # this tick's gap to each vehicle and each of the case's things
         self.start_gz()
         self.create_timer(0.1, self.tick)
 
@@ -203,7 +207,7 @@ class Run(Node):
 
         self.gz = GzNode()
         self.gzm = {"Boolean": Boolean, "Pose": Pose}
-        floor = self.campus.levels[self.level0]
+        floor = self.floor_z
         items = list(self.sc["spawn"])
         if self.mover:
             m = self.mover
@@ -255,7 +259,7 @@ class Run(Node):
         self.mover_at = (px, py)
         p = self.gzm["Pose"]()
         p.name = m["name"]
-        p.position.x, p.position.y, p.position.z = px, py, self.campus.levels[self.level0]
+        p.position.x, p.position.y, p.position.z = px, py, self.floor_z
         heading = math.atan2(by - ay, bx - ax)
         p.orientation.w, p.orientation.z = math.cos(heading / 2), math.sin(heading / 2)
         self.gz.request(f"/world/{WORLD}/set_pose", p, self.gzm["Pose"], self.gzm["Boolean"], 300)
@@ -468,10 +472,16 @@ class Run(Node):
         else:
             self.cur_gap_t = c.gap_things((x, y, yaw), floor)
         pts = ct.footprint_pts(x, y, yaw)
+        self.gaps = {}
         for name, (vx, vy, vyaw) in self.vehicles.items():
             mv = next(m for m in ct.cw.MOVERS if m.name == name)
             back, front, half = VEHICLES[name]
-            g = box_gap(pts, vx, vy, vyaw - mv.yaw_offset, back, front, half)
+            self.gaps[name] = box_gap(pts, vx, vy, vyaw - mv.yaw_offset, back, front, half)
+        for item in self.sc["spawn"]:
+            b = truth_box(item, self.floor_z)
+            if b is not None and k == self.level0:
+                self.gaps[item["name"]] = box_gap(pts, b[1], b[2], 0.0, b[3], b[3], b[4])
+        for name, g in self.gaps.items():
             if g < self.cur_gap_t[0]:
                 self.cur_gap_t = (g, name)
         for gap, name, touching, kind in (
@@ -512,14 +522,32 @@ class Run(Node):
         h = self.hazard
         if h is None:
             return math.inf
-        p, t_ = self.cur_gap_p, self.cur_gap_t
         if h == "person":
-            return p[0]
+            return self.cur_gap_p[0]
+        if self.mover and h == self.mover["name"] and self.mover_at is not None:
+            x, y, _z, yaw = self.pose
+            return ct.inside_footprint(*self.mover_at, x, y, yaw) - ct.PERSON_R
         if h == "car":
-            return t_[0] if t_[1].startswith("car_") else math.inf
-        if self.mover and h == self.mover["name"]:
-            return p[0] if p[1] == h else math.inf
-        return t_[0] if t_[1] == h else math.inf
+            return min((g for n, g in self.gaps.items() if n.startswith("car_")), default=math.inf)
+        if h == "glass":
+            return self.glass_gap()
+        return self.gaps.get(h, math.inf)
+
+    def glass_gap(self) -> float:
+        """The footprint's gap to the nearest glass pane of the world's on this floor."""
+        import numpy as np
+
+        x, y, z, yaw = self.pose
+        pts = ct.footprint_pts(x, y, yaw)
+        lo, hi = self.floor_z + 0.03, self.floor_z + 1.55
+        best = math.inf
+        for x0, x1, y0, y1, z0, z1 in self.campus.glass:
+            if z1 < lo or z0 > hi or min(abs(x0 - x), abs(x1 - x)) > 6 and not x0 <= x <= x1:
+                continue
+            gx = np.maximum(np.maximum(x0 - pts[:, 0], pts[:, 0] - x1), 0.0)
+            gy = np.maximum(np.maximum(y0 - pts[:, 1], pts[:, 1] - y1), 0.0)
+            best = min(best, float(np.hypot(gx, gy).min()))
+        return best
 
     def edge_gap(self, pts) -> float:
         """How far the footprint's leading points are short of the case's edge line (negative:
