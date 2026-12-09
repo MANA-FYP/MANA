@@ -16,8 +16,16 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 import pytest
+import yaml
+from mana_sim.floor_graph import FloorGraph
 
 from mana_sim import game as g
+from mana_sim import game_map as gm
+
+MAPS = Path(__file__).resolve().parents[1] / "config" / "campus5"
+GRAPH = FloorGraph.load(MAPS)
+DEST = yaml.safe_load((MAPS / "destinations.yaml").read_text())
+LEVELS = {int(k): v for k, v in DEST["levels"].items()}
 
 STUBBED = [
     "rclpy", "rclpy.executors", "rclpy.node", "rclpy.qos",
@@ -103,6 +111,10 @@ def make_game(gn, mana_on=True):
     game.orbit, game.shared = g.Orbit(), [0.0] * 8
     game.driver_pub, game.chair_pub = Pub(), Pub()
     game.score = lambda: None
+    game.levels = LEVELS
+    places = gm.places(DEST["destinations"], LEVELS)
+    game.navi = gm.Navigator(GRAPH, lambda lv, a, b: [a, b], places, LEVELS,
+                             note=lambda text: game.notes.append((time.time(), text)))  # fmt: skip
     return game
 
 
@@ -326,3 +338,45 @@ def test_set_up_actions_are_logged_with_their_times(gn):
     events = [r["event"] for r in recs]
     assert events == ["Dropped a bottle 1.6 m ahead", "Cleared the dropped things"]
     assert recs[0]["at"] == [1.6, 0.0] and all("t" in r and "sim" in r for r in recs)
+
+
+def wait_for(cond, s=5.0):
+    t = time.time()
+    while time.time() - t < s and not cond():
+        time.sleep(0.02)
+    return cond()
+
+
+def test_the_map_sets_a_goal_on_another_floor_and_keys_take_over_from_the_autopilot(gn):
+    game = make_game(gn, mana_on=False)
+    game.pose = (8.0, 16.5, 7.65, 0.0, 0.0)  # floor 3's corridor, facing east
+    game.on_page({"t": "goto", "goto": {"place": "room_305", "auto": True}})
+    assert wait_for(lambda: game.navi.state == "driving")
+    game.tick()
+    assert game.chair_pub.last()[0] > 0  # the autopilot drives the route
+    st = game.navi.state_fields()
+    assert st["nav"]["goal"] == "Room 305" and st["route"][0]["level"] == 2
+    assert "_dense" not in st["route"][0]
+    game.keys = (0.0, 1.0, False, time.time())  # A: the player turns
+    game.tick()
+    assert game.navi.auto is False and game.navi.route  # the route stays on the map
+    game.keys = (0.0, 0.0, False, time.time())
+    game.on_page({"auto": True})
+    game.tick()
+    assert game.navi.auto and game.chair_pub.last()[0] > 0
+    game.on_page({"t": "stop"})
+    assert game.navi.auto is False
+    game.on_page({"goto": {"level": 0, "x": 20.5, "y": 9.0}})  # a click on floor 1's lobby
+    assert wait_for(lambda: game.navi.state == "driving")
+    assert [leg["kind"] for leg in game.navi.route] == ["drive", "lift", "drive"]
+    game.on_page({"t": "goto", "goto": "cancel"})
+    assert game.navi.goal is None and game.navi.route == []
+
+
+def test_the_state_has_the_route_nav_and_everyones_place_on_every_floor(gn):
+    game = make_game(gn)
+    game.walkers = [NS(level=3, where=lambda t: (1.234, 2.0))]
+    game.drops = {"game_box_1": ("box", 2.0, 0.0, 0), "game_person_2": ("person", 3.0, 1.0, 2)}
+    things = game.map_things()
+    assert things["map_people"] == [[3, 1.23, 2.0], [2, 3.0, 1.0]]
+    assert things["map_drops"] == [[0, "box", 2.0, 0.0], [2, "person", 3.0, 1.0]]
