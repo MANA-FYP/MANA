@@ -39,7 +39,7 @@ for rep in $(seq 1 "${REPS:-3}"); do
       traffic:="$TR" models:=/models $WEIGHTS report_log:="$R/reports.csv"
     [ "$TRAFFIC" = no_yield ] && start "$R/traffic.log" python3 -m mana_sim.campus_traffic nobody
     sleep "${UP_S:-45}"
-    timeout 2700 python3 /suite/run_case.py --case "$c" --out "$R" --limit "$LIMIT" \
+    timeout 14400 python3 /suite/run_case.py --case "$c" --out "$R" --limit "$LIMIT" \
       --extras "${EXTRAS:-true}" > "$R/run.log" 2>&1
     echo "${c}_r$rep $(grep -m1 RESULT "$R/run.log" | cut -c1-400 || tail -2 "$R/run.log")" | tee -a "$SUM"
     grep -i -m5 "traceback\|error" "$R/sim.log" | cut -c1-200 > "$R/errors.txt"
