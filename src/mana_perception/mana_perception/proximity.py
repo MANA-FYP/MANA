@@ -173,6 +173,8 @@ def cone_echoes(
                 continue
             for k in range(max(1, layers)):
                 r = ranges[k * n + i]
+                if r == -math.inf:  # REP 117: closer than range_min, the nearest echo there is,
+                    r = range_min  # not none: a person right behind the chair must stop it (#484)
                 if math.isfinite(r) and r >= range_min and r < out[j]:
                     out[j] = r
     return out
