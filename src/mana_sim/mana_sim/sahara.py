@@ -24,7 +24,7 @@ cannot do what is asked.
 import math
 
 import yaml
-from mana_core.decision import ASK_DOWN, Mode
+from mana_core.decision import ASK_DOWN, Ground, Mode
 from mana_core.two_way import said_behind
 
 from mana_sim.host import WATCHDOG_S, Host
@@ -245,6 +245,24 @@ def edge_m(edges: list[tuple[float, float, float]], xy: tuple[float, float], now
     (edge_clear_m)."""
     near = [math.dist(xy, (x, y)) for at, x, y in edges if 0.0 <= now - at <= EDGE_KEEP_S]
     return min(near) if near else math.nan
+
+
+def descent_drop(ground: int, distance_m: float, step_m: float, share: float, slope: float) -> bool:
+    """Whether a front 3D camera's ground report is the flight the chair is going down front
+    first, read as a drop: all in Stair mode (share), nose down on a slope steeper than RAMP_RAD
+    (on the flight, not a ramp), a drop right under the camera (distance exactly 0: its blind
+    zone) with no depth measured. Leaning back 14 degrees on a 33 degree flight the camera looks
+    over the nosings at the landing below; the core takes a drop of unknown depth for a drop
+    after the yes too, and held the chair on campus5's flight B for good (Gazebo, 9 Dec). The
+    SAHARA node sends it as unknown (UNKNOWN, trust 0), as the rear reader does the landing
+    under it at the top of a climb (#401): a drop read further off, or with a depth, stays one."""
+    return (
+        ground == Ground.DROP
+        and distance_m == 0.0
+        and math.isnan(step_m)
+        and share >= 1.0 - ARMS_AT_END
+        and slope > RAMP_RAD
+    )
 
 
 def edge_clear_m(camera_m: float, view_m: float) -> float:

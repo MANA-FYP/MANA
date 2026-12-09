@@ -446,7 +446,13 @@ def mana_nodes(
                 params,
                 front or {},
             ],
-            remappings=[("motion", "/front/motion"), ("odom", "/sahara/odom")],
+            # its ground goes to the core through the SAHARA node (front_ground_in): the drop
+            # under it on a flight going down front first (sahara.descent_drop)
+            remappings=[
+                ("motion", "/front/motion"),
+                ("odom", "/sahara/odom"),
+                ("ground", "/front/ground_raw"),
+            ],
         ),
         Node(  # with Stair mode's settings of its own and the landing rule (#401)
             package="mana_sim",
@@ -513,6 +519,7 @@ def mana_nodes(
                 "follow_driver": True,
                 "mode_map": False,
                 "rear_stair_settings": True,  # the rear reader is sahara_depth_node
+                "front_ground_in": "/front/ground_raw",  # the front reader's, passed on
                 **sim,
             }
         ],

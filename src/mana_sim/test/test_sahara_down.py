@@ -173,3 +173,20 @@ def test_the_logged_question_s_turn_with_the_all_round_view():
     assert math.isnan(sahara.edge_clear_m(cam, math.nan))
     assert math.isnan(sahara.edge_clear_m(math.nan, 2.0))
     assert sv.nearest_m(np.zeros((0, 2))) == math.inf
+
+
+def test_going_down_front_first_the_drop_under_the_camera_is_the_flight():
+    """Gazebo, campus5 flight B, 9 Dec: on the flight (body -0.23 rad, slope 0.57 nose down,
+    tracks all down) the front 3D camera read "drop" at 0 m with no depth, again and again, and
+    the core held the chair 0.2 m down the flight. Sent as unknown; a drop read further off, with
+    a depth, on level ground, or before the tracks are all down stays one."""
+    from mana_core.decision import Ground
+
+    on = dict(share=1.0, slope=0.57)
+    assert sahara.descent_drop(Ground.DROP, 0.0, math.nan, **on)
+    assert not sahara.descent_drop(Ground.DROP, 0.6, math.nan, **on)  # further off
+    assert not sahara.descent_drop(Ground.DROP, 0.0, 0.9, **on)  # a depth measured
+    assert not sahara.descent_drop(Ground.DROP, 0.0, math.nan, share=1.0, slope=0.05)  # level
+    assert not sahara.descent_drop(Ground.DROP, 0.0, math.nan, share=0.5, slope=0.57)
+    assert not sahara.descent_drop(Ground.DROP, 0.0, math.nan, share=1.0, slope=0.2)  # a ramp
+    assert not sahara.descent_drop(Ground.FLAT, 0.0, math.nan, **on)

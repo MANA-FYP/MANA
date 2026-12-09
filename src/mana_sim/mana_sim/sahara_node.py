@@ -98,6 +98,12 @@ class SaharaNode(Node):
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.create_subscription(GroundReport, "rear/ground", self.on_rear_ground, 10)
         self.create_subscription(GroundReport, "ground", self.on_ground, 10)
+        # the front 3D camera reader's ground, when it comes here first: passed on to the core,
+        # the drop under it on a flight going down front first as unknown (sahara.descent_drop)
+        front_in = self.declare_parameter("front_ground_in", "").value
+        self.drop_came = False  # a drop read further off on this flight: drops stay drops
+        if front_in:
+            self.create_subscription(GroundReport, front_in, self.on_front_ground, 10)
         self.create_subscription(
             Float32,
             "sahara/edge_near",
@@ -168,6 +174,19 @@ class SaharaNode(Node):
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)
+
+    def on_front_ground(self, m: GroundReport) -> None:
+        on_flight = self.share >= 1.0 - sahara.ARMS_AT_END and self.slope > sahara.RAMP_RAD
+        if not on_flight:
+            self.drop_came = False
+        elif m.ground == GroundReport.DROP and m.distance_m != 0.0:
+            self.drop_came = True
+        if not self.drop_came and sahara.descent_drop(
+            m.ground, m.distance_m, m.step_height_m, self.share, self.slope
+        ):
+            m.ground, m.trust = GroundReport.UNKNOWN, 0.0
+            m.distance_m = m.step_height_m = math.nan
+        self.ground.publish(m)
 
     def view_edge_m(self, now: float) -> float:
         """The gate's all-round nearest edge, NaN when not fresh (FRESH_S)."""
