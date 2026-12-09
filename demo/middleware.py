@@ -563,6 +563,7 @@ class Middleware:
         self.on_foot = on_foot
         self._edges: dict[Source, Edge] = {}  # a drop seen, per source (EDGE_VIEW_M)
         self._edge_once: set[Source] = set()  # a drop seen in the last frame, not yet remembered
+        self._ground_sent: dict[Source, float] = {}  # the stamp of each source's last ground report
         # what the user hears: one message at a time, the most urgent first (mana_core.messages)
         self.queue = MessageQueue()
         self.directions = directions  # also say what is ahead, for a cane or glasses host
@@ -1334,6 +1335,7 @@ class Middleware:
         self.core.on_ground(
             GroundReport(now, trust, source, ground, distance_m, step_height_m, confirmed=confirmed)
         )
+        self._ground_sent[source] = now
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 
     def _edge(
@@ -1343,21 +1345,7 @@ class Middleware:
         in two frames in a row is remembered, and while it is not cleared, reported at the
         distance left with the trust it was seen with, unless a new drop report is nearer."""
         walked, heading = self.nav.track.step_m, self.nav.track.heading
-        edge = self._edges.get(source)
-        kept = None
-        if edge is not None:
-            left = edge.at_walked_m - walked
-            turned = (
-                heading is not None
-                and edge.heading is not None
-                and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
-            )
-            lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
-            level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag
-            if turned or level or left < -EDGE_PAST_M:
-                del self._edges[source]
-            else:
-                kept = (edge.ground, max(0.0, left), edge.trust)
+        kept = self._kept(source, ground)
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
             if near and trust >= self.core.limits.min_trust:
@@ -1375,6 +1363,41 @@ class Middleware:
         self._edge_once.discard(source)
         return kept or (ground, distance_m, trust)
 
+    def _kept(self, source: Source, ground: Ground) -> tuple[Ground, float, float] | None:
+        """The edge remembered for this source as (ground, distance left, trust), or None. It is
+        forgotten here on the evidence _edge describes: ground is what the source reports now."""
+        edge = self._edges.get(source)
+        if edge is None:
+            return None
+        walked, heading = self.nav.track.step_m, self.nav.track.heading
+        left = edge.at_walked_m - walked
+        turned = (
+            heading is not None
+            and edge.heading is not None
+            and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
+        )
+        lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
+        level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag
+        if turned or level or left < -EDGE_PAST_M:
+            del self._edges[source]
+            return None
+        return edge.ground, max(0.0, left), edge.trust
+
+    def _resend_edges(self, now: float) -> None:
+        """An edge whose source has said nothing for the core's max_age_s is sent again, at the
+        distance left. Without it the source's last report aged out of the core, and another
+        source's level ground made it say "Level ground" with the edge 0.5 m ahead: the stairs box
+        leaves the frame near the top step, and the depth's UNKNOWN is never sent (#468). A source
+        still reporting is left alone: _edge already sends its edge in place of what it says."""
+        for source in list(self._edges):
+            if now - self._ground_sent.get(source, -math.inf) <= self.core.limits.max_age_s:
+                continue
+            kept = self._kept(source, Ground.UNKNOWN)  # nothing seen: only a turn or walking past
+            if kept is not None:
+                ground, distance_m, trust = kept
+                self.core.on_ground(GroundReport(now, trust, source, ground, distance_m))
+                self._ground_sent[source] = now
+
     # -- one decision and a snapshot of everything
 
     def fired_rule(self) -> str:
@@ -1390,6 +1413,8 @@ class Middleware:
         now = self.clock() if now is None else now
         pos = self.position.update(self.accuracy_m, now)
         link = self.radio.update(self.wifi, self.bluetooth, now)
+        if self.on_foot:
+            self._resend_edges(now)
         d = self.core.tick(now)
         self._last_decision = d
         if self._stop_sent is not None and d.stop:
