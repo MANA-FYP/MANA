@@ -129,20 +129,25 @@ obstacles):
 
 ### What the numbers say
 
-- **Depth Anything 3 Metric Large is the best model we may use**, on every pixel measure and on
-  what MANA reads from it: in its own metres its error is less than half V2 Small's (AbsRel 0.17
-  against 0.43 within 2 m), and held to the floor it reads flat floor as a step in 17 % of frames
-  against 47 %, finds as many obstacles with a smaller error (0.12 m against 0.15 m), and sees a
-  third as many false obstacles. It costs about 0.9 GB of GPU memory and 30 ms a frame for the
-  network (51 ms with the resizing); V2 Small 120 MB and 23 ms. It keeps its lead at dusk.
+- **Depth Anything 3 Metric Large is the best of the models we may use.** In its own metres its
+  error is less than half V2 Small's (AbsRel 0.17 against 0.43 within 2 m, δ1 0.84 against 0.58).
+  Held to the floor it reads flat floor as a step in 17 % of frames (V2 Small 47 %, MoGe-2 S
+  25 %), finds about as many obstacles as V2 Small (101 and 102 of 114) with a smaller error
+  (0.12 m against 0.15 m), and sees under a third of V2 Small's false obstacles (30 against 103;
+  MoGe-2 S 19). V2 Small and MoGe-2 S read a few more edges in time (19 and 17 of 38 against 14),
+  but only with many more flat frames read as steps. At dusk DA3 still reads the fewest flat frames as a step (17 %
+  against 36 %). It costs about 0.9 GB of GPU memory and 30 ms a frame for the network (51 ms with
+  the resizing); V2 Small 120 MB and 23 ms.
 - **No monocular model reads the ground as the 3D camera does.** The ground reader finds a step
   as a 4 cm change in height between 5 cm bins; a 10 % depth error at 2 m is about 10 cm of height.
   Even DA3 Metric Large, held to the floor, reads 14 of 38 edges in time and 20 of 62 curbs. Its
   depth smooths a step into a slope: of 18 frames with stairs down more than 0.5 m ahead it read
-  11 as a ramp, and 27 of the 62 curbs too. For the core a ramp only slows the chair ("Ramp ahead, slowing
-  down"). So camera-only mode can stand in for the 3D camera's obstacles, not for its drops: MANA
-  keeps the 3D camera for the ground, and a camera-only device has to treat a "ramp" from the
-  camera at an edge with care.
+  11 as a ramp, and 27 of the 62 curbs too. For the core a ramp only slows the chair ("Ramp
+  ahead, slowing down"). So camera-only mode can stand in for the 3D camera's obstacles, not for
+  its drops: MANA keeps the 3D camera for the ground, and a camera-only device has to treat a
+  "ramp" from the camera at an edge with care. Taking every ramp the camera reads for a step does
+  not fix it: on the test frames DA3 would then catch 34 of 38 edges but stop on 153 of 271 flat
+  frames (56 %).
 - **Scaling to the floor matters more than the model's own metres.** The relative DA3 Small and
   the outdoor V2 (four times too far indoors) are useless raw and close to the others once held to
   the floor; the floor scale is what the phone demo learned first (`demo/depth.py`, #131).
@@ -162,7 +167,7 @@ deciding. Where the chair's front (the footrest) stopped, short of the edge or o
 | Run | True depth (3D camera) | DA3 Metric Large | DA V2 Metric Indoor Small |
 |---|---|---|---|
 | Plaza kerb, 0.15 m down | stopped 0.58 m short ("Step ahead, stopping") | stopped 0.85 m short ("Obstacle ahead, stopping"; "Ramp ahead" before) | did not move: "Something on the floor ahead" from the start |
-| Entrance steps, two down | stopped 0.56 m short ("Stairs down ahead, stopping") | **footrest 0.24 m past the edge**, wheels on the top: read as a ramp, slowed to 0.3, never stopped; the all-round view's "Way ahead blocked" halted it | stopped 0.81 m short ("Obstacle ahead, stopping") |
+| Entrance steps, two down | stopped 0.56 m short ("Stairs down ahead, stopping") | **footrest 0.24 m past the edge**, wheels still on the top: read as a ramp ("Ramp ahead, slowing down" all the way), slowed to 0.3 m/s, the core never stopped it; it came to rest there | stopped 0.81 m short ("Obstacle ahead, stopping") |
 | Stairs down, 1.33 m from the edge | did not move ("Stairs down ahead, stopping") | did not move ("Obstacle ahead", "Way ahead blocked") | did not move ("Way ahead blocked") |
 | A person 4 m ahead | stopped 0.80 m short | stopped 0.79 m short | stopped 3.50 m short (moved 0.25 m) |
 

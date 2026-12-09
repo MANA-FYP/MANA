@@ -148,6 +148,7 @@ def _hf(name, dev, half, res):
 
 
 def _da3(name, dev, half, res, metric):
+    os.environ.setdefault("DA3_LOG_LEVEL", "WARN")  # not three lines of timings a frame
     import torch
     from depth_anything_3.api import DepthAnything3
 
