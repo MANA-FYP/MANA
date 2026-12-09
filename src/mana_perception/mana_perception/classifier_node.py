@@ -22,7 +22,7 @@ Parameters:
   threads    CPU threads for the segmenter (default 2): torch takes every core it sees, and beside
              a simulation that left its reports too late for the core (older than 0.5 s)
   rate_hz  most frames per second; frames in between are skipped (default 5.0)
-  ground_max_m  with segmenter: only stairs on the ground within this many metres count, from
+  ground_max_m  with backend seg: only stairs on the ground within this many metres count, from
              camera_height_m, camera_pitch_rad and camera_hfov_rad (mana_perception.stair_roi);
              0 (default): the whole picture, as on the phone
   backend    seg (default): segmenter is a stairs segmentation model, as above; lines: it is a

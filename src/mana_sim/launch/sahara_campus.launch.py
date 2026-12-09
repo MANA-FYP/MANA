@@ -294,7 +294,7 @@ def setup(context):
             extras,
             front,
             float(a["stairs_roi_m"]),
-            a["stairs_backend"],
+            stairs_backend=a["stairs_backend"],
         )
         if mono:
             out += mono_depth(a, config)

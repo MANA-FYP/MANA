@@ -224,7 +224,7 @@ def sample(path: Path, rng: np.random.Generator, augment: bool):
             dep = dep.copy()  # the chair's 3D camera looks lower than its colour camera
             dep[: int(rng.uniform(0.1, 0.45) * S)] = 0
     x = np.concatenate([rgb.transpose(2, 0, 1), dep[None]])
-    return np.ascontiguousarray(x), np.ascontiguousarray(tgt[None])
+    return np.ascontiguousarray(x, np.float32), np.ascontiguousarray(tgt[None])
 
 
 def train(a) -> int:

@@ -120,7 +120,6 @@ class StairLineModel:
 
     def __init__(self, model, size: int = SIZE, min_lines: int = MIN_LINES, edge_p: float = EDGE_P):
         self.model, self.size, self.min_lines, self.edge_p = model, size, min_lines, edge_p
-        self.ground_roi: tuple[float, float, float, float] | None = None  # as StairSegModel's
 
     @classmethod
     def load(cls, path: str, log=None) -> StairLineModel | None:
@@ -158,16 +157,9 @@ class StairLineModel:
             return torch.sigmoid(self.model(t))[0, 0].numpy()
 
     def classify(self, rgb: np.ndarray, depth: np.ndarray | None = None) -> tuple[str, float]:
+        """The whole picture: a flight going up stands above the ground near the chair, so no
+        ground reach (StairSegModel.ground_roi) cuts its far edges off."""
         prob = self.edges(rgb, depth)
-        first = 0
-        if self.ground_roi is not None:
-            from mana_perception import stair_roi
-
-            h, w = rgb.shape[:2]
-            first = stair_roi.first_row(*self.ground_roi[:3], w, h, self.ground_roi[3])
-            first = int(first * prob.shape[0] / h)
-        found = [e for e in lines(prob, self.edge_p) if e[0] >= first]
-        if flight(found) < self.min_lines:
-            return "level", float(1.0 - prob[first:].mean())
-        on = prob > self.edge_p
-        return "stairs", float(prob[on].mean())
+        if flight(lines(prob, self.edge_p)) < self.min_lines:
+            return "level", float(1.0 - prob.mean())
+        return "stairs", float(prob[prob > self.edge_p].mean())
