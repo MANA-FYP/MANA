@@ -559,9 +559,13 @@ def test_guard_the_ring_from_afar():
 
 
 def test_guard_the_ring_steady():
-    """The ring's face reads 0.24 m nearer every other scan: never still."""
-    gaps, _ = back_up(ring_jitter=0.24)
-    assert min(gaps) >= FULL
+    """Crawling in, the ring's face comes 0.12 m nearer over a second while the 3D camera's
+    stays put (still within AGREE_M of it): not still, so the chair is stopped meanwhile."""
+    gaps, _ = back_up()
+    near = next(i for i, g in enumerate(gaps) if g < 0.9)
+    t0 = 100.0 + (near + 1) * DT
+    gaps, out = back_up(ring_moves=lambda t: min(0.12, max(0.0, 0.12 * (t - t0))))
+    assert any(stop for stop, *_ in out[near + 2 : near + 14])
 
 
 def test_the_monitor_alone_needs_level_motion():

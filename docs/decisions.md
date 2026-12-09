@@ -533,7 +533,7 @@ As after any stop, the driver may turn on the spot and reverse slowly (D3). A ch
   - A transducer gives a range and no bearing, so a person 0.44 m wide fills the side cones within about 0.9 m. Only from afar (from 0.6 / (2 tan 0.25) = 1.17 m off the ring, for a wall) does the width tell a wall from a person. Behind, `proximity_node` therefore also reports such a face up to 1.6 m off, past the path's 1.0 m reach.
 - **Something nearer at the face's side breaks it.**
   - A side cone echoing nearer than the middle one (`proximity.broken_by`, inside the chair's width) is reported as an obstacle behind at its own range and bearing.
-  - The credit goes at once, and the ring's track begins again, so it must be wide from afar once more.
+  - Being nearer than the face, it begins a new ring track, so the credit goes at once and the face must be wide from afar once more.
   - Only a ring scan with no echo at all is a scan missed. Its track then lapses when no report comes for `max_age_s`. In Gazebo one scan in a few lost the east wall.
 - **Both sensors agree on it.** The two put it at the same place along the way (`AGREE_M`), and the 3D camera's point on it lies within the ring's cones (0.85 rad either side), since an echo has no bearing. The face is then taken as square behind.
 - **The all-round view's report is that face too** when its label is empty or structure, it is at the face's place (`AGREE_M`) by odometry, and its point is within the ring's cones.
@@ -579,7 +579,7 @@ The rest:
   - a drop at the wall's foot, or 0.05 to 0.4 m before it: stopped short of the edge;
   - a person stepping in 0.25 m behind mid-crawl: stopped at once;
   - the cliff line's reports gone mid-crawl: D20 stops the chair.
-- **Each guard alone:** one test per guard, each failing with that guard taken out: the ring's wide-from-afar latch, the 3D camera's wall-long latch and its face in the window, the ring's face in the window, `_from_afar` and `_steady` for the ring, the side echo restarting the track, the all-round view needed, the core's level check, and the monitor's level check.
+- **Each guard alone:** one test per guard, each failing with that guard taken out: the ring's wide-from-afar latch, the 3D camera's wall-long latch and its face in the window, the ring's face in the window, `_from_afar` and `_steady` for the ring, the all-round view needed, the core's level check, and the monitor's level check. A low thing the all-round view misses is stopped for by the ring's side echo alone.
 - **From Gazebo's numbers:** missed ring scans and short camera frames; "obstacle" near the wall (a walker is not); the view at 0.27 rad.
 - `src/mana_sim/test/test_go_to.py`: held at the D21 stop on the half landing, the trip takes the next flight.
 
