@@ -229,8 +229,14 @@ class TwoWayCore(_TwoWay, DecisionCore):
         # a held edge stays as far off as it was when left: the device has only gone away from it
         gone = self.travelled_m - left
         self._edge = {name: at + gone for name, at in self._edge.items()}
-        # and the end of the ground its 3D camera last measured (D20); by odometry it stays put
-        self._seen_to = (self._seen_to[0] + gone, *self._seen_to[1:])
+        # and the end of the ground its 3D camera last measured (D20), as far off as it was when
+        # it was last measured or the way was left, whichever came later: that camera reports
+        # while the other way is driven too, and its end is then already in today's terms. From
+        # when the way was left, a drive of 10 m forward let the device back up 10.8 m on ground
+        # the rear camera measured to 1.5 m (#476). By odometry it stays put.
+        place, seen, gaps, at = self._seen_to
+        since = self.travelled_m - max(left, at)
+        self._seen_to = (place + since, seen, gaps, self.travelled_m)
         self.tracks.clear()  # an obstacle's approach is told from reports made while looking at it
         if self.proprio is not None:
             self.proprio = ProprioDetector()

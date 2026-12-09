@@ -525,3 +525,29 @@ def test_a_return_beside_the_path_is_not_stopped_for_as_the_core_only_slows_for_
     # in the path still stops
     assert not watch(OK, obstacle(0.3, label="narrow passage")).check(NOW, False, 1.0).stop
     assert watch(OK, obstacle(0.3)).check(NOW, False, 1.0).stop
+
+
+def test_after_the_clock_goes_back_the_imu_is_taken():
+    """#474: on_motion kept a report only if stamped at or after the one held, with no clock-back
+    rule, so after a reset the old run's motion (t=100) stayed. The pitch on the flight was never
+    seen, the yes lapsed, and the monitor stopped the chair half-way down stairs."""
+    from mana_core.decision import Command, Ground, GroundReport, MotionReport, Source
+
+    m = Monitor()
+    m.on_motion(MotionReport(100.0, 1.0, 0.0, 0.0))  # an earlier run's last IMU report
+    m.check(100.0, True, 0.0)
+    t = 0.0
+    for _ in range(5):  # at the top: stairs down at 1 m, the core asks, the user says yes
+        t += 0.1
+        m.on_motion(MotionReport(t, 1.0, 0.0, 0.0))
+        m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 1.0, 0.17))
+        m.check(t, True, 0.0, asking=True)
+    assert m.motion.stamp == pytest.approx(t)
+    m.on_command(Command.YES, 1.0)
+    for _ in range(40):  # on the flight, pitched 0.4 rad: the floor below a shallow drop at 0.1 m
+        t += 0.1
+        m.on_motion(MotionReport(t, 1.0, 0.4, 0.0))
+        m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.DROP, 0.1, 0.2))
+        v = m.check(t, False, 0.3)
+        assert not v.stop, (round(t, 1), v.reason)
+    assert m.said_yes

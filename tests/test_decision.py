@@ -3414,3 +3414,101 @@ def test_at_the_top_edge_a_monitor_hold_does_not_end_the_yes_once_the_core_is_to
     else:  # as on main before: the travel the chair never made ends the yes
         assert c.travelled_m - held_at > 0.5
         assert not c.down_ok
+
+
+@pytest.mark.parametrize("command", ["GO", "MANUAL", "TRACKS", "SPEED_UP"])
+def test_a_command_with_nan_trust_is_not_taken(command):
+    """#472: `trust < min_trust` is False for NaN, so a GO at NaN trust cleared a user stop, and a
+    MANUAL handed control over, though every report with NaN trust is dropped (_ok)."""
+    from mana_core.decision import Command, DecisionCore, Ground, GroundReport, Source
+
+    c = DecisionCore()
+    c.on_ground(GroundReport(0.0, 0.9, Source.DEPTH_CAMERA, Ground.FLAT))
+    c.on_command(Command.STOP, 1.0)
+    before = (c.stopped_by_user, c.automatic, c.user_mode, c.user_speed)
+    c.on_command(Command[command], math.nan)
+    assert (c.stopped_by_user, c.automatic, c.user_mode, c.user_speed) == before
+    d = c.tick(0.1)
+    assert d.stop and d.reason == "Stopped by you"
+
+
+@pytest.mark.parametrize("pitch, roll", [(0.0, math.nan), (math.nan, 0.0), (math.nan, math.nan)])
+def test_an_imu_reading_of_nan_does_not_let_a_tip_stop_go(pitch, roll):
+    """#473: a NaN angle gave a tip margin of inf (min(inf, nan) is inf), and a tip-over stop was
+    let go at once, at full speed. A NaN reading is no reading: the stop holds, as when the IMU
+    goes silent."""
+    from mana_core.decision import (
+        TIP_STOP,
+        DecisionCore,
+        Ground,
+        GroundReport,
+        MotionReport,
+        Mount,
+        Source,
+    )
+
+    c = DecisionCore(mount=Mount(com_height_m=0.8, wheel_base_m=0.6, wheel_track_m=0.55))
+    t = 0.0
+    for _ in range(5):  # rolled 0.45 rad: tipping
+        t += 0.1
+        c.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=3.0))
+        c.on_motion(MotionReport(t, 1.0, 0.0, 0.45))
+        d = c.tick(t)
+    assert d.stop and d.reason == TIP_STOP
+    for _ in range(10):
+        t += 0.1
+        c.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=3.0))
+        c.on_motion(MotionReport(t, 1.0, pitch, roll))
+        d = c.tick(t)
+        assert d.stop and d.reason == TIP_STOP, (round(t, 1), d)
+    # and a real level reading lets it go
+    for _ in range(3):
+        t += 0.1
+        c.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=3.0))
+        c.on_motion(MotionReport(t, 1.0, 0.0, 0.0))
+        d = c.tick(t)
+    assert not d.stop, d
+
+
+def _stopped_then_clock_back(stop_at):
+    """A run that drove on level ground to t=100 and was stopped by the user at stop_at, then the
+    clock goes back to 0 (a world reset) and the 3D camera sees a drop 0.3 m ahead for 5 s."""
+    from mana_core.decision import Command, DecisionCore, Ground, GroundReport, Mount, Source
+
+    c = DecisionCore(mount=Mount(top_mps=1.0, reaction_s=0.2, decel_mps2=1.0))
+    for i in range(1, 11):
+        t = 90.0 + i
+        if t == stop_at:
+            c.on_command(Command.STOP, 1.0)
+        c.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=3.0))
+        c.tick(t)
+    base, t = c.travelled_m, 0.0
+    for _ in range(50):
+        t = round(t + 0.1, 1)
+        c.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.DROP, 0.3, 0.5, 0.3))
+        c.tick(t)
+    return c, c.travelled_m - base, t
+
+
+def test_a_clock_going_back_while_stopped_counts_no_travel():
+    """#475: stopped_at stayed at the old run's time, ahead of the clock, and the negative time
+    since the stop read as no stop: 5 s standing at a drop counted 4.9 m of travel, enough to pass
+    a held edge. Stopped 5 s before the reset, it counts none; stopped at the reset itself, only
+    the braking it was still doing (0.2 s reaction and 0.5 s at 1 m/s/s from 1 m/s: 0.7 m)."""
+    _, went, _ = _stopped_then_clock_back(95.0)
+    assert went == pytest.approx(0.0, abs=1e-9)
+    _, went, _ = _stopped_then_clock_back(100.0)
+    assert went <= 0.8
+
+
+def test_a_clock_going_back_while_stopped_does_not_let_a_drop_stop_go():
+    """#475: with the travel counted, the drop's held edge was passed on the level read at the
+    edge, and the device drove on at 1.5 s."""
+    from mana_core.decision import Ground, GroundReport, Source
+
+    c, _, t = _stopped_then_clock_back(95.0)
+    for _ in range(20):  # at the edge the 3D camera reads level to 1 m: its near view is blind
+        t = round(t + 0.1, 1)
+        c.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=1.0))
+        d = c.tick(t)
+        assert d.stop, (t, d)
