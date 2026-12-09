@@ -85,6 +85,10 @@ class StepCounter:
     def add(
         self, t: float, ax: float, ay: float, az: float, rot: float | None = None
     ) -> Step | None:
+        if not all(math.isfinite(v) for v in (t, ax, ay, az)):
+            # JSON allows NaN and Infinity: one such reading would make the followed gravity NaN,
+            # and no step would count again for the session (#492, as demo/floors.py, #193)
+            return None
         if rot is not None:
             self.turns.append((t, rot))
             while self.turns and self.turns[0][0] < t - 3.0:  # a step is given out within 2.1 s
