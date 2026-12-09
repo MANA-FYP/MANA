@@ -514,3 +514,81 @@ As after any stop, the driver may turn on the spot and reverse slowly (D3). A ch
 **Checked:** in Gazebo (`docs/results.md`; the run logs, results and tracks in `runs/g5_blind_kerb/`), SAHARA driven at a kerb with its front 3D camera's reader stopped ended 0.31 m past the edge before, and stopped 0.59 m short of it with this rule, after 2.06 m over the ground seen. `tests/test_blind_ground.py`: with 1 m seen clear the chair goes on slowly, then stands about `edge_m` short of its end; a drop last seen 1.5 m ahead is not reached (and, with the rule taken out, the chair goes over it); ground seen to end 0.6 m ahead stops it before; by odometry a chair standing still keeps its ground, one moving stops about `edge_m` short of its end, backing away frees it past `release_m`, a turn of 0.5 rad stops it, after a turn of 0.25 or 0.28 rad it is not let drive at all, after 0.05 or 0.1 rad only while its front stays inside the strip, and a slight drift keeps most of the ground; at full speed with 2.5 m seen it stands before the end; the camera back, it drives on, and the mobility states stay legal; the stop lets the driver turn and reverse; a two-way chair backs away on its rear camera and is still stopped forward. `tools/verify_tree.py` has an invariant: on the chair, with no usable 3D camera report and none measured before, off a flight and without a yes to stairs down, the decision is a stop.
 
 **Limits:** the rule acts once the last report is `max_age_s` (0.5 s) old; at full speed the chair goes 0.6 m in that time, which the 3D camera's 2 to 3 m of level ground on the chair covers, but a short view (0.6 m) at speed would not. Without odometry the travel is counted from the speeds the core allowed, so a chair that stands still uses up its ground too (in Gazebo, SAHARA stood still while the slow speed was allowed and was stopped unmoved 5 s on, before odometry was used), and a turn is not seen. A gap in the odometry falls back to that count until the next report from the 3D camera. The strip is checked for the centre of the front: the chair's sides reach further out, and near the camera the strip is narrower than the chair. "On a flight" (`_on_flight`) is also true on tracks whenever the IMU report is missing, so on level ground on tracks with both the IMU and the 3D camera gone the rule is off (D16's choice). The phone and the scripted world (`depth_required` false) are unchanged: with every ground sensor gone they slow down (D7).
+
+## D21. Behind, with no lidar and no detector, a wall both the rear 3D camera and the ultrasonic ring see is a wall (the autopilot's second flight, 9 December)
+
+**Chosen:** where a way has no lidar (SAHARA's rear: `Mount.ring_clear_m` set, 0.3 m in `sahara_core.yaml` under `rear`), the close approach to static structure (`CloseApproach`) pairs the 3D camera with the ultrasonic ring instead of the lidar. A face behind is stopped for at `ring_clear_m` from the back, plus the travel while stopping, at no more than the crawl (0.15). Everything else keeps the full `obstacle_stop_m` (0.8 m). That happens only when all of the following hold:
+
+- **With the all-round view, on wheels and level.**
+  - The host has the all-round view (`Mount.surround`; SAHARA's `sahara_mana.yaml`, the campus launch). Something low that steps in behind is under the 3D camera's view and may be in a side cone of the ring only, so without the view the rule is off (`sahara.launch.py` alone has none: review of #480).
+  - The core's mode is wheels, the undercarriage is not changing (`switch_s`), and a fresh motion report is within `level_rad` (`DecisionCore._close_level`). So it never applies on a flight or while the arms move.
+- **The 3D camera sees a wall-long face.**
+  - Since its track began (from afar), the 3D camera has measured a straight face at least `RING_FACE_M` (1.6 m) long, reaching `structure.FACE_TOP_M` up.
+  - Over the last second it has measured one at least `static_surface_m` (0.6 m) long, taking the longest frame: the rear camera read the east wall 0.52 to 1.8 m long frame by frame.
+  - Behind, no detector tells people from a wall, so the length does. SAHARA's rear camera reads one person 0.45 m, two people shoulder to shoulder 0.91 m, three about 1.3 m, and a wall 1.5 to 2.6 m (rendered, review of #480).
+  - The label may be structure or the plain "obstacle", never a walker or anything beside. The rear reader called the east wall "wall" at 1.35 m and "obstacle" from 1.2 m in.
+- **The ring sees one straight face, wide from afar.**
+  - `proximity.ring_face`: all three cones (-0.55, 0, 0.55 rad, half 0.3) echo, and the two side echoes give the same angle of a flat face, within 0.2 rad of square.
+  - Since the ring's track began, it measured that face at least 0.6 m wide between the side echoes' nearest points.
+  - A transducer gives a range and no bearing, so a person 0.44 m wide fills the side cones within about 0.9 m. Only from afar (from 0.6 / (2 tan 0.25) = 1.17 m off the ring, for a wall) does the width tell a wall from a person. Behind, `proximity_node` therefore also reports such a face up to 1.6 m off, past the path's 1.0 m reach.
+- **Something nearer at the face's side breaks it.**
+  - A side cone echoing nearer than the middle one (`proximity.broken_by`, inside the chair's width) is reported as an obstacle behind at its own range and bearing.
+  - Being nearer than the face, it begins a new ring track, so the credit goes at once and the face must be wide from afar once more.
+  - Only a ring scan with no echo at all is a scan missed. Its track then lapses when no report comes for `max_age_s`. In Gazebo one scan in a few lost the east wall.
+- **Both sensors agree on it.** The two put it at the same place along the way (`AGREE_M`), and the 3D camera's point on it lies within the ring's cones (0.85 rad either side), since an echo has no bearing. The face is then taken as square behind.
+- **The all-round view's report is that face too** when its label is empty or structure, it is at the face's place (`AGREE_M`) by odometry, and its point is within the ring's cones.
+  - Its report of the agreed face also lets SAHARA's obstacle latch (`surround`) go.
+  - Anything else it reports keeps the latch and the full margin: a person, a walker, anything beside, or something at another place.
+  - Without this, the view's bearing on the east wall (0.23 to 0.27 rad) failed the 0.3 m match across that the front uses, and the latch held the chair 0.79 m off for good.
+- **D20 lets the agreed wall stand for the ground.** About 0.9 m off the wall, the rear 3D camera's ground goes unknown because the wall fills its view, and D20 stopped the chair 0.6 m off. D20 does not stop on that (`_backing_to_wall`) while all of these hold:
+  - the 3D camera is in the credit now, so its own fresh report is half of the agreement;
+  - the rear cliff line's latest report is fresh, trusted and flat (it reads the floor 0.37 m behind it).
+
+  A drop it reads, or a cliff report gone stale or missing, and D20 stops as before.
+- **It is still.** Each sensor's track held still by odometry over the last second (no nearer than `static_nearer_m`, 0.1 m, and within `static_spread_m`), and began further off than `obstacle_stop_m`, as ahead (`_steady`, `_from_afar`). So "still" means slower than about 0.1 m/s. A face coming at the chair slower than that stays credited, and the chair crawls to about 0.25 m of it. Anything faster, or anything that steps in front of it, starts a new track and gets the full margin back.
+
+Distances for this pair are measured from the back the chair has on its wheels (0.46 m behind its centre), not from the furthest point its tracks would reach (0.92 m). The rule is off whenever the tracks are down or coming down.
+
+**The margin, 0.3 m:** the 0.2 m used ahead (0.1 m for the sensors' distance error, as a safety scanner's supplement, and 0.1 m for the unmeasured mount), plus 0.1 m because no detector looks behind. With the travel at the crawl (0.15 m/s for the 0.5 s reaction, then 1.5 m/s² braking: 0.08 m) the stop comes 0.38 m off the wall. In Gazebo the chair stood 0.35 m off campus5's east wall. The ring's range noise there is 0.01 m.
+
+On the half landing the autopilot (`go_to._to_line`) takes flight B from its line: the chair's middle within 0.16 m of x 3.04 (the line's tolerance less the turn about the pivot), so its back within 0.59 m of the stairwell's east wall. go_to backed for a place past the line by the pivot (0.235 m off the wall) and gave the flight up when MANA held it short. It now takes being held on the line as on it.
+
+**Why:** behind, SAHARA has no lidar and no detector, so the close approach ahead (3D camera, lidar and a detector looking) never applied, and the full margin from the tracks' end held the backing chair about 1.3 m off any wall behind. On the 2.5 m half landing that leaves no move onto flight B's line (g1's finding, 9 December). Relying on the detector behind (DET=1) was rejected: none is mounted there.
+
+| Option | Problem |
+|---|---|
+| Full margin behind (before) | No legal move onto flight B's line from the half landing |
+| Credit the 3D camera alone | One sensor; behind, its only person check is the face length |
+| Nose first across the landing | The front's close approach needs a detector looking (`CloseApproach._ready`); the game runs without one |
+| **3D camera and ring agree, wall-long from afar, still, level on wheels, all-round view** | Two independent sensors (light and sound), and the view; people, low things and anything one sensor alone sees keep 0.8 m |
+
+**Checked:** `tests/test_rear_close_approach.py` runs TwoWayCore and TwoWayMonitor looking behind, closed loop on SAHARA's rear mount. It feeds the all-round view, the rear cliff line, and the ring's report from proximity's own functions.
+
+The full margin holds for:
+- people standing still: one, two or three, rendered for the rear camera with `synthetic.render_boxes` and read by `structure.find` and `face_m`, with the view on;
+- a person, or a person walking up;
+- the ring alone, or the camera alone;
+- on tracks, while the undercarriage changes, or tilted;
+- no all-round view.
+
+The rest:
+- **A wall both sensors see:** the chair backs to within 0.39 m and stands about 0.29 m off, crawling inside the full stop distance. A rendered wall 3 m wide qualifies too.
+- **A low thing 0.2 m wide stepping into a side cone** 0.25 to 0.4 m before the wall: never touched, with or without the view (without the view, the full margin).
+- **A wall that starts moving:** stopped within 0.3 s, and held.
+- **The guardrails:**
+  - a drop at the wall's foot, or 0.05 to 0.4 m before it: stopped short of the edge;
+  - a person stepping in 0.25 m behind mid-crawl: stopped at once;
+  - the cliff line's reports gone mid-crawl: D20 stops the chair.
+- **Each guard alone:** one test per guard, each failing with that guard taken out: the ring's wide-from-afar latch, the 3D camera's wall-long latch and its face in the window, the ring's face in the window, `_from_afar` and `_steady` for the ring, the all-round view needed, the core's level check, and the monitor's level check. A low thing the all-round view misses is stopped for by the ring's side echo alone.
+- **From Gazebo's numbers:** missed ring scans and short camera frames; "obstacle" near the wall (a walker is not); the view at 0.27 rad.
+- `src/mana_sim/test/test_go_to.py`: held at the D21 stop on the half landing, the trip takes the next flight.
+
+`tools/verify_tree.py` stays clean.
+
+**Limits:**
+- **Groups of people.** A group standing still shoulder to shoulder wide enough for the rear camera to read a face of 1.6 m (about four people) reads as a wall. With no detector behind, nothing else tells them apart.
+- **The monitor cannot see the mode.** It credits the ring pair on a fresh, level motion report alone, so on tracks on level floor (the back 0.46 m further out) it would let the crawl in. The core does not credit there, and the monitor only ever adds caution to the core. On SAHARA the reported slope takes out the stair lean, so the chassis IMU alone does not tell tracks from wheels.
+- **Square faces only.** The face must be square to the ring within 0.2 rad, as a chair backing straight onto a wall is.
+- **Glass behind** is seen by the ring, but not by the 3D camera's structure reader, so it keeps the full margin.
+- **The ring's geometry is simulated:** three transducers 0.55 rad apart. A real ring needs its cones measured.
+- **A held face lost from both sensors** is let go behind only by backing off or turning, since `_seen_past` needs a detector.

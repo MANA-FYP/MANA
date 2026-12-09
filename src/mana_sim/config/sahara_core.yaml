@@ -36,6 +36,17 @@ mana_core:
     static_nearer_m: 0.1
     static_spread_m: 0.15
     static_surface_m: 0.6
+    # behind, where no lidar and no detector look, the rear 3D camera and the rear ultrasonic ring
+    # (D21): a face both see as straight, a wall's length to the 3D camera (1.6 m from afar) and
+    # wider than a person to the ring (from 1.17 m), standing still, is stopped for 0.3 m from the
+    # back, on wheels and level only, and only with the all-round view (sahara_mana.yaml
+    # surround). 0.3 is the 0.2 m ahead plus 0.1 m because no detector looks behind. With the
+    # travel at the crawl the stop comes 0.38 m off the wall (Gazebo: the chair stood 0.35 m off
+    # campus5's east wall).
+    # On flight B's line go_to needs the chair's middle within 0.16 m of x 3.04: its back within
+    # 0.59 m of that wall (go_to._to_line).
+    rear:
+      ring_clear_m: 0.3
     # after the yes to stairs down, its 3D camera blind (leaning back on the tracks), the yes holds
     # until the front is this far past where the flight began: the body's front (0.8 m on) is
     # 0.56 m ahead of the tracks' front in stair mode, and the chair tips onto the flight once its
