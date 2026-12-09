@@ -156,20 +156,209 @@ class Orbit:
     """The chase camera's place round the chair, moved by the mouse."""
 
     yaw: float = 0.0  # rad, relative to the chair's heading (0: behind it)
-    pitch: float = 0.45  # rad looking down
-    dist: float = 4.5  # m from the chair's centre
+    pitch: float = 0.55  # rad looking down
+    dist: float = 7.0  # m from the chair's centre (4.5 showed little more than the chair)
 
     def clamp(self) -> "Orbit":
         self.yaw = math.atan2(math.sin(self.yaw), math.cos(self.yaw))
-        self.pitch = max(0.05, min(1.4, self.pitch))
-        self.dist = max(1.5, min(12.0, self.dist))
+        self.pitch = max(ORBIT_PITCH[0], min(ORBIT_PITCH[1], self.pitch))
+        self.dist = max(ORBIT_DIST[0], min(ORBIT_DIST[1], self.dist))
         return self
+
+
+ORBIT_PITCH = (0.05, 1.5)  # rad: from nearly level to nearly straight down
+ORBIT_DIST = (1.5, 20.0)  # m
+TOP_ORBIT = Orbit(0.0, 1.5, 12.0)  # the top-down view: the same camera, overhead
+
+
+# --- the page's views ---------------------------------------------------------------------------
+
+# the main view: the chase camera (chase, top: channel 1), or one of the chair's own cameras
+VIEWS = ("chase", "front", "rear", "depth", "top")
+
+
+def view_of(v) -> str | None:
+    """The page's view name, or None for anything else."""
+    return v if isinstance(v, str) and v in VIEWS else None
+
+
+def facing(view: str, backwards: bool) -> str:
+    """Which of the chair's cameras go to the page ('front' or 'rear'): the one the view asks for,
+    else the way the chair travels (the rear ones while it backs up a flight)."""
+    if view in ("front", "rear"):
+        return view
+    return "rear" if backwards else "front"
+
+
+def orbit_after_view(orbit: Orbit, saved: Orbit | None, old: str, new: str) -> tuple:
+    """(orbit, saved) when the view changes: into the top view the chase orbit is kept aside and
+    the camera goes overhead; out of it the kept orbit comes back."""
+    if new == "top" and old != "top":
+        return Orbit(TOP_ORBIT.yaw, TOP_ORBIT.pitch, TOP_ORBIT.dist), orbit
+    if old == "top" and new != "top":
+        return (saved or Orbit()), None
+    return orbit, saved
+
+
+# --- the stairs banner: what SAHARA and MANA are doing, in stages -------------------------------
+
+UP_STAGES = (
+    "Stairs detected",
+    "Turning round",
+    "Backing to the step",
+    "Changing to tracks",
+    "Climbing up",
+    "At the top",
+    "On wheels again",
+)
+DOWN_STAGES = (
+    "Stairs down: say yes",
+    "Lining up",
+    "Tracks down",
+    "Going down",
+    "At the foot",
+    "On wheels again",
+)
+# the gate's flight phase (sahara_flight): (sequence, stage, line under the title, icon)
+PHASE_STAGE = {
+    "turn": ("up", 1, "on its wheels, so that it climbs backwards", "turn"),
+    "back": ("up", 2, "slowly back until the wheels touch the first riser", "back"),
+    "deploy": ("up", 3, "the tracks are coming down", "tracks"),
+    "climb": ("up", 4, "backwards on its tracks", "up"),
+    "top": ("up", 5, "the tracks lie flat: the wheels are coming down", "check"),
+    "face": ("up", 6, "turning to face the way on", "turn"),
+    "approach": ("down", 1, "on its wheels, slowly to the edge", "down"),
+    "deploy down": ("down", 2, "standing at the top: the tracks are coming down", "tracks"),
+    "descend": ("down", 3, "front first on its tracks", "down"),
+    "foot": ("down", 4, "level again: the wheels are coming down", "check"),
+}
+STEP_RISE_M = 0.18  # campus_world.RISE: a stair riser, for the step count
+FLIGHT_STEPS = 10  # campus_world.RISERS: a flight's steps (the count stops there)
+DONE_S = 3.0  # "On wheels again" stays this long after a climb or a descent
+# the status pill's word while a flight phase moves the chair (headline)
+PHASE_WORD = {"climb": "CLIMBING", "descend": "GOING DOWN", "turn": "TURNING", "face": "TURNING",
+              "back": "BACKING UP", "deploy": "TRACKS DOWN", "deploy down": "TRACKS DOWN",
+              "approach": "LINING UP", "top": "AT THE TOP", "foot": "AT THE FOOT",
+              "manual tracks": "ON TRACKS"}  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Stage:
+    seq: str  # up, down, tracks (the player's tracks) or mana (a phase not known here)
+    index: int  # the stage in the sequence (-1: none)
+    title: str
+    line: str
+    icon: str
+    tone: str  # info, ask, stop, done
+
+    def as_dict(self) -> dict:
+        steps = {"up": UP_STAGES, "down": DOWN_STAGES}.get(self.seq, ())
+        return {"seq": self.seq, "i": self.index, "title": self.title, "line": self.line,
+                "icon": self.icon, "tone": self.tone, "steps": list(steps)}  # fmt: skip
+
+
+def headline(d: Decision, flight: str, sent: tuple[float, float], holds: bool,
+             mana_on: bool = True) -> dict:  # fmt: skip
+    """The page's status word, its colour (GO, SLOW, STOP, WAIT) and the line under the drive
+    keys. On a flight the core asks the gate to stop while the gate itself moves
+    the chair up or down at the tracks' speed (sahara_flight): a red STOP there, the chair
+    climbing, misread. So while a flight phase moves the chair (sent: what the chair was sent)
+    it is the phase's word in amber and "MANA sets the speed"; STOP and "holding" stay for a
+    chair MANA holds still. Display only: the decision is the same."""
+    if mana_on and flight in PHASE_WORD and (abs(sent[0]) > 0.005 or abs(sent[1]) > 0.05):
+        return {"text": PHASE_WORD[flight], "tone": "SLOW",
+                "hold": "MANA sets the speed on the stairs"}  # fmt: skip
+    text = f"SLOW {d.percent}%" if d.state == "SLOW" else d.state
+    hold = ""
+    if holds:
+        still = all(abs(v) < 0.005 for v in sent)
+        hold = "MANA is holding the chair" if still else "MANA is holding the chair back"
+    return {"text": text, "tone": d.state, "hold": hold}
+
+
+# MANA's reasons that are the stairs card's own (the card says them): anything else is shown
+STAIRS_WHY = ("stair", "track", "curb", "kerb", "step", "flight")
+
+
+def reason_shown(stage: object, d: Decision) -> bool:
+    """Whether MANA's reason stays on the line under the status pill. With the stairs card up the
+    line is hidden only for a GO or for a stop or slowdown that is the stairs' own; a stop or
+    slowdown for anything else (a person, a drop, an obstacle) is always shown, on the tracks
+    and on a flight too (review of #529: a drop stop on the player's tracks showed no reason)."""
+    if stage is None:
+        return True
+    if d.state == "GO":
+        return False
+    return not any(w in d.why.lower() for w in STAIRS_WHY)
+
+
+KNOWN_PHASES = (*PHASE_STAGE, "drive", "manual tracks")
+
+
+def stage_of(flight: str, reason: str, ask: str | None, steps: int = 0) -> Stage | None:
+    """The banner for the gate's flight phase, MANA's drive request's reason and its question
+    (ask), or None. steps: the stairs climbed or gone down in this phase (0: not known). A phase
+    this does not know shows MANA's own reason, never an older stage."""
+    r = (reason or "").lower()
+    if flight in PHASE_STAGE:
+        seq, i, line, icon = PHASE_STAGE[flight]
+        title = (UP_STAGES if seq == "up" else DOWN_STAGES)[i]
+        if flight in ("climb", "descend") and steps > 0:
+            title += f" · step {steps}"
+        return Stage(seq, i, title, line, icon, "done" if icon == "check" else "info")
+    if flight and flight not in KNOWN_PHASES:
+        return Stage("mana", -1, reason or "SAHARA is busy", f"SAHARA: {flight}", "info", "info")
+    if flight == "manual tracks":
+        return Stage("tracks", -1, "On its tracks", "your choice (F: MANA chooses again)", "tracks",
+                     "info")  # fmt: skip
+    if ask and "say yes" in ask.lower():
+        return Stage("down", 0, "Stairs down ahead: say yes", "Y: go down on the tracks, N: stay",
+                     "ask", "ask")  # fmt: skip
+    if "going down the stairs" in r:  # after the yes, before the tracks: lining up
+        return Stage("down", 1, "Lining up", "drive straight at the stairs", "down", "info")
+    if ("stairs ahead" in r or "curb ahead" in r) and ("turn the chair" in r or "tracks" in r):
+        what = "Curb" if "curb" in r else "Stairs"
+        return Stage("up", 0, f"{what} detected", "hold W: SAHARA turns round and climbs backwards",
+                     "up", "ask")  # fmt: skip
+    return None
+
+
+class StageBanner:
+    """stage_of over time: the step count (the chair's height since the climb or the descent
+    began) and "On wheels again" for DONE_S once a flight is done."""
+
+    def __init__(self):
+        self.flight, self.z0 = "drive", None
+        self.done_at, self.done_seq = -math.inf, ""
+
+    def update(self, flight: str, request, ask: str | None, z: float, now: float) -> dict | None:
+        """request: MANA's (stop, limit, reason, mode) or None."""
+        if flight != self.flight:
+            if flight in ("climb", "descend"):
+                self.z0 = z
+            if flight == "drive" and self.flight in ("face", "foot"):
+                self.done_at, self.done_seq = now, "up" if self.flight == "face" else "down"
+            self.flight = flight
+        steps = 0
+        if self.z0 is not None and flight in ("climb", "descend"):
+            dz = (z - self.z0) if flight == "climb" else (self.z0 - z)
+            steps = max(1, min(FLIGHT_STEPS, round(dz / STEP_RISE_M)))
+        s = stage_of(flight, request[2] if request else "", ask, steps)
+        if s:
+            return s.as_dict()
+        if now - self.done_at < DONE_S:
+            seq = self.done_seq
+            n = len(UP_STAGES if seq == "up" else DOWN_STAGES) - 1
+            line = f"{'up' if seq == 'up' else 'down'} the flight, back on its wheels"
+            return Stage(seq, n, "On wheels again", line, "check", "done").as_dict()
+        return None
 
 
 TARGET_UP = 0.9  # m: the camera looks at this height over the chair's base
 
 
 MIN_VIEW_M = 1.8  # the camera stays at least this far from the point it looks at
+STEEP_PITCH = 1.2  # rad: an orbit this steep keeps its angle under a ceiling
 
 
 def chase_pose(x, y, z, heading, orbit: Orbit, back_max=math.inf, up_max=math.inf) -> tuple:
@@ -180,6 +369,8 @@ def chase_pose(x, y, z, heading, orbit: Orbit, back_max=math.inf, up_max=math.in
     a = heading + orbit.yaw
     back = min(orbit.dist * math.cos(orbit.pitch), back_max)
     up = min(orbit.dist * math.sin(orbit.pitch), up_max)
+    if orbit.pitch >= STEEP_PITCH:  # looking down (the top view): a ceiling brings it in, as steep
+        back = min(back, up / math.tan(orbit.pitch))
     if math.hypot(back, up) < MIN_VIEW_M:
         up = min(up_max, math.sqrt(max(MIN_VIEW_M**2 - back**2, 0.0)))
     return (
@@ -189,6 +380,47 @@ def chase_pose(x, y, z, heading, orbit: Orbit, back_max=math.inf, up_max=math.in
         math.atan2(up, max(back, 1e-3)),
         a,
     )
+
+
+STAIRWELL_UP_M = 2.2  # the stairwell camera's height over the mid landing
+STAIRWELL_MIN_M = 2.5  # the chair nearer the camera than this (along the well): the other end
+STAIRWELL_LOW_M = 1.3  # from the far end: this high over the mid landing (under the landing above)
+
+
+def stairwell_pose(x, y, z, well, split_x, z0, storey) -> tuple | None:
+    """(x, y, z, pitch, yaw) of the stairwell camera, or None outside it. In the narrow well the
+    chase camera sat on the chair's back (walls and the steps on the map, the landing above): here
+    it stands over the mid landing at the well's south end (well: x0, x1, y0, y1 inside), over
+    the half the chair is in (split_x: the spine wall; the west half is the flight up from a
+    floor, the east one the flight up to the next), STAIRWELL_UP_M over that mid landing, and
+    looks along the flight at the point TARGET_UP above the chair. With the chair on the mid
+    landing itself it looks from the north end, over the west flight, STAIRWELL_LOW_M over the
+    mid landing. z0, storey: level 0's floor and the storey height."""
+    x0, x1, y0, y1 = well
+    if not (x0 - 0.3 < x < x1 + 0.3 and y0 - 0.3 < y < y1 + 0.3):
+        return None
+    west = x < split_x
+    cy = y0 + 0.5
+    if y - cy >= STAIRWELL_MIN_M:
+        k = round((z - z0 - (0.25 if west else 0.75) * storey) / storey)  # the flight's level
+        cz = z0 + k * storey + storey / 2 + STAIRWELL_UP_M
+        cx = (x0 + split_x) / 2 if west else (split_x + x1) / 2
+    else:  # on the mid landing
+        k = round((z - z0 - storey / 2) / storey)
+        cx, cy, cz = (x0 + split_x) / 2, y1 - 0.5, z0 + k * storey + storey / 2 + STAIRWELL_LOW_M
+    d = math.hypot(x - cx, y - cy)
+    return cx, cy, cz, math.atan2(cz - (z + TARGET_UP), d), math.atan2(y - cy, x - cx)
+
+
+CANOPY_R = 4.5  # m round a tree's trunk: its leaves (campus_world's oaks and pines)
+CANOPY_UNDER_M = (
+    2.6  # near a tree the chase camera stays this high over the ground, under the leaves
+)
+
+
+def under_tree(cam_xy: tuple, trees) -> bool:
+    """Whether the camera at cam_xy would be in a tree's leaves (trees: their (x, y))."""
+    return any(math.dist(cam_xy, t) < CANOPY_R for t in trees)
 
 
 def clear_dist(grid: np.ndarray, info: dict, x: float, y: float, a: float, d: float) -> float:

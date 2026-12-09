@@ -83,7 +83,110 @@ def test_the_chase_camera_sits_behind_and_above_looking_at_the_chair():
     assert x == pytest.approx(-0.8) and z - g.TARGET_UP <= 2.0
     assert math.hypot(0.8, z - g.TARGET_UP) >= g.MIN_VIEW_M - 1e-9 and pitch > 0.5
     o.pitch, o.dist = 3.0, 100.0
-    assert o.clamp().pitch == 1.4 and o.dist == 12.0
+    assert o.clamp().pitch == g.ORBIT_PITCH[1] and o.dist == g.ORBIT_DIST[1]
+    o.pitch, o.dist = -1.0, 0.1
+    assert o.clamp().pitch == g.ORBIT_PITCH[0] and o.dist == g.ORBIT_DIST[0]
+
+
+def test_the_default_chase_view_is_further_out_than_the_chair():
+    o = g.Orbit()
+    assert o.dist >= 6.0 and g.ORBIT_DIST[0] <= o.dist <= g.ORBIT_DIST[1]
+    assert g.ORBIT_PITCH[0] <= o.pitch <= g.ORBIT_PITCH[1]
+
+
+def test_the_top_view_looks_straight_down_and_under_a_ceiling_keeps_its_angle():
+    top = g.TOP_ORBIT
+    _, _, z, pitch, _ = g.chase_pose(0.0, 0.0, 0.0, 0.0, top)
+    assert pitch > 1.4 and z > 10.0  # outdoors: high over the chair
+    x, _, z, pitch, _ = g.chase_pose(0.0, 0.0, 0.0, 0.0, top, up_max=2.0)
+    assert z - g.TARGET_UP == pytest.approx(2.0) and pitch == pytest.approx(top.pitch)
+    assert abs(x) < 0.2  # straight over the chair, not off to one side
+
+
+def test_view_names_and_which_cameras_the_page_gets():
+    assert g.view_of("rear") == "rear"
+    for bad in ("sky", None, 3, ["front"]):
+        assert g.view_of(bad) is None
+    assert g.facing("front", backwards=True) == "front"
+    assert g.facing("rear", backwards=False) == "rear"
+    for v in ("chase", "depth", "top"):  # the way the chair goes
+        assert g.facing(v, False) == "front" and g.facing(v, True) == "rear"
+
+
+def test_the_top_view_keeps_the_chase_orbit_aside():
+    mine = g.Orbit(1.0, 0.3, 9.0)
+    o, saved = g.orbit_after_view(mine, None, "chase", "top")
+    assert (o.pitch, o.dist) == (g.TOP_ORBIT.pitch, g.TOP_ORBIT.dist) and saved is mine
+    assert o is not g.TOP_ORBIT  # dragging in the top view does not change the preset
+    o2, saved2 = g.orbit_after_view(o, saved, "top", "front")
+    assert o2 is mine and saved2 is None
+    assert g.orbit_after_view(mine, None, "chase", "depth") == (mine, None)
+    o3, _ = g.orbit_after_view(o, None, "top", "chase")  # nothing kept: the default
+    assert o3 == g.Orbit()
+
+
+ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # mana_core.decision.ASK_DOWN
+
+
+@pytest.mark.parametrize(
+    ("flight", "reason", "ask", "seq", "i", "title"),
+    [
+        ("drive", "Stairs ahead. Turn the chair round to climb them backwards", None, "up", 0,
+         "Stairs detected"),
+        ("drive", "Curb ahead, changing to tracks", None, "up", 0, "Curb detected"),
+        ("turn", "", None, "up", 1, "Turning round"),
+        ("back", "", None, "up", 2, "Backing to the step"),
+        ("deploy", "", None, "up", 3, "Changing to tracks"),
+        ("climb", "", None, "up", 4, "Climbing up"),
+        ("top", "", None, "up", 5, "At the top"),
+        ("face", "", None, "up", 6, "On wheels again"),
+        ("drive", ASK_DOWN, ASK_DOWN, "down", 0, "Stairs down ahead: say yes"),
+        ("drive", "Going down the stairs on tracks", None, "down", 1, "Lining up"),
+        ("approach", "Going down the stairs on tracks", None, "down", 1, "Lining up"),
+        ("deploy down", "", None, "down", 2, "Tracks down"),
+        ("descend", "", None, "down", 3, "Going down"),
+        ("foot", "", None, "down", 4, "At the foot"),
+        ("manual tracks", "Manual mode", None, "tracks", -1, "On its tracks"),
+    ],
+)  # fmt: skip
+def test_the_stairs_banner_from_the_flight_phase_and_mana(flight, reason, ask, seq, i, title):
+    s = g.stage_of(flight, reason, ask)
+    assert (s.seq, s.index, s.title) == (seq, i, title)
+    steps = {"up": g.UP_STAGES, "down": g.DOWN_STAGES}.get(seq, ())
+    assert s.as_dict()["steps"] == list(steps)
+
+
+def test_no_banner_on_plain_driving_and_mana_s_words_for_a_phase_it_does_not_know():
+    assert g.stage_of("drive", "clear", None) is None
+    assert g.stage_of("drive", "Person ahead, stopping", None) is None
+    s = g.stage_of("hop", "Step ahead, stopping", None)
+    assert (s.seq, s.title, s.line) == ("mana", "Step ahead, stopping", "SAHARA: hop")
+
+
+def test_the_banner_counts_the_steps_and_says_when_a_climb_is_done():
+    b = g.StageBanner()
+    go = (False, 1.0, "", 0)
+    assert b.update("deploy", go, None, 4.05, 0.0)["title"] == "Changing to tracks"
+    assert b.update("climb", go, None, 4.05, 1.0)["title"] == "Climbing up · step 1"
+    assert b.update("climb", go, None, 4.05 + 3 * 0.18, 9.0)["title"] == "Climbing up · step 3"
+    assert b.update("climb", go, None, 4.05 + 2.1, 19.0)["title"] == "Climbing up · step 10"
+    assert b.update("top", go, None, 5.9, 20.0)["i"] == 5
+    assert b.update("face", go, None, 5.9, 22.0)["title"] == "On wheels again"
+    done = b.update("drive", go, None, 5.9, 25.0)
+    assert (done["seq"], done["i"], done["tone"]) == ("up", 6, "done")
+    assert b.update("drive", go, None, 5.9, 25.0 + g.DONE_S + 0.1) is None
+    # going down: the steps counted from the top
+    b.update("descend", go, None, 4.05, 40.0)
+    assert b.update("descend", go, None, 4.05 - 0.36, 45.0)["title"] == "Going down · step 2"
+    b.update("foot", go, None, 2.25, 60.0)
+    assert b.update("drive", go, None, 2.25, 61.0)["seq"] == "down"
+
+
+def test_the_banner_is_only_for_the_stairs():
+    b = g.StageBanner()
+    stop = (True, 0.0, "Person ahead, stopping", 0)
+    assert b.update("drive", stop, None, 0.0, 1.0) is None  # the status pill says STOP
+    assert b.update("drive", None, None, 0.0, 2.0) is None  # MANA not answering
 
 
 def test_the_camera_comes_in_front_of_a_wall():
@@ -308,6 +411,68 @@ def test_a_person_counts_as_hit_only_when_the_chair_moves_towards_them():
     assert g.contact_kind(pose, -0.3, -0.9, 0.1) == "person"  # reversing into them
 
 
+WELL, SPLIT, Z0, STOREY = (0.3, 3.925, 6.3, 14.925), 2.11, 0.45, 3.6  # campus_world's stairwell
+
+
+def test_the_stairwell_camera_looks_along_the_flight_from_over_the_mid_landing():
+    # floor 2's landing, at the foot of the flight up (the stairs_up start point)
+    x, y, z, pitch, yaw = g.stairwell_pose(1.2, 13.9, 4.05, WELL, SPLIT, Z0, STOREY)
+    assert (x, y) == (pytest.approx((0.3 + SPLIT) / 2), pytest.approx(6.8))
+    assert z == pytest.approx(4.05 + 1.8 + g.STAIRWELL_UP_M)  # over this flight's mid landing
+    assert yaw == pytest.approx(math.pi / 2, abs=0.1) and pitch > 0.2  # north, looking down
+    # half way up the same flight: the same place
+    assert g.stairwell_pose(1.2, 11.0, 4.95, WELL, SPLIT, Z0, STOREY)[:3] == (x, y, z)
+    # the flight on from the mid landing (east half) to floor 3: the same mid landing
+    e = g.stairwell_pose(3.0, 11.0, 4.05 + 2.7, WELL, SPLIT, Z0, STOREY)
+    assert e[0] > SPLIT and e[2] == pytest.approx(z)
+    # at the top of floor 3's landing, east: going down that flight, the same mid landing
+    assert g.stairwell_pose(3.0, 14.1, 4.05 + 3.6, WELL, SPLIT, Z0, STOREY)[2] == pytest.approx(z)
+    # on the mid landing: from the north end, over the west flight, under the landing above
+    x, y, z, pitch, yaw = g.stairwell_pose(1.2, 8.0, 5.85, WELL, SPLIT, Z0, STOREY)
+    assert x < SPLIT and y == pytest.approx(14.425) and z == pytest.approx(5.85 + 1.3)
+    assert z < 4.05 + STOREY - 0.2 and yaw == pytest.approx(-math.pi / 2, abs=0.1)
+    # outside the well: the chase camera
+    assert g.stairwell_pose(20.0, 16.5, 4.05, WELL, SPLIT, Z0, STOREY) is None
+
+
+def test_the_headline_is_red_stop_only_for_a_chair_mana_holds_still():
+    stop = g.decision((True, 0.0, "Curb behind, changing to tracks", 1))
+    # climbing: the core's stop, the gate moving the chair back up the flight at 0.15 m/s
+    h = g.headline(stop, "climb", (-0.15, 0.0), holds=True)
+    assert (h["text"], h["tone"]) == ("CLIMBING", "SLOW") and "holding" not in h["hold"]
+    assert g.headline(stop, "descend", (0.12, 0.0), True)["text"] == "GOING DOWN"
+    assert g.headline(stop, "turn", (0.0, 0.4), True)["tone"] == "SLOW"  # turning round
+    # on a flight and not moving: STOP, held
+    h = g.headline(stop, "climb", (0.0, 0.0), holds=True)
+    assert (h["text"], h["tone"], h["hold"]) == ("STOP", "STOP", "MANA is holding the chair")
+    # a person ahead or a kerb on level ground: red STOP, as before
+    person = g.decision((True, 0.0, "Person ahead, stopping", 0))
+    h = g.headline(person, "drive", (0.0, 0.0), holds=True)
+    assert (h["text"], h["tone"], h["hold"]) == ("STOP", "STOP", "MANA is holding the chair")
+    kerb = g.decision((True, 0.0, "Step ahead, stopping", 0))
+    assert g.headline(kerb, "drive", (0.0, 0.3), holds=True)["tone"] == "STOP"
+    assert g.headline(kerb, "drive", (0.0, 0.3), True)["hold"] == "MANA is holding the chair back"
+    # MANA off: what it would do, as before
+    assert g.headline(stop, "climb", (-0.15, 0.0), True, mana_on=False)["text"] == "STOP"
+    slow = g.decision((False, 0.4, "Narrow passage, slowing down", 0))
+    assert g.headline(slow, "drive", (0.2, 0.0), False) == {"text": "SLOW 40%", "tone": "SLOW",
+                                                            "hold": ""}  # fmt: skip
+
+
+def test_the_chase_camera_keeps_under_a_tree_s_leaves():
+    from mana_sim import campus_world as cw
+
+    trees = [(x, y) for _, k, x, y, *_ in cw.build().statics if k.endswith("_tree")]
+    assert trees
+    # the plaza start, the camera behind it as it starts: under the oak at (48, -1.8)
+    x, y, z, *_ = g.chase_pose(40.0, 1.5, 0.15, math.pi, g.Orbit())
+    assert g.under_tree((x, y), trees)
+    _, _, z, pitch, _ = g.chase_pose(40.0, 1.5, 0.15, math.pi, g.Orbit(),
+                                     up_max=g.CANOPY_UNDER_M - g.TARGET_UP)  # fmt: skip
+    assert z == pytest.approx(0.15 + g.CANOPY_UNDER_M) and pitch > 0.1
+    assert not g.under_tree((20.0, 16.5), trees)  # the building
+
+
 # ---- the access key never in a log line (9 Dec: a CR in the Cookie header, game.log)
 
 FAKE = "Zq9FAKEKEYabcdef1234"
@@ -341,3 +506,23 @@ def test_redact_keeps_what_is_not_secret():
     assert g.redact("GET /api/state?view=map&k=" + FAKE) == "GET /api/state?view=map&k=<removed>"
     assert g.redact("mana_k=" + FAKE + "; theme=dark") == "mana_k=<removed>; theme=dark"
     assert g.redact("nothing secret here") == "nothing secret here"
+
+
+def test_with_the_stairs_card_up_a_stop_for_anything_but_the_stairs_still_shows_its_reason():
+    """Review of #529: the card hid MANA's reason for a drop on the tracks, a person on the way."""
+    cases = [  # (flight, MANA's request, shown)
+        ("manual tracks", (True, 0.0, "Drop ahead, stopping", 1), True),
+        ("manual tracks", (False, 0.3, "Person ahead, slowing down", 1), True),
+        ("approach", (True, 0.0, "Person ahead, stopping", 0), True),
+        ("drive", (True, 0.0, "Person ahead, stopping", 0), True),
+        ("climb", (True, 0.0, "Curb behind, changing to tracks", 1), False),
+        ("descend", (True, 0.0, "Going down the stairs on tracks", 1), False),
+        ("manual tracks", (False, 1.0, "", 1), False),  # GO: the card says it
+    ]
+    for flight, req, shown in cases:
+        d = g.decision(req)
+        stage = g.stage_of(flight, req[2], None) or g.Stage(
+            "up", 5, "On wheels again", "", "", "done"
+        )
+        assert g.reason_shown(stage, d) is shown, (flight, req[2])
+    assert g.reason_shown(None, g.decision((True, 0.0, "Curb behind, changing to tracks", 1)))

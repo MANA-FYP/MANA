@@ -53,7 +53,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
-from mana_msgs.msg import DriveRequest, UserCommand, UserMessage
+from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport, UserCommand, UserMessage
 from mana_sim import campus_world as cw
 from mana_sim import game as g
 from mana_sim import game_map as gm
@@ -134,13 +134,26 @@ def load_maps(maps: Path) -> tuple:
     return levels, dest["destinations"], grids, ginfo
 
 
-def gz_worker(world: str, maps: str, chase_sdf: str, shared, jobs, results) -> None:
+def indoors(lvl: int, x: float, y: float) -> bool:
+    """In the building (under a ceiling): the chase camera stays under it."""
+    return lvl < 5 and cw.BX[0] - 0.5 < x < cw.BX[1] + 0.5 and cw.BY[0] - 0.5 < y < cw.BY[1] + 0.5
+
+
+def stairwell_cam(x: float, y: float, z: float, orbit: g.Orbit) -> tuple | None:
+    """The stairwell camera's pose (game.stairwell_pose) while the chase camera is where it starts
+    (C): once the player drags or zooms, theirs (and the top view's)."""
+    if orbit != g.Orbit():
+        return None
+    return g.stairwell_pose(x, y, z, cw.STAIR, sum(cw.STAIR_SPINE) / 2, cw.Z0, cw.STOREY)
+
+
+def gz_worker(world: str, maps: str, chase_sdf: str, shared, jobs, results, trees=()) -> None:
     """A process of its own for Gazebo's service calls: the Python binding holds the interpreter's
     lock while it waits for an answer, which starved the image callbacks and the web server when
     it ran in a thread. Moves the chase camera 30 times a second (shared: the chair's x, y, z,
     heading, a flag that they are known, and the orbit's yaw, pitch, distance) and runs the calls
     queued on jobs: (service, request bytes, request type, response type, timeout ms), answering
-    each with its result on results."""
+    each with its result on results. trees: their (x, y), for the camera to stay under them."""
     node = GzNode()
     levels, _, grids, ginfo = load_maps(Path(maps))
     spawned, cam = False, None
@@ -166,9 +179,13 @@ def gz_worker(world: str, maps: str, chase_sdf: str, shared, jobs, results) -> N
         lvl = g.level_of(z, levels)
         back = g.clear_dist(grids[lvl], ginfo[lvl], x, y, h + o.yaw, o.dist * math.cos(o.pitch))
         up = math.inf
-        if lvl < 5 and cw.BX[0] - 0.5 < x < cw.BX[1] + 0.5 and cw.BY[0] - 0.5 < y < cw.BY[1] + 0.5:
+        inside = indoors(lvl, x, y)
+        if inside:
             up = levels[lvl]["z"] + 2.9 - (z + g.TARGET_UP)  # indoors: under the ceiling
-        target = g.chase_pose(x, y, z, h, o, back, up)
+        target = stairwell_cam(x, y, z, o) or g.chase_pose(x, y, z, h, o, back, up)
+        if not inside and o.pitch < g.STEEP_PITCH and g.under_tree(target[:2], trees):
+            up = min(up, g.CANOPY_UNDER_M - g.TARGET_UP)  # outdoors: under a tree's leaves
+            target = g.chase_pose(x, y, z, h, o, back, up)
         if cam is None or math.dist(cam[:3], target[:3]) > 8.0:
             cam = list(target)  # the first time, or after a jump (a new start point)
         else:  # follow smoothly
@@ -238,7 +255,9 @@ class Game(Node):
         }
 
         self.levels, self.dests, self.grids, self.ginfo = load_maps(self.maps)
-        self.walkers = cw.build().walkers
+        site = cw.build()
+        self.walkers = site.walkers
+        trees = [(x, y) for _, kind, x, y, *_ in site.statics if kind.endswith("_tree")]
         # g2 map: the places, the route and the autopilot's stand-in (mana_sim.game_map)
         self.graph = FloorGraph.load(self.maps)
         self.places = gm.places(self.dests, self.levels)
@@ -275,6 +294,9 @@ class Game(Node):
         self.counters = g.Counters()
         self.score_from = 0.0  # nothing is counted before this (wall) time: just after a start
         self.orbit = g.Orbit()
+        self.view = "chase"  # the page's main view (game.VIEWS), the same for every page
+        self.saved_orbit = None  # the chase orbit while the top view has the camera
+        self.banner = g.StageBanner()
         self.drops: dict[str, tuple] = {}  # name: (kind, x, y, level)
         self.drop_n = 0
         self.goal = None  # (name, level, x, y)
@@ -317,6 +339,12 @@ class Game(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "sahara/status", self.on_status, latched)
         self.create_subscription(String, "go_to/status", self.on_goto_status, latched)
+        # what MANA's sensors report now, for the camera views' "MANA sees" panel
+        self.seen: dict = {}
+        for topic in ("/obstacle", "/rear/obstacle", "/mana_detector/obstacle"):
+            self.create_subscription(ObstacleReport, topic, self.on_seen_obstacle, 10)
+        for topic in ("/ground", "/rear/ground"):
+            self.create_subscription(GroundReport, topic, self.on_seen_ground, 10)
         self.create_timer(0.05, self.tick)
 
         # Gazebo: the images and the odometry here, one node each; the service calls and the
@@ -335,7 +363,7 @@ class Game(Node):
         chase = chase.replace("{h}", str(self.ch))
         ctx.Process(
             target=gz_worker,
-            args=(self.world, str(self.maps), chase, self.shared, self.jobs, self.results),
+            args=(self.world, str(self.maps), chase, self.shared, self.jobs, self.results, trees),
             daemon=True,
         ).start()
         self.sync_orbit()
@@ -376,11 +404,15 @@ class Game(Node):
         """The chair travels backwards (up a flight): the page shows its rear cameras."""
         return self.flight in BACKWARDS
 
+    def rear_shown(self) -> bool:
+        """The page gets the rear cameras: the view asks for them, or the chair backs up."""
+        return g.facing(self.view, self.backwards()) == "rear"
+
     def on_image(self, ch: int, m: GzImage) -> None:
         now = time.time()
         if ch != CHASE and now - self._last_img[ch] < 0.09:  # the small views at 10 fps at most
             return
-        if ch in (REAR, REAR_DEPTH, FRONT, DEPTH) and self.backwards() != (
+        if ch in (REAR, REAR_DEPTH, FRONT, DEPTH) and self.rear_shown() != (
             ch in (REAR, REAR_DEPTH)
         ):
             return  # the other way's cameras: not shown now
@@ -402,6 +434,84 @@ class Game(Node):
             self._fcount[ch] += 1
 
     # ---- ROS in
+
+    SEEN_BY = {
+        0: "camera",
+        1: "3D camera",
+        2: "lidar",
+        3: "stairs model",
+        4: "detector",
+        5: "all-round view",
+        6: "stair sensors",
+        7: "cliff sensor",
+        8: "ultrasonic",
+    }
+    SEEN_GROUND = {1: "ramp", 2: "stairs up", 3: "stairs down", 4: "kerb", 5: "drop"}
+
+    def on_seen_obstacle(self, m) -> None:
+        try:
+            if m.trust < 0.3 or not math.isfinite(m.distance_m):
+                return
+            name = m.label or "obstacle"
+            key = ("o", bool(m.behind), int(m.source), name)
+            self.seen[key] = (time.time(), name, float(m.distance_m), float(m.bearing_rad))
+        except Exception:  # the panel only: never the node
+            pass
+
+    def on_seen_ground(self, m) -> None:
+        try:
+            name = self.SEEN_GROUND.get(int(m.ground))
+            if name is None or m.trust < 0.3:
+                return
+            if int(m.source) == 3:  # the stairs model: stairs, not which way
+                name = "stairs"
+            key = ("g", bool(m.behind), int(m.source), name)
+            self.seen[key] = (time.time(), name, float(m.distance_m), math.nan)
+        except Exception:
+            pass
+
+    def seen_now(self) -> dict:
+        """The reports of the last 0.8 s, front and rear, nearest first (the page's panel)."""
+        out: dict = {"front": [], "rear": []}
+        try:
+            now = time.time()
+            for key, (t, name, dist, bearing) in list(self.seen.items()):
+                if now - t > 0.8:
+                    self.seen.pop(key, None)
+                    continue
+                kind, behind, src, _ = key
+                where = ""
+                if not behind and math.isfinite(bearing):
+                    where = "ahead" if abs(bearing) < 0.25 else ("left" if bearing > 0 else "right")
+                out["rear" if behind else "front"].append(
+                    {
+                        "what": name,
+                        "m": round(dist, 1) if math.isfinite(dist) else None,
+                        "where": where,
+                        "by": self.SEEN_BY.get(src, "sensor"),
+                        "ground": kind == "g",
+                    }
+                )
+            for side in out.values():
+                # the stairs model alone is one sensor: shown as a question until the 3D camera
+                # (or the stair sensors) also reads a step there, as MANA's own rule has it
+                steps = {"stairs up", "stairs down", "kerb", "drop"}
+                depth = any(r["ground"] and r["by"] != "stairs model" and r["what"] in steps
+                            for r in side)  # fmt: skip
+                for r in side:
+                    if r["by"] == "stairs model":
+                        if depth:
+                            r["what"] += " (confirmed)"
+                        else:
+                            r["what"] = r["what"].replace("stairs", "stairs?")
+                            r["by"] = "camera only, not confirmed"
+                            r["ground"] = False
+                            r["unsure"] = True
+                side.sort(key=lambda r: 99.0 if r["m"] is None else r["m"])
+                del side[7:]
+        except Exception:
+            pass
+        return out
 
     def on_gate(self, m: Twist) -> None:
         self.gate_out, self.gate_at = (m.linear.x, m.angular.z), time.time()
@@ -839,7 +949,14 @@ class Game(Node):
             "t": "state",
             "now": time.time(),
             "flight": self.flight,
-            "cam": "rear" if self.backwards() else "front",
+            "cam": "rear" if self.rear_shown() else "front",
+            "view": self.view,
+            "indoors": indoors(lvl, x, y),
+            "stairwell_cam": stairwell_cam(x, y, z, self.orbit) is not None,
+            # the stairs banner: the gate's phase, MANA's request and question, the height
+            "stage": (
+                stage := self.banner.update(self.flight, req, self.question(), z, time.time())
+            ),
             "auto": self.auto,
             "ask": self.question(),
             "mana": {"stop": bool(req[0]), "reason": req[2], "tracks": req[3] == 1}
@@ -853,6 +970,16 @@ class Game(Node):
             "sent": [round(v, 2) for v in self.sent],
             "mana_on": self.mana_on,
             "decision": {"state": d.state, "percent": d.percent, "why": d.why},
+            "why_shown": g.reason_shown(stage, d),  # MANA's reason under the pill
+            "seen": self.seen_now(),  # the camera views' "MANA sees" panel
+            # the big line: STOP only for a chair MANA holds still (game.headline)
+            "headline": g.headline(
+                d,
+                self.flight,
+                self.sent,
+                g.drive_line(self.drv, self.sent, self.mana_on)[1],
+                self.mana_on,
+            ),
             "gate_note": self.gate_note,
             "mobility": self.mobility,
             "chair_mode": g.chair_mode_text(self.chair_mode),
@@ -1002,10 +1129,19 @@ class Game(Node):
             o.yaw += g.finite(m.get("dyaw"))
             o.pitch += g.finite(m.get("dpitch"))
             o.dist *= g.finite(m.get("zoom"), 1.0) or 1.0
-            if m.get("reset"):
+            if m.get("reset"):  # C: the chase view as at the start
                 self.orbit = o = g.Orbit()
+                self.saved_orbit, self.view = None, "chase"
             o.clamp()
             self.sync_orbit()
+        elif t == "view":
+            if (v := g.view_of(m.get("view"))) is not None:
+                self.orbit, self.saved_orbit = g.orbit_after_view(
+                    self.orbit, self.saved_orbit, self.view, v
+                )
+                self.view = v
+                self.orbit.clamp()
+                self.sync_orbit()
         elif t == "latency":
             v = g.finite(m.get("ms"), -1.0)
             if 0 <= v < 5000:
@@ -1028,6 +1164,7 @@ class Web:
             web.get("/maps.json", self.maps),
             web.get("/map/{level}.png", self.map_png),
             web.get("/static/{name}", self.static),  # g2 map: game_map.js, game_map.css
+            web.post("/api/restart", self.restart),  # the page's Restart button
         ])  # fmt: skip
 
     def key(self) -> str | None:
@@ -1068,6 +1205,14 @@ class Web:
                                   # sent once: the page's places and the connectors
                                   "places": self.g.places,
                                   "connectors": gm.connectors(self.g.graph)})  # fmt: skip
+
+    async def restart(self, request):
+        """The page's Restart: a request file in the game's out folder, which the lab's
+        restart watcher (scripts/restart_watch.sh) turns into a full stop and start of the
+        game. The key is checked as for every request (keyed)."""
+        out = Path(os.environ.get("MANA_GAME_OUT", "/ws/out"))
+        (out / "RESTART").write_text(f"{time.time():.0f}\n", encoding="utf-8")
+        return web.json_response({"ok": True})
 
     async def static(self, request):  # the map's own script and style, nothing else
         name = request.match_info["name"]
@@ -1110,7 +1255,9 @@ class Web:
                     if m.get("fwd") or m.get("turn") or self.driver_ws in (None, ws):
                         self.driver_ws = ws if (m.get("fwd") or m.get("turn")) else self.driver_ws
                         self.g.on_page(m)
-                elif t in ("cam", "latency", "mana") or any(k in m for k in ("answer", "auto")):
+                elif t in ("cam", "view", "latency", "mana") or any(
+                    k in m for k in ("answer", "auto")
+                ):
                     self.g.on_page(m)
                 elif t == "stop":  # now, and again after a "go to" still being planned
                     self.g.on_page(m)
