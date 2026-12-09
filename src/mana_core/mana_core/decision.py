@@ -1057,6 +1057,13 @@ class DecisionCore:
     def tick(self, now: float) -> Decision:
         if now < self.now:
             self.tracks.clear()  # the clock went back: the trends are from another run
+            # and the times counted from keep how long ago they were: stopped_at left ahead of
+            # the clock made the time since the stop negative, read as no stop, and travel the
+            # chair never made was counted at full speed, enough to pass a held drop's edge
+            # (#475). A stop still braking goes on braking; one long done stays done.
+            jump = self.now - now
+            self.stopped_at -= jump
+            self.mode_changed_at -= jump
         else:
             self.travelled_m += self._own_mps() * (now - self.now)
         self.now = now
