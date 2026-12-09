@@ -505,6 +505,21 @@ def test_lone_swings_of_a_hand_do_not_reach_the_track():
     assert nav.track.steps == 0
 
 
+def test_held_steps_let_go_at_a_pause_are_kept_as_dropped():
+    """#469: the drop remembered on foot counts every step the counter gave. Held steps let go at
+    a pause were lost, so the edge moved back by their length when the person stopped."""
+    nav = Navigator()
+    steps = iter([Step(1.0, 0.7), Step(1.6, 0.7), Step(2.2, 0.7), Step(5.0, 0.6)])
+    nav.counter.add = lambda *a, **k: next(steps, None)
+    for t in (1.0, 1.6, 2.2):
+        nav.on_accel(t, 0.0, 0.0, G, now=t)
+    assert (len(nav.held), nav.dropped_m) == (3, 0.0)
+    nav.on_accel(5.0, 0.0, 0.0, G, now=5.0)  # after a pause: the 3 held are let go
+    assert [s.length_m for s in nav.held] == [0.6]
+    assert nav.dropped_m == pytest.approx(2.1)
+    assert nav.track.step_m == 0.0
+
+
 def standing_fix(e, n, t, speed, acc=4.0):
     f = fix_at(None, e, n, t, acc)
     return Fix(f.t, f.lat, f.lon, f.accuracy_m, speed)

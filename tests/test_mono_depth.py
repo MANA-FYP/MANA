@@ -110,13 +110,45 @@ def test_learned_from_floor_frames_in_a_row():
     assert 0.8 < s.held < 1 / 1.2  # and the held one follows it
 
 
-def test_a_model_that_turns_nearer_is_learned_again():
-    s = md.Scale(1.2, held=1.0, relearn=10)
+def test_a_model_that_turns_nearer_is_learned_again_only_while_the_chair_travels():
     near = floor() * 0.7  # the model now reads 30 % near: its own scale 1.43
+    still = md.Scale(1.2, held=1.0, relearn=10, relearn_m=1.0)
+    for _ in range(50):
+        assert still.factor(near, CAM) == 1.0
+    s = md.Scale(1.2, held=1.0, relearn=10, relearn_m=1.0)
     for _ in range(9):
-        assert s.factor(near, CAM) == 1.0
-    assert s.factor(near, CAM) == pytest.approx(1 / 0.7, rel=0.01)
+        assert s.factor(near, CAM, travelled_m=0.11) == 1.0
+    assert s.factor(near, CAM, travelled_m=0.11) == pytest.approx(1 / 0.7, rel=0.01)
     assert s.held == pytest.approx(1 / 0.7, rel=0.01)
+
+
+def kerb_up(height_m: float, at_m: float = 0.3):
+    """A perfect model's depth of ground height_m higher than the chair's from at_m ahead of the
+    camera's foot: the bottom rows are all the kerb's top."""
+    return syn.render(syn.step(at_m, height_m), CAM, rows=240, cols=320)
+
+
+def test_a_chair_waiting_at_a_tall_kerb_does_not_learn_its_top_as_the_floor():
+    """A kerb top too tall for the up gate gives frames above the held scale, as a model turning
+    nearer does. Standing at it, they must not become the scale: the kerb would read as level
+    floor, and the level floor after it as a drop."""
+    s = md.Scale(1.2, held=1.0, relearn=10, relearn_m=1.0)
+    kerb = kerb_up(0.18)
+    for _ in range(30):
+        assert read(kerb, s.factor(kerb, CAM)) == dp.CURB
+    assert s.held == pytest.approx(1.0, abs=0.02)
+    assert read(floor(), s.factor(floor(), CAM)) == dp.FLAT
+
+
+def test_a_run_of_frames_starts_again_on_the_other_side():
+    """Frames above the held scale and then below it are not one run: neither side is learned."""
+    s = md.Scale(1.2, held=1.0, relearn=10, relearn_m=1.0)
+    near, far = floor() * 0.7, floor() * 1.25
+    for _ in range(5):
+        s.factor(near, CAM, travelled_m=0.2)
+    for _ in range(5):
+        assert s.factor(far, CAM, travelled_m=0.2) == 1.0
+    assert s.held == 1.0
 
 
 def test_a_model_that_turns_farther_is_learned_again_only_while_the_chair_travels():

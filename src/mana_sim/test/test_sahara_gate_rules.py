@@ -121,13 +121,35 @@ def test_the_stair_rear_sensors_count_only_backing_up_a_flight_or_atop_it():
 
 def test_the_nearer_of_the_two_stair_rear_sensors_fresh_reports_is_sent():
     def r(d):
-        return SimpleNamespace(distance_m=d)
+        return SimpleNamespace(distance_m=d, label="")
 
     seen = {"camera": (10.0, r(0.9)), "lidar": (10.1, r(0.4))}
     assert sv.stair_rear_pick(seen, 10.2, 0.5).distance_m == 0.4
     seen["lidar"] = (9.0, r(0.4))  # the lidar's is old: the camera's
     assert sv.stair_rear_pick(seen, 10.2, 0.5).distance_m == 0.9
     assert sv.stair_rear_pick(seen, 12.0, 0.5) is None
+
+
+def test_a_nearer_narrow_passage_does_not_hide_an_obstacle_in_the_path_behind():
+    """#465: the nearer of the two reports was sent whatever its label, so the lidar's narrow
+    passage at 0.30 m (a rail beside the chair, slowed for only) took the place of the camera's
+    obstacle in the path at 0.35 m, and the core did not stop for it."""
+    from mana_core.decision import CLOSE_BESIDE, NARROW_PASSAGE, PASSING
+
+    def r(d, label):
+        return SimpleNamespace(distance_m=d, label=label)
+
+    camera, lidar = r(0.35, ""), r(0.30, NARROW_PASSAGE)
+    seen = {"camera": (10.0, camera), "lidar": (10.0, lidar)}
+    pick = sv.stair_rear_pick(seen, 10.05, 0.5)
+    assert pick is camera and pick.label not in PASSING
+    seen["lidar"] = (10.0, r(0.30, CLOSE_BESIDE))
+    assert sv.stair_rear_pick(seen, 10.05, 0.5) is camera
+    seen["camera"] = (9.0, camera)  # the camera's is old: the passing one is all there is
+    assert sv.stair_rear_pick(seen, 10.05, 0.5).label == CLOSE_BESIDE
+    # two passing reports: the nearer, as before
+    seen["camera"] = (10.0, r(0.2, NARROW_PASSAGE))
+    assert sv.stair_rear_pick(seen, 10.05, 0.5).distance_m == 0.2
 
 
 def test_a_backward_ask_between_two_reports_still_turns_the_report_round():

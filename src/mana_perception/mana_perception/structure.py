@@ -175,7 +175,8 @@ def way(
     camera's view, and a lower floor that gives no return looks the same as no floor: a side not
     seen is not called open, #254 review). A corridor whose floor drops drop_m or more below the
     device's (a platform edge, a stairwell beside the path) is blocked where the lower floor is
-    seen: never called open."""
+    seen: never called open. Where an edge hides the ground something blocking a corridor stands on
+    (a wall on a lower floor just past a drop), the corridor ends where ground was last seen."""
     w = lanes(depth, cam, settings, chair_pitch_rad, chair_roll_rad, open_m, shifts=False)
     return w.left_m, w.ahead_m, w.right_m
 
@@ -199,6 +200,11 @@ SHIFT_STEP_M = 0.1  # the moves looked at
 # up to one and a half corridors over: from a side told and moved towards, the other side can then
 # still be found when something steps into the first (Gazebo, 2 Dec)
 SHIFT_MAX = 1.5
+# lanes: no ground seen for this long just before what blocks a corridor is ground hidden by an
+# edge (as depth.Settings.hole_m). Level floor is seen up to the foot of anything standing on it,
+# its rows about 0.11 m apart 3 m out (the synthetic camera's 120 rows): 0.25 m cut a wall 3 m out
+# short
+GAP_M = 0.3
 
 
 class RouteHeading:
@@ -307,10 +313,37 @@ def lanes(
         # or platform edge with a wall or post beyond it is the drop, not the wall (review of
         # #359: the side was kept open towards the drop while something stood further on)
         below = lane & (height < -st.drop_m) & (ahead < d)
-        if below.sum() >= st.min_points * cells:
-            return float(np.percentile(ahead[below], 5))
+        drop = float(np.percentile(ahead[below], 5)) if below.sum() >= st.min_points * cells else d
+        if drop < d:
+            # the edge hides the lower floor just past it, so that floor is first seen further on
+            # (2.43 m for an edge at 1.2 m, nothing past it): where the level floor seen before it
+            # ends two bins or more short of it, that is the edge. Not a drop running beside the
+            # path, whose level floor goes on beside the lower one, nor with too little level
+            # floor seen to tell
+            level = lane & (np.abs(height) <= st.drop_m) & (ahead < drop)
+            if np.count_nonzero(level) >= st.min_points * cells:
+                edge = _pct(ahead[level], 99)  # as the ground last seen before a wall, below
+                drop = edge if drop - edge >= 2.0 * st.bin_m else drop
         if d < math.inf:  # blocked: what stands there hides the floor behind it
-            return d
+            # unless an edge nearer in hides the ground it stands on: no ground seen for GAP_M
+            # before it, or its foot lower than the ground seen just before it. The corridor then
+            # ends where ground was last seen (#441: a drop 1.6 m out with a wall 0.3 m past it
+            # read 1.9 m). Ground runs on up to anything standing on it
+            seen = lane & (ahead < d - st.bin_m)
+            just = seen & (ahead >= d - GAP_M)
+            n, m = np.count_nonzero(seen), np.count_nonzero(just)
+            hidden = m < 0.01 * n  # its 99th percentile more than GAP_M before it
+            if m and not hidden:
+                # its face, from a little nearer than d (its 5th percentile, with noise)
+                foot = np.abs(left - offset) <= width / 2.0
+                foot &= (ahead >= d - st.bin_m / 2.0) & (ahead < d + st.bin_m)
+                foot &= height < _pct(height[just], 50) - min_height(d, st)
+                hidden = np.count_nonzero(foot) >= st.min_points * cells
+            if hidden:
+                d = _pct(ahead[seen], 99)
+            return min(drop, d)
+        if drop < math.inf:
+            return drop
         lane &= np.abs(height) <= st.riser_max_m  # floor at about the device's own level
         row = np.minimum(np.floor((ahead[lane] - near) / st.bin_m).astype(int), bins - 1)
         col = np.clip(np.floor((left[lane] - offset + width / 2.0) / st.cell_m), 0, cells - 1)

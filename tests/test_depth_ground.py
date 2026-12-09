@@ -189,6 +189,28 @@ def test_a_floor_seen_only_beyond_the_reading_range_is_a_ledge_and_no_depth_is_u
     assert dp.read_ground(np.full((ROWS, COLS), np.nan), CAM).ground == dp.UNKNOWN
 
 
+@pytest.mark.parametrize("deep_m", [6.0, 8.0, 20.0])
+def test_a_drop_deeper_than_the_camera_reaches_is_still_a_ledge(deep_m):
+    """The chair's camera clips at 6 m (model.sdf <far>), and past it every pixel is +inf, REP
+    118's "too far". A floor that far down showed no point at all and read UNKNOWN, which the core
+    does not stop for, while a 4 m drop read DROP at 0 m."""
+    image = render(step(0.3, -deep_m), far=6.0)  # the edge in the blind zone (0.37 m)
+    assert not np.isfinite(image).any()
+    r = dp.read_ground(image, CAM)
+    assert (r.ground, r.distance_m) == (dp.DROP, 0.0)
+
+
+def test_no_return_above_the_horizon_only_is_not_a_ledge():
+    """+inf only on rays that point up (open sky, a camera pitched up): nothing seen below, so
+    still nothing to judge."""
+    up = dp.Camera(CAM.fx, CAM.fy, CAM.cx, CAM.cy, CAM.height_m, -0.7)
+    image = np.full((ROWS, COLS), np.nan)
+    rows = (np.arange(ROWS) - up.cy) / up.fy * math.cos(up.pitch_rad) + math.sin(up.pitch_rad)
+    image[rows <= 0, :] = np.inf
+    assert dp.beyond_range(image, up) == 0
+    assert dp.read_ground(image, up).ground == dp.UNKNOWN
+
+
 def test_no_readings_at_all_is_unknown():
     assert dp.read_ground(np.full((ROWS, COLS), np.nan), CAM).ground == dp.UNKNOWN
 
@@ -714,3 +736,47 @@ def test_the_cores_hole_is_the_3d_cameras_hole():
     the 3D camera's reader counts as a hole (review of #336). The core does not import perception,
     so the two numbers are kept equal here."""
     assert dp.Settings().hole_m == HOLE_M
+
+
+def unread_floor(image, cam, lo, hi):
+    """The frame with the floor rows between lo and hi ahead given no reading (dark, glossy)."""
+    out = image.copy()
+    c, s = math.cos(cam.pitch_rad), math.sin(cam.pitch_rad)
+    for v in range(image.shape[0]):
+        z = image[v, image.shape[1] // 2]
+        yn = (v - cam.cy) / cam.fy
+        if (
+            np.isfinite(z)
+            and lo <= z * (c - yn * s) < hi
+            and abs(cam.height_m - z * (yn * c + s)) < 0.01
+        ):
+            out[v, :] = np.nan
+    return out
+
+
+@pytest.mark.parametrize("height", [0.08, 0.15, -0.15])
+@pytest.mark.parametrize("at, gap", [(1.0, 0.15), (1.2, 0.2), (1.6, 0.25)])
+def test_a_curb_behind_a_patch_of_unread_floor_is_a_curb_from_the_patch_on(height, at, gap):
+    """Only a fall was a step across floor the camera could not read; a curb up behind a dark
+    patch read FLAT (8 cm) or low (15 cm). Up or down, it is now a curb of its height, from where
+    the patch starts."""
+    cam = dp.Camera.from_fov(320, 240, 1.2, 0.945, 0.6)
+    image = unread_floor(render(step(at, height), cam=cam, rows=240, cols=320), cam, at - gap, at)
+    r = dp.read_ground(image, cam)
+    assert r.ground == dp.CURB
+    assert r.distance_m == pytest.approx(at - gap, abs=0.06)
+    assert r.step_height_m == pytest.approx(abs(height), abs=0.01)
+
+
+def test_a_flight_up_behind_a_patch_of_unread_ground_is_still_stairs_up():
+    """A patch with no reading over the first riser and most of its tread: the rise across it is
+    the next riser's too, taller than one riser. It is neither a curb nor a wall: stairs up, as
+    before the rise across such a patch counted (review of #454)."""
+    cam = dp.Camera.from_fov(320, 240, 1.2, 0.945, 0.6)
+    image = render(stairs(1.0, 0.17), cam=cam, rows=240, cols=320)
+    c, s = math.cos(cam.pitch_rad), math.sin(cam.pitch_rad)
+    for v in range(image.shape[0]):
+        z = image[v, image.shape[1] // 2]
+        if np.isfinite(z) and 1.0 <= z * (c - (v - cam.cy) / cam.fy * s) < 1.25:
+            image[v, :] = np.nan
+    assert dp.read_ground(image, cam).ground == dp.STAIRS_UP

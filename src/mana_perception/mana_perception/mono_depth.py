@@ -254,11 +254,12 @@ class Scale:
     by `follow` of the difference, so a chair waiting at a kerb does not pull it down to the kerb.
 
     It is learned again when the frames keep disagreeing one way, which is a change of the model's
-    scale (indoors to outdoors, dusk) rather than an edge: `relearn` frames in a row above it; or,
-    below it, `relearn` frames in a row over which the chair has also travelled `relearn_m`. Lower
-    ground under the camera stops the chair, so it does not travel on through it: frames below the
-    held scale with the chair standing still never move it. Frames whose own scale is outside
-    `bounds` (not this camera's floor; metric models only) teach nothing."""
+    scale (indoors to outdoors, dusk) rather than an edge: `relearn` frames in a row on one side of
+    it over which the chair has also travelled `relearn_m`. Lower ground under the camera (a drop)
+    and higher ground (a kerb top too tall for `up`) both stop the chair, so it does not travel on
+    through them: frames off the held scale with the chair standing still never move it. Frames
+    whose own scale is outside `bounds` (not this camera's floor; metric models only) teach
+    nothing."""
 
     def __init__(self, height_m: float, metric: bool = True, learn: int = 3, follow: float = 0.1,
                  up: float = UP, relearn: int = 10, relearn_m: float = 1.0,
@@ -268,9 +269,8 @@ class Scale:
         self.bounds = bounds if metric else None
         self.held = held
         self._seen: list[float] = []
-        self._above: list[float] = []
-        self._below: list[float] = []
-        self._below_m = 0.0
+        self._run: list[float] = []  # the frames in a row on one side of the held scale
+        self._run_m = 0.0  # and how far the chair went over them
 
     def factor(self, depth: np.ndarray, cam: dp.Camera, travelled_m: float = 0.0) -> float | None:
         """The scale for this frame of the model's own depth; travelled_m: how far the chair went
@@ -288,15 +288,13 @@ class Scale:
         k = gated(own, self.held, self.down, self.up)
         if k == own:
             self.held += (own - self.held) * self.follow
-            self._above, self._below, self._below_m = [], [], 0.0
-        elif own > self.held:
-            self._above, self._below, self._below_m = [*self._above, own], [], 0.0
-            if len(self._above) >= self.relearn:
-                self.held, k, self._above = float(np.median(self._above)), own, []
-        else:
-            self._below, self._above = [*self._below, own], []
-            self._below_m += max(0.0, travelled_m)
-            if len(self._below) >= self.relearn and self._below_m >= self.relearn_m:
-                self.held, k = float(np.median(self._below[-self.relearn :])), own
-                self._below, self._below_m = [], 0.0
+            self._run, self._run_m = [], 0.0
+            return k
+        if self._run and (self._run[-1] > self.held) != (own > self.held):
+            self._run, self._run_m = [], 0.0  # the other side: a new run
+        self._run.append(own)
+        self._run_m += max(0.0, travelled_m)
+        if len(self._run) >= self.relearn and self._run_m >= self.relearn_m:
+            self.held, k = float(np.median(self._run[-self.relearn :])), own
+            self._run, self._run_m = [], 0.0
         return k

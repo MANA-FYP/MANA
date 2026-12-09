@@ -126,6 +126,44 @@ def test_degenerate_stretch_is_not_counted_as_disagreement():
     assert v.gated and c.disagree_s == before and c.trusted
 
 
+def test_a_stale_stretch_is_not_counted_as_disagreement():
+    """#467: the stale branch returned without resetting the last compared time, so the next
+    compared update added the whole 30 s dropout to disagree_s: about 5 s of disagreement before
+    it and 1.5 s after it latched the position untrusted."""
+    c = OdomCheck()
+    t = 0.0
+    while t < 6.0:  # the wheels say 1 m/s, the lidar odometry 0.5 m/s
+        c.update(t, (t, 0, 0), (0.5 * t, 0, 0))
+        t = round(t + DT, 2)
+    before = c.disagree_s
+    assert 0 < before < c.latch_after_s and not c.agree
+    while t < 36.0:  # the lidar odometry goes quiet
+        v = c.update(t, (6.0, 0, 0), (3.0, 0, 0), age_b_s=2.0)
+        t = round(t + DT, 2)
+        assert v.stale and not v.trusted  # not trusted while stale, but not latched
+    assert c.disagree_s == before and c.trusted
+    for _ in range(15):  # fresh again, still disagreeing
+        v = c.update(t, (6.0 + (t - 36.0), 0, 0), (3.0, 0, 0))
+        t = round(t + DT, 2)
+    assert v.trusted and c.disagree_s < before + 1.5 + 1e-6
+
+
+def test_no_window_spans_a_stale_stretch():
+    """#467: the history is dropped while a source is stale, as for a degenerate stretch, so a
+    source back from a dropout (perhaps restarted elsewhere) is compared afresh after
+    min_span_s, not across the dropout."""
+    c = OdomCheck()
+    for i in range(1, 51):  # 5 s in agreement
+        c.update(i * DT, (i * DT, 0, 0), (i * DT, 0, 0))
+    c.update(5.5, (5.5, 0, 0), (5.0, 0, 0), age_b_s=2.0)
+    assert not c.history
+    # back, its pose jumped by 4 m while it was away: no window reaches back over the jump
+    for i in range(1, 30):
+        t = 5.5 + i * DT
+        v = c.update(t, (t, 0, 0), (t + 4.0, 0, 0))
+    assert v.agree_recently and v.trusted and v.gap_m < 1e-6
+
+
 def rows(c, episodes=(), slip_from=None, gain=1.25, end=120.0):
     """The run's trace as summarise reads it, from the same drive as drive()."""
     xa = xb = 0.0
