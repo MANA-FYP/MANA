@@ -242,11 +242,12 @@ class Game(Node):
         # g2 map: the places, the route and the autopilot's stand-in (mana_sim.game_map)
         self.graph = FloorGraph.load(self.maps)
         self.places = gm.places(self.dests, self.levels)
-        self.navi = gm.Navigator(self.graph, gm.Planner(self.grids, self.ginfo), self.places,
+        planner = gm.Planner(self.grids, self.ginfo)
+        self.navi = gm.Navigator(self.graph, planner, self.places,
                                  self.levels, self.grids, self.ginfo, self.note)  # fmt: skip
         # go_to's trip as the map's route and nav (game_map.GoToView), kept up in a thread: a new
         # plan's paths take the planner a second or two
-        self.goto_view = gm.GoToView(gm.Planner(self.grids, self.ginfo), self.places, self.levels)
+        self.goto_view = gm.GoToView(planner, self.places, self.levels)
         self.goto_trip = GoToTrip()
         self.fp = g.Footprint()
 
