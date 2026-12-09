@@ -17,9 +17,18 @@ _grounds), so the cliff line's first riser goes along with the 3D camera's fligh
 Ultrasonic ring: transducers round the device's end, each giving the nearest echo in its cone (a
 range, not a bearing). Sound echoes off glass, which the 3D camera and the lidar see through. Its
 report is the nearest echo in a cone that reaches the device's path. An echo that the lidar also
-has, in that cone and at that range, is the lidar's obstacle already: with explain_m set, such
-echoes are left to the lidar, whose reports the core's close approach to walls knows (a wall
-reported again by the ring would be stopped for at the full margin).
+has (explained) is the lidar's obstacle already: with explain_m set, such echoes are left to the
+lidar, whose reports the core's close approach to walls knows (a wall reported again by the ring
+would be stopped for at the full margin). Nearer than the lidar's blind range only an echo the
+lidar had on the way in is left to the close approach (Ring); one that appears there is reported.
+
+Limits: the cliff line reads the floor against the device's own level, so a step down is read
+true only with the chair and the floor under it on one plane: nose down at the top of a 1:8
+ramp a real 0.10 m step reads level, nose up at the top of a 1:6 ramp level floor reads as a
+0.085 m drop (the campus has 1:12 ramps only). A drop the cliff line latches holds the core's
+stop until the line, quiet off the drive phase (manual tracks too), reads clear again: the safe
+side. An echo at the same range as a lidar return in its cone is taken for that return, even when
+the return is off the path and the echo (glass) is in it.
 
 mana_perception.proximity_node turns LaserScans (Gazebo's gpu_lidar standing in for each sensor)
 into these readings and publishes them as GroundReport.CLIFF and ObstacleReport.ULTRASONIC.
@@ -104,9 +113,9 @@ class RingSettings:
     cones: tuple[Cone, ...]
     half_width_m: float  # half the device's width: an echo that may be within it is in the path
     report_m: float = 2.5  # echoes further than this are not reported
-    # nor nearer than this: ahead, under the lidar's minimum range from the ring, where the core's
-    # close approach to a wall hands over to the 3D camera (Mount.lidar_min_m), an echo of the wall
-    # the chair is closing on would stop it short of where that approach stops it
+    # nearer than this (ahead: the lidar's minimum range from the ring, where the core's close
+    # approach to a wall hands over to the 3D camera, Mount.lidar_min_m) an echo the lidar had
+    # on the way in is left to that approach (Ring); any other is reported
     min_m: float = 0.0
     # an echo with the lidar's nearest return in the same cone no further than this past it is
     # the lidar's obstacle (0: every echo is reported, as behind a device with no lidar there)
@@ -127,29 +136,81 @@ def in_path(r: float, c: Cone, half_width_m: float) -> bool:
     return near < math.pi / 2 and r * math.sin(near) <= half_width_m
 
 
-def explained(r: float, c: Cone, lidar: list[tuple[float, float]], explain_m: float) -> bool:
-    """Whether the lidar's nearest return in cone c (returns as range and bearing from the ring)
-    is no further than explain_m past range r: the same thing, or a nearer one the lidar reports
-    itself. A glass door has the lidar's nearest return far beyond it."""
-    near = min((rr for rr, b in lidar if abs(_wrap(b - c.centre_rad)) <= c.half_rad), default=None)
-    return explain_m > 0 and near is not None and near <= r + explain_m
+# a lidar return this much nearer than the echo is another thing, not the one the ring heard
+SAME_M = 0.1
+
+
+def explained(
+    r: float, c: Cone, lidar: list[tuple[float, float]], explain_m: float, half_width_m: float
+) -> bool:
+    """Whether the lidar has the echo at range r in cone c (its returns as range and bearing from
+    the ring): a return in the cone from SAME_M nearer than r to explain_m past it, the same thing
+    wherever in the cone it is (a wall beside the path, which the lidar knows as one); or a nearer
+    return in the cone that is itself in the path, which the lidar reports and the device stops
+    for first. A nearer return off the path (a low planter beside it) explains nothing: the
+    lidar's report is the nearest in the path only, so a glass pane behind it would be lost
+    (review of #409). A glass door has the lidar's returns far beyond it."""
+    if explain_m <= 0:
+        return False
+    for rr, b in lidar:
+        if abs(_wrap(b - c.centre_rad)) > c.half_rad:
+            continue
+        if r - SAME_M <= rr <= r + explain_m:  # the same thing (the lidar a little off the ring)
+            return True
+        if rr < r and abs(b) < math.pi / 2 and rr * math.sin(abs(b)) <= half_width_m:
+            return True
+    return False
+
+
+@dataclass
+class ConeTrack:
+    """A cone's last echo: when, how far, and whether the lidar had it."""
+
+    stamp: float = -math.inf
+    range_m: float = math.inf
+    lidar: bool = False
+
+
+class Ring:
+    """The ring's reading over time. An echo nearer than min_m (the lidar's blind range) is left
+    to the close approach only when it is the lidar's echo come in: its cone's echo was the
+    lidar's when last seen and has come in steadily since (no further than jump_m between scans,
+    no older than track_s). One that appears near (a glass door shut in front of a standing
+    device, a glass wall met while turning) is reported, and every near echo is when the lidar is
+    not there (review of #409)."""
+
+    def __init__(self, s: RingSettings, track_s: float = 1.0, jump_m: float = 0.3):
+        self.s, self.track_s, self.jump_m = s, track_s, jump_m
+        self.tracks = [ConeTrack() for _ in s.cones]
+
+    def read(
+        self, echoes: list[float], stamp: float, lidar: list[tuple[float, float]] | None
+    ) -> RingReading:
+        s, best = self.s, RingReading(math.inf, 0.0, -1)
+        for i, (r, c) in enumerate(zip(echoes, s.cones, strict=True)):
+            t = self.tracks[i]
+            steady = 0.0 <= stamp - t.stamp <= self.track_s and abs(r - t.range_m) <= self.jump_m
+            if not math.isfinite(r):
+                self.tracks[i] = ConeTrack(stamp, r, False)
+                continue
+            if r < s.min_m:
+                own = lidar is not None and t.lidar and steady
+            else:
+                own = lidar is not None and explained(r, c, lidar, s.explain_m, s.half_width_m)
+            self.tracks[i] = ConeTrack(stamp, r, own)
+            if own or r > s.report_m or not in_path(r, c, s.half_width_m):
+                continue
+            if r < best.distance_m:
+                best = RingReading(r, c.centre_rad, i)
+        return best
 
 
 def ring_read(
     echoes: list[float], s: RingSettings, lidar: list[tuple[float, float]] | None = None
 ) -> RingReading:
-    """The nearest echo in the path that the lidar does not explain. echoes: each cone's nearest
-    range (inf for none); lidar: its returns as (range, bearing) from the ring, or None when it
-    is not there (then every echo is reported)."""
-    best = RingReading(math.inf, 0.0, -1)
-    for i, (r, c) in enumerate(zip(echoes, s.cones, strict=True)):
-        if not (math.isfinite(r) and s.min_m <= r <= s.report_m and in_path(r, c, s.half_width_m)):
-            continue
-        if lidar is not None and explained(r, c, lidar, s.explain_m):
-            continue
-        if r < best.distance_m:
-            best = RingReading(r, c.centre_rad, i)
-    return best
+    """One scan's reading with no history (Ring.read): every echo nearer than min_m is reported
+    then, as none has been seen to come in as the lidar's."""
+    return Ring(s).read(echoes, 0.0, lidar)
 
 
 def cone_echoes(

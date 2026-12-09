@@ -2,15 +2,16 @@
 takes their reports (Source.CLIFF, Source.ULTRASONIC): a cliff sensor and the 3D camera are two
 sensors for a step down, and a stop needs none. Pure Python.
 
-Scans are built as Gazebo's gpu_lidar gives them for the SAHARA mounts in
-urdf/sahara_extras.urdf.xacro: the cliff line 0.25 m up, tilted 0.6 rad down, 5 beams over
-+-0.5 rad; the ring a fan over +-0.85 rad in three cones."""
+Scans are built as Gazebo's gpu_lidar gives them for the SAHARA mounts (config/sahara_mounts.yaml
+extras, urdf/sahara_extras.urdf.xacro): the cliff line 0.25 m up, tilted 0.6 rad down, 7 beams
+over +-0.75 rad; the ring a fan over +-0.85 rad in three cones."""
 
 import math
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "mana_perception"))
@@ -31,8 +32,12 @@ from mana_core.decision import (  # noqa: E402
 
 from mana_perception import proximity as px  # noqa: E402
 
-CLIFF = px.CliffSettings(height_m=0.25, pitch_rad=0.6)
-BEAMS = [-0.5, -0.25, 0.0, 0.25, 0.5]
+MOUNTS = yaml.safe_load((ROOT / "src/mana_sim/config/sahara_mounts.yaml").read_text())
+FRONT = MOUNTS["extras"]["cliff_front_link"]
+CLIFF = px.CliffSettings(height_m=FRONT["xyz"][2], pitch_rad=FRONT["pitch"])
+N, HALF = FRONT["beams"], FRONT["half_rad"]
+STEP = 2 * HALF / (N - 1)
+BEAMS = [-HALF + i * STEP for i in range(N)]
 
 
 def line(depths: list[float], s: px.CliffSettings = CLIFF) -> list[float]:
@@ -45,12 +50,33 @@ def line(depths: list[float], s: px.CliffSettings = CLIFF) -> list[float]:
 
 
 def read(depths, range_max=1.5):
-    return px.cliff_read(line(depths), -0.5, 0.25, range_max, CLIFF)
+    return px.cliff_read(line(depths), -HALF, STEP, range_max, CLIFF)
+
+
+def flat(**under) -> list[float]:
+    """Level floor under every beam but those given (index: depth)."""
+    return [under.get(f"b{i}", 0.0) for i in range(N)]
+
+
+@pytest.mark.parametrize("end", ["cliff_front_link", "cliff_rear_link"])
+def test_the_cliff_lines_outer_beams_land_past_the_chairs_sides(end):
+    # review of #409: over +-0.5 rad they landed 0.242 m out, inside the front wheels' lines
+    # (y +-0.327, sahara_body.xacro) and the chair's sides: a kerb under a wheel read level
+    m = MOUNTS["extras"][end]
+    side = m["xyz"][2] * math.tan(m["half_rad"]) / math.sin(m["pitch"])
+    assert side >= MOUNTS["chair"]["width_m"] / 2
+    assert side >= 0.327
+
+
+def test_a_kerb_under_a_wheel_line_only_is_a_drop():
+    # the edge 0.35 m to the side, under the outer beam only
+    r = read(flat(**{f"b{N - 1}": 0.15}))
+    assert r.ground == px.DROP and r.step_height_m == pytest.approx(0.15, abs=1e-6)
 
 
 def test_level_floor_is_flat():
-    r = read([0.0] * 5)
-    assert r.ground == px.FLAT and r.beams == 5
+    r = read([0.0] * N)
+    assert r.ground == px.FLAT and r.beams == N
 
 
 def test_the_beams_meet_the_floor_on_one_line_ahead():
@@ -61,42 +87,42 @@ def test_the_beams_meet_the_floor_on_one_line_ahead():
 
 def test_a_ramp_down_is_not_a_step():
     # a 1:12 ramp starting under the line: 0.03 m lower there
-    assert read([0.03] * 5).ground == px.FLAT
+    assert read([0.03] * N).ground == px.FLAT
 
 
 def test_a_kerb_under_one_beam_is_a_drop_of_its_height():
     # a step down is a drop: the core takes a curb for a step up to climb
-    r = read([0.0, 0.0, 0.0, 0.0, 0.15])
+    r = read(flat(b4=0.15))
     assert r.ground == px.DROP
     assert r.step_height_m == pytest.approx(0.15, abs=1e-6)
     assert r.distance_m == pytest.approx(px.floor_ahead_m(CLIFF))
 
 
 def test_a_stair_riser_is_a_drop_of_its_height():
-    assert read([0.17] * 5).step_height_m == pytest.approx(0.17, abs=1e-6)
+    assert read([0.17] * N).step_height_m == pytest.approx(0.17, abs=1e-6)
 
 
 def test_no_echo_is_a_drop_of_unknown_depth():
-    r = read([0.0, 0.0, math.inf, 0.0, 0.0])
+    r = read(flat(b3=math.inf))
     assert r.ground == px.DROP and math.isnan(r.step_height_m)
 
 
 def test_something_on_the_floor_is_not_a_drop():
     # a shorter range (a box, a step up) is not the floor going down: the cliff says nothing of it
-    assert read([-0.1, -0.1, 0.0, 0.0, 0.0]).ground == px.FLAT
+    assert read(flat(b0=-0.1, b1=-0.1)).ground == px.FLAT
 
 
 def test_the_deepest_beam_decides():
-    assert read([0.15, 0.0, 0.5, 0.0, 0.0]).ground == px.DROP
+    assert read(flat(b0=0.15, b3=0.5)).ground == px.DROP
 
 
 def test_an_empty_scan_is_no_reading():
-    assert px.cliff_read([math.nan] * 5, -0.5, 0.25, 1.5, CLIFF) is None
+    assert px.cliff_read([math.nan] * N, -HALF, STEP, 1.5, CLIFF) is None
 
 
 def test_stacked_layers_are_read_too():
-    rows = line([0.0] * 5) + line([0.0, 0.0, 0.3, 0.0, 0.0])
-    assert px.cliff_read(rows, -0.5, 0.25, 1.5, CLIFF, layers=2).ground == px.DROP
+    rows = line([0.0] * N) + line(flat(b3=0.3))
+    assert px.cliff_read(rows, -HALF, STEP, 1.5, CLIFF, layers=2).ground == px.DROP
 
 
 # ---- the ring
@@ -145,10 +171,48 @@ def test_echoes_past_report_m_are_not_reported():
     assert math.isinf(px.ring_read([math.inf, 2.6, math.inf], RING, None).distance_m)
 
 
-def test_echoes_in_the_lidars_blind_range_are_left_to_the_close_approach():
-    ring = px.RingSettings(CONES, half_width_m=0.4, min_m=0.35, explain_m=0.25)
-    assert math.isinf(px.ring_read([math.inf, 0.3, math.inf], ring, []).distance_m)
-    assert px.ring_read([math.inf, 0.4, math.inf], ring, []).distance_m == pytest.approx(0.4)
+NEAR = px.RingSettings(CONES, half_width_m=0.4, min_m=0.35, explain_m=0.25)
+
+
+def test_a_wall_the_lidar_had_on_the_way_in_is_left_to_the_close_approach():
+    # the chair closing on a wall: the lidar has it down to its blind range, then the ring alone
+    ring, t = px.Ring(NEAR), 0.0
+    for r in (0.6, 0.5, 0.42, 0.37):
+        assert math.isinf(ring.read([math.inf, r, math.inf], t, [(r + 0.02, 0.0)]).distance_m)
+        t += 0.1
+    for r in (0.33, 0.3, 0.27):  # the lidar no longer sees it
+        assert math.isinf(ring.read([math.inf, r, math.inf], t, []).distance_m)
+        t += 0.1
+
+
+@pytest.mark.parametrize("near", [0.34, 0.2])
+def test_glass_that_appears_in_the_blind_range_is_reported(near):
+    # review of #409: a glass door shut in front of the standing chair; the lidar (fresh) sees
+    # through it to the corridor beyond, as it did a moment before
+    ring = px.Ring(NEAR)
+    assert math.isinf(ring.read([math.inf, 4.0, math.inf], 0.0, [(4.0, 0.0)]).distance_m)
+    r = ring.read([math.inf, near, math.inf], 0.1, [(4.0, 0.0)])
+    assert r.distance_m == pytest.approx(near)
+
+
+def test_a_near_echo_is_reported_when_the_lidar_is_not_there():
+    ring = px.Ring(NEAR)
+    ring.read([math.inf, 0.4, math.inf], 0.0, [(0.42, 0.0)])
+    assert ring.read([math.inf, 0.34, math.inf], 0.1, None).distance_m == pytest.approx(0.34)
+    assert px.ring_read([math.inf, 0.34, math.inf], NEAR, None).distance_m == pytest.approx(0.34)
+
+
+def test_a_low_thing_off_the_path_does_not_hide_glass_in_it():
+    # review of #409: a planter at 0.7 m, 0.80 rad (0.50 m to the side, under the ring's band)
+    # and a glass pane at 0.9 m in the cone: the lidar reports only what is in the path
+    lidar = [(0.7, 0.80)]
+    assert px.ring_read([math.inf, math.inf, 0.9], RING, lidar).distance_m == pytest.approx(0.9)
+
+
+def test_a_wall_beside_the_path_at_the_echos_range_is_the_lidars():
+    # a corridor wall 0.3 m from the chair's side: the side cone's echo and the lidar agree
+    lidar = [(0.80, 0.85), (0.9, 0.9)]
+    assert math.isinf(px.ring_read([math.inf, math.inf, 0.79], RING, lidar).distance_m)
 
 
 def test_lidar_from_moves_returns_into_the_rings_frame():

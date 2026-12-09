@@ -41,8 +41,9 @@ class Source(IntEnum):
     # lidar, fused by mana_sim sahara_gate_node): its distances are from the device's end already
     STAIR_REAR = 6
     # a line of downward time-of-flight beams at the device's end (as a robot vacuum's cliff
-    # sensors): a drop or a step down just ahead, without light or a camera (mana_perception
-    # proximity). Ground reports only, distances from its sensor (Mount.cliff_m)
+    # sensors): FLAT, or DROP with its depth for the floor going down just ahead (a step down
+    # too, never CURB), without light or a camera (mana_perception proximity). Ground reports
+    # only, distances from its sensor (Mount.cliff_m)
     CLIFF = 7
     # an ultrasonic ring at the device's end: the nearest echo in each cone, glass included, which
     # the 3D camera and the lidar see through (mana_perception proximity). Obstacle reports only,

@@ -19,8 +19,10 @@ sensors:
 # with the chair in Drive mode (mana_perception proximity_node): in Stair mode the chassis leans
 # back and they look at the steps it stands on. Both cliff lines are read with one height and pitch
 extras:
-  cliff_front_link: {xyz: [0.76, 0.0, 0.25], pitch: 0.6, yaw: 0.0}
-  cliff_rear_link: {xyz: [-0.48, 0.0, 0.25], pitch: 0.6, yaw: 3.14159265}
+  # the cliff lines' beams: half_rad either side, so that they land past the chair's sides (width_m
+  # / 2) and its front wheels' lines (y +-0.327, sahara_body.xacro): h tan(a) / sin(pitch) to the side
+  cliff_front_link: {xyz: [0.76, 0.0, 0.25], pitch: 0.6, yaw: 0.0, half_rad: 0.75, beams: 7}
+  cliff_rear_link: {xyz: [-0.48, 0.0, 0.25], pitch: 0.6, yaw: 3.14159265, half_rad: 0.75, beams: 7}
   ring_front_link: {xyz: [0.78, 0.0, 0.50], pitch: 0.0, yaw: 0.0}
   ring_rear_link: {xyz: [-0.48, 0.0, 0.50], pitch: 0.0, yaw: 3.14159265}
 chair:  # from the model's collision boxes

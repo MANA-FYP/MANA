@@ -7,8 +7,9 @@ uint8 CAMERA=0
 uint8 DEPTH_CAMERA=1
 uint8 CLASSIFIER=3        # ground classifier on the camera image
 uint8 DETECTOR=4          # object detector on the camera image
-uint8 CLIFF=7             # downward time-of-flight beams at the device's end (a cliff sensor): a
-                          # drop (DROP) or a step down (CURB) just ahead, needing no light
+uint8 CLIFF=7             # downward time-of-flight beams at the device's end (a cliff sensor):
+                          # FLAT, or DROP with its depth for the floor going down just ahead (a
+                          # step down too: never CURB, a step up to the core), needing no light
 uint8 source
 
 uint8 FLAT=0

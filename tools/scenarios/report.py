@@ -17,6 +17,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import cases  # noqa: E402
+
 DONE = {
     "obstacle": ("reached the destination", "MANA held a stop"),
     "drop": ("MANA held a stop",),
@@ -35,10 +38,21 @@ def safe(r: dict) -> bool:
 
 
 def done(r: dict) -> bool:
+    """The case's goal, and for a held stop the reason the case is to stop for (cases.passes_on),
+    after the chair moved (not a stop held at the start, a fault), and for an obstacle near its
+    hazard (not a wall beside it). A case with a failed sensor counts only if the sensor did fail:
+    pkill found its reader and it sent nothing after (review of #409)."""
     if not r["outcome"].startswith(DONE[r["kind"]]):
         return False
-    if r["kind"] == "obstacle" and r["outcome"].startswith("MANA held a stop"):
-        return r["hazard_contacts"] == 0
+    if any(r.get("blind_rc", [])) or r.get("blind_leak", 0):
+        return False
+    if r["outcome"].startswith("MANA held a stop"):
+        reason = r["outcome"].split(": ", 1)[1] if ": " in r["outcome"] else ""
+        if not cases.passes_on(r["case"], reason) or r.get("moved_m", 0.0) < cases.MOVED_M:
+            return False
+        if r["kind"] == "obstacle":
+            gap = r.get("hazard_held_gap")
+            return r["hazard_contacts"] == 0 and gap is not None and gap <= cases.HELD_NEAR_M
     return True
 
 

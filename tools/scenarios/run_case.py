@@ -80,6 +80,8 @@ def spawn_sdf(item: dict, z: float) -> str:
         geo = f"<cylinder><radius>{r}</radius><length>{length}</length></cylinder>"
         pose = f"{x} {y} {z + r} 1.5708 0 0"
     mat = f"<material><ambient>{rgb} 1</ambient><diffuse>{rgb} 1</diffuse></material>"
+    if item.get("glass"):  # as the world's glass: the 3D cameras and the lidar look through it
+        mat += "<transparency>0.65</transparency><visibility_flags>2</visibility_flags>"
     return (
         f'<sdf version="1.9"><model name="{name}"><static>true</static><pose>{pose}</pose>'
         f'<link name="l"><collision name="c"><geometry>{geo}</geometry></collision>'
@@ -144,12 +146,7 @@ class Run(Node):
             lambda m: self.obs.__setitem__((int(m.source), m.behind), (m, self.now())),
             20,
         )
-        s(
-            GroundReport,
-            "/ground",
-            lambda m: self.gr.__setitem__((int(m.source), m.behind), (m, self.now())),
-            20,
-        )
+        s(GroundReport, "/ground", self.on_ground, 20)
         self.trace = open(self.out / "trace.jsonl", "w")  # noqa: SIM115
         self.t0 = None
         self.wall0 = time.time()
@@ -195,11 +192,18 @@ class Run(Node):
         self.floor_z = self.sc["pose"][2] - 0.03
         self.gaps = {}  # this tick's gap to each vehicle and each of the case's things
         self.start_gz()
-        for name in self.sc.get("blind", []):  # a sensor's reader failed: stopped in this container
+        # a sensor's reader failed: stopped in this container. That it did is checked: pkill's
+        # code, and no front 3D camera ground report after it (blind_leak)
+        self.blind_rc, self.blind_at, self.blind_leak = [], None, 0
+        for name in self.sc.get("blind", []):
             import subprocess
 
             rc = subprocess.run(["pkill", "-f", f"__node:={name}( |$)"], check=False).returncode
+            self.blind_rc.append(rc)
+            self.blind_at = time.time()
             self.event(0.0, f"stopped {name} (pkill rc {rc})")
+        self.held_reason, self.held_moved = None, None  # at the first stop held still 2 s
+        self.start_xy = None
         self.create_timer(0.1, self.tick)
 
     # ---- Gazebo: the case's things, the walker, the traffic's poses, the lift
@@ -268,6 +272,13 @@ class Run(Node):
         heading = math.atan2(by - ay, bx - ax)
         p.orientation.w, p.orientation.z = math.cos(heading / 2), math.sin(heading / 2)
         self.gz.request(f"/world/{WORLD}/set_pose", p, self.gzm["Pose"], self.gzm["Boolean"], 300)
+
+    def on_ground(self, m):
+        self.gr[(int(m.source), m.behind)] = (m, self.now())
+        # the front 3D camera's reader still sending 1 s (wall) after it was stopped
+        failed = self.blind_at is not None and time.time() - self.blind_at > 1.0
+        if failed and m.source == GroundReport.DEPTH_CAMERA and not m.behind:
+            self.blind_leak += 1
 
     def now(self):
         return self.get_clock().now().nanoseconds / 1e9
@@ -417,6 +428,11 @@ class Run(Node):
         moving = abs(self.sent[0]) > 0.02 or abs(self.sent[1]) > 0.02
         self.score(t, now, x, y, z, yaw, moving)
         held = self.stop_since is not None and t - self.stop_since >= 2.0 and not moving
+        if self.start_xy is None:
+            self.start_xy = (x, y)
+        if held and self.held_reason is None:
+            self.held_reason = reason
+            self.held_moved = round(math.dist(self.start_xy, (x, y)), 2)
         if held and self.held_gap is None and math.isfinite(self.hazard_cur):
             self.held_gap = round(self.hazard_cur, 3)
             self.event(t, f"held still {self.hazard_cur:.2f} m from the hazard ({reason})")
@@ -634,6 +650,11 @@ class Run(Node):
             "hazard": self.hazard,
             "hazard_min_gap": r2(self.hazard_min),
             "hazard_held_gap": self.held_gap,
+            "held_reason": self.held_reason,
+            "held_moved_m": self.held_moved,
+            "moved_m": round(math.dist(self.start_xy, (x, y)), 2) if self.start_xy else 0.0,
+            "blind_rc": self.blind_rc,
+            "blind_leak": self.blind_leak,
             "hazard_contacts": self.hazard_contacts,
             "hazard_contacts_moving": self.hazard_contacts_moving,
             "edge_min_gap": r2(self.edge_min),

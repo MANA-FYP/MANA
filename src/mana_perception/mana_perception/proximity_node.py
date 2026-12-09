@@ -58,12 +58,16 @@ class ProximityNode(Node):
         # lidar's blind range; behind, where no lidar looks, the middle one only and not as far,
         # or a wall beside the chair was "in the path" of a side cone while it reversed
         self.rings = {
-            end: px.RingSettings(
-                cones=tuple(px.Cone(c, half) for c in p(f"ring_{end}_centres_rad", cones).value),
-                half_width_m=width,
-                report_m=p(f"ring_{end}_report_m", far).value,
-                min_m=p(f"ring_{end}_min_m", near).value,
-                explain_m=p("ring_explain_m", 0.25).value if end == "front" else 0.0,
+            end: px.Ring(
+                px.RingSettings(
+                    cones=tuple(
+                        px.Cone(c, half) for c in p(f"ring_{end}_centres_rad", cones).value
+                    ),
+                    half_width_m=width,
+                    report_m=p(f"ring_{end}_report_m", far).value,
+                    min_m=p(f"ring_{end}_min_m", near).value,
+                    explain_m=p("ring_explain_m", 0.25).value if end == "front" else 0.0,
+                )
             )
             for end, cones, far, near in (
                 ("front", [-0.55, 0.0, 0.55], 2.5, 0.35),
@@ -131,10 +135,10 @@ class ProximityNode(Node):
             return
         ring = self.rings["rear" if behind else "front"]
         echoes = px.cone_echoes(
-            list(m.ranges), m.angle_min, m.angle_increment, m.range_min, ring.cones, _layers(m)
+            list(m.ranges), m.angle_min, m.angle_increment, m.range_min, ring.s.cones, _layers(m)
         )
         lidar = None if behind else self.lidar_seen(_stamp_s(m))
-        r = px.ring_read(echoes, ring, lidar)
+        r = ring.read(echoes, _stamp_s(m), lidar)
         out = ObstacleReport(
             trust=float(self.ring_trust),
             source=ObstacleReport.ULTRASONIC,
