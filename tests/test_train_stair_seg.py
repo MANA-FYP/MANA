@@ -262,3 +262,26 @@ def test_the_classes_learnt_are_an_argument_not_a_module_global(tmp_path):
         assert float(ds[0][1].mean()) == 1.0
     finally:
         tss.TARGET_IDS = (tss.STAIR_ID,)
+
+
+def test_a_fine_tune_starts_from_the_given_weights(tmp_path):
+    root = sanpo_tree(tmp_path / "sanpo")
+    torch.manual_seed(7)
+    init = tmp_path / "init.pt"
+    torch.save(tss.UNet(3).state_dict(), init)
+    out = tmp_path / "ft.pt"
+    args = ["--root", str(root), "--cap", "6", "--epochs", "1", "--workers", "0", "--batch", "2"]
+    assert tss.main(args + ["--init", str(init), "--lr", "0", "--out", str(out)]) == 0
+    start, got = torch.load(init), torch.load(out)
+    weights = [k for k in start if k.endswith("weight")]  # batch-norm statistics move with lr 0
+    assert all(torch.equal(start[k], got[k]) for k in weights)
+    assert tss.main(args + ["--lr", "0", "--out", str(out)]) == 0  # no --init: fresh weights
+    assert not all(torch.equal(start[k], torch.load(out)[k]) for k in weights)
+
+
+def test_amp_is_a_no_op_without_a_gpu(tmp_path, monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    root = sanpo_tree(tmp_path / "sanpo")
+    args = ["--root", str(root), "--cap", "6", "--epochs", "1", "--workers", "0", "--batch", "2"]
+    assert tss.main(args + ["--amp", "--out", str(tmp_path / "a.pt")]) == 0
+    assert (tmp_path / "a.pt").exists()
