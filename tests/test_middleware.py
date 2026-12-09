@@ -959,8 +959,9 @@ def test_on_foot_a_remembered_drop_is_forgotten_on_evidence():
     assert m._edge(Source.CAMERA, Ground.FLAT, math.nan)[0] == Ground.FLAT
     assert Source.CAMERA not in m._edges
     see(m, Source.CAMERA, Ground.DROP, 0.8, now=1.0)
-    m.nav.track.on_heading(180.0)  # turned away
-    assert m._edge(Source.CAMERA, Ground.FLAT, math.nan)[0] == Ground.FLAT
+    m.nav.track.on_heading(180.0)  # turned away, and still turned 1 s later (#471)
+    assert m._edge(Source.CAMERA, Ground.FLAT, math.nan, now=1.1)[0] == Ground.DROP
+    assert m._edge(Source.CAMERA, Ground.FLAT, math.nan, now=2.1)[0] == Ground.FLAT
     assert Source.CAMERA not in m._edges
     m.nav.track.on_heading(90.0)
     see(m, Source.CAMERA, Ground.DROP, 0.8, now=2.0)
@@ -1057,4 +1058,161 @@ def test_switching_how_the_phone_is_carried_forgets_the_edges():
     m.set_on_foot(False, now=1.0)
     assert not m._edges
     m.set_on_foot(True, now=2.0)
+    assert not m._edges
+
+
+@pytest.mark.parametrize("source", [Source.DETECTOR, Source.CAMERA])
+def test_on_foot_an_edge_is_kept_when_its_source_goes_quiet_and_another_sees_level_ground(source):
+    """#468: the edge was sent only when its own source reported again. The stairs box left the
+    frame (or the depth gave UNKNOWN, never sent), its last report aged out of the core, and the
+    classifier's FLAT made it say "Level ground" with the stairs 0.5 m ahead."""
+    m = Middleware(on_foot=True)
+    m.nav.track.on_heading(90.0)
+    see(m, source, Ground.STAIRS_DOWN, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)
+    t = 0.1
+    while t < 5.0:
+        m.on_ground(Source.CLASSIFIER, Ground.FLAT, 0.9, now=t)
+        d = m.tick(t)["decision"]
+        assert d["stop"], (t, d["reason"])
+        t += 0.1
+
+
+def test_on_foot_a_quiet_sources_edge_is_sent_at_the_distance_left_and_still_cleared_by_walking():
+    """The edge sent again for a quiet source is the distance left, not where it was seen, and is
+    forgotten when the person walks past it as before (#468)."""
+    m = Middleware(on_foot=True)
+    see(m, Source.DETECTOR, Ground.STAIRS_DOWN, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)
+    m.tick(1.0)
+    sent = m.core.ground[Source.DETECTOR]
+    assert sent.stamp == 1.0 and sent.distance_m == pytest.approx(0.5)
+    walk(m, 2.0, 1.5)  # 1.5 m past the edge
+    m.tick(2.0)
+    assert not m._edges
+
+
+def _three_steps_toward_a_drop(more=()):
+    """A drop seen 2.4 m ahead, then 3 real steps of 0.7 m: 0.3 m from the edge. Walk detection
+    holds the 3 steps off the track until a 4th comes."""
+    from demo.navigation import Step
+
+    m = Middleware(on_foot=True)
+    m.nav.track.on_heading(90.0)
+    steps = iter([Step(1.0, 0.7), Step(1.6, 0.7), Step(2.2, 0.7), *more])
+    m.nav.counter.add = lambda *a, **k: next(steps, None)  # what the real counter gives out
+    see(m, Source.CAMERA, Ground.DROP, 2.4, now=0.0)
+    for t in (1.0, 1.6, 2.2):
+        m.on_motion(0.0, 0.0, 9.81, now=t, phone_t=t)
+    return m
+
+
+def test_on_foot_steps_held_by_walk_detection_count_toward_a_remembered_drop():
+    """#469: the edge was measured by the track's steps alone, so 3 real steps toward it were 0 m
+    and level ground seen 0.3 m from it cleared it."""
+    m = _three_steps_toward_a_drop()
+    assert m.nav.track.step_m == 0.0 and len(m.nav.held) == 3
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=2.3)
+    assert Source.CAMERA in m._edges
+    assert m.core.ground[Source.CAMERA].distance_m == pytest.approx(0.3)
+    d = m.core.tick(2.35)
+    assert d.stop and d.reason == "Drop ahead, stopping"
+
+
+def test_on_foot_held_steps_let_go_at_a_pause_still_count_toward_a_remembered_drop():
+    """#469: told to stop, the person stops; the next step comes after a pause and the 3 held
+    steps are let go. The edge is still 0.3 m ahead, not 2.4 m again."""
+    from demo.navigation import Step
+
+    m = _three_steps_toward_a_drop([Step(5.0, 0.1)])
+    m.on_motion(0.0, 0.0, 9.81, now=5.0, phone_t=5.0)
+    assert m.nav.dropped_m == pytest.approx(2.1)
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=5.1)
+    assert Source.CAMERA in m._edges
+    assert m.core.tick(5.15).stop
+
+
+def test_on_foot_steps_let_go_at_a_pause_do_not_walk_the_person_past_a_drop():
+    """Steps let go at a pause may be a hand shaking the phone: they bring the edge nearer but
+    are not taken as walking past it (#469)."""
+    from demo.navigation import Step
+
+    m = _three_steps_toward_a_drop([Step(5.0, 0.7), Step(5.6, 0.7), Step(9.0, 0.7)])
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=2.3)
+    for t in (5.0, 5.6, 9.0):  # 2 more, a pause: all 5 let go, 3.5 m against an edge at 2.4 m
+        m.on_motion(0.0, 0.0, 9.81, now=t, phone_t=t)
+    assert m.nav.track.step_m == 0.0
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=9.1)
+    assert Source.CAMERA in m._edges
+
+
+@pytest.mark.parametrize("ground", [Ground.FLAT, Ground.RAMP])
+def test_on_foot_level_ground_below_the_trust_needed_does_not_clear_a_remembered_drop(ground):
+    """#470: a drop is remembered only at the core's min_trust, but level ground at any trust
+    erased it. One dim frame, and 2 m on, with the edge 0.5 m ahead, the core said go."""
+    m = Middleware(on_foot=True)
+    m.nav.track.on_heading(90.0)
+    see(m, Source.CAMERA, Ground.DROP, 2.5, now=0.0)
+    m.on_ground(Source.CAMERA, ground, m.core.limits.min_trust * 0.6, now=0.1)
+    assert Source.CAMERA in m._edges
+    walk(m, 2.0, 1.0)
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=1.7)
+    d = m.core.tick(1.75)
+    assert d.stop and d.reason == "Drop ahead, stopping"
+
+
+def test_on_foot_level_ground_at_the_trust_needed_still_clears_a_drop_in_view():
+    m = Middleware(on_foot=True)
+    see(m, Source.CAMERA, Ground.DROP, 2.5, now=0.0)
+    m.on_ground(Source.CAMERA, Ground.FLAT, m.core.limits.min_trust, now=0.1)
+    assert not m._edges
+
+
+def test_on_foot_one_compass_swing_does_not_clear_a_remembered_drop():
+    """#471: one compass reading 50 deg off, as indoors with the person standing still, forgot the
+    edge for good; the heading was back the next instant and the next level report said go."""
+    m = Middleware(on_foot=True)
+    m.on_orientation(None, None, None, compass=90.0)
+    see(m, Source.CAMERA, Ground.DROP, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)  # the edge 0.5 m ahead, out of view
+    m.on_orientation(None, None, None, compass=140.0)  # one noisy reading
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=0.7)
+    m.on_orientation(None, None, None, compass=90.0)  # back, the same way
+    for t in (0.8, 1.0, 1.5, 2.0, 3.0):
+        m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=t)
+        d = m.core.tick(t + 0.05)
+        assert d.stop and d.reason == "Drop ahead, stopping", t
+    assert Source.CAMERA in m._edges
+
+
+def test_on_foot_a_swing_that_comes_back_starts_the_turn_again():
+    """Two swings 1.5 s apart, back in between, are not one turn held for 1 s (#471)."""
+    from demo.middleware import EDGE_TURN_HOLD_S
+
+    m = Middleware(on_foot=True)
+    m.on_orientation(None, None, None, compass=90.0)
+    see(m, Source.CAMERA, Ground.DROP, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)
+    for t, heading in (
+        (1.0, 150.0),
+        (1.5, 90.0),
+        (2.5, 150.0),
+        (2.5 + EDGE_TURN_HOLD_S / 2, 150.0),
+    ):
+        m.on_orientation(None, None, None, compass=heading)
+        m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=t)
+    assert Source.CAMERA in m._edges
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=2.5 + EDGE_TURN_HOLD_S)  # held: turned away
+    assert not m._edges
+
+
+def test_on_foot_a_quiet_sources_edge_is_forgotten_after_a_turn_that_holds():
+    """The edge sent again for a quiet source (#468) is forgotten on a turn held for 1 s (#471)."""
+    m = Middleware(on_foot=True)
+    m.on_orientation(None, None, None, compass=90.0)
+    see(m, Source.DETECTOR, Ground.STAIRS_DOWN, 1.5, now=0.0)
+    m.on_orientation(None, None, None, compass=200.0)
+    m.tick(1.0)
+    assert Source.DETECTOR in m._edges
+    m.tick(2.0)
     assert not m._edges
