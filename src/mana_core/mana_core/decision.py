@@ -719,8 +719,9 @@ class DecisionCore:
         self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
         # where the ground the 3D camera last measured ends, from the device's own point (_blind,
         # D20): in travelled_m (NaN: none measured); by odometry, the pose then and how far ahead
-        # of the camera (None: no odometry then); and the odometry's gaps then (CloseApproach)
-        self._seen_to: tuple = (math.nan, None, 0)
+        # of the camera (None: no odometry then); the odometry's gaps then (CloseApproach); and
+        # travelled_m then (TwoWayCore.look)
+        self._seen_to: tuple = (math.nan, None, 0, -math.inf)
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self._obstacle_seen_at = -math.inf  # _update_obstacle_latch
@@ -790,7 +791,7 @@ class DecisionCore:
             at = self.travelled_m + self._own_mps() * (report.stamp - self.now)
             pose = self.close.pose(report.stamp)
             seen = None if pose is None else (*pose, _reach(report))
-            self._seen_to = (at + reach, seen, self.close.gaps)
+            self._seen_to = (at + reach, seen, self.close.gaps, self.travelled_m)
         r = self._from_front(report)
         if (
             r.source == Source.DEPTH_CAMERA
@@ -1771,7 +1772,7 @@ class DecisionCore:
         on leave it as soon as the point does (review of #414). Else from the speeds the core
         allowed, straight on (an upper bound on the way gone, also while the device stood still).
         False when nothing was measured or the way gone cannot be told."""
-        place, seen, gaps = self._seen_to
+        place, seen, gaps, _ = self._seen_to
         front = self.mount.front_m(self.mode, self._switching())
         pose = self.close.pose(self.now)
         if seen is not None and pose is not None and self.close.gaps == gaps:
