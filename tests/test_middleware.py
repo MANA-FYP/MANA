@@ -1089,3 +1089,57 @@ def test_on_foot_a_quiet_sources_edge_is_sent_at_the_distance_left_and_still_cle
     walk(m, 2.0, 1.5)  # 1.5 m past the edge
     m.tick(2.0)
     assert not m._edges
+
+
+def _three_steps_toward_a_drop(more=()):
+    """A drop seen 2.4 m ahead, then 3 real steps of 0.7 m: 0.3 m from the edge. Walk detection
+    holds the 3 steps off the track until a 4th comes."""
+    from demo.navigation import Step
+
+    m = Middleware(on_foot=True)
+    m.nav.track.on_heading(90.0)
+    steps = iter([Step(1.0, 0.7), Step(1.6, 0.7), Step(2.2, 0.7), *more])
+    m.nav.counter.add = lambda *a, **k: next(steps, None)  # what the real counter gives out
+    see(m, Source.CAMERA, Ground.DROP, 2.4, now=0.0)
+    for t in (1.0, 1.6, 2.2):
+        m.on_motion(0.0, 0.0, 9.81, now=t, phone_t=t)
+    return m
+
+
+def test_on_foot_steps_held_by_walk_detection_count_toward_a_remembered_drop():
+    """#469: the edge was measured by the track's steps alone, so 3 real steps toward it were 0 m
+    and level ground seen 0.3 m from it cleared it."""
+    m = _three_steps_toward_a_drop()
+    assert m.nav.track.step_m == 0.0 and len(m.nav.held) == 3
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=2.3)
+    assert Source.CAMERA in m._edges
+    assert m.core.ground[Source.CAMERA].distance_m == pytest.approx(0.3)
+    d = m.core.tick(2.35)
+    assert d.stop and d.reason == "Drop ahead, stopping"
+
+
+def test_on_foot_held_steps_let_go_at_a_pause_still_count_toward_a_remembered_drop():
+    """#469: told to stop, the person stops; the next step comes after a pause and the 3 held
+    steps are let go. The edge is still 0.3 m ahead, not 2.4 m again."""
+    from demo.navigation import Step
+
+    m = _three_steps_toward_a_drop([Step(5.0, 0.1)])
+    m.on_motion(0.0, 0.0, 9.81, now=5.0, phone_t=5.0)
+    assert m.nav.dropped_m == pytest.approx(2.1)
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=5.1)
+    assert Source.CAMERA in m._edges
+    assert m.core.tick(5.15).stop
+
+
+def test_on_foot_steps_let_go_at_a_pause_do_not_walk_the_person_past_a_drop():
+    """Steps let go at a pause may be a hand shaking the phone: they bring the edge nearer but
+    are not taken as walking past it (#469)."""
+    from demo.navigation import Step
+
+    m = _three_steps_toward_a_drop([Step(5.0, 0.7), Step(5.6, 0.7), Step(9.0, 0.7)])
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=2.3)
+    for t in (5.0, 5.6, 9.0):  # 2 more, a pause: all 5 let go, 3.5 m against an edge at 2.4 m
+        m.on_motion(0.0, 0.0, 9.81, now=t, phone_t=t)
+    assert m.nav.track.step_m == 0.0
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=9.1)
+    assert Source.CAMERA in m._edges
