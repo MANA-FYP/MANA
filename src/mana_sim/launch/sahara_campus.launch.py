@@ -260,7 +260,14 @@ def setup(context):
     if with_mana or shadow:
         config = sahara.load(mounts)
         out += mana_nodes(
-            params, mounts, config, shadow, a["stairs_weights"], a["torch_path"], a["report_log"]
+            params,
+            mounts,
+            config,
+            shadow,
+            a["stairs_weights"],
+            a["torch_path"],
+            a["report_log"],
+            extras,
         )
         out += detector(config, a["detector_weights"], a["glass_weights"], a["torch_path"])
         if extras:
@@ -323,6 +330,7 @@ def mana_nodes(
     weights: str,
     torch_path: str = "",
     report_log: str = "",
+    extras: bool = False,
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -483,7 +491,10 @@ def mana_nodes(
         ],
     )
     # two ground sensors (the camera and the 3D camera) with the classifiers, as on MANA's chair
-    sensors = {"ground_sensors": 2 if weights else 1, "report_log": report_log}
+    # and the cliff sensors with extras: the core waits for each to have reported once, so that
+    # the cliff and the 3D camera, up first, do not set full speed before the camera is up
+    count = (2 if weights else 1) + (1 if extras else 0)
+    sensors = {"ground_sensors": count, "report_log": report_log}
     core_node = Node(
         package="mana_core",
         executable="core_node",
