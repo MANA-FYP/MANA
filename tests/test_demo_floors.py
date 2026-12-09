@@ -250,6 +250,31 @@ def test_a_lift_right_after_a_walk_counts_though_the_steps_reach_the_track_late(
     assert tr.floor == 1 and tr.events[-1]["source"] == "lift"
 
 
+def test_a_lift_ride_after_the_phone_page_is_reloaded_is_still_a_floor():
+    """A reloaded page's clock starts again at 0. The tracker kept the smallest offset from the
+    old clock, so the new readings landed minutes in the past: the walk before the reload stayed
+    in the last second, no lift was felt and the trace stopped (#489)."""
+    import math as m
+
+    tr, rnd, phone, server = FloorTracker(floor=0), random.Random(1), 0.0, 1000.0
+
+    def feed(seconds, a=0.0, walk=False):
+        nonlocal phone, server
+        for _ in range(int(seconds * 30)):
+            phone, server = phone + 1 / 30, server + 1 / 30
+            w = 1.6 * m.sin(2 * m.pi * 1.8 * phone) if walk else 0.0
+            tr.on_motion(phone, 0.0, 0.0, 9.81 + a + w + rnd.gauss(0, 0.03), now=server)
+
+    feed(600.0)  # ten minutes on the page
+    feed(5.0, walk=True)  # into the lift
+    before = tr.trace[-1][0]
+    phone, server = 0.0, server + 2.0  # the page is reloaded
+    for secs, a in STILL + UP_ONE + STILL + STILL:
+        feed(secs, a)
+    assert tr.floor == 1 and tr.events[-1]["source"] == "lift"
+    assert tr.trace[-1][0] > before and tr.view(server)["mode"] == "still"
+
+
 def test_the_floor_said_by_the_user():
     from demo.middleware import Middleware, floor_in, in_sentence
 
