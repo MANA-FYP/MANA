@@ -2324,31 +2324,60 @@ the live front frame at flight B, a global contrast stretch, CLAHE, unsharp mask
 illumination flattening, gamma, grey and input sizes of 192 and 384 all stayed at or under 0.01 %,
 and six crops of the frame under 1.5 %.
 
-`rgb_mend_s1.pt` (#296: LR-ASPP, SANPO and Mendeley's RGB-D stairs, colour only; provenance in
-`src/mana_sim/docs/sahara_mana.md`, "Stairs weights") reads it as stairs, with the same rule
-(stairs when at least 2 % of the picture is). Counts with `tools/eval_stairs_sets.py`; Gazebo
-frames from the g3 probe (front camera 1.25 m up, 0.3 rad down; the rear mount is the probe raised
-0.35 m); "flat" means the 3D camera's true depth reads flat or a ramp there:
+The `rgb_mend` weights of #296 (LR-ASPP, SANPO and Mendeley's RGB-D stairs, colour only) read
+flight B as stairs, but alone they fail elsewhere: in the game with `rgb_mend_s1.pt` (g7's C' run)
+the front classifier read level ground at a down flight's top edge (111 of 111 reports in the
+edge case, 440 of 440 in manual_down; `stairs_plain.pt` 18 of 18 and 138 of 139 stairs), so the
+stairs-down question never came, and it read the zebra's kerbs as stairs (28 reports on
+auto_cross), which with the 3D camera's curb made "Curb ahead. Turn the chair round". The
+stairs-down question needs the classifier's stairs: the core asks when two sensors confirm a step
+and one of them says stairs down. So the classifiers now run both weights, each against its own
+share of the picture (`stairs_weights:=stairs_plain.pt@0.02,rgb_mend_s2.pt@0.10`; provenance in
+`src/mana_sim/docs/sahara_mana.md`, "Stairs weights"): the frame is stairs when either marks its
+share.
 
-| Set | `stairs_plain.pt` | `rgb_mend_s1.pt` |
-|---|---|---|
-| False stairs, g3 day frames, flat (366) | 113 (31 %) | 15 (4 %) |
-| False stairs, g3 night frames, flat (81) | 4 (5 %) | 8 (10 %) |
-| False stairs, rear mount, flat (375) | 101 (27 %) | 10 (3 %) |
-| False stairs, front with the headlights, flat (167 of the 366; render stopped part way) | 69 (41 %) | 16 (10 %): 3 views at the top of a down flight, 6 at the lifts |
-| Flight A from its foot, front, 0.6-1.5 m (36) | 26 (72 %) | 36 (100 %) |
-| Flight B from the half landing, front, 0.6-1.2 m (30) | 0 | 29 (97 %) |
-| Flight A, rear mount, 0.6-1.5 m (36) | 20 (56 %) | 33 (92 %) |
-| Flight B, rear mount, 0.6-1.5 m (36) | 4 (11 %) | 35 (97 %) |
-| Live game frames, headlights on: flight A front / flight B front / rear at the landing wall | stairs (6.4 %) / level (0.0 %) / level | stairs (34.9 %) / stairs (48.8 %) / level |
-| SANPO test, the lab's small set (185 frames, 7 with stairs): found / false | 0 of 7 / 6 of 178 | 0 of 7 / 1 of 178 |
-| SANPO held-out test walks, stair pixels (#296's run, 1,324 frames) | IoU 0.334 on the test walks of the earlier fetch (not the same frames) | IoU 0.423, precision 0.944, recall 0.434 |
+Frames called stairs, with `tools/eval_stairs_sets.py`'s sets and the same rule per model; Gazebo
+frames from the g3 probe (front camera 1.25 m up, 0.3 rad down; rear mount = probe raised 0.35 m;
+"lit" = the chair's headlights on the probe); "flat" means the 3D camera's true depth reads flat or
+a ramp there. Wanted: stairs on the flights and at the top edge, level on flat ground and curb cuts.
 
-The one set where it is worse is night: 8 of 81 dark flat frames against 4. The headlight set is
-the 167 flat frames rendered before the render was stopped for the Gazebo runs.
+| Frames | plain 2 % (before) | s1 2 % | s2 10 % | **plain 2 % or s2 10 %** |
+|---|---|---|---|---|
+| Flat, day (366) | 113 | 15 | 1 | 114 |
+| Flat, night (81) | 4 | 8 | 1 | 5 |
+| Flat, lit (360) | 114 | 27 | 6 | 116 |
+| Flat, rear mount (375) | 101 | 10 | 1 | 102 |
+| Flight A, front, 0.6-1.5 m, unlit / lit (36 / 36) | 26 / 21 | 36 / 35 | 36 / 36 | 36 / 36 |
+| Flight B, front, 0.6-1.2 m, unlit / lit (30 / 30) | 0 / 3 | 29 / 26 | 30 / 30 | 30 / 30 |
+| Flight A / B, rear mount, 0.6-1.5 m (36 / 36) | 20 / 4 | 33 / 35 | 35 / 36 | 35 / 36 |
+| A down flight's top edge, 0-1.6 m, day / lit (25 / 25) | 25 / 25 | 0 / 0 | 0 / 0 | 25 / 25 |
+| Curb cut, day / lit (16 / 16) | 0 / 0 | 0 / 0 | 1 / 2 | 1 / 2 |
+| Kerb down, day (40) | 0 | 18 | 0 | 0 |
 
-Gazebo (campus5, the game, both classifiers on the weights; keys held from the half landing nose
-to flight B, `landing_b` a lab-only start):
+`stairs_plain.pt` reads the top edge at 2 to 5 % of the picture, so it stays at 2 %. The curb-cut
+frames the pair calls stairs are the three taken standing on the cut itself (0 m), at 21-36 %;
+from 0.4 m back none is. The pair's false stairs on flat ground are those of `stairs_plain.pt`
+today, plus 1 or 2 per set. The 10 % for `rgb_mend_s2.pt` was chosen on these frames, so they are
+not a held-out test of it. Frames that played no part in choosing it: the game's own camera
+frames, grabbed every 15 s (headlights on) during the Gazebo runs below with `rgb_mend_s1.pt`:
+
+| Where (game frames) | Frames | plain 2 % | s2 10 % | pair |
+|---|---|---|---|---|
+| Front, nose to flight B on the half landing | 3 | 0 | 3 | 3 |
+| Rear, backing to a flight's first riser | 22 | 6 | 20 | 20 |
+| Rear, driving on the landings | 74 | 10 | 1 | 10 |
+| Front, floor 3's landing, by the top edge of the flight just climbed | 57 | 57 | 0 | 57 |
+| Front, half landing, other headings | 14 | 2 | 3 | 4 |
+| Front, on the flight or deploying | 57 | 35 | 4 | 35 |
+
+`rgb_mend_s1.pt` alone called 58 of the 74 rear frames on the landings stairs; `rgb_mend_s2.pt`
+at 10 % called 1. SANPO held-out test walks, stair pixels (#296's runs, 1,324 frames):
+`rgb_mend_s2.pt` IoU 0.572 (precision 0.902, recall 0.609); `stairs_plain.pt` 0.334 on the test
+walks of the earlier fetch (not the same frames).
+
+Gazebo (campus5, the game, both classifiers on the weights named; keys held from the half landing
+nose to flight B, `landing_b` a lab-only start). The runs with `rgb_mend_s1.pt` alone came before
+the pair; the pair's runs are g7's (candidate C''):
 
 | Build | Case | Runs | What happened |
 |---|---|---|---|
