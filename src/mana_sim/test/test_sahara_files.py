@@ -225,3 +225,29 @@ def test_every_3d_camera_and_lidar_is_blind_to_glass():
         assert masks == ["4294967293"], name
         found.append(name)
     assert "sur_front_low" in found and "stair_rear_camera" in found and "lidar" in found
+
+
+def test_the_rear_classifier_can_take_its_own_stairs_weights():
+    """Gazebo frames, 9 Dec: stairs_plain.pt at 2 % called 101 of 375 level views from the rear
+    mount stairs, and the rear classifier read "stairs" for the whole of a level corridor drive;
+    rgb_mend_s2.pt at 10 % called 1 of 375 and found the flights behind as well. rear_stairs_weights
+    gives the rear camera its own weights; unset, it takes stairs_weights as before."""
+    tree = ast.parse((PKG / "launch" / "sahara_campus.launch.py").read_text())
+    rows = {
+        el.elts[0].value: ast.unparse(el.elts[-1])
+        for el in ast.walk(tree)
+        if isinstance(el, ast.Tuple)
+        and el.elts
+        and isinstance(el.elts[0], ast.Constant)
+        and str(el.elts[0].value).startswith("mana_ground_classifier")
+    }
+    assert rows == {
+        "mana_ground_classifier": "weights",
+        "mana_ground_classifier_rear": "rear_weights or weights",
+    }
+    calls = [
+        c for c in ast.walk(tree) if isinstance(c, ast.Call) and ast.unparse(c.func) == "mana_nodes"
+    ]
+    assert any("a['rear_stairs_weights']" in ast.unparse(c) for c in calls)
+    game = (PKG / "launch" / "game.launch.py").read_text()
+    assert '"rear_stairs_weights": a["rear_stairs_weights"]' in game
