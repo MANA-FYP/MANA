@@ -12,11 +12,13 @@ from mana_sim.floor_graph import FloorGraph
 from mana_sim.go_to import (
     ASK_DOWN,
     TICK_S,
+    Blocked,
     Failed,
     GoTo,
     Mana,
     Profile,
     Robot,
+    door_reach,
     post_allowed,
     wrap,
 )
@@ -642,10 +644,18 @@ class Sim(Robot):
             return self.lift_floor + (1 if self.lift_queue[0] > self.lift_floor else -1)
         return self.lift_floor
 
-    def way_clear(self, depth_m, half_width_m):
+    def way_clear(self, depth_m, half_width_m, left_m=0.0):
         at_lift = abs(self.x - LIFT["stop"]["x"]) < 1.0 and WALLS[0] < self.y < DOOR_Y
         if at_lift and abs(wrap(self.yaw - math.pi / 2)) > 0.06 and math.sin(self.yaw) > 0:
             return False  # askew before the lift, the look through the doorway meets its jamb
+        if at_lift and math.sin(self.yaw) > 0.7:  # the doorway's jambs, in the lane or not
+            c, s = math.cos(self.yaw), math.sin(self.yaw)
+            for side in (-1.0, 1.0):
+                dx = LIFT["stop"]["x"] + side * LIFT["width_m"] / 2 - self.x
+                dy = DOOR_Y - self.y
+                ahead, left = dx * c + dy * s, -dx * s + dy * c
+                if self.p.front_m < ahead < depth_m and abs(left - left_m) < half_width_m:
+                    return False
         return self._ahead() > depth_m
 
     def sees_past(self, depth_m, half_width_m):
@@ -1066,6 +1076,57 @@ def test_a_turn_made_again_in_the_lift_is_not_taken_for_time_the_door_stays_open
             sim.tight = None  # whatever held the turn moves `delay` s after the door opened
 
     assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
+
+
+def _board_from(dx, yaw=1.55, in_doorway=()):
+    """go_to's boarding (_board) from dx beside the lift's stop (east positive), the chair's
+    heading yaw (1.55: the logged 0.02 rad askew of Gazebo, 9 Dec, auto_plaza). (inside, the
+    furthest the chair reached from the doorway's middle while in it, the sim); inside None:
+    blocked."""
+    stop = GRAPH.nodes["lift@0"]
+    sim = Sim(0, (stop.x + dx, stop.y, yaw))
+    sim.in_doorway = list(in_doorway)
+    go = GoTo(GRAPH, sim, level=0)
+    p = go.profile
+    go._place(*sim.pose())
+    steps, most = go._board("lift", LIFT, stop, 0), 0.0
+    try:
+        while sim.t < 400.0:
+            next(steps)
+            sim.step()
+            th = wrap(sim.yaw - math.pi / 2)
+            if sim.y - p.rear_m <= DOOR_Y <= sim.y + p.front_m:
+                reach = p.half_width_m * math.cos(th) + p.front_m * abs(math.sin(th))
+                most = max(most, abs(sim.x - stop.x) + reach)
+    except StopIteration as done:
+        return done.value, most, sim
+    except Blocked:
+        return None, most, sim
+    raise AssertionError("still boarding")
+
+
+def test_beside_the_lifts_stop_the_look_through_the_door_is_along_the_line_driven_in_on():
+    """Gazebo, 9 Dec (auto_plaza): 0.21 m east of the stop's line, 0.02 rad askew, the east
+    jamb was 0.449 m off the chair's own line, inside its 0.46 m lane: the door opened three
+    times and go_to never went in. _line brings the chair back onto the stop's line before
+    the doorway; the doorway is looked through along that line, and the chair goes in with
+    its own lane's margin (0.08 m) to the jambs."""
+    inside, most, sim = _board_from(0.21)
+    assert inside is True and not sim.crushed
+    assert most + 0.08 <= LIFT["width_m"] / 2
+
+
+def test_too_far_beside_the_stop_to_come_back_before_the_door_the_chair_waits():
+    """0.3 m off, _line does not bring the chair back with that margin before the doorway
+    (door_reach): the look stays along its own line, which meets the jamb, and it waits."""
+    assert door_reach(0.3, LIFT["door_m"], Profile()) + 0.08 > LIFT["width_m"] / 2
+    inside, _most, sim = _board_from(0.3)
+    assert inside is None and sim.y < DOOR_Y - Profile().front_m + 0.05
+
+
+def test_beside_the_stop_somebody_in_the_doorway_is_still_waited_for():
+    inside, _most, sim = _board_from(0.21, in_doorway=[(0.0, 1e9)])
+    assert inside is None and sim.y < DOOR_Y - Profile().front_m + 0.05
 
 
 def test_a_turn_held_for_good_in_the_lift_is_said_and_nothing_driven():

@@ -27,6 +27,26 @@ from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
 
 TICK_S = 0.1
 GAIN_M = 0.05  # _line(gaining=True): this much nearer the end is the chair still getting there
+# _line's steering onto its line: per rad of heading off it, per m beside it, at most (rad/s)
+LINE_YAW_GAIN, LINE_SIDE_GAIN, LINE_TURN_MAX = 1.5, 1.0, 0.3
+
+
+def door_reach(off_m: float, door_m: float, p, v: float = 0.5, dt: float = 0.02) -> float:
+    """How far from a doorway's middle line the chair reaches at most while any of it is in the
+    doorway, driven in by _line along that line at v from off_m beside it, square to the door
+    (its plane door_m ahead): its side, and a corner as it turns back onto the line. The top
+    speed is the worst case (less way to come back onto the line before the door)."""
+    e, th, s, most = off_m, 0.0, 0.0, 0.0
+    while s < door_m + p.rear_m:
+        if s >= door_m - p.front_m:
+            most = max(most, abs(e) + p.half_width_m * math.cos(th) + p.front_m * abs(math.sin(th)))
+        w = max(-LINE_TURN_MAX, min(LINE_TURN_MAX, -LINE_YAW_GAIN * th - LINE_SIDE_GAIN * e))
+        th += w * dt
+        e += v * math.sin(th) * dt
+        s += v * math.cos(th) * dt
+    return most
+
+
 SPEED_STEP = 0.25  # one SLOW_DOWN or SPEED_UP of the user's speed with MANA (decision.SPEED_STEP)
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # as MANA's own question
 ASK_TURN = "Turn the chair round"  # in MANA's question at stairs up ahead (core: climb_reverse)
@@ -152,9 +172,9 @@ class Robot:
     def lift_level(self, connector: dict) -> int | None:
         raise NotImplementedError
 
-    def way_clear(self, depth_m: float, half_width_m: float) -> bool | None:
-        """Nothing nearer than depth_m ahead within half_width_m of the chair's line (the
-        lidar); None: no fresh scan."""
+    def way_clear(self, depth_m: float, half_width_m: float, left_m: float = 0.0) -> bool | None:
+        """Nothing nearer than depth_m ahead within half_width_m of the line left_m to the left
+        of the chair's own, parallel to it (the lidar); None: no fresh scan."""
         raise NotImplementedError
 
     def sees_past(self, depth_m: float, half_width_m: float) -> bool | None:
@@ -556,14 +576,14 @@ class GoTo:
             if stop is not None and stop():
                 break
             side = -(hx - x) * s + (hy - y) * c  # left of the line: positive
-            steer = 1.5 * wrap(yaw - hyaw) - 1.0 * side * math.copysign(1.0, v)
+            steer = LINE_YAW_GAIN * wrap(yaw - hyaw) - LINE_SIDE_GAIN * side * math.copysign(1.0, v)
             speed = v if ahead > 0.3 else math.copysign(max(0.08, abs(v) * ahead / 0.3), v)
             if v > 0 and not self._go_on and self._asked_to_turn():
                 # MANA has stopped the chair before stairs up and asks for the turn round. Its
                 # gate takes "go on" for the answer and turns the chair round where it stands:
                 # not said before the chair is lined up for the flight (_climb_by_gate)
                 speed = 0.0
-            self.robot.drive(speed, max(-0.3, min(0.3, steer)))
+            self.robot.drive(speed, max(-LINE_TURN_MAX, min(LINE_TURN_MAX, steer)))
             yield
         self.robot.drive(0.0, 0.0)
         return False
@@ -1065,9 +1085,18 @@ class GoTo:
         p = self.profile
         yaw, door = stop.yaw, c["door_m"]
         half = p.half_width_m + 0.08  # the chair's own lane through the doorway
-        # the look through the doorway: as far as the cabin's back wall, from where it stands
+        # the look through the doorway: as far as the cabin's back wall, from where it stands,
+        # along the line the chair is driven in on (_line, the stop's) when it comes back onto
+        # it before the doorway with its own lane's margin to the jambs (door_reach); else along
+        # its own line, which then meets a jamb: it waits (Gazebo, 9 Dec: 0.21 m beside the
+        # stop's line, 0.02 rad askew, the east jamb 0.449 m off its line, in the 0.46 m lane)
         depth = c["back_m"] - self._along(stop, yaw) - 0.5
-        opened = yield from self._door_opens(c, level, depth, half, door - self._along(stop, yaw))
+        hx, hy, _ = self._here()
+        beside = (hx - stop.x) * -math.sin(yaw) + (hy - stop.y) * math.cos(yaw)  # left of it
+        reach = door_reach(beside, door - self._along(stop, yaw), p, p.drive_mps)
+        left = -beside if reach + half - p.half_width_m <= c["width_m"] / 2 else 0.0
+        ahead = door - self._along(stop, yaw)
+        opened = yield from self._door_opens(c, level, depth, half, ahead, left)
         if opened is None:
             raise Blocked(name, "The lift did not come, or its doorway is not clear")
         self._note("The lift is here. Going in")
@@ -1182,7 +1211,9 @@ class GoTo:
         hx, hy, _ = self._here()
         return (hx - stop.x) * math.cos(yaw) + (hy - stop.y) * math.sin(yaw)
 
-    def _door_opens(self, c: dict, level: int, depth: float, half: float, door: float):
+    def _door_opens(
+        self, c: dict, level: int, depth: float, half: float, door: float, left: float = 0.0
+    ):
         """Call the lift and wait for its door, `door` m ahead, to open with the way through
         clear as far as depth. The time the door opened, or None (not in lift_wait_s). The door
         must first be seen shut, since one found open may shut at any moment (no door sensors),
@@ -1193,7 +1224,7 @@ class GoTo:
         r.lift_call(c, level)
         seen_shut, opened = False, None
         while r.now() - t0 < self.lift_wait_s:
-            clear = r.way_clear(depth, half)
+            clear = r.way_clear(depth, half, left)
             # past the door's plane, as wide as the cabin behind it (or the corridor)
             is_open = r.sees_past(door + 0.4, c["width_m"] / 2 + 0.3)
             is_open = clear if is_open is None else is_open
