@@ -1031,7 +1031,7 @@ class DecisionCore:
         if command == Command.NO:
             self.down_ok = False
             return
-        if trust < self.limits.min_trust:
+        if not trust >= self.limits.min_trust:  # NaN trust is not trusted either, as _ok (#472)
             return
         if command == Command.GO:
             self.stopped_by_user = False
