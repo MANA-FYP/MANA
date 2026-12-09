@@ -128,6 +128,84 @@ def drops(pts: np.ndarray, fp: sr.Footprint) -> np.ndarray:
     return xy[low & (out <= DROP_REACH_M)]
 
 
+SLIT_M = 0.04  # a hole open no further than this along the way, level floor both sides: crossable
+SLIT_FLOOR_M = 0.01  # level floor: within this of the chair's own ground
+SLIT_FLOOR_NEAR_M = 0.08  # the level floor before and after the hole, within this of its point
+SLIT_AROUND_M = 0.15  # how far round a hole's point the rest of the hole is looked for
+SLIT_BAND_M = 0.05  # across the way, how far beside a hole's point the floor may be
+CELL_M = 0.01
+
+
+FLOOR_KEEP_M = 1.5  # level floor seen lately is kept this near the chair, for slit()
+
+
+def kept_floor(kept: np.ndarray, then: tuple | None, now: tuple | None, pts: np.ndarray):
+    """The level floor seen lately, in the chair's ground frame now, one point per CELL_M cell
+    within FLOOR_KEEP_M: the floor kept at odometry pose then (x, y, yaw), moved to the pose now,
+    with the level floor in pts. Just before a slit straight ahead no camera sees the floor once
+    the front low camera is over it (0.72 to 0.74 m ahead of the middle): it was seen on the
+    way there. Without both poses, only the floor seen now."""
+    xy = pts[np.abs(pts[:, 2]) <= SLIT_FLOOR_M, :2]
+    if then is not None and now is not None and len(kept):
+        (x0, y0, a0), (x1, y1, a1) = then, now
+        c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
+        wx, wy = x0 + c0 * kept[:, 0] - s0 * kept[:, 1], y0 + s0 * kept[:, 0] + c0 * kept[:, 1]
+        dx, dy = wx - x1, wy - y1
+        xy = np.concatenate([xy, np.stack([c1 * dx + s1 * dy, -s1 * dx + c1 * dy], axis=1)])
+    xy = xy[np.hypot(xy[:, 0], xy[:, 1]) <= FLOOR_KEEP_M]
+    k = np.unique((np.floor(xy / CELL_M).astype(np.int64) + 1000) @ np.array([4096, 1]))
+    return (np.stack([k // 4096, k % 4096], axis=1) - 1000 + 0.5) * CELL_M
+
+
+def slit(pts: np.ndarray, origins: np.ndarray, floor: np.ndarray | None = None) -> np.ndarray:
+    """Which ground-frame points (a mask) look down a hole the wheels cross, such as a lift's
+    2 cm running clearance between the landing and the cabin. In Gazebo (9 Dec, g7) the all-round
+    view read that clearance as a drop and the gate held the chair in the lift's doorway.
+
+    Each point lower than DROP_M has its ray from its own camera (origins, one per point) cast
+    back to the floor plane: the ray crosses it where the hole is open. The hole is crossable
+    there when every low point's crossing within SLIT_AROUND_M lies within SLIT_M of it along the
+    way (x), and level floor (SLIT_FLOOR_M) lies both before and after it along the way, within
+    SLIT_FLOOR_NEAR_M, and within SLIT_BAND_M across. A hole longer along the way has points
+    further apart than SLIT_M, so its ends stay drops: a 10 cm gap, a kerb, a stair edge, or a
+    slot along the way. floor: level floor seen before (kept_floor), with the level floor in pts."""
+    keep = np.zeros(len(pts), dtype=bool)
+    low = (pts[:, 2] < -DROP_M) & (origins[:, 2] > 0.0) if len(pts) else keep
+    if not low.any():
+        return keep
+    p, c = pts[low], origins[low]
+    q = c[:, :2] + (c[:, 2] / (c[:, 2] - p[:, 2]))[:, None] * (p[:, :2] - c[:, :2])
+    level = pts[np.abs(pts[:, 2]) <= SLIT_FLOOR_M, :2]
+    floor = level if floor is None else np.concatenate([level, floor])
+    lo = q.min(axis=0) - SLIT_AROUND_M - 2 * CELL_M
+    shape = np.ceil((q.max(axis=0) + SLIT_AROUND_M + 2 * CELL_M - lo) / CELL_M).astype(int)
+
+    def table(xy: np.ndarray) -> np.ndarray:  # summed-area table of the points per cell
+        ij = np.floor((xy - lo) / CELL_M).astype(int)
+        ij = ij[np.all((ij >= 0) & (ij < shape), axis=1)]
+        g = np.zeros(shape + 1, dtype=int)
+        np.add.at(g, (ij[:, 0] + 1, ij[:, 1] + 1), 1)
+        return g.cumsum(axis=0).cumsum(axis=1)
+
+    def count(t, i0, i1, j0, j1):  # points in cells i0..i1, j0..j1 (inclusive)
+        i0, i1 = np.clip(i0, 0, shape[0] - 1), np.clip(i1, 0, shape[0] - 1)
+        j0, j1 = np.clip(j0, 0, shape[1] - 1), np.clip(j1, 0, shape[1] - 1)
+        return t[i1 + 1, j1 + 1] - t[i0, j1 + 1] - t[i1 + 1, j0] + t[i0, j0]
+
+    holes, ground = table(q), table(floor)
+    i, j = np.floor((q - lo) / CELL_M).astype(int).T
+    n, b, r = (round(v / CELL_M) for v in (SLIT_M, SLIT_BAND_M, SLIT_AROUND_M))
+    before, after = np.full(len(q), n + 1), np.full(len(q), n + 1)
+    for d in range(n, 0, -1):  # the nearest level floor each side along the way, in cells
+        before = np.where(count(ground, i - d, i - d, j - b, j + b) > 0, d, before)
+        after = np.where(count(ground, i + d, i + d, j - b, j + b) > 0, d, after)
+    opening = before + after <= n
+    inside = count(holes, i - before, i + after, j - r, j + r)
+    around = count(holes, i - r, i + r, j - r, j + r)
+    keep[np.flatnonzero(low)] = opening & (around == inside)
+    return keep
+
+
 CONFIRM_M = 1.0  # a 3D report this near the detector's distance is the same thing
 
 
