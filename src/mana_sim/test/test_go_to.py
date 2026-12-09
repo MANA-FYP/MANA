@@ -9,7 +9,17 @@ from pathlib import Path
 import pytest
 from mana_core.decision import Command, DecisionCore, Mode
 from mana_sim.floor_graph import FloorGraph
-from mana_sim.go_to import ASK_DOWN, TICK_S, GoTo, Mana, Profile, Robot, post_allowed, wrap
+from mana_sim.go_to import (
+    ASK_DOWN,
+    TICK_S,
+    Failed,
+    GoTo,
+    Mana,
+    Profile,
+    Robot,
+    post_allowed,
+    wrap,
+)
 
 CONFIG = Path(__file__).parents[1] / "config" / "campus5"
 GRAPH = FloorGraph.load(CONFIG)
@@ -1175,6 +1185,50 @@ def test_after_a_flight_lent_to_manas_gate_the_users_manual_mode_and_new_speed_c
     go._hold()
     go._release()
     assert robot.user() == (False, 0.75, Mode.TRACKS)
+
+
+def _placed_then(end) -> tuple[GoTo, Sim]:
+    """A trip to room 101 placed by go_to's odometry (_frame), ended by end(go), then the chair
+    moved 4 m east without its wheels' odometry seeing it (pushed with the motors free)."""
+    go, sim = trip("room 101")
+    while go._frame is None and sim.t < 600:
+        go.tick()
+        sim.step()
+    assert go._frame is not None
+    end(go)
+    frozen = sim.odom()
+    sim.x += 4.0
+    sim.odom = lambda: frozen
+    return go, sim
+
+
+def _fail(go: GoTo) -> None:
+    def failing():
+        raise Failed("The way is gone")
+        yield
+
+    go._run = failing()
+    go.tick()
+    assert go.state == "failed"
+
+
+@pytest.mark.parametrize("end", [GoTo.cancel, _fail, lambda go: None], ids=["cancel", "fail", "on"])
+def test_a_trip_cancelled_failed_or_started_over_leaves_no_placement_to_the_next(end):
+    """#514: go_to's placement of the chair (_frame) was cleared on arrival only: after a
+    cancelled or failed trip the next one took the old placement, carried on by odometry, for
+    the chair's place, planned its route from there and relocalised the chair to it."""
+    go, sim = _placed_then(end)
+    if go.state != "running":
+        assert go._frame is None
+    told, where = [], [round(v, 2) for v in sim.pose()[:2]]
+    sim.relocalise = lambda x, y, yaw: told.append((x, y))
+    assert go.start("room 104")  # a trip still running is cancelled by the start
+    assert go._frame is None
+    for _ in range(600):
+        go.tick()
+        sim.step()
+    assert go.status()["route"][0]["pts"][0] == where  # where the localisation has it
+    assert not any(abs(x - 22.5) < 0.5 for x, _y in told)  # never the old placement
 
 
 @pytest.mark.parametrize("gate", [False, True])
