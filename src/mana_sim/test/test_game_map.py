@@ -111,6 +111,11 @@ def test_turn_hints_count_the_metres_to_the_bend():
     assert gm.nav_status(route, 0, 10.0, 9.5, math.pi / 2)["next"] == "Arrived at Room 1"
     s = gm.nav_status(route, 0, 5.0, 2.0, 0.0)
     assert s["off_m"] == pytest.approx(2.0) and s["dist_m"] == pytest.approx(15.0)
+    # a sidestep round a bin (0.5 m over 1 m) is not a turn; the corner after it is
+    jog = [
+        dict(route[0], pts=[[0, 0], [8, 0], [8.5, -0.5], [9.5, -0.5], [10, 0], [20, 0], [20, 10]])
+    ]
+    assert gm.nav_status(jog, 0, 1.0, 0.0, 0.0)["next"] == "In 19 m turn left"
 
 
 def test_a_click_on_another_floor_is_a_point_goal():

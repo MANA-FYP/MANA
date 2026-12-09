@@ -31,6 +31,7 @@ LEG_END_M = 1.2  # this near a drive leg's end: on to the next leg (the lift, th
 OFF_ROUTE_M = 3.0  # this far off the route on its level: plan again
 REPLAN_S = 5.0  # at most this often
 TURN_RAD = 0.7  # a bend of more than ~40 degrees is a turn to say
+TURN_SPAN_M = 2.5  # measured over this much of the path each side of the bend
 SIMPLIFY_M = 0.2  # the drawn route keeps within this of the planned path
 
 # kind in destinations.yaml -> the icon the page draws; places of other kinds are not shown
@@ -302,6 +303,22 @@ def _words(route: list[dict], i: int) -> str:
     return connector_words(route[i], not down or i <= down[0])
 
 
+def _along(pts: list, j: int, d: float) -> tuple:
+    """The point d m along the polyline from its vertex j (d < 0: back), or its end."""
+    step = 1 if d > 0 else -1
+    left, at = abs(d), pts[j]
+    k = j + step
+    while 0 <= k < len(pts):
+        seg = math.dist(at, pts[k])
+        if seg >= left:
+            t = left / seg
+            return at[0] + (pts[k][0] - at[0]) * t, at[1] + (pts[k][1] - at[1]) * t
+        left -= seg
+        at = pts[k]
+        k += step
+    return tuple(at)
+
+
 def _metres(d: float) -> str:
     return f"{round(d)} m" if d < 100 else f"{int(round(d, -1))} m"
 
@@ -326,7 +343,11 @@ def next_hint(route: list[dict], i: int, rest: list, heading: float | None = Non
     run = 0.0
     for j in range(1, len(pts) - 1):
         run += math.dist(pts[j - 1], pts[j])
-        turn = _wrap(_bearing(pts[j], pts[j + 1]) - _bearing(pts[j - 1], pts[j]))
+        # the way in and the way out over TURN_SPAN_M each side: a sidestep round a bin is no turn
+        turn = _wrap(
+            _bearing(pts[j], _along(pts, j, TURN_SPAN_M))
+            - _bearing(_along(pts, j, -TURN_SPAN_M), pts[j])
+        )
         if abs(turn) > TURN_RAD:
             side = "left" if turn > 0 else "right"
             if run < 1.5:
