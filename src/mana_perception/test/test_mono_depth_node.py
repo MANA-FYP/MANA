@@ -99,3 +99,35 @@ def test_stairs_seen_by_the_colour_camera_reach_the_core_as_3d_camera_stairs(ros
     assert r.source == GroundReport.DEPTH_CAMERA
     assert r.ground == GroundReport.STAIRS_UP
     assert abs(r.distance_m - 1.5) < 0.15
+
+
+def test_a_frame_the_model_fails_on_is_skipped_and_the_node_runs_on(ros):
+    """Out of memory on a shared GPU: that frame gives no depth, the next one does."""
+    calls = []
+
+    def model(rgb, fx):
+        calls.append(fx)
+        if len(calls) == 1:
+            raise RuntimeError("CUDA error: out of memory")
+        return np.full(rgb.shape[:2], 2.0, np.float32)
+
+    mono = MonoDepthNode(estimator=md.Estimator("fake", model, True, "cpu"), parameter_overrides=[
+        Parameter("rate_hz", value=100.0), Parameter("scale", value="none")])  # fmt: skip
+    probe = rclpy.create_node("probe")
+    depths = []
+    probe.create_subscription(Image, "depth/image", depths.append, 10)
+    info_pub = probe.create_publisher(CameraInfo, "camera_info", 10)
+    image_pub = probe.create_publisher(Image, "image", 10)
+    ex = SingleThreadedExecutor()
+    for n in (mono, probe):
+        ex.add_node(n)
+    end, sec = time.monotonic() + 5.0, 1_700_000_000
+    while not depths and time.monotonic() < end:
+        sec += 1  # each frame a second later, so every one is due
+        info_pub.publish(info_msg())
+        image_pub.publish(colour_msg((sec, 0)))
+        ex.spin_once(timeout_sec=0.05)
+    for n in (mono, probe):
+        n.destroy_node()
+    assert len(calls) >= 2, "the node stopped after the failed frame"
+    assert depths and np.allclose(np.frombuffer(bytes(depths[0].data), "<f4"), 2.0)

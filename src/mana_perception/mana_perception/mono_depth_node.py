@@ -137,7 +137,15 @@ class MonoDepthNode(Node):
             return
         self.last = at
         fx = self.info.k[0] * m.width / self.info.width  # the info may be for another size
-        depth = np.asarray(self.estimator(rgb, fx), dtype=np.float32)
+        try:
+            depth = np.asarray(self.estimator(rgb, fx), dtype=np.float32)
+        except Exception as e:  # out of GPU memory on a shared GPU, most often: skip the frame
+            # and keep running. No depth goes out, so the core sees the 3D camera's report go
+            # stale; on the lab GPU (another user's job beside it) the node died on one, and a
+            # dead node sends nothing again
+            self.get_logger().error(f"depth model failed: {e!r}", throttle_duration_sec=5.0)
+            mono_depth.free_gpu()
+            return
         cols = self.out_width or m.width
         rows = round(m.height * cols / m.width)
         depth = mono_depth.resize(depth, rows, cols)

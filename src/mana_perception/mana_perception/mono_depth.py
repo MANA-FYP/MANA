@@ -82,6 +82,15 @@ class Estimator:
         return out
 
 
+def free_gpu() -> None:
+    """Gives back the GPU memory torch holds in reserve (after a failed frame), if torch is here."""
+    import sys
+
+    torch = sys.modules.get("torch")
+    if torch is not None and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 def device_for(asked: str = "") -> str:
     """cuda when asked for it (or by default) and torch has a GPU, else cpu."""
     import torch
