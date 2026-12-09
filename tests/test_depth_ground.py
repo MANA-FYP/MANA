@@ -714,3 +714,27 @@ def test_the_cores_hole_is_the_3d_cameras_hole():
     the 3D camera's reader counts as a hole (review of #336). The core does not import perception,
     so the two numbers are kept equal here."""
     assert dp.Settings().hole_m == HOLE_M
+
+
+def drop_and_wall(at_m: float, wall_m: float | None):
+    """The floor 1 m lower from at_m on, and a wall across the path from wall_m on standing on
+    that lower floor: its face is seen down to where the drop's edge hides it."""
+
+    def ground(a):
+        h = np.where(a >= at_m, -1.0, 0.0)
+        return h if wall_m is None else np.where(a >= wall_m, 3.0, h)
+
+    return render(ground, syn.CAMERA)
+
+
+@pytest.mark.parametrize(
+    "at, wall", [(1.2, 1.5), (1.2, 1.8), (1.6, 1.9), (1.6, 2.2), (1.6, 2.8), (2.2, 2.5), (2.2, 2.8)]
+)
+def test_a_wall_standing_past_a_drop_does_not_hide_the_drop(at, wall):
+    """#441: with a wall standing on the lower floor past it, the drop read as level (or a ramp),
+    as if the stretch the edge hides were floor not read. The wall's face reaches below the floor
+    before the edge: it stands on lower ground, of a depth not seen, so it is a drop there, as with
+    no wall."""
+    assert dp.read_ground(drop_and_wall(at, None), syn.CAMERA).ground == dp.DROP
+    r = dp.read_ground(drop_and_wall(at, wall), syn.CAMERA)
+    assert r.ground == dp.DROP and r.distance_m == pytest.approx(at, abs=0.05)

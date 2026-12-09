@@ -562,3 +562,43 @@ def test_the_cheaper_depth_frame_gives_the_same_answers_to_the_last_bit(monkeypa
     assert [repr(f) for f in found] == [
         repr(st.find(image, syn.CAMERA, CHAIR, 0.05, 0.02)) for image in images
     ]
+
+
+def drop_and_wall(at_m, wall_m, lower_m=-1.0):
+    """The floor lower_m from at_m on, across the path, and a wall from wall_m on (None: none)
+    standing on that floor, its face seen down to where the edge hides it."""
+
+    def ground(a):
+        h = np.where(a >= at_m, lower_m, 0.0)
+        return h if wall_m is None else np.where(a >= wall_m, 3.0, h)
+
+    return syn.render(ground)
+
+
+@pytest.mark.parametrize(
+    "at, wall", [(1.2, None), (1.2, 1.5), (1.2, 2.4), (1.6, 1.9), (1.6, 2.8), (2.2, 2.8)]
+)
+def test_a_drop_across_the_path_ends_each_corridor_at_its_edge(at, wall):
+    """#441: the edge hides the lower floor just past it, so the lower floor, or a wall standing
+    on it, is first seen further on. That was the corridors' end (2.43 m for a drop at 1.2 m, the
+    wall's distance with one): open past the edge. They end where the level floor before it does."""
+    for k, image in enumerate([drop_and_wall(at, wall), *frames_of(drop_and_wall(at, wall), 2)]):
+        w = st.lanes(image, syn.CAMERA, CHAIR)
+        for d in (w.left_m, w.ahead_m, w.right_m):
+            assert at - 0.3 < d <= at, (k, w)
+
+
+@pytest.mark.parametrize("wall", [1.5, 1.9, 2.5])
+def test_a_wall_on_the_floor_past_floor_not_read_is_still_the_wall(wall):
+    """The floor up to a wall standing on it, with its last 30 cm not read (dark, glossy): no lower
+    ground, so the corridors end at the wall."""
+    image = drop_and_wall(wall + 1.0, wall, 0.0)
+    v = np.arange(image.shape[0])[:, None]
+    yn = (v - syn.CAMERA.cy) / syn.CAMERA.fy
+    c, s = math.cos(syn.CAMERA.pitch_rad), math.sin(syn.CAMERA.pitch_rad)
+    ahead = image * (c - yn * s)
+    height = syn.CAMERA.height_m - image * (yn * c + s)
+    image[(ahead >= wall - 0.3) & (ahead < wall) & (np.abs(height) < 0.02)] = np.nan
+    w = st.lanes(image, syn.CAMERA, CHAIR)
+    for d in (w.left_m, w.ahead_m, w.right_m):
+        assert d == pytest.approx(wall, abs=0.05), w
