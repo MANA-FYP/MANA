@@ -65,6 +65,8 @@ from mana_sim.robot_gate_node import RobotGate
 ARM_JOINT = "rear_arm_left_joint"
 STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was seen
 TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
+EDGE_SIDE_M = 3.0  # edges this near decide which way round the chair turns (edge_side)
+EDGE_LOW_M = 0.12  # the floor this far below the chair's: an edge (a flight down, a kerb)
 DOWN_FRESH_S = 1.0  # the front 3D camera's stairs down this recent: the flight is ahead
 
 
@@ -81,6 +83,8 @@ class SaharaGate(RobotGate):
             )
         )
         self.stair_h0 = p("stair_origin_m", -0.206).value  # base origin above the ground
+        # the front 3D camera reader's body_m on the wheels and in stair mode (set_heights)
+        self.body_m = tuple(p("front_body_m", [0.29, 0.85]).value)
         self.arm_max = p("stair_arm_rad", math.radians(87.0)).value
         # the 3D cameras (config/sahara_mounts.yaml depth_link, rear_depth_link)
         self.rgbd = {
@@ -161,7 +165,16 @@ class SaharaGate(RobotGate):
         sub(ObstacleReport, "detector", self.on_detector, 10)
         sub(LaserScan, "stair_rear/scan", self.on_stair_scan, 10)
         sub(ObstacleReport, "stair_rear/obstacle", self.on_stair_camera, 10)
+        sub(String, "reset_flight", self.on_reset, 1)
         self.create_timer(0.5, self.set_heights)
+
+    def on_reset(self, msg: String) -> None:
+        """The chair was put somewhere else (the game's new start): drive again from there. Left
+        in a flight phase (Gazebo, 9 Dec: a start after a climb kept "climb" and every run after
+        it stood with "Drop behind, stopping")."""
+        self.flight = fl.Flight(self.flight.st)
+        self.step = None
+        self.get_logger().info(f"flight reset: {msg.data}")
 
     # ---- what the chair is doing
 
@@ -316,15 +329,22 @@ class SaharaGate(RobotGate):
 
     def set_heights(self) -> None:
         """The front 3D camera reader's camera_height_m for the posture (stair mode lowers it:
-        the chassis leans back)."""
+        the chassis leans back), and its body_m: in stair mode the chair's own raised front is
+        in the leaning camera's view (Gazebo, 9 Dec: a "wall" 0.7 m ahead stopped every descent
+        that began back from the top edge)."""
         phi, h0 = self.lean()
+        body = self.body_m[1] if self.arm > 0.5 else self.body_m[0]
         for n in self.readers:
             x, z = self.rgbd[n]
             h = round(float(sv.posture(np.array([[x, 0.0, z]]), phi, h0)[0, 2]), 2)
-            ready = self.readers[n].services_are_ready()
-            if ready and abs(h - self.heights.get(n, math.inf)) >= 0.02:
+            if not self.readers[n].services_are_ready():
+                continue
+            if abs(h - self.heights.get(n, math.inf)) >= 0.02:
                 self.readers[n].set_parameters([Parameter("camera_height_m", value=h)])
                 self.heights[n] = h
+            if body != self.heights.get(f"{n} body"):
+                self.readers[n].set_parameters([Parameter("body_m", value=body)])
+                self.heights[f"{n} body"] = body
 
     def on_imu(self, m: Imu) -> None:
         q = m.orientation
@@ -378,6 +398,10 @@ class SaharaGate(RobotGate):
         if not fresh:
             return
         pts = sv.posture(np.concatenate(fresh), *self.lean())
+        # the floor falling away within EDGE_SIDE_M (the chair's own frame): which side it is on
+        low = pts[(pts[:, 2] < -EDGE_LOW_M) & (np.abs(pts[:, 0]) < EDGE_SIDE_M)]
+        low = low[np.abs(low[:, 1]) < EDGE_SIDE_M]
+        self.edge_y = (now, float(np.mean(low[:, 1])) if len(low) >= 20 else 0.0)
         rev, pts, fp = sv.surround_way(pts, self.footprint(False), self.asked_x, self.behind)
         self.behind, st = rev, self.settings()
         xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now, rev))
@@ -437,6 +461,14 @@ class SaharaGate(RobotGate):
         things = sv.room(xy, self.footprint())
         return min(edges[0], things[0]), min(edges[1], things[1])
 
+    def edge_side(self, now: float) -> float:
+        """The side (+1 left, -1 right, 0 none) of the edges the all-round view has within
+        EDGE_SIDE_M of the chair, in the chair's own frame."""
+        at, y = getattr(self, "edge_y", (-math.inf, 0.0))
+        if not 0.0 <= now - at <= self.max_age_s or abs(y) < 0.3:
+            return 0.0
+        return math.copysign(1.0, y)
+
     # ---- the gate
 
     def tick(self) -> None:
@@ -457,6 +489,7 @@ class SaharaGate(RobotGate):
                 held=self.held,
                 sent=self.sent[0],
                 room=self.room(now),
+                edge_side=self.edge_side(now),
                 down_ahead=0.0 <= now - self.down_at <= DOWN_FRESH_S,
             )
         )

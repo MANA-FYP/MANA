@@ -47,6 +47,9 @@ INTENTS: dict[str, list[tuple[set[str], ...]]] = {
         ({"what", "anything"}, {"there", "here", "around"}),
     ],
 }  # fmt: skip
+# an intent does not match when one of these words is heard: "what can you see" has "what" and
+# "can", and got the help line instead of what is ahead
+UNLESS: dict[str, set[str]] = {"help": INTENTS["ahead"][0][0]}
 
 # what a recogniser tends to hear for the words above
 HEARD_AS = {"whey": "why", "wide": "why", "wire": "why", "track": "tracks", "wheel": "wheels"}
@@ -77,6 +80,8 @@ def words_of(text: str, fuzzy: bool = True) -> list[str]:
 def intent_of(text: str) -> str | None:
     words = set(words_of(text))
     for name, patterns in INTENTS.items():
+        if words & UNLESS.get(name, set()):
+            continue
         if any(all(words & group for group in p) for p in patterns):
             return name
     return None

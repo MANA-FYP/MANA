@@ -68,6 +68,47 @@ def test_a_slow_down_on_the_way_down_stays_a_descent(monkeypatch):
     assert not sup.illegal
 
 
+def _going(stop: bool, reason: str, mode=Mode.TRACKS) -> Decision:
+    return Decision(
+        stop=stop,
+        mode=mode,
+        speed_limit=0.0 if stop else 0.3,
+        reason=reason,
+        priority=Priority.URGENT if stop else Priority.WARNING,
+    )
+
+
+def test_a_stop_on_the_way_down_and_its_recovery_do_not_make_it_a_climb():
+    """The flight does not turn round through a stop either: on the way down the user stops and
+    goes on, then a motor overload slows the chair. The state before is RECOVERY, not DESCENT,
+    and the climb read() gives was kept (the host's track control told it climbs going down)."""
+    sup, core = Supervisor(state=State.DESCENT), DecisionCore()
+    sup._tilted = sup._on_flight = True
+    for t, d in [(1.0, _going(True, "Stopped by you"))] + [
+        (t, _going(False, "Motor overloaded, slowing down")) for t in (1.5, 2.0, 2.6, 3.0)
+    ]:
+        core.now = t
+        core.on_motion(MotionReport(t, 0.9, pitch_rad=0.5))  # nose down, on the flight
+        core.decision = d
+        sup.update(core)
+    assert [(c.before, c.after) for c in sup.changes] == [
+        (State.DESCENT, State.STOP),
+        (State.STOP, State.RECOVERY),
+        (State.RECOVERY, State.DESCENT),
+    ]
+
+
+def test_after_a_descent_ends_on_the_floor_the_next_climb_is_a_climb(monkeypatch):
+    sup, core = Supervisor(state=State.DESCENT), DecisionCore()
+    core.decision = _going(False, "On the floor", mode=Mode.WHEELS)
+    monkeypatch.setattr(mobility, "read", lambda c: State.FLOOR)
+    sup.update(core)
+    core.decision = _going(False, "Climbing the stairs on tracks")
+    monkeypatch.setattr(mobility, "read", lambda c: State.ASCENT)
+    sup._tilted = True
+    assert sup.update(core) is State.ASCENT
+
+
 def test_up_a_flight_goes_through_each_stair_state_in_order():
     states = path(watched(scenario("stairs")))
     for a, b in [

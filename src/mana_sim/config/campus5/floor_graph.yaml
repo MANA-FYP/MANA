@@ -19,6 +19,12 @@ junctions:
   ramp_foot: {x: 30.4, y: 4.5, levels: ground}     # its ramp down to the plaza
   plaza: {x: 40.0, y: 1.5, levels: ground}
   plaza_west: {x: 8.0, y: 0.0, levels: ground}
+  # the zebra crossings over the road (campus_world CROSSINGS; the road is y -6 to -14): the
+  # pavement at each end's curb cut
+  zebra12_n: {x: 12.0, y: -3.5, levels: ground}
+  zebra12_s: {x: 12.0, y: -16.0, levels: ground}
+  zebra60_n: {x: 60.0, y: -3.5, levels: ground}
+  zebra60_s: {x: 60.0, y: -16.0, levels: ground}
 edges:
   - {between: [c02, c06]}
   - {between: [c06, c10]}
@@ -34,6 +40,13 @@ edges:
   - {between: [entrance, ramp_foot]}
   - {between: [ramp_foot, plaza]}
   - {between: [ramp_foot, plaza_west]}
+  - {between: [plaza_west, zebra12_n]}
+  - {between: [plaza, zebra60_n]}
+  # over the road only on a zebra, straight across it (MANA waits for the cars; they stop
+  # for the chair at the kerb), never straight over the road elsewhere
+  - {between: [zebra12_n, zebra12_s], kind: crossing, span: 100}
+  - {between: [zebra60_n, zebra60_s], kind: crossing, span: 100}
+  - {between: [zebra12_s, zebra60_s]}
 # rooms off the corridor: entered straight through their door, from the point before it on
 # the corridor's middle (the place's x, facing as the place does), never at an angle: MANA
 # stops the chair for a door post that is in its lane

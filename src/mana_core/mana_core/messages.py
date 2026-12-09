@@ -327,7 +327,10 @@ def direction(core: DecisionCore, now: float) -> Message | None:
         else:
             found.append((Priority.WARNING, r.distance_m, f"Ramp ahead{where}."))
     for r in (r for r in core.obstacles.values() if good(r)):
-        if r.distance_m > lim.obstacle_slow_m:
+        # an obstacle with no distance (NaN) is not one the core acts on: it is not told either.
+        # NaN passed the test below and metres() raised on it, every tick. -inf is not skipped:
+        # the core stops for it (_obstacle_within), so the stop is told
+        if math.isnan(r.distance_m) or r.distance_m > lim.obstacle_slow_m:
             continue
         if r.label == CLOSE_BESIDE:  # alongside, not ahead: no distance ahead to tell
             found.append((Priority.WARNING, r.distance_m, "Something close beside."))

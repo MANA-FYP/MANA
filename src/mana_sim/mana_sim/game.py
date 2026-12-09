@@ -311,8 +311,12 @@ STARTS = {
     "plaza": (0, 40.0, 1.5, 0.15, math.pi),
     "lobby": (0, 20.5, 8.0, 0.45, math.pi / 2),
     "floor3": (2, 8.0, 16.5, 7.65, 0.0),
+    "floor4": (3, 28.0, 16.5, 11.25, 0.0),  # floor 4's corridor (a dropped person stays there)
     "stairwell": (1, 3.0, 14.1, 4.05, -math.pi / 2),  # floor 2's landing, facing the down flight
+    "stairs_up": (1, 1.2, 13.9, 4.05, -math.pi / 2),  # the same landing, facing the up flight
     "crossing": (0, 12.0, -3.0, 0.15, -math.pi / 2),
+    "kerb": (0, 16.0, -3.0, 0.15, -math.pi / 2),  # east of the zebra: the kerb has no cut here
+    "glass": (0, 42.2, 16.5, 0.45, 0.0),  # floor 1's corridor, facing its closed glass door
 }
 
 
@@ -330,22 +334,36 @@ MISSIONS = {
     "room305": Mission(
         "Reach room 305", "floor3", (2, 37.2, 13.4), 1.2, "Along the corridor; mind the cable"
     ),
+    "auto305": Mission(
+        "Autopilot: lobby to room 305",
+        "lobby",
+        (2, 37.2, 13.4),
+        1.2,
+        "Type room 305 (Enter) or click it on the map (G): the chair drives itself, takes the "
+        "lift, and MANA checks every command. A drive key takes over",
+    ),
     "road": Mission(
         "Cross the road",
         "crossing",
         (0, 12.0, -16.0),
         2.0,
-        "Use the zebra crossing; cars stop for you. MANA stopped at this curb cut in our test "
-        "(it read its lower edge as a step)",
+        "Use the zebra crossing; wait for the cars",
     ),
     "stairs": Mission(
         "Go down the stairs",
         "stairwell",
-        (1, 3.04, 13.3),
-        1.2,
-        "Drive to the top of the flight: MANA must stop you at the edge (this chair model "
-        "climbs stairs backwards, up only)",
-        stop_for=("stairs", "drop"),
+        (0, 2.0, 13.6),
+        1.5,
+        "Drive to the top of the flight: MANA stops at the edge and asks. Press Y (yes): the "
+        "chair goes down on its tracks, front first. Turn round on the half landing",
+    ),
+    "climb": Mission(
+        "Climb to floor 3",
+        "stairs_up",
+        (2, 2.0, 13.6),
+        1.5,
+        "Drive at the stairs: MANA stops, the chair turns round and climbs backwards on its "
+        "tracks (SAHARA climbs that way). Keep W held",
     ),
 }
 

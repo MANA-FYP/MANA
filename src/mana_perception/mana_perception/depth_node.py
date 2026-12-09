@@ -31,7 +31,9 @@ Parameters:
   trust             trust given to a reading (default 0.9); UNKNOWN is always sent with trust 0
   device_width_m    the device's width, for the corridor checked for obstacles (default 0.7)
   body_m            the device's own front, ahead of the camera along the device: nearer, the
-                    camera sees the device itself (default 0.0; the simulated chair's tracks: 0.75)
+                    camera sees the device itself (default 0.0; the simulated chair's tracks: 0.75).
+                    Settable at run time, kept within 0-BODY_MAX_M (1 m): nearer than body_m the
+                    reader drops everything, the ground and obstacles both
   pass_margin_m     the clearance each side that a move round something must leave, when more
                     than the corridor's own 0.05 m (default 0.0: that margin)
   ground_before_obstacle  read the ground only up to what stands in the path (depth.ground_before;
@@ -71,6 +73,8 @@ from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleRepo
 from mana_perception import depth as dp
 from mana_perception import floor_hazard, stairs_geometry, structure
 
+BODY_MAX_M = 1.0  # the most body_m may be set to while running (on_params)
+
 
 class DepthNode(Node):
     def __init__(self, **kwargs):  # kwargs: Node's (parameter_overrides in the tests)
@@ -98,6 +102,7 @@ class DepthNode(Node):
         )
         self.floor_seen = floor_hazard.Persist()
         self.floor_wide = floor_hazard.Persist()  # out to the side corridors
+        self.floor_hits = floor_hazard.PersistHits()  # and each of their points, for the cloud
         self.steering, self.stopped, self.yaw = False, False, None
         self.route = structure.RouteHeading()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
@@ -151,12 +156,17 @@ class DepthNode(Node):
         self.cloud.publish(m)
 
     def on_params(self, params) -> SetParametersResult:
-        """The camera's height and tilt, set while running: used from the next camera info."""
+        """The camera's height and tilt, set while running: used from the next camera info; and
+        body_m, the device's own front (a posture that brings it into view: SAHARA's stair mode)."""
         for prm in params:
             if prm.name == "camera_height_m":
                 self.height_m = float(prm.value)
             elif prm.name == "camera_pitch_rad":
                 self.pitch_rad = float(prm.value)
+            elif prm.name == "body_m" and hasattr(self, "floor"):  # (declared: set up below)
+                body = min(max(float(prm.value), 0.0), BODY_MAX_M)
+                self.structure = replace(self.structure, body_m=body)
+                self.floor = replace(self.floor, body_m=body)
         return SetParametersResult(successful=True)
 
     def on_info(self, m: CameraInfo) -> None:
@@ -306,10 +316,13 @@ class DepthNode(Node):
         side_m = structure.side_reach_m(self.structure)
         a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
+        # only the points seen in 3 of the last 5 frames too: the costmap's floor layer never
+        # clears, and a thing seen in one frame stayed in it for good (review of #369)
+        ha, hy, hb = self.floor_hits.see(a, y, b)
         if seen is not None:
-            self.publish_cloud(a, y, b, msg.header.stamp)
+            self.publish_cloud(ha, hy, hb, msg.header.stamp)
         turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9, self.stopped)
-        low_pts = None if seen is None else (a, y)
+        low_pts = None if seen is None or not ha.size else (ha, hy)
         w = structure.lanes(
             image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned, pts=pts
         )

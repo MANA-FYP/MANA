@@ -2288,3 +2288,25 @@ reads 0.88/0.83 at 0.5 against them. The earlier claim of a sim-to-real gap for 
 classes is withdrawn; fixing the label capture (one box per object, a label on every furniture
 visual) is follow-up work, and eval.json and the overlays are committed beside the frames'
 code so the numbers can be checked.
+
+## The 3D camera gone at a kerb: no driving onto ground not seen (D20, 9 December 2026)
+
+The scenario `kerb_edge_no_depth` of the SAHARA campus suite (branch `g4-sensors-conditions`,
+`tools/scenarios`, without the extra cliff and ultrasonic sensors, `EXTRAS=false`): the chair
+stands on the plaza 2.6 m from a kerb edge facing it, the front 3D camera's reader is stopped, and
+a driver drives straight at the kerb at 0.3 m/s. One run each, lab real-time factor 0.2 to 0.28.
+The two runs differ only in the core (`decision.py`, `two_way.py`).
+
+| Core | What MANA said | Where the front ended |
+|---|---|---|
+| Before (slows only) | "Cannot see the ground ahead, slowing down" for 300 s, never a stop | 0.31 m **past** the edge line; held there by the SAHARA gate's own all-round view, not by MANA |
+| **D20** | "Cannot see the ground ahead, slowing down", then at 59.3 s "Cannot see the ground ahead, stopping" | **0.59 m short** of the edge, held |
+
+With D20 the chair still drove 2.06 m over the ground the 3D camera had measured before it went.
+A first version that counted the way from the speeds allowed stopped the chair 5.3 s in without it
+having moved (the scenario's driver starts at about 50 s): the way is now measured by
+odometry where there is one.
+
+The run logs, scores and tracks are in `runs/g5_blind_kerb/` (`BUILDS.txt` says which core each
+ran). Run again with the final core (the strip check added after review, D20): the same, stopped
+0.59 m short of the edge after 2.06 m (`after_r1`).

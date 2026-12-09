@@ -170,10 +170,43 @@ def test_a_sign_outside_the_boxed_door_is_read_from_the_whole_frame():
             break
         time.sleep(0.01)
     assert reader.boxes == [(10, 10, 100, 200), None]
-    assert reader.turns[1] is False  # the whole-frame retry is never turned: 3 + 1 passes at most
+    assert reader.turns[1] is False  # the whole-frame retry is never turned
     assert [d["text"] for d in app["mw"].decisions if d["kind"] == "door"] == [
         "Door ahead. It opens towards you: pull. You may need help."
     ]
+
+
+class SlowReader:
+    """Reads PUSH in a box, taking `took` seconds of the middleware's clock."""
+
+    def __init__(self, clock, took):
+        self.clock, self.took, self.box = clock, took, (10, 20, 60, 40)
+
+    def read(self, jpeg, box=None, turn=None):
+        self.clock[0] += self.took
+        return "push", 0.9
+
+
+@pytest.mark.parametrize("took", [0.5, 2.21, 5.0])
+def test_the_sign_box_is_drawn_from_when_the_sign_was_read(took):
+    """Review of #370: the box was timed from the frame the read began in, so a read longer than
+    SIGN_BOX_S was never drawn. It is drawn for SIGN_BOX_S after the read, on the frames' clock."""
+    import time
+
+    from demo import server
+    from demo.vision import Detection
+
+    clock = [100.0]
+    app = server.build_app(door_signs=SlowReader(clock, took))
+    app["mw"].clock = lambda: clock[0]
+    server.door_sign(app, jpeg(), [Detection("door", 0.8, 0, 0, 80, 80)], 50.0)  # frame time
+    for _ in range(200):
+        if not app["live"]["door_reading"]:
+            break
+        time.sleep(0.01)
+    done = 50.0 + took
+    assert server.sign_box(app["live"], done + 0.1) is not None
+    assert server.sign_box(app["live"], done + server.SIGN_BOX_S + 0.1) is None
 
 
 def test_a_door_sign_does_not_drop_a_siren_that_waits_to_be_said():

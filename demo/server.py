@@ -796,6 +796,9 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
     box = None if door is None else (door.x1, door.y1, door.x2, door.y2)
     live["door_reading"], live["door_read_at"] = True, now
 
+    clock = app["mw"].clock
+    started = clock()
+
     def read():
         try:
             side, score = reader.read(jpeg, box)
@@ -803,7 +806,7 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
                 # the detector may box another door than the one with the sign, or the sign may
                 # be on the wall beside it: on a door photo with PULL drawn on, the detector boxed
                 # the door next to it, and only the whole frame read the sign. Not turned: turning
-                # is only inside the door's box, so a cycle is at most 3 + 1 OCR passes, not 6
+                # is only inside the door's box, so the whole frame is never read turned
                 side, score = reader.read(jpeg, turn=False)
             # with a door boxed it is a door's sign, even when found beside its box; with none,
             # the text may be on anything, so only what it says is told
@@ -811,7 +814,9 @@ def door_sign(app: web.Application, jpeg: bytes, detections, now: float) -> None
                 live["sign"] = (side, now)  # glass_kind: a sign read lately, near glass
                 where = getattr(reader, "box", None)
                 if where is not None:  # drawn on the camera view for SIGN_BOX_S (analyse)
-                    live["sign_box"] = (side, score, where, now)
+                    # from when it was read, on the frames' clock: from the frame it was read in,
+                    # a read that took longer than SIGN_BOX_S was never drawn (review of #370)
+                    live["sign_box"] = (side, score, where, now + max(0.0, clock() - started))
             if side is not None and loop is not None:
                 loop.call_soon_threadsafe(app["mw"].on_door_sign, side, None, box is not None)
             elif side is not None:

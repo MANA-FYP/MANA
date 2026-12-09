@@ -121,6 +121,7 @@ class Supervisor:
     _stop_ended: float = -math.inf
     _on_flight: bool = False  # tilted on a flight since the tracks came down
     _tilted: bool = False  # tilted (or the tilt unknown) since the tracks came down
+    _descending: bool = False  # going down this flight, through any stop and recovery on it
 
     def update(self, core: DecisionCore) -> State:
         now, new = core.now, read(core)
@@ -128,9 +129,15 @@ class Supervisor:
             self._tilted = False
         elif not abs(_pitch(core)) <= core.limits.level_rad:
             self._tilted = True
-        if self.state == State.DESCENT and new == State.ASCENT:
+        if self.state == State.DESCENT:
+            self._descending = True
+        if core.decision.mode != Mode.TRACKS:
+            self._descending = False
+        if self._descending and new == State.ASCENT:
             # a flight does not turn round: a slow-down on the way down (e.g. a motor overload)
-            # replaces the "going down" words, and read() alone would call it a climb
+            # replaces the "going down" words, and read() alone would call it a climb. Also after
+            # a stop on the flight and its recovery: the state before is then RECOVERY, and the
+            # climb was not caught (the host's track control told it climbs going down)
             new = State.DESCENT
         if new == State.DESCENT and not self._tilted:
             # the yes was given on tracks and the chair is still level at the top edge: not on the
@@ -142,6 +149,10 @@ class Supervisor:
             self._on_flight = True
         elif new == State.STAIR_TO_FLOOR and not self._on_flight:
             new = State.FLOOR_TO_STAIR  # level on tracks before the flight: not off one yet
+        if new == State.DESCENT:
+            self._descending = True
+        elif new in ON_FLOOR or new in (State.ASCENT, State.STAIR_TO_FLOOR, State.FLOOR_TO_STAIR):
+            self._descending = False  # off this flight, or on another way: no longer going down
         if self.state == State.STOP and new not in (State.STOP, State.APPROACH):
             self._stop_ended = now
         if new != State.STOP and 0.0 <= now - self._stop_ended < self.recovery_s:

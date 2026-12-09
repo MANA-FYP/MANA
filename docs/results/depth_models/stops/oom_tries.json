@@ -1,0 +1,58 @@
+{
+ "about": "Every try of DA3 Metric Large in camera-only mode that the shared GPU's memory spoiled. record: the file beside this one, or null for a try stopped before its end (no record). model_failed_log_lines: lines 'depth model failed' in the node's log; it logs at most one every 5 s, so this is not a count of frames",
+ "tries": [
+  {
+   "record": "v1_oom_kerb_mono_da3_1.json",
+   "gate": "first",
+   "gazebo_render": "GPU",
+   "model_failed_log_lines": 0,
+   "node_died": true
+  },
+  {
+   "record": "v1_oom_kerb_mono_da3_2.json",
+   "gate": "first",
+   "gazebo_render": "GPU",
+   "model_failed_log_lines": 22
+  },
+  {
+   "record": "v1_oom_steps_mono_da3.json",
+   "gate": "first",
+   "gazebo_render": "GPU",
+   "model_failed_log_lines": 19
+  },
+  {
+   "record": null,
+   "scenario": "kerb",
+   "gate": "one-sided",
+   "gazebo_render": "GPU",
+   "model_failed_log_lines": 11,
+   "stopped": "by me, mid-run, once the failures showed"
+  },
+  {
+   "record": "oom_kerb_mono_da3b_1.json",
+   "gate": "one-sided",
+   "gazebo_render": "GPU",
+   "model_failed_log_lines": 19
+  },
+  {
+   "record": "oom_kerb_mono_da3b_2.json",
+   "gate": "one-sided",
+   "gazebo_render": "GPU",
+   "model_failed_log_lines": 19
+  },
+  {
+   "record": "oom_kerb_mono_da3b_3.json",
+   "gate": "one-sided",
+   "gazebo_render": "GPU",
+   "model_failed_log_lines": 19
+  },
+  {
+   "record": null,
+   "scenario": "kerb",
+   "gate": "one-sided",
+   "gazebo_render": "CPU (CUDA_ONLY=1)",
+   "model_failed_log_lines": 21,
+   "stopped": "by me, mid-run, once the failures showed"
+  }
+ ]
+}

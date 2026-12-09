@@ -609,7 +609,7 @@ def street_furniture(s: Site) -> None:
         (0, "litter_bin", 74.5, -3.5, KERB, 0.0),
         (0, "litter_bin", 14.6, -3.2, KERB, 0.0),
         (0, "hydrant", 34.0, -5.5, KERB, 0.0),
-        (0, "mailbox", 31.0, 4.4, KERB, 0.0),
+        (0, "mailbox", 35.0, 5.6, KERB, 0.0),  # by the wall, not at the ramp's foot
         (0, "cone", -20.0, 6.0, 0.0, 0.0),
         (0, "cone", -20.0, 7.4, 0.0, 0.0),
         (0, "cone", -20.0, 8.8, 0.0, 0.0),
@@ -1804,6 +1804,64 @@ def lights_sdf(s: Site, mode: str) -> str:
     return out
 
 
+# the time of day (--time-of-day): the sky, the sun (the moon at night: Gazebo draws no shadows
+# here, so a directional light reaches indoors too) and which lamps are on. Day is the world as it
+# was. Dusk and night light the street (street_lamps) and the corridors (lights_sdf "corridors"); at
+# night the rooms and the stairwell have no lamp, and the cameras see what the chair's own lamps
+# show them (urdf/sahara_extras.urdf.xacro headlights)
+TIMES = {
+    "day": {
+        "ambient": "0.42 0.42 0.44",
+        "background": "0.62 0.75 0.9",
+        "sun": "1.0 0.96 0.88",
+        "sun_specular": "0.25 0.25 0.25",
+        "sun_direction": "-0.45 0.35 -0.82",
+        "sky": True,
+        "lamps": False,
+    },
+    "dusk": {
+        "ambient": "0.15 0.13 0.14",
+        "background": "0.42 0.3 0.33",
+        "sun": "0.5 0.33 0.2",
+        "sun_specular": "0.08 0.06 0.04",
+        "sun_direction": "-0.88 0.3 -0.2",
+        "sky": True,
+        "lamps": True,
+    },
+    "night": {
+        "ambient": "0.02 0.02 0.03",
+        "background": "0.01 0.012 0.03",
+        "sun": "0.04 0.045 0.07",
+        "sun_specular": "0 0 0",
+        "sun_direction": "0.3 -0.4 -0.85",
+        "sky": False,
+        "lamps": True,
+    },
+}
+
+
+def street_lamps(s: Site) -> str:
+    """A lamp over the road at each lamp post's arm, and over the plaza before the entrance:
+    spot lights shining down, no shadows."""
+    spots = []
+    for name, _kind, x, y, z, _yaw in s.statics:
+        if name.startswith("lamp_far"):
+            spots.append((x, y + 1.0, z + 5.0))
+        elif name.startswith("lamp"):
+            spots.append((x, y - 1.0, z + 5.0))
+    spots += [(x, 1.5, KERB + 4.0) for x in (6.0, 18.0, 30.0, 42.0, 54.0)]
+    return "".join(
+        f'\n    <light type="spot" name="street_lamp{i}">'
+        f"<pose>{x:.2f} {y:.2f} {z:.2f} 0 0 0</pose>"
+        "<diffuse>1.0 0.85 0.6 1</diffuse><specular>0.1 0.1 0.1 1</specular>"
+        "<attenuation><range>18</range><constant>0.3</constant><linear>0.03</linear>"
+        "<quadratic>0.004</quadratic></attenuation><direction>0 0 -1</direction>"
+        "<spot><inner_angle>0.9</inner_angle><outer_angle>1.4</outer_angle><falloff>1</falloff>"
+        "</spot><cast_shadows>false</cast_shadows></light>"
+        for i, (x, y, z) in enumerate(spots)
+    )
+
+
 PHOTO_CAM = """
     <model name="photo_cam"><pose>20 -30 25 0 0.5 1.5708</pose><link name="l">
       <gravity>false</gravity>
@@ -1814,13 +1872,25 @@ PHOTO_CAM = """
 
 
 def to_sdf(
-    s: Site, models: Path | None = None, lights: str = "none", photo: bool = False, shadows=False
+    s: Site,
+    models: Path | None = None,
+    lights: str = "none",
+    photo: bool = False,
+    shadows=False,
+    time_of_day: str = "day",
 ) -> str:
     shade = str(shadows).lower()
+    t = TIMES[time_of_day]
+    if t["lamps"]:
+        lights = "corridors" if lights == "none" else lights
+        if time_of_day == "night":
+            lights = "corridors"  # the rooms and the stairwell dark
+    sky = "<sky></sky>" if t["sky"] else ""
     people = "".join(actor(w) for w in s.walkers) + "".join(p for p in s.parts if "<actor" in p)
     others = "".join(p for p in s.parts if "<actor" not in p)
     body = mesh_sdf(s) + statics_sdf(s, models) + furniture_sdf(s, models) + others + people
-    body += lights_sdf(s, lights) + (PHOTO_CAM if photo else "")
+    body += lights_sdf(s, lights) + (street_lamps(s) if t["lamps"] else "")
+    body += PHOTO_CAM if photo else ""
     return f"""<?xml version="1.0"?>
 <!-- Made by mana_sim.campus_world. Models: Gazebo Fuel, see docs/campus5_world.md. -->
 <sdf version="1.9">
@@ -1841,12 +1911,12 @@ def to_sdf(
       <world_frame_orientation>ENU</world_frame_orientation>
       <latitude_deg>33.6844</latitude_deg><longitude_deg>73.0479</longitude_deg>
         <elevation>540</elevation><heading_deg>0</heading_deg></spherical_coordinates>
-    <scene><ambient>0.42 0.42 0.44 1</ambient><background>0.62 0.75 0.9 1</background><sky></sky>
+    <scene><ambient>{t["ambient"]} 1</ambient><background>{t["background"]} 1</background>{sky}
       <shadows>{shade}</shadows><grid>false</grid></scene>
     <light type="directional" name="sun"><pose>0 0 50 0 0 0</pose>
       <cast_shadows>{shade}</cast_shadows>
-      <diffuse>1.0 0.96 0.88 1</diffuse><specular>0.25 0.25 0.25 1</specular>
-        <direction>-0.45 0.35 -0.82</direction></light>
+      <diffuse>{t["sun"]} 1</diffuse><specular>{t["sun_specular"]} 1</specular>
+        <direction>{t["sun_direction"]}</direction></light>
     <model name="ground_plane"><static>true</static><link name="link">
       <collision name="c"><geometry><plane><normal>0 0 1</normal><size>600 600</size></plane>
         </geometry></collision>
@@ -2105,7 +2175,9 @@ def write_destinations(s: Site, path: Path) -> None:
     path.write_text("\n".join(lines) + "\n", newline=LF)
 
 
-def write(out: Path, models: Path | None, lights="none", photo=False, shadows=False) -> Site:
+def write(
+    out: Path, models: Path | None, lights="none", photo=False, shadows=False, time_of_day="day"
+) -> Site:
     s = build()
     mesh_dir = out / "campus5_meshes"
     tex = set()
@@ -2117,7 +2189,8 @@ def write(out: Path, models: Path | None, lights="none", photo=False, shadows=Fa
     (mesh_dir / "campus5.mtl").write_text(mtl(tex), newline=LF)
     for g in s.meshes.groups:
         (mesh_dir / f"{g}.obj").write_text(s.meshes.obj(g), newline=LF)
-    (out / f"{WORLD}.sdf").write_text(to_sdf(s, models, lights, photo, shadows), newline=LF)
+    sdf = to_sdf(s, models, lights, photo, shadows, time_of_day)
+    (out / f"{WORLD}.sdf").write_text(sdf, newline=LF)
     write_maps(s, out / "maps")
     write_destinations(s, out / "maps" / "destinations.yaml")
     return s
@@ -2154,6 +2227,13 @@ def main(argv=None) -> int:
         help="the sun casts shadows: looks better, but with the lamps on too the robot's sensors "
         "ran the lab PC at 0.14 of real time on the plaza (0.57 lamps only, 0.82 neither)",
     )
+    ap.add_argument(
+        "--time-of-day",
+        choices=tuple(TIMES),
+        default="day",
+        help="day (as before), dusk or night: the sky and the sun; dusk and night light the street "
+        "and the corridors, and at night the rooms and the stairwell are dark",
+    )
     ap.add_argument("--maps-only", action="store_true", help="only the maps and destinations")
     a = ap.parse_args(argv)
     if a.maps_only:
@@ -2165,7 +2245,7 @@ def main(argv=None) -> int:
         missing = missing_models(a.models)
         if missing:
             ap.error(f"{a.models} lacks {', '.join(missing)}: run mana_sim.campus_fetch again")
-    write(a.out, a.models, a.lights, a.photo, a.shadows)
+    write(a.out, a.models, a.lights, a.photo, a.shadows, a.time_of_day)
     if a.models is not None:
         shutil.copy(a.models / "SOURCES.json", a.out / "SOURCES.json")
     return 0
