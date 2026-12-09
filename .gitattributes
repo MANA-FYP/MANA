@@ -8,3 +8,4 @@
 *.pt binary
 *.onnx binary
 *.npz binary
+*.gz binary
