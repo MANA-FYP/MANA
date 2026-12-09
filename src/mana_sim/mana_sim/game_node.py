@@ -56,6 +56,9 @@ from std_msgs.msg import String
 from mana_msgs.msg import DriveRequest, UserCommand, UserMessage
 from mana_sim import campus_world as cw
 from mana_sim import game as g
+from mana_sim import game_map as gm
+from mana_sim.floor_graph import FloorGraph, Leg
+from mana_sim.floor_graph import Node as GraphNode
 
 WEB = "game.html"
 CHASE, FRONT, DEPTH = 1, 2, 3
@@ -178,6 +181,39 @@ def gz_worker(world: str, maps: str, chase_sdf: str, shared, jobs, results) -> N
         time.sleep(max(0.0, 1.0 / 30 - (time.time() - t0)))
 
 
+def trip_legs(status: dict, graph: FloorGraph) -> list[Leg]:
+    """go_to's legs from its status JSON (go_to/status: "legs" names, "route" points), as
+    floor_graph legs for game_map.route_from_legs."""
+    out = []
+    for words, r in zip(status.get("legs", []), status.get("route", []), strict=False):
+        name, lvl = words.split()[-1], r["level"]
+        pts = [GraphNode(f"p{i}", lvl, x, y) for i, (x, y) in enumerate(r["pts"])]
+        if not pts:
+            continue
+        last = graph.nodes.get(name) or GraphNode(name, lvl, pts[-1].x, pts[-1].y, None, "pin")
+        if r["kind"] == "drive":
+            start, nodes = pts[0], (*pts[1:-1], last) if len(pts) > 1 else (last,)
+        else:
+            start, nodes = None, (pts[0], last)
+        out.append(Leg(r["kind"], lvl, r["to"], tuple(nodes), (), start=start))
+    return out
+
+
+class GoToTrip:
+    """go_to's status as the GoTo attributes game_map.GoToView reads: state, goal, text, legs
+    (the same list while go_to's plan stays the same)."""
+
+    def __init__(self):
+        self.state, self.goal, self.text, self.legs, self.key = "idle", "", "", [], None
+
+    def set(self, status: dict, graph: FloorGraph) -> None:
+        self.state = status.get("state", "idle")
+        self.goal, self.text = status.get("goal", ""), status.get("text", "")
+        key = (status.get("trip"), tuple(status.get("legs", [])))
+        if key != self.key:
+            self.key, self.legs = key, trip_legs(status, graph)
+
+
 class Game(Node):
     def __init__(self):
         super().__init__("mana_game")
@@ -203,6 +239,15 @@ class Game(Node):
 
         self.levels, self.dests, self.grids, self.ginfo = load_maps(self.maps)
         self.walkers = cw.build().walkers
+        # g2 map: the places, the route and the autopilot's stand-in (mana_sim.game_map)
+        self.graph = FloorGraph.load(self.maps)
+        self.places = gm.places(self.dests, self.levels)
+        self.navi = gm.Navigator(self.graph, gm.Planner(self.grids, self.ginfo), self.places,
+                                 self.levels, self.grids, self.ginfo, self.note)  # fmt: skip
+        # go_to's trip as the map's route and nav (game_map.GoToView), kept up in a thread: a new
+        # plan's paths take the planner a second or two
+        self.goto_view = gm.GoToView(gm.Planner(self.grids, self.ginfo), self.places, self.levels)
+        self.goto_trip = GoToTrip()
         self.fp = g.Footprint()
 
         # state shared with the web side (plain values, set from the ROS and Gazebo threads)
@@ -292,6 +337,7 @@ class Game(Node):
             daemon=True,
         ).start()
         self.sync_orbit()
+        threading.Thread(target=self.view_loop, daemon=True).start()
         self.write_log(event="game started", start=self.start)
 
     def call(self, service: str, req, timeout_ms: int = 3000) -> bool:
@@ -399,6 +445,19 @@ class Game(Node):
             self.auto = False
             self.note(f"Autopilot: {s.get('text') or s.get('state')}")
 
+    def view_loop(self) -> None:
+        while True:
+            time.sleep(0.3)
+            s = self.goto_status
+            if not (self.auto and s and self.pose):
+                continue
+            mine = s.get("trip", 0) >= self.trip_from
+            try:
+                self.goto_trip.set(s if mine else {"state": "running"}, self.graph)
+                self.goto_view.update(self.goto_trip, *self.here())
+            except Exception as e:  # noqa: BLE001  (a bad status must not end the thread)
+                self.get_logger().warn(f"route view: {e!r}", throttle_duration_sec=10.0)
+
     def goto_ready(self) -> bool:
         return self.goto_status is not None and time.time() - self.goto_at < GOTO_FRESH_S
 
@@ -471,7 +530,16 @@ class Game(Node):
                     self.note(f"Arrived at {self.goal[0].replace('_', ' ')}")
                     self.goal = None
                 return v, w
+        # g2 map: a key takes over from the autopilot and the route stays; else it drives
+        if quiet or fwd or turn:
+            self.navi.set_auto(False, "The page went quiet" if quiet else "Manual driving")
+        elif self.pose and (cmd := self.navi.command(*self.here())) is not None:
+            return cmd
         return g.drive_command(fwd, turn, fast)
+
+    def here(self) -> tuple:  # g2 map: (level, x, y, heading)
+        x, y, z, h, _ = self.pose
+        return g.level_of(z, self.levels), x, y, h
 
     def route(self) -> None:
         """The chair's command (game.chair_command): MANA's gate output with MANA on (zero once
@@ -483,6 +551,8 @@ class Game(Node):
         self.driver_pub.publish(Twist(linear=Vector3(x=drv[0]), angular=Vector3(z=drv[1])))
         self.route()
         self.score()
+        if self.pose:  # g2 map: where the chair is on the route, the next turn
+            self.navi.update(*self.here())
         if self.drive_log:  # every tick: what the player asked, what MANA let through, the keys
             d = self.drive_state()
             del d["text"]
@@ -496,7 +566,7 @@ class Game(Node):
         gate = self.fresh_gate()
         return {
             "keys": self.key_text,
-            "goto": bool(self.path) or self.auto,
+            "goto": bool(self.path) or self.auto or self.navi.auto,
             "asked": [round(v, 2) for v in self.drv],
             "gate": [round(v, 2) for v in gate] if gate else None,
             "sent": [round(v, 2) for v in self.sent],
@@ -525,7 +595,8 @@ class Game(Node):
         if self.mission and self.mission[2] is None:
             m = g.MISSIONS[self.mission[0]]
             why = req[2] if req and req[0] and self.mana_on else ""
-            if g.mission_done(m, lvl, x, y, why, self.keys[0] > 0 or bool(self.path) or self.auto):
+            pushing = self.keys[0] > 0 or bool(self.path) or self.auto or self.navi.auto
+            if g.mission_done(m, lvl, x, y, why, pushing):
                 self.mission = (self.mission[0], self.mission[1], time.time())
                 self.note(f"Mission done: {m.title} in {time.time() - self.mission[1]:.0f} s")
 
@@ -646,8 +717,8 @@ class Game(Node):
         """A question waiting for the player's yes or no: go_to's (asking), or MANA's own (its
         stop before stairs down asks for a yes)."""
         s = self.goto_status if self.goto_ready() else None
-        if s and s.get("state") == "asking":
-            return s.get("text") or "Go on?"
+        if s and s.get("state") == "asking" and not self.auto:
+            return s.get("text") or "Go on?"  # (with the autopilot: the map's card asks)
         req = self.fresh_request()
         if self.mana_on and req and "say yes" in req[2].lower():
             return req[2]
@@ -738,28 +809,6 @@ class Game(Node):
                 "s": round(end - self.mission[1]),
                 "done": bool(self.mission[2]),
             }
-        plan = self.plan_pts if self.auto else []
-        status = self.goto_status if self.auto and self.goto_ready() else None
-        if status and status.get("trip", 0) < self.trip_from:  # go_to has not taken it up yet
-            status = {"state": "planning", "goal": "", "text": "Planning the way"}
-        nav = g.nav_view(
-            status,
-            self.flight,
-            g.path_length([(x, y), *plan]) if plan else None,
-        )
-        if plan:
-            nav["next"] = g.turn_hint(plan, (x, y, h))
-        route = [
-            {"level": lvl, "pts": [[round(a, 1), round(b, 1)] for a, b in plan[::4] + plan[-1:]]}
-        ]
-        if self.auto and nav["state"] not in ("idle",):
-            legs = (self.goto_status or {}).get("route", [])
-            route += [
-                {"level": r["level"], "pts": r["pts"]}
-                for r in legs[(self.goto_status or {}).get("leg", 0) + 1 :]
-            ]
-        elif self.path:
-            route = [{"level": lvl, "pts": [[round(a, 1), round(b, 1)] for a, b in self.path]}]
         req = self.fresh_request()
         return {
             "t": "state",
@@ -768,8 +817,6 @@ class Game(Node):
             "cam": "rear" if self.backwards() else "front",
             "auto": self.auto,
             "ask": self.question(),
-            "nav": nav,
-            "route": route if plan or self.path or self.auto else [],
             "mana": {"stop": bool(req[0]), "reason": req[2], "tracks": req[3] == 1}
             if req
             else None,
@@ -797,22 +844,26 @@ class Game(Node):
             "goal": list(self.goal) if self.goal else None,
             "path": [[round(a, 1), round(b, 1)] for a, b in self.path[::3]],
             "mission": m,
+            # g2 map: the route per floor; nav (goal, state, leg, eta_s, dist_m, next...); the
+            # people and dropped things on every floor for the full map
+            # the route and nav: go_to's while the autopilot drives, else the map's own
+            **(self.goto_view.state_fields() if self.auto else self.navi.state_fields()),
+            **self.map_things(),
             "fps": {str(k): round(v, 1) for k, v in self.fps.items()},
             "latency_ms": self.median(self.latency_ms),
             "key_to_motion_ms": self.median(self.key_to_cmd_ms),
         }
 
+    def map_things(self) -> dict:
+        """g2 map: people [level, x, y] and dropped things [level, kind, x, y] on every floor."""
+        people = [[w.level, *(round(v, 2) for v in w.where(self.sim_t))] for w in self.walkers]
+        drops = [[pl, k, round(px, 2), round(py, 2)] for k, px, py, pl in self.drops.values()]
+        people += [[pl, px, py] for pl, k, px, py in drops if k == "person"]
+        return {"map_people": people, "map_drops": drops}
+
     @staticmethod
     def median(v: list) -> float | None:
         return round(float(np.median(v)), 1) if v else None
-
-    def places(self) -> list[dict]:
-        """The named places, for the page's map (sent once in a while)."""
-        return [
-            {"name": n.replace("_", " "), "level": d["level"], "x": d["x"], "y": d["y"],
-             "kind": d.get("kind", "place")}
-            for n, d in sorted(self.dests.items())
-        ]  # fmt: skip
 
     def new_scene(self) -> None:
         """A start point or a mission: a new drive. The notes of the set-up go, the counters
@@ -824,21 +875,45 @@ class Game(Node):
 
     @staticmethod
     def normalise(m: dict) -> dict:
-        """The plan's message form ({"goto": {...}}, {"answer": "yes"}, {"auto": true}) as this
-        node's ({"t": "goto", ...})."""
+        """The flat message forms ({"t": "goto", "place": ...}, {"t": "goto", "cancel": true},
+        {"t": "answer", "yes": true}, {"t": "auto", "on": true}) as this node takes them."""
         if "t" in m:
             return m
         if isinstance(m.get("goto"), dict):
             return {"t": "goto", **m["goto"]}
         if m.get("goto") == "cancel":
             return {"t": "goto", "cancel": True}
-        if "answer" in m:
-            return {"t": "answer", "yes": m["answer"] == "yes"}
-        if "auto" in m:
-            return {"t": "auto", "on": m["auto"]}
         return m
 
+    def on_map(self, kind: str, v) -> None:
+        """The page's map messages (game_map.page_message): go to a place or a point on any
+        floor (with the autopilot: go_to drives, through MANA; without: the route is shown
+        and the player drives), or cancel; the autopilot on or off; the answer to a question."""
+        if kind == "goto" and v == "cancel":
+            self.cancel_goto("Cancelled")
+            self.navi.cancel("Cancelled")
+        elif kind == "goto" and self.pose:
+            if v["auto"] and self.goto_ready():
+                self.navi.cancel("")
+                via = f" by {v['via']}" if v.get("via") and "place" in v else ""
+                goal = {"place": v["place"] + via} if "place" in v else v
+                self.auto_goto(goal)
+                return
+            target = v["place"] if "place" in v else (v["level"], v["x"], v["y"])
+            if why := self.navi.set_goal(self.here()[:3], target, v["auto"], v.get("via")):
+                self.note(why)
+        elif kind == "auto":
+            if v and self.last_goal and self.goto_ready() and not self.auto:
+                self.auto_goto(self.last_goal)
+            elif not v:
+                self.cancel_goto("Autopilot off")
+            self.navi.set_auto(v and not self.auto, "Stopped")
+        elif kind == "answer":
+            self.answer(v == "yes")
+
     def on_page(self, m: dict) -> None:
+        if nm := gm.page_message(m):  # the map page's messages
+            return self.on_map(*nm)
         m = self.normalise(m)
         t = m.get("t")
         if t == "keys":
@@ -848,6 +923,7 @@ class Game(Node):
             self.keys = (fwd, turn, bool(m.get("fast")), time.time())
         elif t == "stop":
             self.cancel_goto("Stop")
+            self.navi.set_auto(False, "Stop")  # g2 map
         elif t == "mana":
             if not isinstance(m.get("on"), bool):
                 return
@@ -913,6 +989,7 @@ class Web:
             web.get("/ws", self.ws),
             web.get("/maps.json", self.maps),
             web.get("/map/{level}.png", self.map_png),
+            web.get("/static/{name}", self.static),  # g2 map: game_map.js, game_map.css
         ])  # fmt: skip
 
     def key(self) -> str | None:
@@ -949,7 +1026,18 @@ class Web:
         dests = {n: [d["level"], d["x"], d["y"]] for n, d in self.g.dests.items()}
         missions = {k: m.title for k, m in g.MISSIONS.items()}
         return web.json_response({"levels": out, "dests": dests, "missions": missions,
-                                  "starts": list(g.STARTS), "places": self.g.places()})  # fmt: skip
+                                  "starts": list(g.STARTS),
+                                  # sent once: the page's places and the connectors
+                                  "places": self.g.places,
+                                  "connectors": gm.connectors(self.g.graph)})  # fmt: skip
+
+    async def static(self, request):  # the map's own script and style, nothing else
+        name = request.match_info["name"]
+        if name not in ("game_map.js", "game_map.css"):
+            raise web.HTTPNotFound()
+        r = web.FileResponse(self.g.web / name)
+        r.headers["Cache-Control"] = "no-store"
+        return r
 
     async def map_png(self, request):
         k = int(request.match_info["level"])
@@ -1025,7 +1113,7 @@ class Web:
                 last_state = time.time()
                 st = self.g.state()
                 if last_state - last_places >= PLACES_EVERY_S:
-                    st["places"], last_places = self.g.places(), last_state
+                    st["places"], last_places = self.g.places, last_state
                 await ws.send_str(json.dumps(st))
                 sent = True
             if not sent:

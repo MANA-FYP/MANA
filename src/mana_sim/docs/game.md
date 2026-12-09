@@ -26,7 +26,27 @@ page's command as it is.
 | Launch | `launch/game.launch.py` | Gazebo (server, headless rendering), the chair and its controllers, the bridge, MANA, the cars, the game node; optionally the object detector |
 | Game node | `mana_sim/game_node.py` | the web server and websocket, the Twist on `cmd_vel_driver`, the switch that sends the chair (`/cmd_vel`) MANA's output (`/mana/cmd_vel`) or the driver's command (`game.chair_command`), the chase camera, objects dropped in Gazebo, start points, missions, "go to" (tests with ROS, Gazebo and the web server stubbed: `test/test_game_node.py`) |
 | Rules | `mana_sim/game.py` | keys to speeds, the switch, the HUD's reading of the drive request, posture changes, the chase camera, contacts and counters, missions, a path on one floor's map, the access key (tests: `test/test_game.py`) |
-| Page | `web/game.html` | the chase view, the chair's camera, the 3D camera, the floor map, MANA's decision, spoken lines (subtitles and the browser's voice), counters |
+| Page | `web/game.html` | the chase view, the chair's camera, the 3D camera, MANA's decision, spoken lines (subtitles and the browser's voice), counters |
+| Map | `web/game_map.js`, `web/game_map.css` | the minimap, the next-turn banner and the full map with search (below) |
+| Navigation | `mana_sim/game_map.py` | the places, the route across floors (floor_graph's lift or stairs, `game.plan_path` on each floor in a process of its own), where the chair is on it, the next turn, distance and time left, the autopilot on this stack (tests: `test/test_game_map.py`) |
+
+## The map
+
+The minimap (bottom right) turns with the chair: up is where the chair faces, north is the N on
+its rim. It shows the floor, the route ahead (purple), people (pink), things dropped (orange) and
+the destination (a yellow pin; on the rim when it is further away or on another floor). The banner
+over it says what comes next ("In 12 m turn left", "Take the lift to floor 3", "Stairs up to floor
+2: MANA will climb backwards"), and the distance and time left.
+
+Tab or G (or the minimap) opens the full map: the floor plans drawn from `config/campus5/level<k>.png`,
+a floor switcher (it follows the chair), drag to move, the wheel or a pinch to zoom, the places with
+their icons and names. Click a place or a free point on any floor to set the destination; the route
+is planned at once and drawn on each floor (dashed on the floors not shown), with its steps, the
+distance and the time. "Go" (or Enter) lets MANA drive it; a driving key takes over and keeps the
+route, as a car's satnav does; Cancel drops it. For another floor the card offers the lift or the
+stairs. The search box (and the "go to" box on the left, where Enter also starts the drive)
+suggests places as you type: the ones on your floor first. The time is the distance at 0.4 m/s
+plus floor_graph's time for a lift ride or a storey of stairs.
 
 The chase camera is a camera model that the game node moves behind the chair 30 times a second
 (it stays on the chair's side of walls on the floor map and under the ceiling indoors); Gazebo
@@ -39,9 +59,10 @@ callbacks (about 1 frame a second).
 Posture changes go through `game.mode_allowed` with MANA on: stand and recline only at a
 standstill on level ground, stair mode only at a standstill where MANA sees a step, stairs or a
 drop; with no drive request from MANA (not started, or quiet for over a second) only drive mode
-is allowed. "Go to" plans on the floor's map (`game.plan_path`, same floor only) and drives the
-path through MANA like a player would. A driving key, Space, or the page going quiet for 0.6 s
-(it sends its keys every 150 ms, so this is also a closed page) ends "go to" and stops the chair.
+is allowed. "Go to" (the map, below) plans the route and its autopilot drives it through MANA
+like a player would. A driving key, Space, or the page going quiet for 0.6 s (it sends its keys
+every 150 ms, so this is also a closed page) turns the autopilot off and the chair stops; the
+route stays on the map until it is cancelled or reached.
 Dropping objects, clearing them, start points, missions, posture changes and "go to" run one at a
 time, in order, off the websocket loop, so a slow Gazebo call or path plan does not hold up the
 keys or the MANA switch.
@@ -98,8 +119,8 @@ the top ("Drop ahead" or "Stairs down ahead").
 
 ## Not done or not working
 
-- "Go to" stays on one floor (the lift and the stairs are not used); the multi-floor navigation
-  will replace it.
+- On this stack the route is planned across floors, but the autopilot drives one floor at a time:
+  at the lift or the stairs it stops and waits (the SAHARA stack's go_to rides them).
 - MANA stopped the chair at the x 12 curb cut ("Step ahead") in the one run there.
 - The object detector (`detector_weights:=`) reported an obstacle 0.6 m ahead in a clear corridor
   and held a stop in one run, so it is off by default.

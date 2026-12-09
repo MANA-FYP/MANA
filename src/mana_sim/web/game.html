@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MANA campus drive</title>
+<link rel="icon" href="data:,">
 <style>
   :root { --go: #22c55e; --slow: #f59e0b; --stop: #ef4444; --ink: #f8fafc; --panel: rgba(15, 23, 42, .72); }
   * { box-sizing: border-box; }
@@ -48,7 +49,7 @@
   #play button { margin: 2px 2px; padding: 5px 8px; border-radius: 8px; border: 0; background: #334155; color: var(--ink); cursor: pointer; font-size: 15px; }
   #play button:hover { background: #475569; }
   #play input { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--ink); }
-  #help { right: 16px; bottom: 16px; font-size: 15px; width: 280px; display: none; }
+  #help { right: calc(var(--mm) + 36px); bottom: 16px; font-size: 15px; width: 300px; display: none; }
   body.help #help { display: block; }
   #notes { left: 50%; bottom: 150px; transform: translateX(-50%); font-size: 18px; text-align: center; text-shadow: 0 1px 3px #000; background: none; }
   #mission { font-size: 18px; display: none; text-align: center; }
@@ -61,6 +62,7 @@
   #ask { font-size: 22px; display: none; text-align: center; border: 3px solid var(--slow); }
   #ask .yes { background: var(--go); color: #fff; font-size: 22px; } #ask .no { background: #475569; color: #fff; font-size: 22px; }
 </style>
+<link rel="stylesheet" href="static/game_map.css">
 </head>
 <body>
 <img id="view" alt="" draggable="false">
@@ -72,7 +74,6 @@
     <div id="would">MANA is OFF: this is what it would do (not connected)</div></div>
   <div id="mission" class="panel"></div>
   <div id="ask" class="panel"><span id="asktxt"></span><button class="yes" id="yes">Y Yes</button><button class="no" id="no">N No</button></div>
-  <div id="auto" class="panel"><b>AUTOPILOT</b> <span id="autotxt"></span><button id="autostop">Cancel</button></div>
 </div>
 <div id="notes" class="panel"></div>
 <div id="drive" class="panel">
@@ -85,10 +86,9 @@
 <div id="side" class="panel">
   <div class="lbl" id="camlbl">Chair's camera</div><img id="front" alt="">
   <div class="lbl">3D camera (near: red, far: blue)</div><img id="depth" alt="">
-  <div class="lbl" id="maplbl">Map</div><canvas id="map" width="250" height="210"></canvas>
 </div>
 <div id="play" class="panel">
-  <div class="k">Autopilot (Enter): a room or place, any floor; click the map for a point</div>
+  <div class="k">Go to (Enter): MANA drives there. Map: G</div>
   <input id="dest" placeholder="room 305, lobby, lift 3 ..." autocomplete="off">
   <div class="k" style="margin-top:8px">Missions</div><div id="missions"></div>
   <div class="k" style="margin-top:6px">Start at</div><div id="starts"></div>
@@ -107,8 +107,9 @@
 </div>
 <div id="help" class="panel"><b>Keys</b> W A S D or arrows: drive, Shift: faster, Space: stop (also ends "go to")<br>
   Mouse drag: look round, wheel: zoom, C: camera back<br>M: MANA on/off, Q stand, E recline, R stair, F drive<br>
-  1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go (the autopilot drives, through MANA; a drive key takes over, P: go on)<br>
-  Click the map: drive there. Y / N: answer MANA's question (stairs down)<br>H: hide this help</div>
+  1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go (MANA's autopilot drives there, any floor; a drive key takes over, P: go on)<br>
+  Tab or G: the map; click a place or the floor on any floor to set the route, then Go<br>Y / N: answer MANA's question (stairs down)<br>H: hide this help</div>
+<script src="static/game_map.js"></script>
 <script>
 "use strict";
 const DEBUG = new URLSearchParams(location.search).get("debug") === "1";  // ?debug=1: frame rates and delays
@@ -117,7 +118,7 @@ if (location.search.includes("k=")) history.replaceState(null, "", location.path
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const imgs = { 1: view, 2: $("front"), 3: $("depth") };
-let ws, offset = 0, bestRtt = 1e9, lat = [], st = null, maps = null, mapImg = {}, said = 0, lastKeys = "";
+let ws, offset = 0, bestRtt = 1e9, lat = [], st = null, maps = null, said = 0, lastKeys = "";
 const held = new Set();
 
 function connect() {
@@ -174,10 +175,7 @@ function onText(m) {
   $("flight").style.display = fl ? "block" : "none"; $("flight").textContent = fl ? `SAHARA: ${fl}` : "";
   $("camlbl").textContent = m.cam === "rear" ? "Chair's rear camera (it goes backwards)" : "Chair's camera";
   $("ask").style.display = m.ask ? "block" : "none"; $("asktxt").textContent = m.ask ? `MANA asks: ${m.ask}` : "";
-  const nv = m.nav || {};
-  $("auto").style.display = m.auto ? "block" : "none";
-  if (m.auto) $("autotxt").textContent = [nv.goal ? `to ${nv.goal}` : "", NAVSTATE[nv.state] || nv.state,
-    nv.dist_m != null ? `${nv.dist_m} m` : "", nv.eta_s != null ? `about ${fmtS(nv.eta_s)}` : "", nv.next || "", nv.text || ""].filter(Boolean).join(" · ");
+
   $("speed").textContent = m.speed.toFixed(2);
   $("floor").textContent = m.floor;
   $("cmode").textContent = m.chair_mode ? `Chair: ${m.chair_mode}` : "";
@@ -206,39 +204,13 @@ function onText(m) {
     mi.innerHTML = m.mission.done ? `<b>Done: ${esc(m.mission.title)}</b> in ${m.mission.s} s`
       : `<b>${esc(m.mission.title)}</b> ${m.mission.s} s<br><span class="k">${esc(m.mission.hint)}</span>`;
   } else mi.style.display = "none";
-  drawMap();
+  MapUI.update(m);  // the minimap, the next turn, the full map (game_map.js)
 }
 const FLIGHT = { turn: "turning round to climb backwards", back: "backing up to the first step", deploy: "tracks coming down",
   climb: "climbing backwards on its tracks", top: "at the top: wheels coming down", face: "turning to face the way on",
   "deploy down": "tracks down to go down", descend: "going down on its tracks, front first", foot: "at the foot: wheels again",
   "manual tracks": "on its tracks (your choice)" };
-const NAVSTATE = { driving: "driving", lift: "taking the lift", stairs: "taking the stairs", asking: "waiting for your answer" };
-function fmtS(s) { return s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`; }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
-
-function drawMap() {
-  if (!maps || !st) return;
-  const L = maps.levels[st.level], cv = $("map"), g = cv.getContext("2d");
-  $("maplbl").textContent = `Map: ${L.name}`;
-  if (!mapImg[st.level]) { mapImg[st.level] = new Image(); mapImg[st.level].src = `map/${st.level}.png`; }
-  const img = mapImg[st.level], span = 40, sc = cv.width / span;  // 40 m across
-  const [x, y, , h] = st.pose;
-  const px = (wx) => (wx - x) * sc + cv.width / 2, py = (wy) => cv.height / 2 - (wy - y) * sc;
-  g.fillStyle = "#111827"; g.fillRect(0, 0, cv.width, cv.height);
-  if (img.complete && img.naturalWidth) {
-    const col = (x - span / 2 - L.origin[0]) / L.res, row = L.h - (y + span / 2 - L.origin[1]) / L.res;
-    g.globalAlpha = 0.9; g.imageSmoothingEnabled = false;
-    g.drawImage(img, col, row, span / L.res, span / L.res, 0, 0, cv.width, cv.height); g.globalAlpha = 1;
-  }
-  for (const r of st.route || []) if (r.level === st.level && r.pts.length) { g.strokeStyle = "#38bdf8"; g.lineWidth = 3; g.beginPath();
-    r.pts.forEach(([a, b], i) => (i ? g.lineTo(px(a), py(b)) : g.moveTo(px(a), py(b)))); g.stroke(); }
-  const goal = st.goal ? [st.goal[2], st.goal[3]] : st.route && st.route.length && st.route[st.route.length - 1].level === st.level && st.route[st.route.length - 1].pts.length ? st.route[st.route.length - 1].pts.slice(-1)[0] : st.mission && !st.mission.done && st.mission.goal[0] === st.level ? [st.mission.goal[1], st.mission.goal[2]] : null;
-  if (goal) { g.fillStyle = "#facc15"; g.beginPath(); g.arc(px(goal[0]), py(goal[1]), 6, 0, 7); g.fill(); }
-  g.fillStyle = "#f472b6"; for (const [a, b] of st.people) { g.beginPath(); g.arc(px(a), py(b), 4, 0, 7); g.fill(); }
-  g.fillStyle = "#fb923c"; for (const [, a, b] of st.drops) g.fillRect(px(a) - 3, py(b) - 3, 6, 6);
-  g.save(); g.translate(cv.width / 2, cv.height / 2); g.rotate(-h);
-  g.fillStyle = st.mana_on ? "#22c55e" : "#ef4444"; g.beginPath(); g.moveTo(9, 0); g.lineTo(-7, 6); g.lineTo(-7, -6); g.fill(); g.restore();
-}
 
 function keyAxes() {
   const f = (held.has("KeyW") || held.has("ArrowUp") ? 1 : 0) - (held.has("KeyS") || held.has("ArrowDown") ? 1 : 0);
@@ -261,8 +233,8 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "KeyX" && !e.repeat) { send({ t: "clear" }); return; }
   if (e.code === "KeyC") { send({ t: "cam", reset: 1 }); return; }
   if (e.code === "KeyH") { document.body.classList.toggle("help"); return; }
-  if ((e.code === "KeyY" || e.code === "KeyN") && !e.repeat) { send({ t: "answer", yes: e.code === "KeyY" }); return; }
-  if (e.code === "KeyP" && !e.repeat) { send({ t: "auto", on: true }); return; }
+  if ((e.code === "KeyY" || e.code === "KeyN") && !e.repeat) { send({ t: "answer", answer: e.code === "KeyY" ? "yes" : "no" }); return; }
+  if (e.code === "KeyP" && !e.repeat) { send({ t: "auto", auto: true }); return; }
   if (e.code === "Space") { held.clear(); spaceDown = true; drawKeys(); send(keyAxes()); send({ t: "stop" }); e.preventDefault(); return; }
   const a = ACT[e.code];
   if (a && !e.repeat) { send(a[0] === "mode" ? { t: "mode", mode: a[1] } : { t: "drop", what: a[1] }); return; }
@@ -270,21 +242,9 @@ document.addEventListener("keydown", (e) => {
 });
 document.addEventListener("keyup", (e) => { held.delete(e.code); if (e.code === "Space") spaceDown = false; drawKeys(); send(keyAxes()); });
 window.addEventListener("blur", () => { held.clear(); spaceDown = false; drawKeys(); send(keyAxes()); });
-$("dest").addEventListener("keydown", (e) => {
-  if (e.code === "Enter") { send({ t: "goto", place: e.target.value }); e.target.blur(); }
-  if (e.code === "Escape") e.target.blur();
-  e.stopPropagation();
-});
 $("mana").onclick = () => send({ t: "mana", on: !(st && st.mana_on) });
-$("yes").onclick = () => send({ t: "answer", yes: true });
-$("no").onclick = () => send({ t: "answer", yes: false });
-$("autostop").onclick = () => send({ t: "goto", cancel: true });
-$("map").addEventListener("click", (e) => {  // a point on this floor's map: the autopilot goes there
-  if (!st) return;
-  const cv = $("map"), r = cv.getBoundingClientRect(), sc = cv.width / 40;
-  const cx = (e.clientX - r.left) * cv.width / r.width, cy = (e.clientY - r.top) * cv.height / r.height;
-  send({ t: "goto", level: st.level, x: st.pose[0] + (cx - cv.width / 2) / sc, y: st.pose[1] - (cy - cv.height / 2) / sc });
-});
+$("yes").onclick = () => send({ t: "answer", answer: "yes" });
+$("no").onclick = () => send({ t: "answer", answer: "no" });
 $("clear").onclick = () => send({ t: "clear" });
 document.querySelectorAll("[data-drop]").forEach((b) => (b.onclick = () => send({ t: "drop", what: b.dataset.drop })));
 document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => send({ t: "mode", mode: b.dataset.mode })));
@@ -300,6 +260,7 @@ window.addEventListener("mousemove", (e) => {
 view.addEventListener("wheel", (e) => { send({ t: "cam", zoom: e.deltaY > 0 ? 1.12 : 1 / 1.12 }); e.preventDefault(); }, { passive: false });
 fetch("maps.json").then((r) => r.json()).then((m) => {
   maps = m;
+  MapUI.init(m, send);  // the "go to" box's suggestions and Enter are the map's too
   $("missions").innerHTML = Object.entries(m.missions).map(([k, t]) => `<button data-mission="${k}">${esc(t)}</button>`).join("");
   $("starts").innerHTML = m.starts.map((k) => `<button data-start="${k}">${k}</button>`).join("");
   document.querySelectorAll("[data-mission]").forEach((b) => (b.onclick = () => send({ t: "mission", id: b.dataset.mission })));
