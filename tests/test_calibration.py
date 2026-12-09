@@ -166,3 +166,15 @@ def test_equal_raw_trusts_are_one_block_not_wrong_first():
     cal = TrustCalibrator().fit([0.9] * 10, [False] + [True] * 9)
     assert cal.calibrate(0.9) == pytest.approx(0.9)
     assert cal.calibrate(0.5) == pytest.approx(0.9)
+
+
+def test_too_few_calibration_errors_start_at_inf_and_do_not_stay_there():
+    """10 errors cannot give a 95% margin (n < 1/alpha - 1): the margin starts at +inf. It used to
+    stay there for good, whatever errors came; it is finite once 19 errors are in hand."""
+    rng = random.Random(0)
+    aci = AdaptiveMargin([rng.gauss(0.0, 0.1) for _ in range(10)], alpha=0.05)
+    assert math.isinf(aci.margin)
+    margins = [aci.update(rng.gauss(0.0, 0.1)) for _ in range(1000)]
+    assert all(math.isinf(m) for m in margins[:8])  # 10 + 8 = 18 errors: still too few
+    assert math.isfinite(margins[8])  # the 19th
+    assert 0.1 < aci.margin < 0.4 and aci.miss_rate <= 0.05
