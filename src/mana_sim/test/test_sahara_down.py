@@ -185,14 +185,29 @@ def test_going_down_front_first_the_drop_under_the_camera_is_the_flight():
 
     down = False
     for slope in (0.0, 0.15, 0.57, 0.57, 0.33, 0.22):  # over the top, down, the foot
-        down = sahara.going_down(down, 1.0, slope)
+        down = sahara.going_down(down, 1.0, slope, True)
     assert down  # still tilted at the foot after the flight
-    assert not sahara.going_down(down, 1.0, 0.05)  # level on the landing: ended
-    assert not sahara.going_down(False, 1.0, 0.22)  # tilted 0.22 never after a flight: a ramp
-    assert not sahara.going_down(True, 0.5, 0.57)  # the arms moving
-    assert sahara.descent_drop(Ground.DROP, 0.0, 1.0, True)
-    assert sahara.descent_drop(Ground.DROP, 0.0, 1.0, True)  # any depth: 1.57 m logged
-    assert not sahara.descent_drop(Ground.DROP, 0.6, 1.0, True)  # further off
-    assert not sahara.descent_drop(Ground.DROP, 0.0, 1.0, False)  # not going down
-    assert not sahara.descent_drop(Ground.DROP, 0.0, 0.5, True)
-    assert not sahara.descent_drop(Ground.FLAT, 0.0, 1.0, True)
+    assert not sahara.going_down(down, 1.0, 0.05, True)  # level on the landing: ended
+    assert not sahara.going_down(False, 1.0, 0.22, True)  # tilted 0.22 never after a flight
+    assert not sahara.going_down(True, 0.5, 0.57, True)  # the arms moving
+    # review of #417: nose up after the flight, the IMU quiet, or no stairs down from MANA
+    assert not sahara.going_down(True, 1.0, -0.20, True)  # nose up: not going down
+    assert not sahara.going_down(True, 1.0, math.nan, True)  # the slope not fresh
+    assert not sahara.going_down(False, 1.0, 0.57, False)  # nose down climbing rear first
+    nan = math.nan
+    assert sahara.descent_drop(Ground.DROP, 0.0, nan, 1.0, True)  # no depth measured
+    assert sahara.descent_drop(Ground.DROP, 0.0, 1.57, 1.0, True)  # the flight's height, logged
+    assert not sahara.descent_drop(Ground.DROP, 0.0, 4.0, 1.0, True)  # deeper than a flight
+    assert not sahara.descent_drop(Ground.DROP, 0.6, nan, 1.0, True)  # further off
+    assert not sahara.descent_drop(Ground.DROP, 0.0, nan, 1.0, False)  # not going down
+    assert not sahara.descent_drop(Ground.DROP, 0.0, nan, 0.5, True)
+    assert not sahara.descent_drop(Ground.FLAT, 0.0, nan, 1.0, True)
+
+
+def test_at_the_foot_the_front_camera_is_not_read_while_the_arms_move():
+    """Gazebo, campus5 flight B, 9 Dec: at the foot the arms rose over 3.5 s, the body tilting from
+    -0.78 to 0 rad, and the front reader read the landing as a curb 0.19 m high at 0 m; MANA asked
+    to turn round and climb it, and the chair stood there. The SAHARA node sends the front 3D
+    camera's ground as unknown while the arms move (the chair held still), as rear_depth_reads."""
+    assert all(sahara.arms_moving(share) for share in (0.1, 0.5, 0.9))
+    assert not sahara.arms_moving(1.0) and not sahara.arms_moving(0.0)

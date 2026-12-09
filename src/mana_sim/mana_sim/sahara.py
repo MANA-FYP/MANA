@@ -60,6 +60,9 @@ UP_REASONS = tuple(
 DOWN_REASON = "Going down the stairs on tracks"  # the core's TRACKS after the user's yes
 DOWN_REASONS = (ASK_DOWN, said_behind(ASK_DOWN), DOWN_REASON)  # all about stairs down
 RAMP_RAD = 0.29  # steeper than this the chair is on a flight, not a ramp (depth.Settings.ramp_max)
+# no flight rises more than this between landings (IBC 1011.8: 12 ft, 3.66 m): a drop deeper
+# than that under the front camera is not the flight it is going down (descent_drop)
+FLIGHT_RISE_MAX_M = 3.7
 # a landing reads this far off past_m * tan(slope): slope, odometry, frame noise
 LANDING_TOL_M = 0.1
 LANDING_SEEN_M = 1.0  # a landing under the camera is ground running on at least this far behind it
@@ -247,25 +250,35 @@ def edge_m(edges: list[tuple[float, float, float]], xy: tuple[float, float], now
     return min(near) if near else math.nan
 
 
-def descent_drop(ground: int, distance_m: float, share: float, going_down: bool) -> bool:
+def descent_drop(
+    ground: int, distance_m: float, depth_m: float, share: float, going_down: bool
+) -> bool:
     """Whether a front 3D camera's ground report is the flight the chair is going down front
-    first, read as a drop: all in Stair mode (share), going down (the SAHARA node's going_down:
-    nose down on a slope steeper than RAMP_RAD since, until level again at the foot), a drop right
-    under the camera (distance exactly 0: its blind zone), whatever its depth. Leaning back 14
-    degrees on a 33 degree flight the camera looks over the nosings at the landing below: a drop
-    there of no depth measured, or of the flight's height (1.57 m on campus5's flight B), held
-    the chair on the flight for good; at the foot, still tilted 0.22 rad, another held it with
-    its front on the landing (Gazebo, 9 Dec). The SAHARA node sends it as unknown (UNKNOWN, trust
-    0), as the rear reader does the landing under it at the top of a climb (#401): a drop read
-    further off stays one, and so does every drop after it on that flight (the node's
-    drop_came)."""
-    return ground == Ground.DROP and distance_m == 0.0 and share >= 1.0 - ARMS_AT_END and going_down
+    first, read as a drop: all in Stair mode (share), going down (going_down: after MANA's stairs
+    down, nose down on a flight), a drop right under the camera (distance exactly 0: its blind
+    zone), of no depth measured or no deeper than one flight can be (FLIGHT_RISE_MAX_M). Leaning
+    back 14 degrees on a 33 degree flight the camera looks over the nosings at the landing below:
+    a drop there of no depth measured, or of the flight's height (1.57 m on campus5's flight B),
+    held the chair on the flight for good; at the foot, still tilted 0.22 rad, another held it
+    with its front on the landing (Gazebo, 9 Dec). The SAHARA node sends it as unknown (UNKNOWN,
+    trust 0), as the rear reader does the landing under it at the top of a climb (#401): a drop
+    read further off stays one, and so does every drop after it on that flight (the node's
+    drop_came), and a drop deeper than a flight stops the chair (review of #417)."""
+    return (
+        ground == Ground.DROP
+        and distance_m == 0.0
+        and not abs(depth_m) > FLIGHT_RISE_MAX_M
+        and share >= 1.0 - ARMS_AT_END
+        and going_down
+    )
 
 
-def going_down(was: bool, share: float, slope: float) -> bool:
-    """Going down a flight on the tracks (descent_drop): from a nose-down slope steeper than
-    RAMP_RAD, all in Stair mode, until level (LEVEL_RAD) or out of Stair mode."""
-    if share < 1.0 - ARMS_AT_END or abs(slope) < LEVEL_RAD:
+def going_down(was: bool, share: float, slope: float, down: bool) -> bool:
+    """Going down a flight front first on the tracks (descent_drop): MANA has asked about or is
+    taking stairs down (SaharaHost.down), all in Stair mode, from a nose-down slope steeper than
+    RAMP_RAD until the slope is under LEVEL_RAD (level, or nose up) or out of Stair mode. A slope
+    not known (NaN: the IMU quiet) ends it (review of #417)."""
+    if not down or share < 1.0 - ARMS_AT_END or not slope >= LEVEL_RAD:
         return False
     return was or slope > RAMP_RAD
 

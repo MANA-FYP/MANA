@@ -177,13 +177,23 @@ class SaharaNode(Node):
         self.command = (forward, now)
 
     def on_front_ground(self, m: GroundReport) -> None:
-        self.going_down = sahara.going_down(self.going_down, self.share, self.slope)
+        fresh = conv.fresh_tilt(self.tilt, self.now())[0] is not None
+        down = self.host is not None and self.host.down
+        slope = self.slope if fresh else math.nan
+        self.going_down = sahara.going_down(self.going_down, self.share, slope, down)
         if not self.going_down:
             self.drop_came = False
         elif m.ground == GroundReport.DROP and m.distance_m != 0.0:
             self.drop_came = True
-        if not self.drop_came and sahara.descent_drop(
-            m.ground, m.distance_m, self.share, self.going_down
+        # the arms on the way at the foot (the chair held still), the body tilting through 0.6
+        # rad: the reader, set for Drive mode's height and tilt, read the landing as a curb 0.19
+        # m high at 0 m, MANA asked to turn round to climb it, and the chair stood on the landing
+        # with its wheels down for good (Gazebo, campus5 flight B, 9 Dec), as rear_depth_reads
+        if sahara.arms_moving(self.share) or (
+            not self.drop_came
+            and sahara.descent_drop(
+                m.ground, m.distance_m, m.step_height_m, self.share, self.going_down
+            )
         ):
             m.ground, m.trust = GroundReport.UNKNOWN, 0.0
             m.distance_m = m.step_height_m = math.nan
