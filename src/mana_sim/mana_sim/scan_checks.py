@@ -23,16 +23,20 @@ def to_base(ranges, angle_min: float, angle_step: float, range_max: float, mount
     return a, pts
 
 
-def way_clear(bearings, points, depth_m: float, half_width_m: float, front_m: float = 0.0):
+def way_clear(
+    bearings, points, depth_m: float, half_width_m: float, front_m: float = 0.0, left_m: float = 0.0
+):
     """True: nothing between the chair's front end (front_m ahead of base_link) and depth_m,
-    within half_width_m of its line. None: the lidar does not look that way (fewer than three
-    rays in the lane's far end), so nothing can be said."""
-    span = math.atan2(half_width_m, depth_m)
-    looking = np.abs(np.arctan2(np.sin(bearings), np.cos(bearings))) < span
+    within half_width_m of the line left_m to the left of its own (parallel to it). None: the
+    lidar does not look that way (fewer than three rays in the lane's far end), so nothing can
+    be said."""
+    b = np.arctan2(np.sin(bearings), np.cos(bearings))
+    lo, hi = math.atan2(left_m - half_width_m, depth_m), math.atan2(left_m + half_width_m, depth_m)
+    looking = (b > lo) & (b < hi)
     if int(looking.sum()) < 3:
         return None
     x, y = points[:, 0], points[:, 1]
-    inside = (x > front_m) & (x < depth_m) & (np.abs(y) < half_width_m)
+    inside = (x > front_m) & (x < depth_m) & (np.abs(y - left_m) < half_width_m)
     return not bool(np.any(inside))
 
 

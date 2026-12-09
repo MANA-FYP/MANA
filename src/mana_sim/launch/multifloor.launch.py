@@ -148,6 +148,9 @@ def setup(context):
                     "web_port": int(a["web_port"]),
                     "wait_s": float(a["wait_s"]),
                     "amcl_base_x_m": centre,
+                    # go_to's own turns on the spot are about the same point (Profile.pivot_m;
+                    # it had 0.19 of its own while AMCL had 0.22)
+                    "pivot_m": centre,
                 },
             ],
         ),

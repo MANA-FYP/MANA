@@ -207,6 +207,16 @@ def test_no_one_straight_wall_beside_is_none():
     assert wall_beside(pts, True, 0.74, 4.0) is None
 
 
+def test_the_lane_may_be_a_line_beside_the_chairs_own():
+    """A post 0.45 m to the right, 1.8 m ahead: in the chair's own 0.46 m lane, not in one on
+    the line 0.21 m to its left (the lift's stop line, Gazebo, 9 Dec)."""
+    post = [((1.8, -0.45), (1.9, -0.45))]
+    bearings, pts = scan(post, 0.0, 0.0, 0.0)
+    assert way_clear(bearings, pts, 3.9, 0.46, 0.74) is False
+    assert way_clear(bearings, pts, 3.9, 0.46, 0.74, left_m=0.21) is True
+    assert way_clear(bearings, pts, 3.9, 0.46, 0.74, left_m=-0.21) is False
+
+
 @pytest.mark.parametrize("off", [-0.2, -0.09, 0.0, 0.05, 0.16])
 def test_the_chairs_turn_away_from_square_to_the_lifts_wall(off):
     """Before the lift the chair stood 0.09 rad off square (the localisation lags a turn on the

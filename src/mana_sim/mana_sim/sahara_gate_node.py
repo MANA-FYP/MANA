@@ -42,6 +42,7 @@ The lidar's obstacle reports are the SAHARA node's; here the lidar feeds the all
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import rclpy
@@ -83,6 +84,8 @@ class SaharaGate(RobotGate):
             )
         )
         self.stair_h0 = p("stair_origin_m", -0.206).value  # base origin above the ground
+        # on its wheels the chair turns about this point ahead of base_link (sahara_mounts.yaml)
+        self.turn_centre_m = p("turn_centre_m", 0.22).value
         # the front 3D camera reader's body_m on the wheels and in stair mode (set_heights)
         self.body_m = tuple(p("front_body_m", [0.29, 0.85]).value)
         self.arm_max = p("stair_arm_rad", math.radians(87.0)).value
@@ -135,6 +138,7 @@ class SaharaGate(RobotGate):
         self.turn_walker = -math.inf  # when a turn asked last swung the chair into a walker's way
         self.seen3d: dict[str, tuple[float, float, str]] = {}  # 3D reports: (time, m, label)
         self.drops = (-math.inf, np.zeros((0, 2)), False)  # the same for edges (sahara_view.drops)
+        self.move_held = (0.0, 0.0)  # (forward, turn) ways held last: sahara_view.gate_hold
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
         self.flight_pub = pub(String, "flight", 10)
@@ -175,6 +179,7 @@ class SaharaGate(RobotGate):
         it stood with "Drop behind, stopping")."""
         self.flight = fl.Flight(self.flight.st)
         self.step = None
+        self.move_held = (0.0, 0.0)
         self.get_logger().info(f"flight reset: {msg.data}")
 
     # ---- what the chair is doing
@@ -474,11 +479,33 @@ class SaharaGate(RobotGate):
 
     # ---- the gate
 
+    def turn_views(self, now: float) -> list:
+        """The all-round view's solid points and edges (None when not fresh), each with the
+        footprint and settings a turn on the spot is checked with: about the wheels' pivot on
+        the wheels (turn_centre_m ahead in the chair's frame), about the middle in stair mode."""
+        c = self.turn_centre_m
+        pivot = (-c if self.reversed else c) if self.arm <= 0.05 else 0.0
+        return [
+            (
+                self.kept_view(self.solid, now),
+                self.footprint(),
+                replace(self.settings(), pivot_m=pivot),
+            ),
+            (
+                self.kept_view(self.drops, now),
+                sv.contact(self.arm, self.reversed),
+                replace(self.sst, pivot_m=pivot),
+            ),
+        ]
+
     def tick(self) -> None:
         now = self.now()
         fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
         req = self.request
         req_fresh = req is not None and 0.0 <= now - self.request_at <= self.lim.watchdog_s
+        # which way round clears: the same either way the travel frame faces (a half turn keeps
+        # left on the left)
+        clears = sv.turn_clears(self.turn_views(now)) if self.surround else None
         plan = self.flight.step(
             fl.Sensed(
                 now=now,
@@ -495,6 +522,7 @@ class SaharaGate(RobotGate):
                 edge_side=self.edge_side(now),
                 down_ahead=0.0 <= now - self.down_at <= DOWN_FRESH_S,
                 edge_ahead_m=self.down_m if 0.0 <= now - self.down_at <= DOWN_FRESH_S else math.nan,
+                clears=clears,
             )
         )
         self.reversed = plan.reversed
@@ -505,21 +533,17 @@ class SaharaGate(RobotGate):
         self.asked_pub.publish(Twist(linear=Vector3(x=back), angular=Vector3(z=plan.turn)))
         stair = self.status.upper().startswith("STAIR")
         # the plan, with what the all-round view holds; the core's decision is the host's
-        fwd, turn = plan.forward, plan.turn
-        why = ""
-        xy = self.kept_view(self.solid, now)
-        if xy is not None:
-            fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
-        low = self.kept_view(self.drops, now)
-        if low is not None:
-            # an edge beside or behind: no move that brings the wheels or the tracks nearer it
-            # (going down a flight and on one, only the turn: Flight.edge_holds_forward)
-            pitched = self.flight.pitched(self.pitch, stair)
-            f2, t2, why2 = sr.hold(low, sv.contact(self.arm, self.reversed), fwd, turn, self.sst)
-            if not self.flight.edge_holds_forward(plan.phase, pitched):
-                f2 = fwd
-            if (f2, t2) != (fwd, turn):
-                fwd, turn, why = f2, t2, why or why2.replace("touch something", "go over an edge")
+        # held in the frame the plan travels in now: the views after the reversal (review of
+        # #521: on the tick from TURN to BACK a wall behind was checked as if ahead)
+        pitched = self.flight.pitched(self.pitch, stair)
+        fwd, turn, why, self.move_held = sv.gate_hold(
+            plan.forward,
+            plan.turn,
+            self.turn_views(now),
+            self.flight.edge_holds_forward(plan.phase, pitched),
+            self.move_held,
+            -1.0 if self.reversed else 1.0,
+        )
         self.held = why in (
             sr.HELD_TURN,
             sr.HELD_TURN.replace("touch something", "go over an edge"),
