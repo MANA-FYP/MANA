@@ -13,7 +13,8 @@ How it works:
 3. The profile is read from near to far. A short, fast change in height is a step (a riser seen
    from the front, or a lower level seen past an edge); a rise taller than any riser is a wall or
    an object, which the obstacle sensors handle. A stretch of ground the camera should see but
-   does not, with nothing after it, is a drop. A steady slope with no step is a ramp.
+   does not, with nothing after it or a wall or post standing past it, is a drop. A steady slope
+   with no step is a ramp.
 
 Depth follows REP 118: metres along the optical axis, with NaN, inf or 0 where there is no reading.
 The camera cannot see the ground right in front of the chair (its blind zone, about 0.5 m with the
@@ -128,6 +129,8 @@ class Profile:
     far_points: int = 0  # valid points beyond max_range_m: the image is not empty
     top_tan: float = NAN  # slope below level of the image's top row's ray
     cam_height_m: float = NAN  # the camera's height above the ground under it
+    # the lowest height in each bin: far under its median, the bin is a face, not ground (#441)
+    low_m: np.ndarray | None = None
 
 
 def tilted(cam: Camera, chair_pitch_rad: float) -> Camera:
@@ -174,6 +177,21 @@ def ground_points(depth: np.ndarray, cam: Camera, strip: float = 0.3, row_share:
     return ahead, cam.height_m - below
 
 
+def beyond_range(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> int:
+    """Pixels of the middle strip with no return (+inf, REP 118's "too far") on rays that point
+    below the horizon: the ground there is further than the camera reaches. A drop deeper than the
+    far clip in front of the chair gives only these, and was read UNKNOWN (no reading) while a
+    shallower one read DROP. Sky and anything above the horizon are not counted."""
+    depth = np.asarray(depth, dtype=np.float64)
+    rows, cols = depth.shape
+    half = max(1, int(round(cols * settings.strip / 2.0)))
+    mid = cols // 2
+    z = depth[:, max(0, mid - half) : mid + half]
+    yn = (np.arange(rows, dtype=np.float64) - cam.cy) / cam.fy
+    down = yn * math.cos(cam.pitch_rad) + math.sin(cam.pitch_rad) > 0
+    return int(np.count_nonzero(np.isposinf(z) & down[:, None]))
+
+
 def visible_until(cam: Camera, rows: int, max_range_m: float) -> float:
     """How far ahead the top row of the image still meets flat ground."""
     top = math.atan((0 - cam.cy) / cam.fy)  # negative: above the optical axis
@@ -195,6 +213,7 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
     edges = np.arange(settings.min_range_m, settings.max_range_m + 1e-9, settings.bin_m)
     centres = (edges[:-1] + edges[1:]) / 2.0
     heights = np.full(centres.shape, np.nan)
+    lows = np.full(centres.shape, np.nan)
     index = np.digitize(ahead, edges) - 1
     keep = (index >= 0) & (index < len(centres))
     index, height = index[keep], height[keep]
@@ -205,15 +224,17 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
     for i, (a, b) in enumerate(zip(starts, ends, strict=True)):
         if b - a >= settings.min_points:
             heights[i] = np.median(height[a:b])
+            lows[i] = np.min(height[a:b])
     rows = depth.shape[0]
     return Profile(
         centres,
         heights,
         visible_until(cam, rows, settings.max_range_m),
         nearest_ground(cam, rows),
-        int(np.count_nonzero(ahead >= settings.max_range_m)),
+        int(np.count_nonzero(ahead >= settings.max_range_m)) + beyond_range(depth, cam, settings),
         math.tan(max(cam.pitch_rad + math.atan(-cam.cy / cam.fy), 1e-6)),
         cam.height_m,
+        lows,
     )
 
 
@@ -363,6 +384,16 @@ def _slope_from_blind_zone(d, h, changes, settings, tan_pitch=0.0):
     return float(np.clip(-at_zero / slope, 0.0, d[0]))  # where the line meets the chair's level
 
 
+def _face_past(d, h, low, i, settings) -> tuple[bool, bool]:
+    """Whether the bins just past bin i (with a gap after it) hold a face, not ground: a bin
+    reaching well below its median, a wall or a post. And whether that face reaches below bin i's
+    ground. Depth noise spreads a face over the first two or three bins past the gap, its foot in
+    the last."""
+    past = (d > d[i]) & (d <= d[i + 1] + 2 * settings.bin_m)
+    face = bool(np.any(h[past] - low[past] >= settings.step_m))
+    return face, face and float(low[past].min()) <= h[i] - settings.step_m
+
+
 def _steady_fall(d, h, settings) -> bool:
     """The ground in view is one straight line falling away from the nearest bin: what level ground
     ahead looks like when the camera is pitched nose up more than the pitch it is read with. A
@@ -398,6 +429,7 @@ def classify(
     """
     have = ~np.isnan(prof.height_m)
     d, h = prof.distance_m[have], prof.height_m[have]
+    low = h if prof.low_m is None else prof.low_m[have]
     if not d.size:
         if prof.far_points >= settings.min_points:
             return Reading(DROP, 0.0)  # the camera sees only far below or beyond: a ledge
@@ -436,14 +468,21 @@ def classify(
             blind = [(0.0, level - slope_m)]
     elif d[0] > settings.near_max_m:
         return Reading(UNKNOWN)  # level ground only far away: the near ground is missing data
-    h = h - level  # heights from the nearest ground seen
+    h, low = h - level, low - level  # heights from the nearest ground seen
     visible = prof.visible_until_m
+    # ground not seen, then a face reaching below the ground before it: a wall or a post standing
+    # on a lower floor past an edge, which hides that floor. The ground not seen is a drop however
+    # short, of a depth not known (#441: a drop 1.6 m out with a wall 0.3 m past it read as flat).
+    # Looked for before a face taller than a riser cuts the profile: its foot may be past the cut
+    hidden = np.flatnonzero(np.diff(d) > 1.5 * settings.bin_m)
+    sunk = [i for i in hidden if _face_past(d, h, low, i, settings)[1]]
+    sunk = d[sunk[0]] if sunk else math.inf  # the last ground seen before it
 
     # a rise taller than any stair riser is a wall or an object: the ground ends there for us
     for edge, dh in _steps(d, h, settings):
         if dh > settings.riser_max_m:
             keep = d < edge
-            d, h, visible = d[keep], h[keep], edge
+            d, h, low, visible = d[keep], h[keep], low[keep], edge
             break
 
     # ground the camera should see but does not. visible_until is for level ground; where the last
@@ -455,22 +494,25 @@ def classify(
         if fit <= settings.ramp_fit_m and settings.ramp_slope <= slope <= settings.ramp_max:
             ends = (prof.cam_height_m - level - at_zero) / (prof.top_tan + slope)
             visible = min(visible, ends)
-    hole = None
+    hole = None  # (edge, the last bin before it, ground seen past it)
     seen_to = d[-1]
     gaps = np.diff(d)
     for i, gap in enumerate(gaps):
         if gap - settings.bin_m >= settings.hole_m:
-            hole = (d[i] + settings.bin_m / 2.0, i)
+            # a face past it is not the ground coming back: the ground not seen is a drop
+            hole = (d[i] + settings.bin_m / 2.0, i, not _face_past(d, h, low, i, settings)[0])
             break
     if hole is None and visible - seen_to >= settings.hole_m:
-        hole = (seen_to + settings.bin_m / 2.0, len(d) - 1)
+        hole = (seen_to + settings.bin_m / 2.0, len(d) - 1, True)
+    if sunk <= seen_to and (hole is None or sunk + settings.bin_m / 2.0 < hole[0]):
+        hole = (sunk + settings.bin_m / 2.0, 0, False)
 
     steps = _steps(d, h, settings)
     if blind:  # the edge in the blind zone comes first; a hole past it is not the nearest change
         steps, hole = blind + steps, None
     if hole is not None and not any(edge < hole[0] for edge, _ in steps):
-        edge, i = hole
-        after = h[i + 1 :]
+        edge, i, ground_past = hole
+        after = h[i + 1 :] if ground_past else h[:0]
         if after.size == 0:  # nothing seen past the edge: the floor is out of sight
             return Reading(DROP, edge)
         lower = float(np.median(after[: max(1, settings.min_points // 4)]))

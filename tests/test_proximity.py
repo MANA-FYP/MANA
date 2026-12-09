@@ -86,6 +86,17 @@ def test_something_on_the_floor_is_not_a_drop():
     assert read([-0.1, -0.1, 0.0, 0.0, 0.0]).ground == px.FLAT
 
 
+def test_a_beam_closer_than_its_range_min_is_not_a_drop():
+    """REP 117: -inf is something closer than range_min, right at the line. It was read as no
+    echo, a drop of unknown depth, where the same thing as a short range is flat."""
+    ranges = line([0.0] * 5)
+    ranges[2] = -math.inf
+    r = px.cliff_read(ranges, -0.5, 0.25, 1.5, CLIFF)
+    assert r.ground == px.FLAT and r.beams == 5
+    ranges[4] = math.inf  # a beam with no echo still makes it a drop
+    assert px.cliff_read(ranges, -0.5, 0.25, 1.5, CLIFF).ground == px.DROP
+
+
 def test_the_deepest_beam_decides():
     assert read([0.15, 0.0, 0.5, 0.0, 0.0]).ground == px.DROP
 

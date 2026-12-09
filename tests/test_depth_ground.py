@@ -189,6 +189,28 @@ def test_a_floor_seen_only_beyond_the_reading_range_is_a_ledge_and_no_depth_is_u
     assert dp.read_ground(np.full((ROWS, COLS), np.nan), CAM).ground == dp.UNKNOWN
 
 
+@pytest.mark.parametrize("deep_m", [6.0, 8.0, 20.0])
+def test_a_drop_deeper_than_the_camera_reaches_is_still_a_ledge(deep_m):
+    """The chair's camera clips at 6 m (model.sdf <far>), and past it every pixel is +inf, REP
+    118's "too far". A floor that far down showed no point at all and read UNKNOWN, which the core
+    does not stop for, while a 4 m drop read DROP at 0 m."""
+    image = render(step(0.3, -deep_m), far=6.0)  # the edge in the blind zone (0.37 m)
+    assert not np.isfinite(image).any()
+    r = dp.read_ground(image, CAM)
+    assert (r.ground, r.distance_m) == (dp.DROP, 0.0)
+
+
+def test_no_return_above_the_horizon_only_is_not_a_ledge():
+    """+inf only on rays that point up (open sky, a camera pitched up): nothing seen below, so
+    still nothing to judge."""
+    up = dp.Camera(CAM.fx, CAM.fy, CAM.cx, CAM.cy, CAM.height_m, -0.7)
+    image = np.full((ROWS, COLS), np.nan)
+    rows = (np.arange(ROWS) - up.cy) / up.fy * math.cos(up.pitch_rad) + math.sin(up.pitch_rad)
+    image[rows <= 0, :] = np.inf
+    assert dp.beyond_range(image, up) == 0
+    assert dp.read_ground(image, up).ground == dp.UNKNOWN
+
+
 def test_no_readings_at_all_is_unknown():
     assert dp.read_ground(np.full((ROWS, COLS), np.nan), CAM).ground == dp.UNKNOWN
 

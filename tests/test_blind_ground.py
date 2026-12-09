@@ -228,3 +228,32 @@ def test_by_odometry_a_turn_leaves_the_ground_seen_behind():
     c = DecisionCore(mount=SIM)
     out = blind_with_odometry(c, [(0.0, 0.0)] * 5 + [(0.0, 0.5)] * 10)  # 0.5 rad on the spot
     assert not out[5].stop and out[-1].stop and out[-1].reason == BLIND_STOP
+
+
+@pytest.mark.parametrize("turn", [0.05, 0.1, 0.25, 0.28])
+def test_by_odometry_a_turn_then_a_drive_stops_inside_the_strip_measured(turn):
+    """Review of #414: the 3D camera measures the ground of the middle 0.3 of its image only,
+    0.2 rad either side, not its whole 1.2 rad view. Turned on the spot, then driven on, the
+    chair is let drive only while its front stays inside that strip and short of its end (a
+    0.3 rad allowance let it drive on after 0.28 rad until the front was 0.23 rad off it). The
+    front's place is worked out here from the turn and the drive, not from the core's own
+    geometry."""
+    c = DecisionCore(mount=SIM)
+    spin = round(turn / 0.5 / DT)  # on the spot at 0.5 rad/s, then forward at 0.3 m/s
+    out = blind_with_odometry(c, [(0.0, 0.0)] * 5 + [(0.0, 0.5)] * spin + [(0.3, 0.0)] * 90, 2.5)
+    assert out[-1].stop and out[-1].reason == BLIND_STOP
+    allowed = sum(not d.stop for d in out[5 + spin :])  # ticks it was let drive after the turn
+    front = SIM.front_wheels_m + 0.3 * allowed * DT  # from the chair's centre at the report
+    ahead = front * math.cos(turn) - SIM.depth_camera_m  # from the 3D camera's place then
+    if allowed:  # where it was last let drive from: inside the strip and short of its end
+        assert front * math.sin(turn) <= ahead * math.tan(SIM.depth_strip_rad)
+        assert ahead < 2.5 + SIM.front_wheels_m - SIM.depth_camera_m
+    if turn >= 0.25:  # what is ahead now is mostly not what was measured: no drive at all
+        assert allowed == 0
+
+
+def test_by_odometry_a_slight_drift_keeps_most_of_the_ground_seen():
+    c = DecisionCore(mount=SIM)
+    out = blind_with_odometry(c, [(0.3, 0.02)] * 80, seen=2.5)  # 0.02 rad/s of drift
+    stop = next(i for i, d in enumerate(out) if d.stop)
+    assert 0.3 * stop * DT > 1.0  # it went over most of the 2.5 m less the stop distance

@@ -112,6 +112,13 @@ class GpsTrust:
         p = self.p
         if self._now is not None and now < self._now:
             self._since.clear()  # the clock went back: dwell timers would never fire
+            # and the last fix is from another run: a negative time since it added to the
+            # multipath bias in _update_bias (0.5 x |dt| decaying, 3 x |dt| as a jump), 327 m
+            # after a 110 s step back, and held the trust at 0 for about 11 minutes. Its bound
+            # is unknown again, as at the start. The bias is kept: a stamp a little out of order
+            # must not clear a real multipath jump, and it decays as before
+            self._last_pos = self._last_fix_t = None
+            self._fix_bound = math.inf
         self._now = now
         fix_age_s = max(0.0, fix_age_s)
         fresh = accuracy_m is not None and fix_age_s < p.max_age_s

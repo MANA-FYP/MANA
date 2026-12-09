@@ -79,7 +79,9 @@ def cliff_read(
             if math.isnan(r):
                 continue
             read += 1
-            if math.isinf(r) or r >= range_max:  # no echo: lower than the sensor reaches
+            if r == -math.inf:  # REP 117: closer than range_min, something right at the line
+                depth = -math.inf  # it says nothing of a drop, as a short range does not
+            elif r == math.inf or r >= range_max:  # no echo: lower than the sensor reaches
                 depth = math.inf
             else:
                 depth = r * dip - s.height_m
