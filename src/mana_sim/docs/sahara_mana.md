@@ -35,11 +35,37 @@ ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=room_305 with
 | `shadow` | `false` | with `with_mana:=false`: MANA still runs, its gate writing to `/mana_shadow/sahara/cmd_vel` and `/mana_shadow/sahara/mode`, not followed |
 | `headless` | `true` | Gazebo server only |
 | `traffic` | `true` | campus5: the moving cars and cyclist |
-| `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself |
+| `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself. Several files are comma-separated, each with its own share as `file@share` (below, "Stairs weights") |
+| `rear_stairs_weights` | `stairs_weights` | the rear camera's classifier's own weights. It only has to find a flight going up behind (the chair climbs backwards); a down flight behind is a drop the rear 3D camera stops for. Gazebo frames from the rear mount (9 Dec): `stairs_plain.pt` at 2 % called 101 of 375 level views stairs (15 of 20 in corridors), `rgb_mend_s2.pt` at 10 % (#523's `file@share`) 1 of 375 (0 of 20), at the default 2 % 18 of 375, with flight A behind 35/36 and flight B 36/36 for both |
 | `torch_path` | | a folder of Python packages with torch, for the classifiers only |
 | `mounts` | | where the sensors sit; empty: `config/sahara_mounts.yaml` |
 | `detector_weights` | | object detector (YOLO) on the front camera, reports on `/mana_detector/obstacle`; the gate passes them on to `/obstacle` (below) |
 | `glass_weights` | | glass segmentation weights for the detector (glass doors and walls) |
+
+
+## Stairs weights
+
+`stairs_weights:=` takes one file, or several separated by commas, for both cameras' classifiers.
+With a share after a file (`file@share`), each model is held to its own share of the picture and
+the frame is stairs when any one of them marks that much; without, one mask (the most any model
+gives a pixel) against 2 %. Use
+
+    stairs_weights:=<stairs_plain.pt>@0.02,<rgb_mend_s2.pt>@0.10
+
+| | `stairs_plain.pt` | `rgb_mend_s2.pt` |
+|---|---|---|
+| File | 7,758,811 bytes, sha256 `039cfc7356161bc8a7e47392dac67ea452f30748e5148e49c948f644345e49c9` (lab PC: `~/mana_live_assets/`) | 13,085,785 bytes, sha256 `2a696711e0ca04b41cca6c6dead4e7929b759475289a9ae67f64b7dbb5b7a2a8` (lab PC: `~/stairs_rgbd/runs/`) |
+| Model | the small U-Net of `tools/train_stair_seg.py` | LR-ASPP on a MobileNetV3-Large backbone (torchvision, BSD-3; ImageNet start); needs torchvision beside torch in `torch_path` |
+| Trained on | SANPO's training walks (CC BY 4.0) | `train_stair_seg.py --arch pretrained --augment --val-walks --epochs 20 --cap 3000 --seed 2` with `--extra-root` Mendeley's RGB-D stairs (#296, the `rgb_mend` arm, seed 2 of 3): SANPO's training walks (CC BY 4.0) and Mendeley's stairs (CC BY 4.0; its upstream data's licence not checked, `docs/datasets.md`). Colour only, no Gazebo frames |
+| SANPO test walks, stair pixels | IoU 0.334 (`docs/results.md`) | precision 0.902, recall 0.609, IoU 0.572 (#296's run, 1,324 frames) |
+| What it brings | stairs seen from a down flight's top edge (the stairs-down question needs them), at 2 to 5 % of the picture | flights going up whose risers are lit like their treads (flight B from the half landing), at 30 % and more |
+
+`stairs_plain.pt` alone reads flight B of the campus stairwell as level from the half landing, so
+MANA stops there for a step and never turns the chair round. `rgb_mend` weights alone never read a
+down flight from its top edge (no stairs-down question) and call kerbs stairs (the zebra's curb
+cut became a curb to climb). The 10 % for `rgb_mend_s2.pt` was chosen on the Gazebo frames of
+`docs/results.md`, "Flight B from the half landing"; the check on frames that played no part in
+choosing it is there too.
 
 ## Topics
 

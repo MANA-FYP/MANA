@@ -75,6 +75,8 @@ class FloorGraph:
     inner: set[str] = field(default_factory=set)  # nodes reached only through their doorway
     gates: list = field(default_factory=list)  # (level, x0, y0, x1, y1, span) of each crossing
     ramps: list = field(default_factory=list)  # (level, x0, x1, y0, y1): each ramp's box
+    # edge name -> ((x0, y0), (x1, y1)): the face of a straight wall along a straight hop
+    guides: dict[str, tuple] = field(default_factory=dict)
 
     # ---- building it
     def add(self, node: Node) -> None:
@@ -145,6 +147,9 @@ class FloorGraph:
                     g.join(f"{a}@{level}", f"{b}@{level}", kind)
                     if "box" in e:  # a ramp's surface and side wall: no straight way across it
                         g.ramps.append((level, *map(float, e["box"])))
+                    if "guide" in e:  # a straight wall beside the hop (_through steers by it)
+                        name = "-".join(sorted((f"{a}@{level}", f"{b}@{level}")))
+                        g.guides[name] = tuple(tuple(map(float, p)) for p in e["guide"])
                     if e.get("kind") == "crossing":
                         p, q = g.nodes[f"{a}@{level}"], g.nodes[f"{b}@{level}"]
                         g.gates.append((level, p.x, p.y, q.x, q.y, float(e.get("span", 50.0))))

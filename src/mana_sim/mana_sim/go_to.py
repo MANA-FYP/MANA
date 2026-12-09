@@ -27,6 +27,26 @@ from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
 
 TICK_S = 0.1
 GAIN_M = 0.05  # _line(gaining=True): this much nearer the end is the chair still getting there
+# _line's steering onto its line: per rad of heading off it, per m beside it, at most (rad/s)
+LINE_YAW_GAIN, LINE_SIDE_GAIN, LINE_TURN_MAX = 1.5, 1.0, 0.3
+
+
+def door_reach(off_m: float, door_m: float, p, v: float = 0.5, dt: float = 0.02) -> float:
+    """How far from a doorway's middle line the chair reaches at most while any of it is in the
+    doorway, driven in by _line along that line at v from off_m beside it, square to the door
+    (its plane door_m ahead): its side, and a corner as it turns back onto the line. The top
+    speed is the worst case (less way to come back onto the line before the door)."""
+    e, th, s, most = off_m, 0.0, 0.0, 0.0
+    while s < door_m + p.rear_m:
+        if s >= door_m - p.front_m:
+            most = max(most, abs(e) + p.half_width_m * math.cos(th) + p.front_m * abs(math.sin(th)))
+        w = max(-LINE_TURN_MAX, min(LINE_TURN_MAX, -LINE_YAW_GAIN * th - LINE_SIDE_GAIN * e))
+        th += w * dt
+        e += v * math.sin(th) * dt
+        s += v * math.cos(th) * dt
+    return most
+
+
 SPEED_STEP = 0.25  # one SLOW_DOWN or SPEED_UP of the user's speed with MANA (decision.SPEED_STEP)
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # as MANA's own question
 ASK_TURN = "Turn the chair round"  # in MANA's question at stairs up ahead (core: climb_reverse)
@@ -45,7 +65,8 @@ class Profile:
     # turns the chair round where it stands, and its rear swings 0.79 m about the turning point
     nose_gap_m: float = 0.45
     # from base_link, on wheels: to the footrest's front, to the tracks' rear end, and to the
-    # point the chair turns about on the spot (measured in Gazebo: 0.19 m ahead of base_link)
+    # point the chair turns about on the spot (measured in Gazebo: 0.19 m ahead of base_link;
+    # 0.22 m from 39 turns, 9 Dec: multifloor.launch.py gives go_to_node AMCL's turn_centre_x)
     front_m: float = 0.74
     rear_m: float = 0.46
     pivot_m: float = 0.19
@@ -151,9 +172,9 @@ class Robot:
     def lift_level(self, connector: dict) -> int | None:
         raise NotImplementedError
 
-    def way_clear(self, depth_m: float, half_width_m: float) -> bool | None:
-        """Nothing nearer than depth_m ahead within half_width_m of the chair's line (the
-        lidar); None: no fresh scan."""
+    def way_clear(self, depth_m: float, half_width_m: float, left_m: float = 0.0) -> bool | None:
+        """Nothing nearer than depth_m ahead within half_width_m of the line left_m to the left
+        of the chair's own, parallel to it (the lidar); None: no fresh scan."""
         raise NotImplementedError
 
     def sees_past(self, depth_m: float, half_width_m: float) -> bool | None:
@@ -165,6 +186,12 @@ class Robot:
         """The doorway in the wall ahead, between near_m and far_m: (how far the chair is
         turned from square to the wall, left positive; where the opening's middle lies to the
         chair's left along the wall; its width). None: none found."""
+        return None
+
+    def wall_beside(self, left: bool, near_m: float, far_m: float) -> tuple | None:
+        """The straight wall beside the chair on its left (or right), near_m to far_m ahead
+        (the lidar): (its direction from the chair's heading, rad, left positive; its face's
+        distance from the chair's line, m, left positive). None: none seen."""
         return None
 
     def wall_turn(self, near_m: float, far_m: float, half_width_m: float) -> float | None:
@@ -235,6 +262,15 @@ class GoTo:
     unsticks: int = 3
     back_off_m: float = 0.8
     look_m: float = 1.5  # how far on along Nav2's plan the chair is turned towards
+    # the lane pass (_lane_pass): beside the thing the chair's line is this far (at most) off
+    # the lane's middle when its nose reaches the thing; it backs at most lane_back_m for room
+    lane_settled_m: float = 0.15
+    lane_back_m: float = 1.5
+    lane_thing_m: float = 0.3  # the thing's half length along the way (not known: a box's)
+    # out of a climb facing the flight's top edge: backed until the point it turns about is the
+    # reach of its front corners and this much more from the edge, before any turn
+    edge_margin_m: float = 0.3
+    off_top_max_m: float = 2.0  # a point this near is backed to; never further (landing 2.5 m)
 
     state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
     trips: int = 0  # how many were asked for
@@ -256,6 +292,8 @@ class GoTo:
     _down_yes: bool = False  # the user has said yes to the stairs down being taken (_ask_down)
     _go_on: bool = False  # lined up before a flight: MANA's question to turn round is answered
     _retries: int = 0  # times every way was blocked and tried again
+    # (top, foot) of the last flight a stairs-up leg climbed, until the next drive starts by it
+    _climbed: tuple | None = None
 
     # ---- the user's side
     def start(self, text: str) -> bool:
@@ -270,7 +308,7 @@ class GoTo:
         self.goal, self.state, self.reroutes, self.blocked = name, "running", 0, set()
         self.stepwise, self.cuts, self._retries = set(), {}, 0
         self.legs, self.leg, self._answer = [], 0, None
-        self._user, self._down_yes = None, False
+        self._user, self._down_yes, self._climbed = None, False, None
         # a placement left by a trip that was cancelled or failed is not where the chair is now
         # (it may have been driven since): the localisation is in charge until the next (#514)
         self._frame = None
@@ -524,12 +562,22 @@ class GoTo:
         return False
 
     def _line(
-        self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None, gaining=False
+        self,
+        x: float,
+        y: float,
+        yaw: float,
+        v: float,
+        seconds: float,
+        stop=None,
+        gaining=False,
+        still=False,
     ):
         """Along the line through (x, y) with heading yaw, forwards (v > 0) or backwards, until
         the chair has passed (x, y) along it, within seconds; stop(): give up now. True: there.
         gaining: within seconds of the chair last coming GAIN_M nearer, so that a crawl MANA
-        lets (D21 behind) is not given up while it still gets there."""
+        lets (D21 behind) is not given up while it still gets there. still: while MANA stops
+        the chair going on, no steering on the spot either (beside a thing in a narrow lane, a
+        turn there swings a corner towards it)."""
         t0, held, last = self.robot.now(), 0.0, self.robot.now()
         best = math.inf
         c, s = math.cos(yaw), math.sin(yaw)
@@ -549,14 +597,16 @@ class GoTo:
             if stop is not None and stop():
                 break
             side = -(hx - x) * s + (hy - y) * c  # left of the line: positive
-            steer = 1.5 * wrap(yaw - hyaw) - 1.0 * side * math.copysign(1.0, v)
+            steer = LINE_YAW_GAIN * wrap(yaw - hyaw) - LINE_SIDE_GAIN * side * math.copysign(1.0, v)
             speed = v if ahead > 0.3 else math.copysign(max(0.08, abs(v) * ahead / 0.3), v)
             if v > 0 and not self._go_on and self._asked_to_turn():
                 # MANA has stopped the chair before stairs up and asks for the turn round. Its
                 # gate takes "go on" for the answer and turns the chair round where it stands:
                 # not said before the chair is lined up for the flight (_climb_by_gate)
                 speed = 0.0
-            self.robot.drive(speed, max(-0.3, min(0.3, steer)))
+            if still and v > 0 and self.robot.mana().stop:
+                speed = steer = 0.0
+            self.robot.drive(speed, max(-LINE_TURN_MAX, min(LINE_TURN_MAX, steer)))
             yield
         self.robot.drive(0.0, 0.0)
         return False
@@ -569,6 +619,8 @@ class GoTo:
         r, pivot = self.robot, self.profile.pivot_m
         steps = leg.level in self.stepwise
         nodes, hops = leg.nodes, leg.hops
+        if self._climbed is not None and nodes:
+            yield from self._off_the_top(nodes[0])
         i, passed = 0, None  # passed: a junction Nav2 had no way to, left out for the next
         while i < len(nodes):
             if hops[i] == "door":
@@ -671,6 +723,7 @@ class GoTo:
         go_to turns it along the way, through the points `via`, and gives the goal again."""
         r = self.robot
         tries = turns = unstuck = 0
+        axis = None
         self._release()
         while True:
             r.nav_start(xy[0], xy[1], yaw)
@@ -687,12 +740,16 @@ class GoTo:
                     and unstuck < self.unsticks
                     and here is not None
                     and math.hypot(here[0] - xy[0], here[1] - xy[1]) >= self.near_m
-                    and self._plan_side(here) != 0.0
+                    # (turned towards the plan once already, it may run along the chair now)
+                    and (self._plan_side(here) != 0.0 or axis is not None)
                 ):
                     plan = self.robot.nav_path()  # Nav2's way round, kept past the cancel
                     r.nav_cancel()
                     unstuck, turned = unstuck + 1, True
-                    yield from self._unstick(here, via, xy, plan)
+                    # the line the chair was held on first (facing the thing), for a lane pass
+                    # once a turn towards the plan has not got it round (_unstick)
+                    axis = here[2] if unstuck == 1 else axis
+                    yield from self._unstick(here, via, xy, plan, axis if unstuck > 1 else None)
                     break
                 if held is not None and r.now() - held > self.wait_s:
                     # Nav2 keeps driving into MANA's stop (something it does not see): the goal
@@ -804,7 +861,7 @@ class GoTo:
                 return math.copysign(1.0, left)
         return 0.0
 
-    def _unstick(self, here: tuple, via, goal: tuple, plan: list):
+    def _unstick(self, here: tuple, via, goal: tuple, plan: list, axis: float | None = None):
         """MANA has held the chair for unstick_s while Nav2 drove round something on its line:
         the thing is in the chair's lane, and Nav2's controller, forward only, keeps the nose on
         it. Round on the spot towards Nav2's way round (plan, kept), a little past it, until
@@ -816,12 +873,26 @@ class GoTo:
         r = self.robot
         self._note(f"Held: {r.mana().reason}. Finding a way round")
         self._place(*here)
+        if axis is not None:
+            # turned towards the plan before and held again (the nose swung at a wall or the
+            # thing: a narrow corridor): back onto the line it was first held on, and the lane
+            # pass from there
+            yield from self._turn(axis, 15.0)
+            if (yield from self._lane_pass(plan)):
+                r.drive(0.0, 0.0)
+                self._frame = None
+                return
+            here = self._here()
         way = self._plan_way(here, plan)
         way = self._way_on(here, via, goal) if way is None else way
         off = wrap(way - here[2])
         side = self._plan_side(here, plan) or (1.0 if off >= 0.0 else -1.0)
         if not (yield from self._sweep(side, max(0.0, side * off) + 0.3)):
             yield from self._turn(here[2], 15.0)
+            if (yield from self._lane_pass(plan)):
+                r.drive(0.0, 0.0)
+                self._frame = None
+                return
             yield from self._back_off(here[2])
             hx, hy, _ = self._here()
             on = self._plan_way((hx, hy, here[2]), plan)
@@ -829,6 +900,72 @@ class GoTo:
                 yield from self._turn(on, 15.0)
         r.drive(0.0, 0.0)
         self._frame = None
+
+    @staticmethod
+    def _plan_widest(here: tuple, plan: list, reach_m: float = 4.0):
+        """The point of Nav2's plan (kept) furthest beside the chair's line within reach_m on
+        along it: (how far on, how far beside, left positive); None: no plan."""
+        c, s = math.cos(here[2]), math.sin(here[2])
+        best = None
+        for qx, qy in plan:
+            dx, dy = qx - here[0], qy - here[1]
+            on, beside = dx * c + dy * s, -dx * s + dy * c
+            if 0.0 < on <= reach_m and (best is None or abs(beside) > abs(best[1])):
+                best = (on, beside)
+        return best
+
+    @staticmethod
+    def _merge_m(beside: float, settled: float, v: float, dt: float = 0.05) -> float:
+        """How far along a line _line drives a chair standing `beside` it and parallel to it,
+        at v, before it is within `settled` of the line (_line's own steering)."""
+        e, th, s = abs(beside), 0.0, 0.0
+        while e > settled and s < 20.0:
+            w = max(-0.3, min(0.3, -1.5 * th + 1.0 * e))
+            th += w * dt
+            e -= v * math.sin(th) * dt
+            s += v * math.cos(th) * dt
+        return s
+
+    def _lane_pass(self, plan: list):
+        """The thing on the chair's line is in a narrow corridor (Gazebo, 9 Dec, replan: a box
+        in floor 3's corridor, 1.2 m lanes beside it): turned towards Nav2's way round, the nose
+        meets a wall or a door's jamb within MANA's stop distance, and the controller swings it
+        there. go_to passes it itself, every move through MANA's gate: the user's speed at its
+        lowest (MANA's stop distance 0.94 m, _hold), back along the line for room if needed,
+        then _line onto the middle of the lane Nav2's plan takes (its point furthest beside the
+        line), settled there by the time the nose reaches the thing, and on past it by the
+        chair's rear. False: no plan beside the line, or no room behind to start from (MANA
+        stopped the backing): the caller goes on as before (back off, then the wait)."""
+        p = self.profile
+        here = self._here()
+        wide = self._plan_widest(here, plan)
+        if wide is None or abs(wide[1]) < p.half_width_m:
+            return False
+        on, beside = wide
+        hx, hy, h0 = here
+        c, s = math.cos(h0), math.sin(h0)
+        v = p.drive_mps * 0.5
+        self._note("Passing it in the lane beside it")
+        self._hold()
+        try:
+            need = self._merge_m(beside, self.lane_settled_m, v) + p.front_m + self.lane_thing_m
+            back = max(0.0, need - on)
+            if back > self.lane_back_m:
+                return False
+            if back > 0.0:
+                to = (hx - back * c, hy - back * s)
+                yield from self._line(
+                    *to, h0, -p.back_mps, back / p.back_mps + 4.0, self._stood(2.0)
+                )
+                bx, by, _ = self._here()
+                if (hx - bx) * c + (hy - by) * s < back - 0.1:
+                    return False  # held short behind: no room to come across before the thing
+            # the lane's middle line, past the thing by the chair's rear and a little
+            past = on + self.lane_thing_m + p.rear_m + 0.3
+            lx, ly = hx + past * c - beside * s, hy + past * s + beside * c
+            return (yield from self._line(lx, ly, h0, v, (past + back) / v + 20.0, still=True))
+        finally:
+            self._release()
 
     def _back_off(self, yaw: float):
         """back_off_m straight back along heading yaw (the chair placed: _place); MANA looks
@@ -908,7 +1045,14 @@ class GoTo:
             if not (yield from self._turn(head)):
                 raise Blocked(leg.edges[i], self._blocked_words(leg))
         last, at, held = r.now(), self._here(), None
+        # a long hop out of doors (the entrance ramp: 9.9 m) is steered by odometry from one
+        # placement: 3 degrees out there is 0.5 m off at its end. A straight wall along it
+        # (the graph's guide) places the chair again, across the line and in heading, from
+        # the lidar as it passes
+        guide = self.graph.guides.get(leg.edges[i]) if outside and head == yaw else None
         for _ in self._line(b.x, b.y, head, v, 600.0):
+            if guide is not None:
+                self._by_guide(guide, head)
             here = self._here()
             if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
                 at, last = here, r.now()
@@ -930,6 +1074,35 @@ class GoTo:
             self._release()  # out of the stairwell
         if end is not None and last_hop and head == yaw:
             yield from self._turn(end)
+
+    def _by_guide(self, guide: tuple, head: float) -> None:
+        """Place the chair again from the guide wall beside it (its face from (x0, y0) to
+        (x1, y1)), when the lidar sees a straight wall where that one should be: at least 1 m
+        of it in view, within 0.4 m and 0.15 rad of where the placement has it."""
+        p = self.profile
+        (x0, y0), (x1, y1) = guide
+        ux, uy = x1 - x0, y1 - y0
+        n = math.hypot(ux, uy)
+        ux, uy = ux / n, uy / n
+        if ux * math.cos(head) + uy * math.sin(head) < 0.0:
+            x0, y0, ux, uy = x1, y1, -ux, -uy  # along the way the chair goes
+        nx, ny = -uy, ux  # to the left of that way
+        hx, hy, hyaw = self._here()
+        along = (hx - x0) * ux + (hy - y0) * uy
+        across = (hx - x0) * nx + (hy - y0) * ny  # < 0: the wall on the chair's left
+        near, far = p.front_m, 4.0
+        if min(along + far, n) - max(along + near, 0.0) < 1.0:
+            return  # not 1 m of it in the lidar's view beside the chair
+        seen = self.robot.wall_beside(across < 0.0, near, far)
+        if seen is None:
+            return
+        turn, off = seen
+        wall = math.atan2(uy, ux)
+        yaw = wrap(wall - turn)  # the chair's heading, from the wall's direction
+        to = -off  # the chair's place across the wall's line
+        if abs(to - across) > 0.4 or abs(wrap(yaw - hyaw)) > 0.15:
+            return  # not that wall (or the placement is further out than this corrects)
+        self._place(hx + (to - across) * nx, hy + (to - across) * ny, yaw)
 
     def _onto(self, a, yaw: float):
         """Onto the door's line through a, facing along it. Only what the chair is off across
@@ -1056,9 +1229,18 @@ class GoTo:
         p = self.profile
         yaw, door = stop.yaw, c["door_m"]
         half = p.half_width_m + 0.08  # the chair's own lane through the doorway
-        # the look through the doorway: as far as the cabin's back wall, from where it stands
+        # the look through the doorway: as far as the cabin's back wall, from where it stands,
+        # along the line the chair is driven in on (_line, the stop's) when it comes back onto
+        # it before the doorway with its own lane's margin to the jambs (door_reach); else along
+        # its own line, which then meets a jamb: it waits (Gazebo, 9 Dec: 0.21 m beside the
+        # stop's line, 0.02 rad askew, the east jamb 0.449 m off its line, in the 0.46 m lane)
         depth = c["back_m"] - self._along(stop, yaw) - 0.5
-        opened = yield from self._door_opens(c, level, depth, half, door - self._along(stop, yaw))
+        hx, hy, _ = self._here()
+        beside = (hx - stop.x) * -math.sin(yaw) + (hy - stop.y) * math.cos(yaw)  # left of it
+        reach = door_reach(beside, door - self._along(stop, yaw), p, p.drive_mps)
+        left = -beside if reach + half - p.half_width_m <= c["width_m"] / 2 else 0.0
+        ahead = door - self._along(stop, yaw)
+        opened = yield from self._door_opens(c, level, depth, half, ahead, left)
         if opened is None:
             raise Blocked(name, "The lift did not come, or its doorway is not clear")
         self._note("The lift is here. Going in")
@@ -1173,7 +1355,9 @@ class GoTo:
         hx, hy, _ = self._here()
         return (hx - stop.x) * math.cos(yaw) + (hy - stop.y) * math.sin(yaw)
 
-    def _door_opens(self, c: dict, level: int, depth: float, half: float, door: float):
+    def _door_opens(
+        self, c: dict, level: int, depth: float, half: float, door: float, left: float = 0.0
+    ):
         """Call the lift and wait for its door, `door` m ahead, to open with the way through
         clear as far as depth. The time the door opened, or None (not in lift_wait_s). The door
         must first be seen shut, since one found open may shut at any moment (no door sensors),
@@ -1184,7 +1368,7 @@ class GoTo:
         r.lift_call(c, level)
         seen_shut, opened = False, None
         while r.now() - t0 < self.lift_wait_s:
-            clear = r.way_clear(depth, half)
+            clear = r.way_clear(depth, half, left)
             # past the door's plane, as wide as the cabin behind it (or the corridor)
             is_open = r.sees_past(door + 0.4, c["width_m"] / 2 + 0.3)
             is_open = clear if is_open is None else is_open
@@ -1222,6 +1406,43 @@ class GoTo:
         return (yield from self._turn(yaw))
 
     # ---- the stairs
+    def _off_the_top(self, node):
+        """The first drive after a climb. The gate may leave the chair facing the top edge of
+        the flight it came up (Gazebo, 9 Dec: out at (2.14, 12.81), the point 0.8 m behind; the
+        turn round towards it was held by MANA, rightly, and the trip ended "no way"). Facing
+        that edge, the chair backs straight: to the point's line when it lies behind, and at
+        least until a turn on the spot no longer swings a front corner over the edge
+        (edge_margin_m past their reach from the point it turns about). No turn is asked first;
+        MANA looks behind a backing chair and may stop it short."""
+        (tx, ty), (fx, fy) = self._climbed
+        self._climbed = None
+        p, r = self.profile, self.robot
+        here = self._here() or r.pose()
+        if here is None:
+            return
+        hx, hy, hyaw = here
+        c, s = math.cos(hyaw), math.sin(hyaw)
+        n = math.hypot(tx - fx, ty - fy) or 1.0
+        ux, uy = (tx - fx) / n, (ty - fy) / n  # up the flight, across its top edge
+        facing = -(c * ux + s * uy)  # 1.0: straight back down the flight
+        if facing < 0.5:
+            return  # turned round on the landing already
+        past = (hx + c * p.pivot_m - tx) * ux + (hy + s * p.pivot_m - ty) * uy
+        reach = math.hypot(p.front_m - p.pivot_m, p.half_width_m) + self.edge_margin_m
+        behind = -((node.x - hx) * c + (node.y - hy) * s)
+        # a point on the landing is backed to; one further (through the stairwell's door) is
+        # turned to once the edge is clear
+        to_point = behind if math.hypot(node.x - hx, node.y - hy) <= self.off_top_max_m else 0.0
+        need = min(max((reach - past) / facing, to_point, 0.0), self.off_top_max_m)
+        if need < 0.05:
+            return
+        self._place(*here)
+        to = (hx - need * c, hy - need * s)
+        yield from self._line(
+            *to, hyaw, -p.back_mps, need / p.back_mps + 4.0, self._stood(self.near_s)
+        )
+        r.drive(0.0, 0.0)
+
     def _stairs_yaw(self, leg: Leg) -> float:
         """The heading to arrive with on the landing before a stairs leg."""
         c = self.graph.connectors[leg.connector]
@@ -1254,6 +1475,9 @@ class GoTo:
         yield from self._fix(c)
         r.set_level(self.level, *self._here())
         self._note(f"{self.graph.levels[self.level]['name'].capitalize()}. On wheels again")
+        if up:  # the next drive starts by its top edge (_off_the_top)
+            f = flights[-1]
+            self._climbed = (tuple(f["top"]), tuple(f["foot"]))
 
     def _ask_down(self, leg: Leg):
         """Nothing goes down a flight before the user has said yes. MANA asks again itself

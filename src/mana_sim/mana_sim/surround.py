@@ -75,6 +75,9 @@ class Settings:
     margin_m: float = 0.05  # hold(): how near the footprint may come to something
     horizon_s: float = 0.6  # hold(): how far ahead the command is followed
     step_s: float = 0.1
+    # hold(): the point the robot turns about, this far ahead of its base origin. The SAHARA chair
+    # turns on its wheels about a point 0.22 m ahead (sahara_mounts.yaml turn_centre_m)
+    pivot_m: float = 0.0
 
 
 DEFAULTS = Settings()
@@ -229,6 +232,8 @@ def comes_near(
         else:
             px, py = forward / turn * math.sin(th), forward / turn * (1.0 - math.cos(th))
         c, s = math.cos(th), math.sin(th)
+        # the pivot follows the arc; the base origin swings round it
+        px, py = px + st.pivot_m * (1.0 - c), py - st.pivot_m * s
         dx, dy = xy[:, 0] - px, xy[:, 1] - py
         moved = np.stack([c * dx + s * dy, -s * dx + c * dy], axis=1)  # in the robot's frame then
         then = gap(moved, fp)

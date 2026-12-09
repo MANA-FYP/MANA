@@ -29,6 +29,15 @@ SANPO
   Licence: Creative Commons Attribution 4.0 (CC BY 4.0)
   https://creativecommons.org/licenses/by/4.0/
 
+Mendeley RGB-D stair dataset
+  "RGB-D stair dataset", Beihang University, Mendeley Data. DOI 10.17632/6kffmjt7g2.1
+  https://data.mendeley.com/datasets/6kffmjt7g2/1
+  Derived from Wang et al., "Stair dataset with depth maps", 2023; that upstream licence has not
+  been checked separately.
+  Licence: Creative Commons Attribution 4.0 (CC BY 4.0)
+  https://creativecommons.org/licenses/by/4.0/
+  Training data of the stairs weights rgb_mend_s2.pt. Not redistributed.
+
 COCO 2017
   Lin et al., "Microsoft COCO: Common Objects in Context", ECCV 2014. https://cocodataset.org
   Licence: annotations under CC BY 4.0; each image under the Flickr licence given for it in the

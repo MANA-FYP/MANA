@@ -13,7 +13,7 @@
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from mana_core.decision import PASSING
@@ -195,6 +195,158 @@ def drops(pts: np.ndarray, fp: sr.Footprint) -> np.ndarray:
     out = sr.gap(xy, fp)
     low = pts[:, 2] < -(DROP_M + DROP_SLOPE * out)
     return xy[low & (out <= DROP_REACH_M)]
+
+
+SLIT_M = 0.04  # a hole open no further than this along the way, level floor both sides: crossable
+SLIT_FLOOR_M = 0.01  # level floor: within this of the chair's own ground
+SLIT_FLOOR_NEAR_M = 0.08  # the level floor before and after the hole, within this of its point
+SLIT_AROUND_M = 0.15  # how far round a hole's point the rest of the hole is looked for
+SLIT_BAND_M = 0.05  # across the way, how far beside a hole's point the floor may be
+CELL_M = 0.01
+
+
+FLOOR_KEEP_M = 1.5  # level floor seen lately is kept this near the chair, for slit()
+
+
+def kept_floor(kept: np.ndarray, then: tuple | None, now: tuple | None, pts: np.ndarray):
+    """The level floor seen lately, in the chair's ground frame now, one point per CELL_M cell
+    within FLOOR_KEEP_M: the floor kept at odometry pose then (x, y, yaw), moved to the pose now,
+    with the level floor in pts. Just before a slit straight ahead no camera sees the floor once
+    the front low camera is over it (0.72 to 0.74 m ahead of the middle): it was seen on the
+    way there. Without both poses, only the floor seen now."""
+    xy = pts[np.abs(pts[:, 2]) <= SLIT_FLOOR_M, :2]
+    if then is not None and now is not None and len(kept):
+        (x0, y0, a0), (x1, y1, a1) = then, now
+        c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
+        wx, wy = x0 + c0 * kept[:, 0] - s0 * kept[:, 1], y0 + s0 * kept[:, 0] + c0 * kept[:, 1]
+        dx, dy = wx - x1, wy - y1
+        xy = np.concatenate([xy, np.stack([c1 * dx + s1 * dy, -s1 * dx + c1 * dy], axis=1)])
+    xy = xy[np.hypot(xy[:, 0], xy[:, 1]) <= FLOOR_KEEP_M]
+    k = np.unique((np.floor(xy / CELL_M).astype(np.int64) + 1000) @ np.array([4096, 1]))
+    return (np.stack([k // 4096, k % 4096], axis=1) - 1000 + 0.5) * CELL_M
+
+
+def slit(pts: np.ndarray, origins: np.ndarray, floor: np.ndarray | None = None) -> np.ndarray:
+    """Which ground-frame points (a mask) look down a hole the wheels cross, such as a lift's
+    2 cm running clearance between the landing and the cabin. In Gazebo (9 Dec, g7) the all-round
+    view read that clearance as a drop and the gate held the chair in the lift's doorway.
+
+    Each point lower than DROP_M has its ray from its own camera (origins, one per point) cast
+    back to the floor plane: the ray crosses it where the hole is open. The hole is crossable
+    there when every low point's crossing within SLIT_AROUND_M lies within SLIT_M of it along the
+    way (x), and level floor (SLIT_FLOOR_M) lies both before and after it along the way, within
+    SLIT_FLOOR_NEAR_M, and within SLIT_BAND_M across. A hole longer along the way has points
+    further apart than SLIT_M, so its ends stay drops: a 10 cm gap, a kerb, a stair edge, or a
+    slot along the way. floor: level floor seen before (kept_floor), with the level floor in pts."""
+    keep = np.zeros(len(pts), dtype=bool)
+    low = (pts[:, 2] < -DROP_M) & (origins[:, 2] > 0.0) if len(pts) else keep
+    low &= np.isfinite(pts).all(axis=1) if len(pts) else keep  # a NaN or inf point: no slit
+    if not low.any():
+        return keep
+    p, c = pts[low], origins[low]
+    q = c[:, :2] + (c[:, 2] / (c[:, 2] - p[:, 2]))[:, None] * (p[:, :2] - c[:, :2])
+    level = pts[np.abs(pts[:, 2]) <= SLIT_FLOOR_M, :2]
+    floor = level if floor is None else np.concatenate([level, floor])
+    lo = q.min(axis=0) - SLIT_AROUND_M - 2 * CELL_M
+    shape = np.ceil((q.max(axis=0) + SLIT_AROUND_M + 2 * CELL_M - lo) / CELL_M).astype(int)
+
+    def table(xy: np.ndarray) -> np.ndarray:  # summed-area table of the points per cell
+        ij = np.floor((xy - lo) / CELL_M).astype(int)
+        ij = ij[np.all((ij >= 0) & (ij < shape), axis=1)]
+        g = np.zeros(shape + 1, dtype=int)
+        np.add.at(g, (ij[:, 0] + 1, ij[:, 1] + 1), 1)
+        return g.cumsum(axis=0).cumsum(axis=1)
+
+    def count(t, i0, i1, j0, j1):  # points in cells i0..i1, j0..j1 (inclusive)
+        i0, i1 = np.clip(i0, 0, shape[0] - 1), np.clip(i1, 0, shape[0] - 1)
+        j0, j1 = np.clip(j0, 0, shape[1] - 1), np.clip(j1, 0, shape[1] - 1)
+        return t[i1 + 1, j1 + 1] - t[i0, j1 + 1] - t[i1 + 1, j0] + t[i0, j0]
+
+    holes, ground = table(q), table(floor)
+    i, j = np.floor((q - lo) / CELL_M).astype(int).T
+    n, b, r = (round(v / CELL_M) for v in (SLIT_M, SLIT_BAND_M, SLIT_AROUND_M))
+    before, after = np.full(len(q), n + 1), np.full(len(q), n + 1)
+    for d in range(n, 0, -1):  # the nearest level floor each side along the way, in cells
+        before = np.where(count(ground, i - d, i - d, j - b, j + b) > 0, d, before)
+        after = np.where(count(ground, i + d, i + d, j - b, j + b) > 0, d, after)
+    opening = before + after <= n
+    inside = count(holes, i - before, i + after, j - r, j + r)
+    around = count(holes, i - r, i + r, j - r, j + r)
+    keep[np.flatnonzero(low)] = opening & (around == inside)
+    return keep
+
+
+TURN_HYST_M = 0.03  # a move held goes again only with this much more room than margin_m
+
+
+def still_held(held: float, speed: float, views: list, turning: bool) -> bool:
+    """Whether a move stays held: held is the way (+1, -1, 0 none) the gate held it last, speed
+    the move asked now (a turn, or a forward speed, in the views' frame). That way stays held
+    until every view (points or None when not fresh, footprint, settings) is fresh and the
+    move's arc keeps margin_m plus TURN_HYST_M from what is in it. Gazebo, campus5, 9 Dec (g9):
+    at flight A's top the gate held the turn round on one tick and let it through on the next,
+    with no fresh view to hold it; the chair crept round to 5 cm off the stairwell's wall."""
+    if not speed or math.copysign(1.0, speed) != held:
+        return False
+    fwd, turn = (0.0, speed) if turning else (speed, 0.0)
+    for xy, fp, st in views:
+        wider = replace(st, margin_m=st.margin_m + TURN_HYST_M)
+        if xy is None or sr.comes_near(xy, fp, fwd, turn, wider):
+            return True
+    return False
+
+
+def gate_hold(fwd: float, turn: float, views: list, edge_forward: bool, held: tuple, way: float):
+    """The SAHARA gate's hold of the flight's plan (fwd, turn, in the travel frame): (fwd, turn,
+    why, held). views: [(solid points, footprint, settings), (edges, the wheels' or tracks'
+    footprint, settings)], points None when not fresh, in the travel frame. edge_forward: an
+    edge holds the forward speed too (sahara_flight.Flight.edge_holds_forward). held: (forward
+    way in the chair's frame, turn way) held last; way: -1 while the travel frame is turned round.
+
+    What would touch something or go over an edge is taken out (surround.hold), and a move held
+    one way stays held that way while a view is stale (still_held): the turn, and the forward
+    speed, which a back-off held at a wall otherwise took through the stale ticks (review of
+    #521)."""
+    plan_fwd, plan_turn = fwd, turn
+    why = ""
+    (xy, fp, st), (low, contact, sst) = views
+    if xy is not None:
+        fwd, turn, why = sr.hold(xy, fp, fwd, turn, st)
+    if low is not None:
+        # an edge beside or behind: no move that brings the wheels or the tracks nearer it
+        f2, t2, why2 = sr.hold(low, contact, fwd, turn, sst)
+        if not edge_forward:
+            f2 = fwd
+        if (f2, t2) != (fwd, turn):
+            fwd, turn, why = f2, t2, why or why2.replace("touch something", "go over an edge")
+    held_fwd, held_turn = held
+    ahead = views if edge_forward else views[:1]  # going down a flight: over its edge on purpose
+    if still_held(held_fwd * way, fwd, ahead, turning=False):
+        fwd, why = 0.0, why or sr.HELD_FORWARD
+    elif fwd and math.copysign(1.0, fwd) * way == held_fwd:
+        held_fwd = 0.0
+    if still_held(held_turn, turn, views, turning=True):
+        turn, why = 0.0, why or sr.HELD_TURN
+    elif turn and math.copysign(1.0, turn) == held_turn:
+        held_turn = 0.0
+    if plan_fwd and not fwd and why:
+        held_fwd = math.copysign(1.0, plan_fwd) * way
+    if plan_turn and not turn and why.startswith("turn held"):
+        held_turn = math.copysign(1.0, plan_turn)
+    return fwd, turn, why, (held_fwd, held_turn)
+
+
+def turn_clears(views: list) -> tuple[bool, bool]:
+    """(left, right): whether turning half round that way on the spot keeps the footprint
+    margin_m from what each view (points, footprint, settings) has; False without a view."""
+    out = []
+    for side in (1.0, -1.0):
+        ok = True
+        for xy, fp, st in views:
+            half = replace(st, horizon_s=math.pi, step_s=0.05)
+            ok &= xy is not None and not sr.comes_near(xy, fp, 0.0, side, half)
+        out.append(ok)
+    return out[0], out[1]
 
 
 CONFIRM_M = 1.0  # a 3D report this near the detector's distance is the same thing

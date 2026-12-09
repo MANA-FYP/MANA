@@ -23,17 +23,40 @@ def to_base(ranges, angle_min: float, angle_step: float, range_max: float, mount
     return a, pts
 
 
-def way_clear(bearings, points, depth_m: float, half_width_m: float, front_m: float = 0.0):
+def way_clear(
+    bearings, points, depth_m: float, half_width_m: float, front_m: float = 0.0, left_m: float = 0.0
+):
     """True: nothing between the chair's front end (front_m ahead of base_link) and depth_m,
-    within half_width_m of its line. None: the lidar does not look that way (fewer than three
-    rays in the lane's far end), so nothing can be said."""
-    span = math.atan2(half_width_m, depth_m)
-    looking = np.abs(np.arctan2(np.sin(bearings), np.cos(bearings))) < span
+    within half_width_m of the line left_m to the left of its own (parallel to it). None: the
+    lidar does not look that way (fewer than three rays in the lane's far end), so nothing can
+    be said."""
+    b = np.arctan2(np.sin(bearings), np.cos(bearings))
+    lo, hi = math.atan2(left_m - half_width_m, depth_m), math.atan2(left_m + half_width_m, depth_m)
+    looking = (b > lo) & (b < hi)
     if int(looking.sum()) < 3:
         return None
     x, y = points[:, 0], points[:, 1]
-    inside = (x > front_m) & (x < depth_m) & (np.abs(y) < half_width_m)
+    inside = (x > front_m) & (x < depth_m) & (np.abs(y - left_m) < half_width_m)
     return not bool(np.any(inside))
+
+
+def wall_beside(
+    points, left: bool, near_m: float, far_m: float, out_m: float = 1.6, rms_m: float = 0.03
+):
+    """The straight wall beside the chair, on its left (or right), between near_m and far_m
+    ahead of base_link and within out_m of its line: (its direction from the chair's heading,
+    rad, left positive; how far its face is from the chair's line, m, left positive). None:
+    fewer than 20 points, less than 1 m of it, or not one straight line (a planter, a person)."""
+    pts = points[np.isfinite(points).all(axis=1)]
+    s = 1.0 if left else -1.0
+    x, y = pts[:, 0], pts[:, 1]
+    pts = pts[(x > near_m) & (x < far_m) & (s * y > 0.3) & (s * y < out_m)]
+    if len(pts) < 20 or np.ptp(pts[:, 0]) < 1.0:
+        return None
+    a, b = np.polyfit(pts[:, 0], pts[:, 1], 1)
+    if float(np.sqrt(np.mean((pts[:, 1] - (a * pts[:, 0] + b)) ** 2))) > rms_m:
+        return None
+    return math.atan(a), b / math.sqrt(1.0 + a * a)
 
 
 def sees_past(points, depth_m: float, half_width_m: float, least: int = 5) -> bool:

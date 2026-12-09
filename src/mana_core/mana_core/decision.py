@@ -221,6 +221,7 @@ def _reach(r: "GroundReport") -> float:
 
 
 EDGE_CLEAR_M = 1.0  # a held edge stop lets go when the ground is measured this far past the edge
+EDGE_SPOT_M = 0.1  # or, a drop: two sensors read level ground there (DecisionCore._level_at)
 # the stop branches that hold (#97)
 STOPS = ("drop", "obstacle", "lone step", "stairs down", "turn round")
 # an obstacle's approach is its trend over this long (at least 3 reports spanning 0.4 s); a jump
@@ -741,6 +742,8 @@ class DecisionCore:
         self.tilted = False  # motion known and not level: on tracks, a flight
         self._latch: dict[str, set] = {}  # held stop: the sensors that saw its hazard
         self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
+        # held stop: which sensor's report put its edge there, and travelled_m then (_level_at)
+        self._edge_by: dict[str, tuple[Source, float]] = {}
         # where the ground the 3D camera last measured ends, from the device's own point (_blind,
         # D20): in travelled_m (NaN: none measured); by odometry, the pose then and how far ahead
         # of the camera (None: no odometry then); the odometry's gaps then (CloseApproach); and
@@ -1045,7 +1048,10 @@ class DecisionCore:
         if self._newer(self.motion, report):
             self.motion = report
             if self.proprio is not None:
-                self.proprio.add(report, self._own_mps())
+                # the floor's level only from the speed measured: a chair standing still with the
+                # joystick let go is still allowed its speed (#520)
+                measured = self.close.speed_mps(report.stamp)
+                self.proprio.add(report, self._own_mps(), measured_mps=measured)
 
     def on_position(self, report: PositionReport) -> None:
         self._keep(self.positions, report.source, report)
@@ -1144,6 +1150,7 @@ class DecisionCore:
             self._seen_at.clear()
             self._latch.clear()
             self._edge.clear()
+            self._edge_by.clear()
             self.down_seen_at, self.asked_at, self.down_ok = -math.inf, -math.inf, False
             self.down_really_at, self.down_went = -math.inf, False
             self.down_riser_at = -math.inf
@@ -1736,15 +1743,17 @@ class DecisionCore:
             return  # is ahead: no edge is held for it
         if seen:
             near = [
-                r.distance_m
+                (r.distance_m, r.source)
                 for r in self._grounds()
                 if r.ground in kinds and math.isfinite(r.distance_m)
             ]
             if near:
-                self._edge[name] = self.travelled_m + min(near)
+                d, source = min(near, key=lambda x: x[0])
+                self._edge[name] = self.travelled_m + d
+                self._edge_by[name] = (source, self.travelled_m)
         elif name in self._edge:
             past = self._edge[name] + EDGE_CLEAR_M
-            if (
+            if (name == "drop" and self._level_at(name)) or (
                 (name == "stairs down" and self.down_ok)
                 or (name == "lone step" and self._may_cross_a_step())
                 or (  # the 3D camera's own stairs down: the classifier never vouches for a drop
@@ -1765,6 +1774,37 @@ class DecisionCore:
                 )
             ):
                 del self._edge[name]
+                self._edge_by.pop(name, None)
+
+    def _level_at(self, name: str) -> bool:
+        """A held drop's edge is level ground after all, by two sensors of their own (#525): the
+        cliff line and the 3D camera, both with fresh, trusted reports now, and each reading the
+        ground at the edge's place:
+        - the cliff line reads FLAT, the edge came from its own reading (it looks at one spot,
+          the edge's), and the device has moved no more than EDGE_SPOT_M since;
+        - the 3D camera reads FLAT or STAIRS_UP, with level ground measured (_reach) EDGE_SPOT_M
+          past the edge.
+        The camera alone cannot say this (close to the device its near ground is out of view),
+        and neither can the camera's classifier, which gives no place. In Gazebo (9 Dec, #518's
+        candidate B) the cliff line, leaning with the chassis while its arms came up, read a drop
+        0.37 m ahead for 3 s; on its wheels it read flat floor, and the 3D camera the flight up
+        1.1 m on: the drop held for good, since no ground past a flight up is ever measured 1 m
+        past the edge."""
+        by = self._edge_by.get(name)
+        if by is None or by[0] != Source.CLIFF:
+            return False
+        if abs(self.travelled_m - by[1]) > EDGE_SPOT_M:
+            return False
+        at = self._edge[name] - self.travelled_m  # the edge, from the front now
+        cliff, depth = self.ground.get(Source.CLIFF), self.ground.get(Source.DEPTH_CAMERA)
+        cliff_level = cliff is not None and self._ok(cliff) and cliff.ground == Ground.FLAT
+        depth_level = (
+            depth is not None
+            and self._ok(depth)
+            and depth.ground in (Ground.FLAT, Ground.STAIRS_UP)
+            and _reach(depth) >= at + EDGE_SPOT_M  # NaN never is
+        )
+        return cliff_level and depth_level
 
     def _held(self, name: str) -> bool:
         """The hazard of a stop branch was seen within hold_s: one reading over a limit, or one

@@ -551,11 +551,12 @@ class GoToNode(Node, Robot):
             m.ranges, m.angle_min, m.angle_increment, m.range_max, self._mount
         )
 
-    def way_clear(self, depth_m: float, half_width_m: float):
+    def way_clear(self, depth_m: float, half_width_m: float, left_m: float = 0.0):
         scan = self._points()
         if scan is None or abs(self.pitch()) > 0.1:  # a tilted lidar reads the floor
             return None
-        return scan_checks.way_clear(*scan, depth_m, half_width_m, self.go.profile.front_m)
+        front = self.go.profile.front_m
+        return scan_checks.way_clear(*scan, depth_m, half_width_m, front, left_m)
 
     def sees_past(self, depth_m: float, half_width_m: float):
         scan = self._points()
@@ -568,6 +569,12 @@ class GoToNode(Node, Robot):
         if scan is None or abs(self.pitch()) > 0.1:
             return None
         return scan_checks.door_ahead(scan[1], near_m, far_m)
+
+    def wall_beside(self, left: bool, near_m: float, far_m: float):
+        scan = self._points()
+        if scan is None or abs(self.pitch()) > 0.1:  # a 1:12 ramp is 0.083 rad
+            return None
+        return scan_checks.wall_beside(scan[1], left, near_m, far_m)
 
     def wall_turn(self, near_m: float, far_m: float, half_width_m: float):
         scan = self._points()
