@@ -22,8 +22,9 @@ with, for the SAHARA chair:
   the SAHARA node);
 - the object detector's reports pass while the chair goes forwards, when a 3D sensor bears them
   out (sahara_view.detector_passes);
-- behind in stair mode atop a flight, the backrest's 3D camera and levelled lidar to the core as
-  STAIR_REAR (sahara_flight.stair_rear_on, sahara_view.stair_rear_pick);
+- behind in stair mode on a flight, the backrest's levelled lidar, and atop it its 3D camera too,
+  to the core as STAIR_REAR (sahara_flight.stair_rear_on, stair_camera_on,
+  sahara_view.stair_rear_pick);
 - no turning on the tracks while the chassis is pitched (on a flight).
 
 Topics, beyond robot_gate_node's (remapped in launch/sahara_campus.launch.py):
@@ -230,13 +231,10 @@ class SaharaGate(RobotGate):
     # ---- behind in Stair mode, atop a flight
 
     def stair_rear_on(self) -> bool:
-        """The Stair-mode rear sensors count: backing up a flight (once on it) or on its top
-        landing, the arms all down. They look at the floor or the sky in any other posture."""
-        st = self.flight.st
-        pitched = abs(self.pitch - st.flat_pitch_rad) > st.flight_rad
-        return fl.stair_rear_on(
-            self.flight.phase, self.flight.on_flight, self.reversed, self.arm, pitched
-        )
+        """The Stair-mode rear sensors count: backing up a flight (once the tracks are all on it)
+        or on its top landing, the arms all down. They look at the floor, the sky or, at the foot,
+        into the steps in any other posture."""
+        return fl.stair_rear_on(self.flight.phase, self.flight.on_steps, self.reversed, self.arm)
 
     def stair_rear_report(self, name: str, m: ObstacleReport) -> None:
         """A Stair-mode rear sensor's obstacle, to the core as one behind from their own source
@@ -280,7 +278,11 @@ class SaharaGate(RobotGate):
         self.stair_rear_report("lidar", r)
 
     def on_stair_camera(self, m: ObstacleReport) -> None:
-        if not self.stair_rear_on() or not math.isfinite(m.distance_m):
+        f, stair = self.flight, self.status.upper().startswith("STAIR")
+        pitched = f.pitched(self.pitch, stair)
+        if not fl.stair_camera_on(f.phase, f.on_steps, self.reversed, self.arm, pitched):
+            return
+        if not math.isfinite(m.distance_m):
             return
         self.get_logger().info(
             f"stair rear camera: {m.label or 'obstacle'} {m.distance_m:.2f} m at "
