@@ -208,7 +208,12 @@ def table(runs: list[dict]) -> str:
              "min margin deg | tip slow/stop samples | mishap |", "|" + "---|" * 11]  # fmt: skip
     for r in runs:
         s, st = r["slip"], r.get("stop", {})
-        d = f"{st['dist_m']:.2f}" if st.get("stopped") else ("-" if not st else "no stop")
+        if not st:
+            d = "-"
+        elif st["stopped"]:
+            d = f"{st['dist_m']:.2f} (said in {st['said_s']:.2f} s)"
+        else:
+            d = f"no stop: {st['why']}"
         mm = "-" if r["min_margin_deg"] is None else f"{r['min_margin_deg']:.1f}"
         lines.append(
             f"| {r['case']} | {r['payload_kg']:g} | {r.get('run', '')} | {r['outcome']} | "
@@ -334,13 +339,13 @@ def run_case(case: str, out: Path, speed: float, ros_args: list[str]) -> int:
                     return self.finish(
                         "tip_stop", f"core stopped for tipping at y {y:.2f}, t {self.tip_at:.0f}"
                     )
-            elif self.stopped_at is not None:
-                self.cmd.publish(Twist())
-                if now - self.stopped_at > 12.0:
-                    return self.finish("stopped", f"STOP said at y {y_stop}")
+            elif self.stopped_at is not None and now - self.stopped_at > 12.0:
+                return self.finish("stopped", f"STOP said at y {y_stop}")
+            elif self.stopped_at is None and math.dist((x, y), goal) < 0.4:
+                return self.finish("reached", f"at {now - self.t0:.0f} s")
             else:
-                if math.dist((x, y), goal) < 0.4:
-                    return self.finish("reached", f"at {now - self.t0:.0f} s")
+                # after the STOP the run still asks to drive on: only the core can stop the chair,
+                # so a brake run measures MANA's stop, not the run letting go of the controls
                 fwd, turn = steer((x, y, yaw), goal, top_speed=speed)
                 self.cmd.publish(Twist(linear=Vector3(x=fwd), angular=Vector3(z=turn)))
             bad = abs(roll) > TIPPED_ROLL or abs(pitch) > TIPPED_PITCH
