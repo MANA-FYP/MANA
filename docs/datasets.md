@@ -19,6 +19,7 @@ A dataset that is already on disk is skipped, and a stopped download picks up wh
 | [Speech Commands v2](#speech-commands-v2) | BC-ResNet-8 command words (#46) | CC BY 4.0 | 2.4 GB, 105,829 clips | Automatic |
 | [UrbanSound8K](#urbansound8k) | EfficientAT-mn10 siren and horn detection (#47) | CC BY-NC 4.0 (non-commercial) | 6.0 GB, 8,732 clips | Automatic |
 | [Office Localization](#office-localization-wi-fi-csi) | Wi-Fi sensing: people and their zone from ESP32 CSI (#194) | CC BY 4.0 | About 950 MB, 11 sessions | `tools/wifi_csi.py --fetch` |
+| [Mendeley RGB-D stairs](#mendeley-rgb-d-stairs) | Extra training frames for the stairs segmenter, `rgb_mend_s1.pt` (#296), the stairs weights of the chair's cameras | CC BY 4.0 (Mendeley Data); the upstream paper's licence not checked | About 2,900 frames (48 blocks of 60) | `tools/prep_mendeley_stairs.py` |
 
 EfficientAT-mn10 starts from the authors' weights, which are already trained on AudioSet, so we do not download AudioSet. We only test on UrbanSound8K: both models are used as they come, with no fine-tuning (#183), and its licence (CC BY-NC 4.0) keeps it to non-commercial use.
 
@@ -75,6 +76,13 @@ EfficientAT-mn10 starts from the authors' weights, which are already trained on 
   Only a third of SANPO's sessions have masks at all. Training is not short of stairs: 45 walks and 700 frames, ten times the default subset, and `--only datasets/sanpo-masks/sessions_with_stairs.txt` fetches exactly those walks. **The authors' test split holds only 6 walks with stairs.** A frame-level recall over 65 frames looks firmer than it is, because neighbouring frames of one walk are near copies; the honest unit is the walk, and six walks cannot show 0.85 with confidence. We keep the authors' test split (moving training walks into it would break the comparison with their figures) and report stairs recall both per frame and per walk, with the number of walks. A firmer stairs figure needs stairs from outside SANPO: our own phone recordings (#89) and the iPhone stairs frames used in #131.
 
 - **Split:** the authors' own lists, `splits/train_session_ids.txt` (560 sessions) and `splits/test_session_ids.txt` (141 sessions), so a test walk is never seen in training. We take sessions spread evenly over each list (every 14th of the 560, every 14th of the 141), so every member gets the same ones, and hold out 10 % of the training sessions (by session) for validation.
+
+## Mendeley RGB-D stairs
+
+- **Source:** "RGB-D stair dataset", Beihang University, Mendeley Data, DOI [10.17632/6kffmjt7g2.1](https://data.mendeley.com/datasets/6kffmjt7g2/1). It derives from Wang et al., *Stair dataset with depth maps*, 2023.
+- **Licence:** CC BY 4.0 on Mendeley Data; we credit the dataset and its authors here and in the weights' notes (`src/mana_sim/docs/sahara_mana.md`, "Stairs weights"). The licence of the upstream data of Wang et al. has not been checked separately: check it before any release of weights trained on it.
+- **What we use:** the train and val folders' colour images and their stair masks (riser and tread merged into one stairs class), converted by `tools/prep_mendeley_stairs.py` to SANPO's layout under `train/` only. The test folder has no masks and is not used. The frames are close-ups of stairs; they are only ever training data (`train_stair_seg.py --extra-root`), never scored.
+- **Trained on it:** `rgb_mend_s1.pt` (#296, SANPO + Mendeley, colour only), the game's and the scenario suite's stairs weights.
 
 ## COCO
 

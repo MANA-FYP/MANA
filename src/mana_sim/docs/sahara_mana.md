@@ -35,11 +35,28 @@ ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=room_305 with
 | `shadow` | `false` | with `with_mana:=false`: MANA still runs, its gate writing to `/mana_shadow/sahara/cmd_vel` and `/mana_shadow/sahara/mode`, not followed |
 | `headless` | `true` | Gazebo server only |
 | `traffic` | `true` | campus5: the moving cars and cyclist |
-| `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself |
+| `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself. Use `rgb_mend_s1.pt` (below, "Stairs weights") |
 | `torch_path` | | a folder of Python packages with torch, for the classifiers only |
 | `mounts` | | where the sensors sit; empty: `config/sahara_mounts.yaml` |
 | `detector_weights` | | object detector (YOLO) on the front camera, reports on `/mana_detector/obstacle`; the gate passes them on to `/obstacle` (below) |
 | `glass_weights` | | glass segmentation weights for the detector (glass doors and walls) |
+
+
+## Stairs weights
+
+`stairs_weights:=` takes one file for both cameras' classifiers. Use `rgb_mend_s1.pt`:
+
+| | |
+|---|---|
+| File | `rgb_mend_s1.pt`, 13,085,785 bytes, sha256 `9f40ac527e5c6e91166472614d50b035add0b1f4670e35a9e2558258529f6b0f` (on the lab PC: `~/stairs_rgbd/runs/`) |
+| Model | LR-ASPP on a MobileNetV3-Large backbone (torchvision, BSD-3; the backbone starts from ImageNet weights), one stairs logit per pixel; `StairSegModel` loads it from its `net.*` keys, no other parameter. Needs torchvision beside torch in `torch_path` |
+| Trained by | `tools/train_stair_seg.py --arch pretrained --augment --val-walks --epochs 20 --cap 3000 --seed 1`, with `--extra-root` Mendeley's stairs (#296, the `rgb_mend` arm, seed 1 of 3) |
+| Data | SANPO's training walks (Google Research, CC BY 4.0) and Mendeley's RGB-D stair dataset (Beihang University, DOI 10.17632/6kffmjt7g2.1, CC BY 4.0; it derives from Wang et al. 2023, whose own licence is to be checked before any release, `tools/prep_mendeley_stairs.py`). Colour only: the depth channel is not used. No Gazebo frames |
+| SANPO test walks | stair pixels: precision 0.944, recall 0.434, IoU 0.423 (1,324 frames, half with stairs) |
+
+The older `stairs_plain.pt` (a small U-Net on SANPO alone) reads flight B of the campus stairwell
+as level ground from the half landing, so there MANA has the 3D camera alone and stops for a step
+instead of turning the chair round (docs/results.md, "Flight B from the half landing").
 
 ## Topics
 
