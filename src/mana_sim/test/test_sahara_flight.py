@@ -328,3 +328,15 @@ def test_the_core_s_question_to_turn_round_turns_the_chair_round():
         Chair().step(driver=(0.0, 0.0), request=(fl.WHEELS, True, fl.TURN_REASONS[0])).phase
         == fl.DRIVE
     )
+
+
+def test_a_turn_round_that_makes_no_headway_goes_the_other_way():
+    # the host holds the turn (stairs down came into view), which the gate's view does not see
+    f = fl.Flight()
+    t, sides = 0.0, []
+    ask = (fl.WHEELS, True, fl.TURN_REASONS[0])
+    for _ in range(80):
+        p = f.step(fl.Sensed(t, (0.3, 0.0), ask, "DRIVE", 0.0, 0.3, (0.0, 0.0), 0.0))
+        sides.append(math.copysign(1.0, p.turn) if p.turn else 0.0)
+        t += 0.1
+    assert f.phase == fl.TURN and 1.0 in sides and -1.0 in sides

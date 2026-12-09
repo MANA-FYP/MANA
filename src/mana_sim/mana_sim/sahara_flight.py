@@ -136,6 +136,7 @@ class Flight:
         self.target = 0.0  # yaw to turn to
         self.side = 1.0  # the way round (left positive)
         self.held_since: float | None = None
+        self.turn_at: tuple[float, float] | None = None
         self.start_xy = (0.0, 0.0)
         self.slow_since: float | None = None
         self.on_flight = False
@@ -152,6 +153,7 @@ class Flight:
     def _go(self, phase: str, s: Sensed) -> None:
         self.phase, self.since = phase, s.now
         self.held_since = self.slow_since = self.still_since = None
+        self.turn_at = None  # (time, yaw) when the turn last made headway
         self.flips, self.backoff_until, self.backoffs = 0, -math.inf, 0
         self.other_since = None
         self.start_xy = s.xy
@@ -179,6 +181,14 @@ class Flight:
         err = _wrap(self.target - s.yaw)
         if abs(err) <= self.st.yaw_tol_rad:
             return True, 0.0
+        # not turning at all though asked to (a hold the gate does not see: the host keeps a
+        # chair from turning at stairs down, which this turn brought into view on a landing with
+        # the up and down flights side by side, Gazebo campus5, 9 Dec): the other way round
+        if self.turn_at is None or abs(_wrap(s.yaw - self.turn_at[1])) > 0.03:
+            self.turn_at = (s.now, s.yaw)
+        elif s.now - self.turn_at[0] >= self.st.held_s * 2:
+            self.side, self.turn_at = -self.side, (s.now, s.yaw)
+            self.flips += 1
         if s.held:
             self.held_since = s.now if self.held_since is None else self.held_since
             if s.now - self.held_since >= self.st.held_s:
