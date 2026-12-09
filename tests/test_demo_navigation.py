@@ -65,6 +65,18 @@ def test_steps_count_again_at_once_when_the_phone_page_is_reloaded():
     assert abs(len(again) - 18) <= 1
 
 
+def test_a_reading_that_is_not_a_number_is_skipped_and_steps_go_on():
+    """JSON lets NaN and Infinity through. One such reading made the followed gravity NaN, and
+    no step was counted again for the session (#492)."""
+    counter = StepCounter()
+    count(walk(10.0), counter)
+    assert counter.add(10.0, float("nan"), 0.0, G) is None
+    assert counter.add(10.01, 0.0, float("inf"), G) is None
+    assert math.isfinite(counter.gravity)
+    again = count(walk(20.0, seed=3, t0=10.0 + 1 / RATE), counter)
+    assert abs(len(again) - 36) <= 1
+
+
 def test_step_length_is_longer_for_a_stronger_swing_and_stays_in_bounds():
     soft = count(walk(10.0, swing=2.4))
     hard = count(walk(10.0, swing=6.0))
