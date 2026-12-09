@@ -203,3 +203,12 @@ def test_a_clock_going_back_does_not_stop_a_lift_being_seen():
         est.update(1000.0 + i, P0)
     assert _lift_ride(est, 0.0) >= _lift_ride(FloorEstimator(), 0.0) > 10
     assert len(est._hist) < 20
+
+
+def test_a_reading_stamped_a_little_early_keeps_the_history():
+    """Clearing it all made the rate a 0.5 s one, noisy enough to look like a lift."""
+    est = FloorEstimator()
+    for i in range(30):
+        est.update(100.0 + 0.5 * i, P0)
+    est.update(114.4, P0)
+    assert len(est._hist) > 5
