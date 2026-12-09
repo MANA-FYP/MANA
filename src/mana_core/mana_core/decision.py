@@ -1660,6 +1660,9 @@ class DecisionCore:
             and (
                 r.label in PASSING
                 or r.distance_m > self.obstacle_stop_m() + self.limits.release_m  # NaN never is
+                # behind with the ring (D21): the view reports the face the 3D camera and the ring
+                # agree on: the wall the chair backs up to, not something under the camera
+                or (self.close.pair == Source.ULTRASONIC and bool(self._surround_static()))
             )
         ):
             del self._latch["obstacle"]
@@ -2642,10 +2645,14 @@ class CloseApproach:
         ):
             return False
         across = (front_m + self.mount.sensor_m(Source.SURROUND)) * math.tan(r.bearing_rad)
-        return (
-            abs(odo + front_m - self.watch[0]) <= AGREE_M  # False for NaN
-            and abs(across - self.agreed[2]) <= AGREE_SIDE_M
-        )
+        if self.pair == Source.ULTRASONIC:
+            # behind with the ring (D21): its point on the face anywhere in the ring's cones, as
+            # the 3D camera's is held to; the face is wide, and the view's nearest point on it
+            # wandered with the bearing (Gazebo, the east wall, 9 Dec)
+            side_ok = abs(across) <= front_m * math.tan(RING_SPAN_RAD)
+        else:
+            side_ok = abs(across - self.agreed[2]) <= AGREE_SIDE_M
+        return abs(odo + front_m - self.watch[0]) <= AGREE_M and side_ok  # False for NaN
 
     def front_m(self, now: float) -> float:
         """How far the static face is from the front now, by odometry: inf when there is none."""

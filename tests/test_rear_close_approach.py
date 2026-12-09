@@ -54,7 +54,8 @@ def yaml_value(name: str) -> float:
 def mounts() -> tuple[Mount, Mount]:
     values = sahara.core_mount(CONFIG)
     speeds = {k: yaml_value(k) for k in ("top_mps", "reaction_s", "decel_mps2", "switch_s")}
-    common = dict(**speeds, ground_sensors=2, depth_required=True)
+    # sahara_mana.yaml: surround, an obstacle stop holds until the all-round view sees it clear
+    common = dict(**speeds, ground_sensors=2, depth_required=True, surround=True)
     front = Mount(**{k: v for k, v in values.items() if "." not in k}, **common)
     rear = replace(
         front,
@@ -146,6 +147,13 @@ def back_up(
                 lab, bearing = near if near and here < 1.2 else (label, 0.0)
                 f = 0.52 if face_dips and k % face_dips == 0 else face
                 who.on_obstacle(depth_report(t, here, lab, f, bearing), behind=True)
+            # the gate's all-round view: the nearest point, from the back on wheels, 0.04 m
+            # nearer than the 3D camera; on the east wall its bearing read 0.23 to 0.27 rad
+            # (Gazebo, 9 Dec), and a face it must match there was held to 0.3 m across
+            bearing = 0.27 if half_wide > 1.0 else 0.0
+            who.on_obstacle(
+                ObstacleReport(t, 0.9, Source.SURROUND, here - 0.04, "", 0.0, bearing), behind=True
+            )
             if ring:
                 missed = ring_miss and k % ring_miss == 0
                 who.on_obstacle(
