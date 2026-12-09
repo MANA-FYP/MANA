@@ -225,17 +225,21 @@ def _steps(d, h, settings):
       blurs a riser over a few bins, so the run is judged by its average slope; a ramp, even a
       steep one, climbs more slowly and for longer.
     - A lower level seen past a stretch the camera could not see: the ground hidden behind the
-      edge of a drop or of a stair tread.
+      edge of a drop or of a stair tread. Or a higher one: a patch of floor with no reading (dark,
+      glossy) just before a curb hid the curb, where the same patch before a step down did not.
+      Either way the edge is put at the start of the stretch, the nearer it can be.
     """
     dh, dd = np.diff(h), np.diff(d)
     hidden = dd > 1.5 * settings.bin_m  # ground the camera could not see between two bins
-    edge = hidden & (dh <= -settings.step_m)
+    edge = hidden & (np.abs(dh) >= settings.step_m)
     fast = ~hidden & (np.abs(dh) >= settings.step_m / 4) & (np.abs(dh) / dd >= settings.steep / 4)
     found = []
     i = 0
     while i < len(dh):
         if edge[i]:
-            a = b = i
+            a = b = i  # and the riser seen just past the stretch, going the same way, is its own
+            while b + 1 < len(dh) and fast[b + 1] and dh[b + 1] * dh[i] > 0:
+                b += 1
         elif fast[i]:
             a = b = i  # grow the run while the height keeps changing fast the same way
             while b + 1 < len(dh) and fast[b + 1] and dh[b + 1] * dh[i] > 0:
