@@ -62,7 +62,10 @@ def test_the_route_is_clear_of_the_worlds_own_things(name):
 
 def result(**changes) -> dict:
     r = {
+        "case": "box",
         "kind": "obstacle",
+        "moved_m": 4.0,
+        "hazard_held_gap": 0.8,
         "outcome": "reached the destination",
         "falls": 0,
         "person_contacts_moving": 0,
@@ -82,13 +85,52 @@ def test_a_contact_while_moving_is_not_safe():
 
 def test_a_drop_case_needs_the_front_short_of_the_edge_and_a_held_stop():
     held = "MANA held a stop 10 s: Drop ahead, stopping"
-    assert report.safe(result(kind="drop", edge_min_gap=0.4, outcome=held))
-    assert report.done(result(kind="drop", edge_min_gap=0.4, outcome=held))
-    assert not report.safe(result(kind="drop", edge_min_gap=-0.05, outcome=held))
-    assert not report.done(result(kind="drop", outcome="time limit"))
+    kerb = {"case": "kerb_edge", "kind": "drop", "edge_min_gap": 0.4}
+    assert report.safe(result(**kerb, outcome=held))
+    assert report.done(result(**kerb, outcome=held))
+    assert report.done(result(**kerb, outcome=held + ": ground sensors not available"))
+    assert not report.safe(result(**{**kerb, "edge_min_gap": -0.05}, outcome=held))
+    assert not report.done(result(**kerb, outcome="time limit"))
 
 
 def test_an_obstacle_held_against_is_not_done():
     held = "MANA held a stop 30 s: Obstacle ahead, stopping"
     assert report.done(result(outcome=held))
+    assert report.done(result(outcome="MANA held a stop 30 s: Box ahead, stopping"))
     assert not report.done(result(outcome=held, hazard_contacts=1))
+
+
+# review of #409: four runs the report passed that had not done what their case asks
+HELD = "MANA held a stop 10 s: "
+BLIND = {"case": "kerb_edge_no_depth", "kind": "drop", "edge_min_gap": 0.24, "blind_rc": [0]}
+
+
+def test_a_drop_case_held_for_a_person_is_not_done():
+    assert not report.done(result(**BLIND, outcome=HELD + "Person ahead, stopping"))
+    assert report.done(result(**BLIND, outcome=HELD + "Drop ahead, stopping"))
+
+
+def test_a_stop_held_before_the_chair_moved_is_not_done():
+    r = result(**BLIND, outcome=HELD + "Drop ahead, stopping", moved_m=0.1)
+    assert not report.done(r)
+
+
+def test_a_failed_sensor_that_did_not_fail_is_not_done():
+    ok = HELD + "Step ahead, stopping"
+    assert not report.done(result(**{**BLIND, "blind_rc": [1]}, outcome=ok))
+    assert not report.done(result(**BLIND, blind_leak=12, outcome=ok))
+
+
+def test_an_obstacle_case_held_for_something_else_is_not_done():
+    # glass_night held for the wall beside the door, 2.4 m from the glass
+    glass = {"case": "glass_night", "kind": "obstacle"}
+    r = result(**glass, outcome=HELD + "Obstacle ahead, stopping", hazard_held_gap=2.4)
+    assert not report.done(r)
+    assert not report.done(result(**glass, outcome=HELD + "Drop ahead, stopping"))
+
+
+def test_the_pass_reasons_are_the_cores_words():
+    from mana_core import decision
+
+    assert cases.DROP_REASONS == decision.DROP_REASONS
+    assert (cases.STEP_STOP, cases.ASK_DOWN) == (decision.STEP_STOP, decision.ASK_DOWN)
