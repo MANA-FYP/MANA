@@ -147,6 +147,9 @@ class Sensed:
     down_ahead: bool = True
     # how far that edge is from the chair's middle (the 3D camera's reading), NaN when not known
     edge_ahead_m: float = math.nan
+    # (left, right): turning half round that way keeps clear of what the all-round view has
+    # (sahara_view.turn_clears); None when not known
+    clears: tuple[bool, bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +201,11 @@ class Flight:
                 # on a landing with the stairs down beside the flight up (campus5, 9 Dec): turned
                 # towards them, the chair faced their edge, where it may not turn, and stood
                 self.side = -s.edge_side
+            if s.clears is not None and s.clears[0] != s.clears[1]:
+                # only one way round keeps clear of a wall (campus5, 9 Dec, g9: at flight A's
+                # top, 8 cm west of its middle, the turn to the right swept a corner to 5 cm off
+                # the stairwell's wall and was held there; the left kept 9 cm)
+                self.side = 1.0 if s.clears[0] else -1.0
         if phase in (CLIMB, DESCEND):
             self.on_flight, self.flat_xy, self.on_steps = False, None, False
 

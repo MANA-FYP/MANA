@@ -12,11 +12,13 @@ from mana_sim.floor_graph import FloorGraph
 from mana_sim.go_to import (
     ASK_DOWN,
     TICK_S,
+    Blocked,
     Failed,
     GoTo,
     Mana,
     Profile,
     Robot,
+    door_reach,
     post_allowed,
     wrap,
 )
@@ -114,6 +116,13 @@ class Sim(Robot):
         # (1.47 m, 0.94 m at the lowest user speed); not while it backs (it looks behind then).
         # Nav2's controller keeps the nose on a box near its line and never gets round it
         self.narrow, self.rear_blocked = False, False
+        # the gate turns the chair round on the floor's landing after the last flight up; False:
+        # it does not (Gazebo, 9 Dec: "no room to turn round here", out facing the top edge)
+        self.face_on_landing = True
+        # (x0, x1, y): the top edge of the flight the chair came up. The gate holds a turn while
+        # a corner of the chair would swing over it; a turn asked there, and a Nav2 goal given
+        # there facing away from it (its controller swings forwards), are counted
+        self.top_edge, self.edge_turns, self.edge_navs = None, 0, 0
 
     # ---- the world
     def _box_ahead(self):
@@ -287,6 +296,9 @@ class Sim(Robot):
             py = self.y + math.sin(self.yaw) * self.p.pivot_m - self.tight[1]
             if math.hypot(px, py) < self.tight[2]:
                 w = 0.0
+        if w and not v and self._at_top_edge():  # on the spot (steering a backing chair is not)
+            self.edge_turns += 1
+            w = 0.0
         if self.mana().stop and v > 0:
             v = 0.0
         if v < 0 and self.two_way and self._wall_behind() < self.rear_stop_m:
@@ -329,6 +341,17 @@ class Sim(Robot):
             square = abs(math.sin(self.yaw)) > 0.985
             if not square or min(abs(self.x - d) for d in DOORS) > 0.2:
                 self.door_post = True
+
+    def _at_top_edge(self):
+        """A turn on the spot here would swing a corner over the top edge (top_edge): the point
+        the chair turns about is nearer the edge than its front corners are to that point."""
+        if self.top_edge is None or self.tracks:
+            return False
+        x0, x1, ey = self.top_edge
+        px = self.x + math.cos(self.yaw) * self.p.pivot_m
+        py = self.y + math.sin(self.yaw) * self.p.pivot_m
+        reach = math.hypot(self.p.front_m - self.p.pivot_m, self.p.half_width_m)
+        return x0 - reach < px < x1 + reach and abs(py - ey) < reach
 
     def _up_ahead(self):
         """The flight up MANA sees ahead of the chair (and asks to turn round for): (flight, the
@@ -403,7 +426,9 @@ class Sim(Robot):
             return -0.08, 0.0
         if self.phase in ("deploy", "top"):
             if self.t - self.phase_t >= SWITCH_S + 0.2:
-                self.phase = "climb" if self.phase == "deploy" else "face"
+                last = f is STAIRS["flights"][-1]
+                face = "face" if self.face_on_landing or not last else "drive"
+                self.phase = "climb" if self.phase == "deploy" else face
             return 0.0, 0.0
         if (self.y - ty) * up >= 0.8:  # climb: 0.8 m past the top edge, then the wheels
             self.phase, self.phase_t, self.switch_to = "top", self.t, False
@@ -594,6 +619,8 @@ class Sim(Robot):
                 return
         in_corridor = WALLS[0] < self.y < WALLS[1]
         off = wrap(math.atan2(y - self.y, x - self.x) - self.yaw)
+        if self._at_top_edge() and abs(off) > math.pi / 2:
+            self.edge_navs += 1  # its controller would swing the nose round over the edge
         if self.nav_swings and in_corridor and abs(off) > 1.0 and abs(x - self.x) > 1.0:
             # its controller does not turn on the spot: round forwards, nose to the wall, where
             # MANA stops the chair (Gazebo, t14: the stairwell is west, the chair faced east)
@@ -661,10 +688,18 @@ class Sim(Robot):
             return self.lift_floor + (1 if self.lift_queue[0] > self.lift_floor else -1)
         return self.lift_floor
 
-    def way_clear(self, depth_m, half_width_m):
+    def way_clear(self, depth_m, half_width_m, left_m=0.0):
         at_lift = abs(self.x - LIFT["stop"]["x"]) < 1.0 and WALLS[0] < self.y < DOOR_Y
         if at_lift and abs(wrap(self.yaw - math.pi / 2)) > 0.06 and math.sin(self.yaw) > 0:
             return False  # askew before the lift, the look through the doorway meets its jamb
+        if at_lift and math.sin(self.yaw) > 0.7:  # the doorway's jambs, in the lane or not
+            c, s = math.cos(self.yaw), math.sin(self.yaw)
+            for side in (-1.0, 1.0):
+                dx = LIFT["stop"]["x"] + side * LIFT["width_m"] / 2 - self.x
+                dy = DOOR_Y - self.y
+                ahead, left = dx * c + dy * s, -dx * s + dy * c
+                if self.p.front_m < ahead < depth_m and abs(left - left_m) < half_width_m:
+                    return False
         return self._ahead() > depth_m
 
     def sees_past(self, depth_m, half_width_m):
@@ -1087,6 +1122,57 @@ def test_a_turn_made_again_in_the_lift_is_not_taken_for_time_the_door_stays_open
     assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
 
 
+def _board_from(dx, yaw=1.55, in_doorway=()):
+    """go_to's boarding (_board) from dx beside the lift's stop (east positive), the chair's
+    heading yaw (1.55: the logged 0.02 rad askew of Gazebo, 9 Dec, auto_plaza). (inside, the
+    furthest the chair reached from the doorway's middle while in it, the sim); inside None:
+    blocked."""
+    stop = GRAPH.nodes["lift@0"]
+    sim = Sim(0, (stop.x + dx, stop.y, yaw))
+    sim.in_doorway = list(in_doorway)
+    go = GoTo(GRAPH, sim, level=0)
+    p = go.profile
+    go._place(*sim.pose())
+    steps, most = go._board("lift", LIFT, stop, 0), 0.0
+    try:
+        while sim.t < 400.0:
+            next(steps)
+            sim.step()
+            th = wrap(sim.yaw - math.pi / 2)
+            if sim.y - p.rear_m <= DOOR_Y <= sim.y + p.front_m:
+                reach = p.half_width_m * math.cos(th) + p.front_m * abs(math.sin(th))
+                most = max(most, abs(sim.x - stop.x) + reach)
+    except StopIteration as done:
+        return done.value, most, sim
+    except Blocked:
+        return None, most, sim
+    raise AssertionError("still boarding")
+
+
+def test_beside_the_lifts_stop_the_look_through_the_door_is_along_the_line_driven_in_on():
+    """Gazebo, 9 Dec (auto_plaza): 0.21 m east of the stop's line, 0.02 rad askew, the east
+    jamb was 0.449 m off the chair's own line, inside its 0.46 m lane: the door opened three
+    times and go_to never went in. _line brings the chair back onto the stop's line before
+    the doorway; the doorway is looked through along that line, and the chair goes in with
+    its own lane's margin (0.08 m) to the jambs."""
+    inside, most, sim = _board_from(0.21)
+    assert inside is True and not sim.crushed
+    assert most + 0.08 <= LIFT["width_m"] / 2
+
+
+def test_too_far_beside_the_stop_to_come_back_before_the_door_the_chair_waits():
+    """0.3 m off, _line does not bring the chair back with that margin before the doorway
+    (door_reach): the look stays along its own line, which meets the jamb, and it waits."""
+    assert door_reach(0.3, LIFT["door_m"], Profile()) + 0.08 > LIFT["width_m"] / 2
+    inside, _most, sim = _board_from(0.3)
+    assert inside is None and sim.y < DOOR_Y - Profile().front_m + 0.05
+
+
+def test_beside_the_stop_somebody_in_the_doorway_is_still_waited_for():
+    inside, _most, sim = _board_from(0.21, in_doorway=[(0.0, 1e9)])
+    assert inside is None and sim.y < DOOR_Y - Profile().front_m + 0.05
+
+
 def test_a_turn_held_for_good_in_the_lift_is_said_and_nothing_driven():
     go, sim = trip("room 205")
     sim.tight = CABIN
@@ -1129,6 +1215,33 @@ def test_up_the_stairs_as_manas_gate_takes_each_flight():
     names = [name for _t, name in sim.commands if name not in SPEED]
     assert names == ["wheels", "automatic", "wheels", "automatic", "wheels", "automatic"]
     assert go.level == 1 and sim.phase == "drive" and sim.manual is None
+
+
+def _out_facing_the_top_edge(goal_xy):
+    """Up both flights from floor 2's landing (the game's stairs_up start) to a point on floor
+    3's landing, the gate not turning the chair round at the top (Gazebo, 9 Dec)."""
+    graph = FloorGraph.load(CONFIG)
+    graph.set_point("map_point", 2, *goal_xy)
+    sim = Sim(1, (1.2, 13.9, -math.pi / 2))
+    sim.gate, sim.face_on_landing = True, False
+    (x0, x1, _y0, _y1), top = STAIRS["box"], STAIRS["flights"][-1]["top"][1]
+    sim.top_edge = (x0, x1, top)
+    go = GoTo(graph, sim, level=1, profile=Profile(gate_flights=True), use=("stairs",))
+    assert go.start("map_point")
+    return go, sim
+
+
+@pytest.mark.parametrize("goal_xy", [(2.0, 13.6), (3.0, 14.0)])
+def test_out_of_a_climb_facing_the_top_edge_the_chair_backs_to_the_point_behind(goal_xy):
+    """Gazebo, 9 Dec (stairs_up, c5s1 and g9's run): out of flight B at (2.14, 12.81) facing
+    its top edge, the point (2.0, 13.6) 0.8 m behind. go_to turned round on the spot first,
+    MANA rightly held the turn ("a corner would go over an edge", "Drop ahead"), and the trip
+    ended "no way". After a climb a point behind is backed to, clear of the edge before any
+    turn; no turn is asked, and no Nav2 goal given, while a corner would swing over it."""
+    go, sim = _out_facing_the_top_edge(goal_xy)
+    assert run(go, sim) == "arrived" and safe(sim) and sim.level == 2
+    assert math.hypot(sim.x - goal_xy[0], sim.y - goal_xy[1]) < go.near_m
+    assert sim.edge_turns == 0 and sim.edge_navs == 0
 
 
 @pytest.mark.parametrize("goal, level, pose", [("room 205", 0, LOBBY), ("lobby", 1, UPSTAIRS)])
