@@ -62,6 +62,7 @@ LANDING_Y = 12.4  # floor landings are north of this, flights south of it
 LIFT = (8.0, 12.0, 18.0, 21.0)  # shaft (outer), opening onto the corridor's north wall
 CABIN = (9.0, 11.0, 18.15, 20.55)
 LIFT_DOOR = (9.3, 10.7)
+LIFT_OPEN_S = 20.0  # how long the lift's door stays open (elevator())
 ENTRANCE_X = (19.0, 22.0)  # main doors in the lobby's glass front
 EAST_DOOR_Y = (15.6, 17.4)  # a closed glass door at the corridor's east end, level 0
 
@@ -1514,6 +1515,24 @@ def elevator() -> str:
         <i_min>-2000</i_min><i_max>2000</i_max><cmd_min>-80000</cmd_min><cmd_max>120000</cmd_max>
           </plugin>""",
     ]
+    # the landing's sill over the running clearance between the floor's edge (the shaft's hole,
+    # CABIN[2] - 0.02) and the cabin's: seen only (a visual), the cabin passes it. Without it the
+    # chair's all-round cameras looked down the shaft through that 2 cm slit and the SAHARA gate
+    # held the chair in the doorway, "would go over an edge" (Gazebo, 9 Dec). A real lift has
+    # that gap too (up to 35 mm, EN 81-70), and a real depth camera may see into it: this makes
+    # the game's lift easier than a real one
+    sw = LIFT[1] - LIFT[0] - 0.15
+    sill = box(
+        "sill",
+        (LIFT[0] + LIFT[1]) / 2 - cx,
+        CABIN[2] - 0.01 - cy,
+        -0.005,
+        sw,
+        0.02,
+        0.01,
+        "0.5 0.5 0.52",
+        col=False,
+    )
     for i in range(stops):
         z = i * STOREY
         parts.append(
@@ -1529,13 +1548,17 @@ def elevator() -> str:
           name="gz::sim::systems::JointPositionController">
         <joint_name>door_{i}</joint_name><p_gain>60</p_gain><i_gain>0</i_gain><d_gain>0</d_gain>
           <cmd_max>200</cmd_max><cmd_min>-200</cmd_min></plugin>
-      <link name="floor_{i}"><pose>0 0 {z:.3f} 0 0 0</pose></link>
+      <link name="floor_{i}"><pose>0 0 {z:.3f} 0 0 0</pose>{sill}</link>
       <joint name="floor_{i}_joint" type="fixed"><parent>structure</parent><child>floor_{i}</child>
         </joint>"""
         )
+    # the door stays open LIFT_OPEN_S: a lift for wheelchair users holds its door long enough
+    # for one (EN 81-70 lets the dwell be set to 20 s). With 12 s the SAHARA chair, slowed by
+    # MANA in the 1.4 m doorway, never got in in time and the autopilot called it again and
+    # again (Gazebo, 9 Dec)
     parts.append(
-        """<plugin filename="gz-sim-elevator-system" name="gz::sim::systems::Elevator">
-        <open_door_wait_duration>12</open_door_wait_duration></plugin>"""
+        f"""<plugin filename="gz-sim-elevator-system" name="gz::sim::systems::Elevator">
+        <open_door_wait_duration>{LIFT_OPEN_S:g}</open_door_wait_duration></plugin>"""
     )
     body = "\n      ".join(parts)
     return f"""

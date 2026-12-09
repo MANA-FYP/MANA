@@ -96,6 +96,9 @@ def nodes(context):
             "cmd_topic": AUTO_CMD,
             "web_port": "0",
             "wait_s": a["wait_s"],
+            # SAHARA turns on the spot about a point 0.22 m ahead of base_footprint (its drive
+            # axle: median of 39 turns in the odometry, Gazebo, 9 Dec): AMCL's base frame
+            "turn_centre_x": "0.22",
         }.items(),
     )
     game = Node(

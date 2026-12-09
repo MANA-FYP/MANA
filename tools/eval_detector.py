@@ -121,6 +121,25 @@ def mapping(model_names, sanpo_names) -> dict[str, str]:
     return out
 
 
+# Several model names count as one SANPO class (car, bus, truck and train are all "vehicle"), but
+# the model's own NMS keeps one box per its name: a van seen as a car 0.62 and a truck 0.41 gives
+# two "vehicle" boxes on one object, and the second was scored a false positive (#506). So the
+# mapped boxes go through NMS again per SANPO class, at Ultralytics' own default IoU, before they
+# are matched. Boxes of one model name already went through it at that IoU, so only boxes of
+# different names that became one class are merged.
+MERGE_IOU = 0.7
+
+
+def merge(preds: list[Box], iou_max: float = MERGE_IOU) -> list[Box]:
+    """The boxes left by NMS within each class: highest confidence first, a box overlapping one
+    already kept of its class by more than iou_max is dropped."""
+    kept: list[Box] = []
+    for p in sorted(preds, key=lambda b: -b.conf):
+        if not any(k.cls == p.cls and iou(k, p) > iou_max for k in kept):
+            kept.append(p)
+    return kept
+
+
 def match(preds: list[Box], truth: list[Box], ignore: list[Box] = (), min_px: float = 0.0):
     """(class, conf, right) for each prediction kept, and the truth boxes that were found.
 
@@ -173,7 +192,9 @@ class Tally:
     stairs: dict = field(default_factory=lambda: defaultdict(lambda: [0, 0]))  # session -> [hit, n]
 
     def add(self, session, preds, truth, classes: set[str], conf: float, min_px: float = 0.0):
-        """Score one frame. Truth boxes shorter than min_px are left out of the band."""
+        """Score one frame. Truth boxes shorter than min_px are left out of the band. The
+        predictions are merged per SANPO class first (merge)."""
+        preds = merge(preds)
         truth = [
             t for t in truth if t.cls in classes or any(t.cls in v for v in NEIGHBOURS.values())
         ]

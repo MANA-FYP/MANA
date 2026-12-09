@@ -7,20 +7,24 @@ Subscribes (LaserScan, each sensor standing in for its hardware; empty topic nam
                                       nearest echo is what its transducer gives)
   scan                                the planar lidar ahead: echoes it explains are its own
   odom                                nav_msgs/Odometry, optional: the device's travel and heading,
-                                      for the ring's near echoes (proximity.Ring)
+                                      for the ring's near echoes (proximity.Ring), and where the
+                                      cliff beams' spot is, so that a ramp down is told from a drop
+                                      (proximity.RampWatch); without it every fall is a drop
   gate                                std_msgs/String, optional: the host's phase; reports are
                                       sent only in active_phases (SAHARA: "drive", on its wheels;
                                       on a flight the cliff beams look at the steps it is on)
 Publishes:
-  ground    mana_msgs/GroundReport, source CLIFF: FLAT or DROP (the floor lower than
-            level, with its depth), distance from the cliff sensor; behind for the rear one
+  ground    mana_msgs/GroundReport, source CLIFF: FLAT, RAMP (a fall that grew as a ramp's, with
+            odom) or DROP (the floor lower than level, with its depth), distance from the cliff
+            sensor; behind for the rear one
   obstacle  mana_msgs/ObstacleReport, source ULTRASONIC: the nearest echo in the path, distance
             from the ring; inf when none; behind for the rear one, with surface_m the width of a
             straight face across its three cones (proximity.ring_face, D21), and such a face
             alone up to ring_rear_face_m off
 
 Parameters: cliff_height_m, cliff_pitch_rad (the line's mount: the same at both ends),
-cliff_drop_min_m, cliff_trust; ring_front_centres_rad, ring_rear_centres_rad,
+cliff_drop_min_m, cliff_trust; cliff_front_x_m, cliff_rear_x_m (each line along the device from
+its odometry's frame, the rear one negative); ring_front_centres_rad, ring_rear_centres_rad,
 ring_half_rad (the cones), ring_half_width_m (half the device's width), ring_front_report_m,
 ring_rear_report_m, ring_front_min_m, ring_rear_min_m, ring_explain_m (ahead only: no lidar
 looks behind), ring_trust; ring_rear_face_centres_rad, ring_rear_face_m (behind: the face);
@@ -87,6 +91,13 @@ class ProximityNode(Node):
         self.rear_face = tuple(px.Cone(c, half) for c in centres)
         self.rear_face_m = p("ring_rear_face_m", 1.6).value
         self.cliff_trust = p("cliff_trust", 0.9).value
+        # where each line's beams meet level floor, along the device from its odometry's frame
+        ahead = px.floor_ahead_m(self.cliff)
+        self.reach = {
+            False: p("cliff_front_x_m", 0.0).value + ahead,
+            True: p("cliff_rear_x_m", 0.0).value - ahead,
+        }
+        self.ramps = {False: px.RampWatch(), True: px.RampWatch()}
         self.ring_trust = p("ring_trust", 0.8).value
         self.lidar_offset = tuple(p("lidar_offset_xy", [0.02, 0.0]).value)
         self.lidar_max_age_s = p("lidar_max_age_s", 0.5).value
@@ -109,6 +120,14 @@ class ProximityNode(Node):
         if self.gate:
             sub(String, self.gate, lambda m: setattr(self, "phase", m.data), 10)
 
+    def spot(self, behind: bool) -> tuple[float, float] | None:
+        """Where the line's beams meet the floor, in the odometry's frame; None without it."""
+        if self.pose is None:
+            return None
+        x, y, yaw = self.pose
+        r = self.reach[behind]
+        return x + r * math.cos(yaw), y + r * math.sin(yaw)
+
     def active(self) -> bool:
         return not self.gate or self.phase in self.phases
 
@@ -120,6 +139,7 @@ class ProximityNode(Node):
         )
         if r is None:
             return
+        r = self.ramps[behind].read(r, self.spot(behind))
         out = GroundReport(
             trust=float(self.cliff_trust),
             source=GroundReport.CLIFF,

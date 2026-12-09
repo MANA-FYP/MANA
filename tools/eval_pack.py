@@ -144,7 +144,10 @@ def read_folders(folders: list[Path]) -> Found:
                     with open(p, newline="") as fh:
                         rows = list(csv.DictReader(fh))
                     if rows and {"hazard", "caught"} <= set(rows[0]):
-                        f.walks += rows
+                        # score_walks --out writes the told marks (way_left, door_push...) in the
+                        # same file with caught left empty: they are no hazard, caught or missed
+                        # (#504)
+                        f.walks += [r for r in rows if r["caught"] not in ("", None)]
                     else:
                         f.skipped.append(p.name)
             except (ValueError, KeyError, OSError, TypeError):

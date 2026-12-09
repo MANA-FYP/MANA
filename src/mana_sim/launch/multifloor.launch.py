@@ -61,7 +61,7 @@ def setup(context):
     a = {
         k: LaunchConfiguration(k).perform(context)
         for k in ("graph_dir", "level", "x", "y", "yaw", "cmd_topic", "params", "use")
-        + ("auto_yes", "web_port", "lift", "wait_s")
+        + ("auto_yes", "web_port", "lift", "wait_s", "turn_centre_x")
     }
     config = os.path.join(get_package_share_directory("mana_sim"), "config")
     graph_dir = a["graph_dir"] or os.path.join(config, "campus5")
@@ -70,6 +70,16 @@ def setup(context):
     to_mana = [("cmd_vel", a["cmd_topic"])]
     sim = {"use_sim_time": True}
     start = {"x": float(a["x"]), "y": float(a["y"])} if a["x"] and a["y"] else {}
+    # AMCL's motion model takes its base frame for the point the robot turns about: on the spot a
+    # chair turns about its drive axle, not base_footprint. Given base_footprint, every 0.1 rad
+    # of a turn on the spot was a 2 cm move sideways to AMCL, read as a bearing 90 degrees off and
+    # rotation noise of sqrt(alpha1) x 1.57 rad: its heading fell 0.36 rad behind one turn
+    # (alpha 0.01) or its particles spread 2 m (0.15) (Gazebo, 9 Dec). turn_centre_x: that point
+    # ahead of base_footprint (0: base_footprint itself). base_footprint is not at the turn centre
+    # (REP 105 has the base frame there for a differential drive): this works round it for AMCL
+    # only; the URDF's mounts all hang from base_footprint
+    centre = float(a["turn_centre_x"])
+    amcl = [params, {"base_frame_id": "turn_centre"}] if centre else [params]
     nodes = [
         Node(
             package="nav2_map_server",
@@ -77,7 +87,7 @@ def setup(context):
             output="screen",
             parameters=[params, {"yaml_filename": level_map(graph_dir, int(a["level"]))}],
         ),
-        Node(package="nav2_amcl", executable="amcl", output="screen", parameters=[params]),
+        Node(package="nav2_amcl", executable="amcl", output="screen", parameters=amcl),
         Node(
             package="nav2_lifecycle_manager",
             executable="lifecycle_manager",
@@ -137,10 +147,22 @@ def setup(context):
                     "auto_yes": ParameterValue(a["auto_yes"].lower() == "true", value_type=bool),
                     "web_port": int(a["web_port"]),
                     "wait_s": float(a["wait_s"]),
+                    "amcl_base_x_m": centre,
                 },
             ],
         ),
     ]
+    if centre:
+        nodes.append(
+            Node(
+                package="tf2_ros",
+                executable="static_transform_publisher",
+                name="turn_centre_tf",
+                arguments=["--x", str(centre), "--frame-id", "base_footprint"]
+                + ["--child-frame-id", "turn_centre"],
+                parameters=[sim],
+            )
+        )
     if a["lift"].lower() == "true" and lift_topics(graph_dir):
         nodes.append(
             Node(
@@ -169,6 +191,11 @@ def generate_launch_description():
         "web_port": "8095",
         "lift": "true",
         "wait_s": "90.0",
+        # SAHARA's (config/nav2_multifloor.yaml is its Nav2 config): 0.22 m ahead of base_footprint,
+        # its drive axle (median of 39 turns on the spot in the odometry, Gazebo, 9 Dec). The game's
+        # lab scripts start this launch on its own, so the default is the chair's; 0 for a robot
+        # whose base_footprint is its turn centre
+        "turn_centre_x": "0.22",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]

@@ -490,7 +490,7 @@ def test_the_map_sets_a_goal_on_another_floor_and_keys_take_over_from_the_autopi
     assert game.driver_pub.last()[0] > 0  # the autopilot drives the route, through MANA
     st = game.navi.state_fields()
     assert st["nav"]["goal"] == "Room 305" and st["route"][0]["level"] == 2
-    assert "_dense" not in st["route"][0]
+    assert "_follow" not in st["route"][0]
     game.keys = (0.0, 1.0, False, time.time())  # A: the player turns
     game.tick()
     assert game.navi.auto is False and game.navi.route  # the route stays on the map

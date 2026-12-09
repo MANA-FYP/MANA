@@ -1,0 +1,22 @@
+    8.5 auto_cross: at crossing: [12, -3, 0.15, -1.571]
+    8.9 auto_cross: autopilot on: yes
+    8.9 auto_cross: pose [12, -3, 0.15, -1.57] L0 idle None m SLOW Ramp ahead, slowing down flight=drive | 
+   23.9 auto_cross: pose [11.97, -3.19, 0.15, -1.46] L0 driving 13.3 m SLOW Ramp ahead, slowing down flight=drive | 
+   38.9 auto_cross: pose [12.02, -3.44, 0.15, -1.67] L0 driving 13 m SLOW Ramp ahead, slowing down flight=drive | 
+   54.0 auto_cross: pose [11.99, -3.82, 0.15, -1.6] L0 driving 12.6 m STOP Drop ahead, stopping flight=drive | 
+   69.0 auto_cross: pose [11.99, -3.81, 0.15, -1.6] L0 driving 12.6 m STOP Drop ahead, stopping flight=drive | 
+   84.0 auto_cross: pose [11.98, -3.81, 0.15, -1.6] L0 driving 12.6 m STOP Drop ahead, stopping flight=drive | 
+   99.0 auto_cross: pose [11.98, -3.81, 0.15, -1.6] L0 driving 12.6 m STOP Drop ahead, stopping flight=drive | 
+  114.1 auto_cross: pose [11.98, -3.8, 0.15, -1.6] L0 driving 12.6 m STOP Drop ahead, stopping flight=drive | 
+  129.1 auto_cross: pose [11.98, -3.8, 0.15, -1.6] L0 driving 12.7 m STOP Drop ahead, stopping flight=drive | 
+  144.1 auto_cross: pose [11.93, -3.8, 0.15, -1.36] L0 driving 12.7 m STOP Drop ahead, stopping flight=drive | 
+  159.1 auto_cross: pose [11.59, -3.99, 0.15, 0.04] L0 driving 12.5 m SLOW Something close beside, slowing down flight=drive | 
+  174.2 auto_cross: pose [11.41, -4.03, 0.15, 0.31] L0 driving 12.4 m GO Level ground flight=drive | 
+  189.2 auto_cross: pose [11.97, -3.79, 0.15, 0.57] L0 driving 12.6 m SLOW Obstacle ahead, slowing down flight=drive | 
+  204.2 auto_cross: pose [12.83, -2.51, 0.15, 1.23] L0 driving 13.4 m SLOW Obstacle ahead, slowing down flight=drive | 
+  219.2 auto_cross: pose [13.39, -1.5, 0.15, 0.69] L0 driving 13.4 m GO Level ground flight=drive | 
+  234.3 auto_cross: pose [15.22, -1.16, 0.15, -0.02] L0 driving 13.4 m GO Level ground flight=drive | 
+  249.3 auto_cross: pose [17.5, -1, 0.15, -0.02] L0 driving 13.4 m GO Level ground flight=drive | 
+  264.3 auto_cross: pose [19.79, -0.97, 0.15, 0.02] L0 driving 13.4 m GO Level ground flight=drive | 
+  279.3 auto_cross: pose [22.29, -0.96, 0.15, 0.02] L0 driving 13.4 m GO Level ground flight=drive | 
+  294.4 auto_cross: pose [24.67, -0.98, 0.15, -0.05] L0 driving 13.4 m GO Level ground flight=drive | 

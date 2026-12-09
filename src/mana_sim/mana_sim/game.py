@@ -9,7 +9,10 @@ start points, a path on one floor's map for "go to", and the access key.
 
 import heapq
 import hmac
+import logging
 import math
+import re
+import traceback
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -512,6 +515,53 @@ def key_ok(key: str | None, given: str = "", cookie: str = "") -> bool:
         return v.encode("utf-8", "surrogatepass")
 
     return any(v and hmac.compare_digest(b(v), b(key)) for v in (given, cookie))
+
+
+# what a log line must never carry: the access key in a Cookie or Authorization header's value, in
+# the mana_k cookie, or in a query's k= (aiohttp logs a malformed request's raw header bytes: a CR
+# in the Cookie header put the demo key into game.log, twice on 9 Dec)
+_SECRETS = (
+    # a header's whole value, to the line's end or a quote (a repr's closing ')
+    re.compile(r"(?i)\b((?:set-)?cookie|authorization)(\s*[:=]\s*)[^\r\n'\"]*"),
+    re.compile(r"(?i)(mana_k=)[^;\s'\"\\]*"),
+    re.compile(r"([?&]k=)[^&\s'\"#\\]*"),
+)
+
+
+def redact(text: str) -> str:
+    """text with every secret above replaced by <removed>."""
+    for pattern in _SECRETS:
+        text = pattern.sub(r"\1\2<removed>" if pattern.groups == 2 else r"\1<removed>", text)
+    return text
+
+
+class Redacted(logging.Filter):
+    """A logger filter: the record, its traceback included, is formatted and redacted before any
+    handler sees it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        parts = [record.getMessage()]
+        if record.exc_info:
+            parts.append("".join(traceback.format_exception(*record.exc_info)))
+        elif record.exc_text:
+            parts.append(record.exc_text)
+        if record.stack_info:
+            parts.append(record.stack_info)
+        text = "\n".join(parts)
+        record.msg, record.args = redact(text), None
+        record.exc_info = record.exc_text = record.stack_info = None
+        return True
+
+
+WEB_LOGGERS = ("aiohttp.server", "aiohttp.web", "aiohttp.access", "aiohttp.internal")
+
+
+def redact_logs(names=WEB_LOGGERS) -> None:
+    """The web server's loggers never pass on the key (game_node, before the page is served)."""
+    for name in names:
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, Redacted) for f in logger.filters):
+            logger.addFilter(Redacted())
 
 
 def finite(v, default: float = 0.0) -> float:
