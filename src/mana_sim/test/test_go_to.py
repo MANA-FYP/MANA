@@ -956,6 +956,25 @@ def test_a_turn_held_in_the_lift_is_made_again_once_it_is_there():
     assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
 
 
+@pytest.mark.parametrize("delay", [4.5, 5.0, 6.0])
+def test_a_turn_made_again_in_the_lift_is_not_taken_for_time_the_door_stays_open(delay):
+    """#512: the lift's arrival was timed only after the turn made again there, and the door
+    taken to have opened 3 s after that: the seconds of that turn were taken for time it still
+    stood open, and with the turn held until 4.5 to 6 s after the door began to open the chair
+    drove out as it shut on it."""
+    go, sim = trip("room 205")
+    sim.tight = CABIN
+    seen = {}
+
+    def each():
+        if sim.lift_floor == 1 and sim.door_state != "shut" and "open" not in seen:
+            seen["open"] = sim.t
+        if "open" in seen and sim.t >= seen["open"] + delay:
+            sim.tight = None  # whatever held the turn moves `delay` s after the door opened
+
+    assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
+
+
 def test_a_turn_held_for_good_in_the_lift_is_said_and_nothing_driven():
     go, sim = trip("room 205")
     sim.tight = CABIN
