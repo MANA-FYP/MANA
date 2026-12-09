@@ -126,6 +126,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "down_start_m",
         "down_flight_m",
         "down_yes_m",
+        "down_yes_odo",
     )
     SHARED = (
         "limits",
@@ -244,6 +245,7 @@ class TwoWayMonitor(_TwoWay, Monitor):
         "foot_ok",
         "stairs_seen",
         "yes_seen",
+        "yes_odo",
         "asking",
         "asked_at",
     )

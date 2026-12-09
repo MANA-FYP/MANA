@@ -19,6 +19,7 @@ import math
 from dataclasses import dataclass
 
 from mana_core.decision import (
+    FLIGHT_RUN_M,
     PASSING,
     SENSOR_OF,
     STILL_LABELS,
@@ -68,6 +69,7 @@ class Monitor:
         # stairs_seen), as before, so a drop never stops less than it did
         self.said_yes = self.foot_ok = False
         self.stairs_seen = self.yes_seen = -math.inf
+        self.yes_odo: float | None = None  # the odometer at the yes (CloseApproach), if known
         self.motion: MotionReport | None = None  # pitched on a flight keeps the yes (as the core)
         self.asking = False  # the core's output is the question at the top of stairs down
         self.asked_at = -math.inf
@@ -121,6 +123,7 @@ class Monitor:
             elif command == Command.YES:  # it answers the question, as in the core, or nothing
                 if self.asking or self.now - self.asked_at <= self.lim.answer_s:
                     self.said_yes = self.foot_ok = True
+                    self.yes_odo = self.close.odometer(self.now)
             elif command == Command.AUTOMATIC:
                 self.manual = False
             elif command in (
@@ -202,10 +205,13 @@ class Monitor:
 
     def _down_pitched(self, pitch_rad: float, now: float) -> bool:
         """Pitched nose down on the yes's flight, as the core has it (DecisionCore._down_pitched): a
-        ramp's pitch alone keeps no yes (review of #354)."""
+        ramp's pitch alone keeps no yes (review of #354), and a slow tip keeps it within
+        FLIGHT_RUN_M of the yes by odometry; without fresh odometry, by time only (#418)."""
         lim = self.lim
+        odo, at = self.close.odometer(now), self.yes_odo
+        near = at is not None and odo is not None and abs(odo - at) <= FLIGHT_RUN_M
         return pitch_rad > lim.level_rad and (
-            pitch_rad >= lim.flight_pitch_rad or now - self.yes_seen <= lim.down_forget_s
+            pitch_rad >= lim.flight_pitch_rad or now - self.yes_seen <= lim.down_forget_s or near
         )
 
     def _stop_reason(self, now: float, speed_limit: float) -> str | None:
@@ -312,6 +318,7 @@ class Monitor:
         if now < self.now:  # the clock went back (a world reset, a bag played again): start over
             self.said_yes = self.foot_ok = False
             self.stairs_seen = self.yes_seen = self.asked_at = -math.inf
+            self.yes_odo = None
         self.now, self.asking = now, asking
         g = self.ground.get(Source.DEPTH_CAMERA)  # how far it measured the ground, from the front
         ahead = min(self.mount.ahead_of_sensor(Source.DEPTH_CAMERA, m, False) for m in Mode)
