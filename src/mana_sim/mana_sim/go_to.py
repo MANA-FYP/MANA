@@ -240,6 +240,9 @@ class GoTo:
         self.stepwise, self.cuts, self._retries = set(), {}, 0
         self.legs, self.leg, self._answer = [], 0, None
         self._user, self._down_yes = None, False
+        # a placement left by a trip that was cancelled or failed is not where the chair is now
+        # (it may have been driven since): the localisation is in charge until the next (#514)
+        self._frame = None
         self._run = self._trip(name)
         return True
 
@@ -248,7 +251,7 @@ class GoTo:
             self.robot.nav_cancel()
             self.robot.drive(0.0, 0.0)
             self._release()
-            self.state, self._run = "cancelled", None
+            self.state, self._run, self._frame = "cancelled", None, None
             self._note("Stopped. The trip is cancelled")
 
     def answer(self, yes: bool) -> None:
@@ -266,7 +269,7 @@ class GoTo:
             self.robot.nav_cancel()
             self.robot.drive(0.0, 0.0)
             self._release()
-            self.state, self._run = "failed", None
+            self.state, self._run, self._frame = "failed", None, None
             self._note(str(e), urgent=True)
 
     def status(self) -> dict:
