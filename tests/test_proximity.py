@@ -306,6 +306,109 @@ def test_lidar_from_moves_returns_into_the_rings_frame():
     assert px.lidar_from([math.inf, 0.05], 0.0, 0.1, 0.1, 10.0, (0.0, 0.0)) == []
 
 
+# ---- a ramp down told from a drop by how the floor read changed (RampWatch)
+
+
+def slope_depth(into_m: float, grade: float = 1 / 12, s: px.CliffSettings = CLIFF) -> float:
+    """How much lower than level the cliff line reads a slope down that starts into_m behind the
+    point its beams meet level floor (negative: ahead of it), the device still level."""
+    t = math.tan(s.pitch_rad)
+    # the beam z = h - t x meets the slope z = -grade (x - x0), x0 = ahead - into_m
+    x0 = px.floor_ahead_m(s) - into_m
+    x = (s.height_m + grade * x0) / (t - grade)
+    return max(0.0, grade * (x - x0))
+
+
+def watch_along(depths_at: list[tuple[float, float]], watch=None):
+    """Readings at (spot along the way, depth under every beam), in order; the grounds read."""
+    w = watch or px.RampWatch()
+    return [w.read(read([d] * N), (x, 0.0)).ground for x, d in depths_at]
+
+
+def test_a_curb_cut_seen_from_level_ground_is_a_ramp_not_a_drop():
+    # SAHARA at the zebra's curb cut (Gazebo, 9 Dec): 0.07 m read, past drop_min_m: a stop for a
+    # drop that was none. Coming on 2.5 cm a reading, the floor read falls as the slope does
+    got = watch_along([(k * 0.025, slope_depth(k * 0.025 - 0.4)) for k in range(56)])
+    assert px.DROP not in got and px.RAMP in got
+    assert slope_depth(0.95) == pytest.approx(0.075, abs=0.005)
+
+
+def test_a_kerb_met_from_level_ground_is_a_drop_and_stays_one():
+    got = watch_along([(k * 0.025, 0.0 if k < 10 else 0.15) for k in range(20)])
+    assert got[:10] == [px.FLAT] * 10 and set(got[10:]) == {px.DROP}
+
+
+def test_a_small_step_down_met_at_once_is_a_drop():
+    # deeper than drop_min_m, shallower than any ramp's limit: it came all at once
+    got = watch_along([(k * 0.01, 0.0 if k < 5 else 0.08) for k in range(10)])
+    assert set(got[5:]) == {px.DROP}
+
+
+def test_a_drop_met_at_the_foot_of_a_ramp_is_a_drop():
+    # down the ramp's start, then the floor falls away at once: a drop until level again
+    ramp = [(k * 0.025, slope_depth(k * 0.025 - 0.4)) for k in range(56)]
+    got = watch_along([*ramp, (1.4, 0.30), (1.42, 0.07), (1.44, 0.0)])
+    assert px.RAMP in got[:56] and got[56:] == [px.DROP, px.DROP, px.FLAT]
+
+
+@pytest.mark.parametrize("step", [0.05, 0.06, 0.08, 0.10])
+@pytest.mark.parametrize("every", [0.025, 0.1])
+@pytest.mark.parametrize("short", [0.0, 0.01])
+def test_a_step_down_at_a_ramps_crest_is_a_drop(step, every, short):
+    """Issue #463 (the 3D camera's case, checked on the cliff line): up a ramp the chair is
+    pitched nose up, so the level floor past the crest reads as a fall of tan(pitch) a metre, a
+    5-10 cm step there falls at once on top of it. Read 1 cm short (the read's noise), readings
+    2.5 cm or 10 cm apart: a drop from the step on, never the ramp."""
+    crest, fall = 0.5, math.tan(math.radians(10))
+    at = [k * every for k in range(int(1.0 / every) + 1)]
+    depth = [0.0 if x < crest else step - short + fall * (x - crest) for x in at]
+    got = watch_along(list(zip(at, depth, strict=True)))
+    after = [(g, d) for g, d, x in zip(got, depth, at, strict=True) if x >= crest]
+    # under the line's drop_min_m (6 cm) the crest itself reads level, as without RampWatch
+    assert all(g == px.DROP for g, d in after if d >= CLIFF.drop_min_m), got
+    assert px.RAMP not in got, got
+
+
+def test_readings_too_far_apart_tell_no_ramp():
+    # 0.15 m between readings (past gap_m): even a gentle fall is not taken for a ramp
+    got = watch_along([(k * 0.15, 0.0 if k < 2 else 0.01 * (k - 1)) for k in range(6)])
+    assert px.RAMP not in got
+
+
+def test_a_fall_deeper_than_any_ramp_seen_from_level_is_a_drop_however_slowly_it_came():
+    got = watch_along([(k * 0.05, 0.005 * k) for k in range(40)])
+    assert got[-1] == px.DROP and px.RAMP in got
+
+
+def test_with_no_level_reading_before_it_a_fall_is_a_drop():
+    # put at the curb cut by a start (or the odometry jumped): nothing says it grew as a ramp
+    assert watch_along([(0.0, 0.07), (0.025, 0.072)]) == [px.DROP, px.DROP]
+    w = px.RampWatch()
+    watch_along([(0.0, 0.0), (0.02, 0.05)], w)
+    assert watch_along([(2.0, 0.07)], w) == [px.DROP]
+
+
+def test_without_the_odometry_a_reading_is_passed_on_as_it_is():
+    w = px.RampWatch()
+    assert w.read(read([0.0] * N), None).ground == px.FLAT
+    assert w.read(read([0.05] * N), None).ground == px.FLAT
+    assert w.read(read([0.07] * N), None).ground == px.DROP
+
+
+def test_no_echo_is_never_a_ramp():
+    w = px.RampWatch()
+    w.read(read([0.0] * N), (0.0, 0.0))
+    w.read(read([0.05] * N), (0.01, 0.0))
+    assert w.read(read([math.inf] * N), (0.02, 0.0)).ground == px.DROP
+
+
+def test_a_cliff_ramp_slows_the_chair_and_does_not_stop_it():
+    c = core()
+    c.on_ground(GroundReport(NOW, 0.9, Source.CLIFF, Ground.RAMP, 0.365, 0.07, 0.365))
+    d = c.tick(NOW)
+    assert not (d.stop and d.reason in DROP_REASONS)
+
+
 # ---- the core: CLIFF and ULTRASONIC as sources
 
 NOW = 100.0
@@ -382,3 +485,65 @@ def test_an_ultrasonic_echo_ahead_stops_as_any_obstacle():
     c = core(mount)
     c.on_obstacle(ObstacleReport(NOW, 0.8, Source.ULTRASONIC, math.inf))
     assert not c.tick(NOW).stop
+
+
+def test_standing_the_noise_allowance_does_not_add_up():
+    """Review of #415: standing, each reading 9 mm deeper than the last was a ramp's for ever.
+    Measured against the last reading where the spot moved, the fall is a drop."""
+    got = watch_along([(0.0, 0.0), (0.01, 0.05), *[(0.01, 0.05 + 0.009 * k) for k in range(1, 6)]])
+    assert got[0] == px.FLAT and px.DROP in got[2:]
+
+
+# ---- review of #415 (r1, B1): the noise is allowed once, from the last level reading
+
+
+def _fall(step: float, grade: float, start: float = 0.3, to: float = 0.10):
+    """Readings every `step` m of the spot: level, then a fall of `grade` m a metre to `to` m."""
+    out, x = [], 0.0
+    while (d := 0.0 if x < start else grade * (x - start)) <= to + 1e-9:
+        out.append((round(x, 6), d))
+        x += step
+    return out
+
+
+@pytest.mark.parametrize("step", [0.1, 0.05, 0.025, 0.015, 0.01, 0.005, 0.002])
+@pytest.mark.parametrize("grade", [0.2, 0.5, 1.0, 3.0])
+def test_a_fall_steeper_than_1_in_8_is_never_a_ramp_however_close_the_readings(step, grade):
+    """r1's sweep: step by step each reading had its own 1 cm, so the grade read as a ramp was
+    0.125 + 0.01 / spacing: 0.52 at 2.5 cm (Nav2's speed), 1.12 at 1 cm, anything at 2-5 mm."""
+    assert px.RAMP not in watch_along(_fall(step, grade))
+
+
+@pytest.mark.parametrize("step", [0.025, 0.01, 0.005, 0.002])
+def test_a_1_in_12_cut_is_still_a_ramp_at_any_reading_spacing(step):
+    got = watch_along(_fall(step, 1 / 12, to=0.075))
+    assert px.DROP not in got and px.RAMP in got
+
+
+@pytest.mark.parametrize("speed", [0.2, 0.04])
+def test_a_chamfered_10cm_kerb_is_a_drop_at_a_crawl_too(speed):
+    """A kerb chamfered at 45 degrees down to 10 cm, the chair at 0.2 and 0.04 m/s (the line reads
+    at 20 Hz): the cliff line says DROP, never RAMP (it is the near zone the 3D camera misses)."""
+    got = watch_along(_fall(speed / 20.0, 1.0))
+    assert px.RAMP not in got and px.DROP in got
+
+
+def test_standing_creep_from_level_is_not_a_ramp():
+    """r1: at one spot the floor read creeping 9 mm a reading was FLAT, then RAMP at 0.063."""
+    got = watch_along([(0.0, 0.0)] + [(0.0, 0.009 * k) for k in range(1, 9)])
+    assert px.RAMP not in got
+
+
+def test_standing_on_a_ramp_the_read_creeping_on_is_a_drop():
+    """Pins STEP_M: 0.85 m down a 1:12 ramp the chair stands and the read creeps 9 mm a reading.
+    The whole fall is still within 1:8 of the level start, so only the reading it is measured
+    against, kept until the spot moves 1 cm, makes it a drop."""
+    ramp = [(k * 0.025, max(0.0, (k * 0.025 - 0.1) / 12)) for k in range(39)]  # to 7.1 cm
+    x, d = ramp[-1]
+    got = watch_along([*ramp, *[(x, d + 0.009 * k) for k in range(1, 4)]])  # to 9.8 cm
+    assert px.RAMP in got[:39] and got[-1] == px.DROP
+
+
+def test_a_fall_read_after_a_long_gap_is_a_drop():
+    """Pins gap_m (r1): level, then 7 cm read 0.5 m on (a jump of the odometry, readings missed)."""
+    assert watch_along([(0.0, 0.0), (0.5, 0.07)]) == [px.FLAT, px.DROP]

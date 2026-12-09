@@ -1,0 +1,29 @@
+    8.5 replan: at floor3: [8.03, 16.5, 7.65, -0.001]
+   10.5 replan: autopilot on: yes
+   10.5 replan: pose [8.03, 16.5, 7.65, -0.0] L2 driving 13.4 m STOP Obstacle ahead, stopping flight=drive | 
+   25.5 replan: pose [8.04, 16.43, 7.65, 0.34] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+   40.6 replan: pose [8.03, 16.44, 7.65, 0.25] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+   55.6 replan: pose [8.02, 16.44, 7.65, 0.26] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+   70.6 replan: pose [8.02, 16.43, 7.65, 0.26] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+   85.6 replan: pose [8.02, 16.43, 7.65, 0.27] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  100.6 replan: pose [8.06, 16.36, 7.65, 0.67] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  115.7 replan: pose [8.04, 16.53, 7.65, -0.16] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  130.7 replan: pose [8.04, 16.53, 7.65, -0.16] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  145.7 replan: pose [8.04, 16.53, 7.65, -0.16] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  160.7 replan: pose [8.03, 16.53, 7.65, -0.16] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  175.8 replan: pose [8.03, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  190.8 replan: pose [8.03, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  205.8 replan: pose [8.02, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  220.8 replan: pose [8.02, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  235.9 replan: pose [8.02, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  250.9 replan: pose [8.01, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  265.9 replan: pose [8.01, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  280.9 replan: pose [8, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  296.0 replan: pose [8, 16.53, 7.65, -0.17] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  311.0 replan: pose [8, 16.53, 7.65, -0.18] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  326.0 replan: pose [7.99, 16.53, 7.65, -0.18] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  341.0 replan: pose [7.99, 16.53, 7.65, -0.18] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  356.0 replan: pose [7.99, 16.53, 7.65, -0.18] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  371.1 replan: pose [7.98, 16.53, 7.65, -0.18] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  386.1 replan: pose [7.98, 16.53, 7.65, -0.18] L2 driving 31.2 m STOP Obstacle ahead, stopping flight=drive | 
+  401.1 replan: pose [8.04, 16.63, 7.65, -0.82] L2 driving 46 m STOP Obstacle ahead, stopping flight=drive | 

@@ -8,6 +8,14 @@ shorter range is something on the floor or a step up, which it cannot tell apart
 nothing of those (the 3D camera does). Its distance is where its beams meet the floor, from the
 sensor: the edge is no further.
 
+Going onto a ramp down (a curb cut) the beams meet its slope, lower than level by more and more
+as the device comes on, while it still stands level: 0.07 m on SAHARA at a 1:12 curb cut (Gazebo,
+9 Dec), past drop_min_m. A drop's edge is met all at once instead: the floor read falls by the
+drop's depth while the beams' spot moves a centimetre or two. With the device's odometry
+(RampWatch) a fall in the floor that only ever grew as fast as a ramp's slope, from level, and is
+no deeper than a ramp seen from level ground gives, is that ramp (RAMP); a fall that came at once,
+or is deeper, stays a drop until the floor read is level again.
+
 A step down is a drop, not a curb: the core takes a curb two sensors see for a step up to climb
 (Limits.climb_reverse asks to turn the chair round for one), and a wheelchair's front wheels go
 over a kerb's edge as over any drop. At the top of a flight, after the yes, the core takes a drop
@@ -38,7 +46,7 @@ import math
 from dataclasses import dataclass
 
 # GroundReport codes (as mana_msgs)
-FLAT, DROP = 0, 5
+FLAT, RAMP, DROP = 0, 1, 5
 
 
 @dataclass(frozen=True)
@@ -54,10 +62,11 @@ class CliffSettings:
 
 @dataclass(frozen=True)
 class CliffReading:
-    ground: int  # FLAT or DROP
+    ground: int  # FLAT or DROP (RAMP: from RampWatch)
     distance_m: float  # where the beams meet level floor, ahead of the sensor
     step_height_m: float  # how much lower the floor is; NaN when no echo came back
     beams: int  # beams that were read
+    depth_m: float = math.nan  # how much lower the deepest beam found the floor (inf: no echo)
 
 
 def floor_ahead_m(s: CliffSettings) -> float:
@@ -100,8 +109,87 @@ def cliff_read(
         return None
     ahead = floor_ahead_m(s)
     if deepest < s.drop_min_m:
-        return CliffReading(FLAT, math.nan, math.nan, read)
-    return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read)
+        return CliffReading(FLAT, math.nan, math.nan, read, deepest)
+    return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read, deepest)
+
+
+@dataclass(frozen=True)
+class RampSettings:
+    # the steepest ramp taken for one, rise per metre the beams' spot moves along it (1:8: steeper
+    # than a 1:12 curb cut, and the spot meets a slope ahead of the device a little further out)
+    grade: float = 0.125
+    noise_m: float = 0.01  # the floor read may change this much between two readings on its own
+    # no ramp reads deeper than this from level ground (SAHARA at 1:12: 0.07 m at most, its beams
+    # 0.85 m past its front wheels, which tilt it once on the slope); deeper is a drop however it
+    # came (a kerb is 0.15 m, a riser 0.18 m)
+    max_m: float = 0.10
+    # the spot moved further than this between two readings (a jump of the odometry, a start
+    # put somewhere else, or readings too far apart): what was read before says too little about
+    # the floor now. The line reads at 20 Hz, 2.5 cm apart at Nav2's 0.5 m/s; at 0.3 m the
+    # allowance (grade x 0.3 + noise, 0.0475 m) let a 5 cm step at a ramp's crest, read 1 cm
+    # short, pass for the ramp (issue #463); at 0.1 m it is 0.0225 m
+    gap_m: float = 0.1
+
+
+class RampWatch:
+    """Tells a ramp down from a drop for one cliff line, from how its floor read changed as the
+    beams' spot moved (the odometry): see the module's notes. Without the spot (no odometry) a
+    reading is passed on as it is.
+
+    A fall is a ramp's only if, from the last level reading (the anchor), it is no steeper than
+    `grade` over the whole way since, with the read's noise allowed once; and from one reading to
+    the next it fell no faster either (a step on a ramp). Review of #415: measured only step by
+    step, each step had its own 1 cm of noise, so a 45 degree fall read RAMP at 1 cm a reading
+    (0.2 m/s) and anything at 2-5 mm; slowing for the "ramp" made that worse."""
+
+    def __init__(self, s: RampSettings | None = None):
+        self.s = s or RampSettings()
+        # (depth_m, spot) the next reading is measured against: the last one taken where the spot
+        # had moved STEP_M or more, so that the noise allowance does not add up while it stands
+        self.last: tuple | None = None
+        self.anchor: tuple | None = None  # (depth_m, spot) of the last level reading
+        self.sloping = False  # the floor read has been level, or a ramp's, since it was level
+
+    STEP_M = 0.01
+
+    def read(self, r: CliffReading, spot: tuple[float, float] | None) -> CliffReading:
+        last = self.last
+        if (
+            last is None
+            or spot is None
+            or last[1] is None
+            or math.dist(spot, last[1]) >= self.STEP_M
+        ):
+            self.last = (r.depth_m, spot)
+        if r.ground == FLAT:
+            # level is a reading within noise_m of level floor. A fall too small for a drop
+            # keeps a ramp going only if it came as gently: a 5 cm step at a ramp's crest reads
+            # FLAT here, and the level floor past it, read from the chair pitched up the ramp,
+            # fell gently from there and was taken for the ramp (issue #463)
+            if spot is not None and r.depth_m <= self.s.noise_m:
+                self.sloping, self.anchor = True, (r.depth_m, spot)
+            else:
+                self.sloping = self.sloping and self._gentle(r, spot, last)
+            return r
+        if r.ground != DROP or not self.sloping:
+            self.sloping = False
+            return r
+        if self._gentle(r, spot, last) and r.depth_m <= self.s.max_m:
+            return CliffReading(RAMP, r.distance_m, r.step_height_m, r.beams, r.depth_m)
+        self.sloping = False  # a drop, until the floor reads level again
+        return r
+
+    def _gentle(self, r: CliffReading, spot, last) -> bool:
+        """The floor read fell no faster than a ramp's slope: since the anchor, the noise allowed
+        once; and since the last reading, the spot no further than gap_m from it (inf, nan:
+        never)."""
+        if spot is None or last is None or last[1] is None or self.anchor is None:
+            return False
+        moved = math.dist(spot, last[1])
+        step = r.depth_m - last[0] <= self.s.grade * moved + self.s.noise_m
+        a_depth, a_spot = self.anchor
+        whole = r.depth_m - a_depth <= self.s.grade * math.dist(spot, a_spot) + self.s.noise_m
+        return moved <= self.s.gap_m and step and whole
 
 
 @dataclass(frozen=True)

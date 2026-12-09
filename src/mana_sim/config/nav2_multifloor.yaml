@@ -209,7 +209,7 @@ local_costmap:
       # nothing is there) clear what has gone
       mana_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
-        observation_sources: mana
+        observation_sources: mana mana_clear
         mana:
           topic: /mana_cloud
           data_type: "PointCloud2"
@@ -218,7 +218,17 @@ local_costmap:
           min_obstacle_height: 0.0
           max_obstacle_height: 2.0
           obstacle_max_range: 4.9
-          raytrace_max_range: 5.5
+          raytrace_max_range: 3.5  # the 3D camera's reach from the base (0.45 + 3.0 m)
+        # the 3D camera's free corridor before its nearest thing: rays only (go_to_node, clear_band)
+        mana_clear:
+          topic: /mana_clear
+          data_type: "PointCloud2"
+          marking: false
+          clearing: true
+          min_obstacle_height: 0.0
+          max_obstacle_height: 2.0
+          obstacle_max_range: 4.9
+          raytrace_max_range: 3.5
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         # MANA slows the chair for anything within 0.67 m of its centre line (its width and
@@ -272,7 +282,7 @@ global_costmap:
       # nothing is there) clear what has gone
       mana_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
-        observation_sources: mana
+        observation_sources: mana mana_clear
         mana:
           topic: /mana_cloud
           data_type: "PointCloud2"
@@ -281,7 +291,17 @@ global_costmap:
           min_obstacle_height: 0.0
           max_obstacle_height: 2.0
           obstacle_max_range: 4.9
-          raytrace_max_range: 5.5
+          raytrace_max_range: 3.5  # the 3D camera's reach from the base (0.45 + 3.0 m)
+        # the 3D camera's free corridor before its nearest thing: rays only (go_to_node, clear_band)
+        mana_clear:
+          topic: /mana_clear
+          data_type: "PointCloud2"
+          marking: false
+          clearing: true
+          min_obstacle_height: 0.0
+          max_obstacle_height: 2.0
+          obstacle_max_range: 4.9
+          raytrace_max_range: 3.5
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         inflation_radius: 1.2  # as the local costmap's

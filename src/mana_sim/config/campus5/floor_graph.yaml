@@ -37,7 +37,8 @@ edges:
   - {between: [c42, c46]}   # floor 4: the cable lies across this piece
   - {between: [c21, lobby]}
   - {between: [lobby, entrance]}
-  - {between: [entrance, ramp_foot]}
+  # up the entrance ramp (1:12, 1.8 m wide) straight along its middle, not by Nav2
+  - {between: [entrance, ramp_foot], kind: ramp}
   - {between: [ramp_foot, plaza]}
   - {between: [ramp_foot, plaza_west]}
   - {between: [plaza_west, zebra12_n]}
@@ -65,6 +66,7 @@ connectors:
     cabin_m: 2.7
     back_m: 4.39
     width_m: 1.4
+    open_s: 20.0                  # its door's open time (campus_world LIFT_OPEN_S)
     cmd: /model/elevator/cmd      # std_msgs/Int32, the level to go to (gz topic, bridged)
     state: /model/elevator/state  # std_msgs/Int32, the level the cabin is at
   stairs:

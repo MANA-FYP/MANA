@@ -17,7 +17,7 @@ LIFT, STAIRS = GRAPH.connectors["lift"], GRAPH.connectors["stairs"]
 LOBBY = (22.5, 9.0, math.pi / 2)
 DOOR_Y = LIFT["stop"]["y"] + LIFT["door_m"]  # the lift door's line
 BACK_Y = LIFT["stop"]["y"] + LIFT["back_m"]  # the cabin's back wall
-OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = 12.0, 4.0, 1.5, 3.0
+OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = LIFT["open_s"], 4.0, 1.5, 3.0
 WALLS = (15.0, 18.0)  # the corridor's two walls: a room or the stairwell is behind a door in one
 DOORS = {n.x for n in GRAPH.nodes.values() if n.kind == "door"} | {STAIRS["stop"]["x"]}
 UPSTAIRS = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, -math.pi / 2)
@@ -55,6 +55,7 @@ class Sim(Robot):
         self.loc_lost = False  # after the chair's own turns the localisation has it elsewhere,
         self.loc_lag_s = 2.0  # until told its place, which it takes this long to take
         self.loc_told_at = None
+        self.loc_spread = 0.0  # how unsure the localisation says it is (m)
         self.nav_from_lost = False  # a Nav2 goal given while it had the chair elsewhere
         self.asked_v = 0.0  # the driver's last forward speed (MANA looks the way it asks)
         self.held_s = 0.0  # in all, the chair's own drive asked to go and MANA held it
@@ -93,8 +94,27 @@ class Sim(Robot):
         self.astray = False  # the gate took a flight the chair was not lined up on
         self.down_ok = False  # the user's yes for the flight in sight
         self.calls = []
+        # (level, x, y): a box on the floor, under the lidar's plane. MANA stops the chair while
+        # it is in its lane within 1.3 m of the footrest; Nav2's plan goes round it, by `via`, but
+        # its controller, held, keeps the nose on it (Gazebo, 9 Dec: replan, floor 3)
+        self.box, self.via, self.box_near = None, [], math.inf
+        self.box_reason = "Obstacle ahead, stopping"
 
     # ---- the world
+    def _box_ahead(self):
+        """The box in the chair's lane (its width and 0.05 m a side), 1.3 m or less ahead."""
+        if self.box is None or self.box[0] != self.level:
+            return False
+        dx, dy = self.box[1] - self.x, self.box[2] - self.y
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        ahead, left = dx * c + dy * s, -dx * s + dy * c
+        return 0.0 < ahead - self.p.front_m < 1.3 and abs(left) < 0.43 + 0.25
+
+    def _box_gap(self):
+        if self.box is not None and self.box[0] == self.level:
+            near = math.hypot(self.box[1] - self.x, self.box[2] - self.y)
+            self.box_near = min(self.box_near, near)
+
     def _flight(self):
         """The flight under the chair: (its index, how far up it, 0..1), or None."""
         x0, x1, _y0, _y1 = STAIRS["box"]
@@ -186,17 +206,25 @@ class Sim(Robot):
             if self.wedged:  # neither there nor given up: its controller does not turn on the spot
                 self.wedged = abs(math.sin(self.yaw)) > 0.5
                 return
-            if self.nav == "active" and not any(a <= self.t < b for a, b, _ in self.stops):
+            held = any(a <= self.t < b for a, b, _ in self.stops) or self._box_ahead()
+            if self.nav == "active" and not held:
+                while (
+                    self.via and math.hypot(self.via[0][0] - self.x, self.via[0][1] - self.y) < 0.1
+                ):
+                    self.via.pop(0)
+                tx, ty = self.via[0] if self.via else (gx, gy)
+                dt_ = math.hypot(tx - self.x, ty - self.y)
                 if self.nav_short and d <= self.nav_short:
                     pass  # held near its goal: neither there nor given up
                 elif d < 0.06:
                     self.yaw = self.yaw if gyaw is None else gyaw
                     self.nav = "reached"
                 else:
-                    stepd = min(d, 0.5 * dt)
-                    self.yaw = math.atan2(gy - self.y, gx - self.x)
-                    self.x += (gx - self.x) / d * stepd
-                    self.y += (gy - self.y) / d * stepd
+                    stepd = min(dt_, 0.5 * dt)
+                    self.yaw = math.atan2(ty - self.y, tx - self.x)
+                    self.x += (tx - self.x) / dt_ * stepd
+                    self.y += (ty - self.y) / dt_ * stepd
+            self._box_gap()
             return
         # the chair's own drive: MANA lets a stopped chair turn and back away, not go forward
         v, w = self.cmd
@@ -465,6 +493,8 @@ class Sim(Robot):
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # at its lowest user speed
         if self.wedged and abs(math.sin(self.yaw)) > 0.5:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # the wall 1 m ahead
+        if self._box_ahead():
+            return Mana(True, self.box_reason, self.tracks)
         if self.desks and self._desk_ahead():
             return Mana(True, "Obstacle ahead, stopping", self.tracks)
         for a, b, reason in self.stops:
@@ -547,9 +577,17 @@ class Sim(Robot):
     def nav_state(self):
         return self.nav
 
+    def nav_path(self):  # the plan only where a test gives its way round something (via)
+        if self.nav != "active" or self.goal is None or not self.via:
+            return []
+        return [(self.x, self.y), *self.via, self.goal[:2]]
+
     def nav_cancel(self):
         if self.nav == "active":
             self.nav = "failed"
+
+    def pose_spread(self):
+        return self.loc_spread
 
     def relocalise(self, x, y, yaw):
         self.loc_told_at = self.t
@@ -668,6 +706,23 @@ def test_leaving_a_room_the_chair_turns_round_itself():
     (told,) = sim.relocalised
     assert math.hypot(told[1] - told[4], told[2] - told[5]) < 0.05 and abs(told[3] - told[6]) < 0.05
     assert WALLS[0] < told[2] < WALLS[1]
+
+
+def test_an_unsure_localisations_own_place_is_not_told_back_to_it_after_a_turn():
+    """Gazebo, 9 Dec: by the lift the localisation jumped 2.3 m off the chair, unsure (spread
+    1 m); go_to took its place for a turn on the spot and told it back, sure: the wrong place
+    stayed and Nav2 planned from it until the way was given up. Unsure, it is not told."""
+    go, sim = trip("lift 1", pose=(24.65, 16.4, 0.1))  # facing east, the lift west
+    sim.loc_spread = 1.0
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45) and safe(sim)
+    assert sim.relocalised == [] and sim.turned > 2.5  # turned round itself, not told
+
+
+def test_a_sure_localisation_is_told_the_place_after_go_tos_turn():
+    go, sim = trip("lift 1", pose=(24.65, 16.4, 0.1))
+    sim.loc_spread = 0.1
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45)
+    assert len(sim.relocalised) == 1
 
 
 def test_with_no_room_to_turn_round_in_a_room_the_chair_goes_out_rear_first():
@@ -1458,3 +1513,181 @@ def test_a_long_stop_for_people_in_the_way_does_not_end_the_trip():
     sim.stops = [(5.0, 80.0, "Obstacle ahead, stopping")]
     assert run(go, sim) == "arrived" and at(sim, "room_105")
     assert any("blocked" in t for t in sim.said)
+
+
+FLOOR3 = (8.0, 16.5, 0.0)  # the game's start on floor 3, facing along the corridor
+
+
+def test_a_box_mana_stops_for_is_gone_round_the_way_nav2_plans():
+    """Gazebo, 9 Dec (replan): a box 2 m ahead in floor 3's corridor; MANA stopped the chair,
+    Nav2's plan went round it, its controller kept the nose on the box and go_to turned the chair
+    back along the corridor, at the box again, until the way was given up. Now go_to turns it the
+    way the plan goes, as far as MANA lets it go, and Nav2 drives on round the box."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.box, sim.via = (2, 10.0, 16.5), [(10.0, 17.4)]
+    assert run(go, sim) == "arrived" and at(sim, "room_305") and safe(sim)
+    assert any("Finding a way round" in t for t in sim.said)
+    assert go.reroutes == 0 and not go.blocked
+    assert sim.box_near > 0.74  # the footrest never reached the box
+
+
+def test_held_whichever_way_it_turns_the_chair_backs_off_then_the_old_waiting():
+    """Nav2's plan goes round something, and MANA holds the chair whatever its heading: each
+    unstick turns it and backs it off a little (never on); then the wait and the other way as
+    before."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3, wait_s=30.0)
+    sim.stops, sim.via = [(2.0, 1e9, "Obstacle ahead, stopping")], [(10.0, 17.4)]
+    backs = []
+    real = sim.drive
+    sim.drive = lambda v, w: (backs.append(v) if v < 0 else None, real(v, w))[1]
+    run(go, sim, seconds=400.0)
+    assert sum("Finding a way round" in t for t in sim.said) >= 2 and backs
+    assert go.state == "failed" or go.reroutes >= 1
+
+
+def test_someone_in_the_way_nav2_plans_straight_through_is_waited_for():
+    """People are not in Nav2's costmaps (they move): its plan goes straight on, and a stop of
+    MANA's for them is waited out, no turning away."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.stops, sim.via = [(2.0, 20.0, "Obstacle ahead, stopping")], [(20.0, 16.5)]
+    assert run(go, sim) == "arrived" and at(sim, "room_305")
+    assert not any("Finding a way round" in t for t in sim.said) and go.reroutes == 0
+
+
+def test_the_way_round_is_taken_from_nav2s_plan_a_look_ahead_on():
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.nav, sim.goal, sim.via = "active", (12.0, 16.5, 0.0), [(10.0, 17.4)]
+    way = go._plan_way((8.0, 16.5, 0.0))
+    assert way == pytest.approx(
+        math.atan2(0.9 * 1.5 / math.hypot(2.0, 0.9), 1.5 * 2.0 / math.hypot(2.0, 0.9)), abs=0.35
+    )
+    assert way > 0.3  # left, round the box's north side
+    sim.nav = "failed"
+    assert go._plan_way((8.0, 16.5, 0.0)) is None  # no goal driven: no plan
+
+
+def test_up_the_entrance_ramp_from_the_plaza_straight_with_no_doorway_looked_for():
+    """The ramp (and a zebra crossing) is go_to's own straight hop: onto its line at the foot,
+    up along it; out of doors there is no doorway for the lidar to find (a gap between two
+    things would move the chair off the ramp's middle)."""
+    go, sim = trip("room 101", pose=(40.0, 1.5, math.pi))
+    looked = []
+    real = sim.door_ahead
+    sim.door_ahead = lambda near, far: (
+        looked.append((round(sim.x, 1), round(sim.y, 1))),
+        real(near, far),
+    )[1]
+    ys = []
+    assert run(go, sim, each=lambda: ys.append(sim.y) if 26.0 < sim.x < 29.6 else None) == "arrived"
+    assert at(sim, "room_101") and safe(sim)
+    assert ys and max(abs(y - 4.5) for y in ys) < 0.1  # along the ramp's middle
+    assert not any(y < 6.0 for _x, y in looked)  # no doorway looked for outside
+
+
+def test_a_stop_for_what_is_behind_the_chair_is_not_waited_for_going_on():
+    """After a back-off MANA keeps its stop for the wall behind while the chair stands (the way
+    last asked); Nav2 asking to go forward lets it go. go_to does not wait for it to end."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.stops = [(2.0, 200.0, "Obstacle behind, stopping")]
+    real = sim._decision
+
+    def decision():
+        if sim.nav == "active":
+            return Mana(False, "Level ground", sim.tracks)
+        m = real()
+        return replace(m, behind=m.stop)  # decided for the way behind, standing after backing
+
+    sim._decision = decision
+    assert run(go, sim) == "arrived" and at(sim, "room_305")
+    assert not any(t.startswith("Waiting") for t in sim.said) and go.reroutes == 0
+
+
+def test_after_nav2_finds_no_way_what_it_marked_under_the_chair_is_cleared_first():
+    """Gazebo, 9 Dec: a walker went through the chair (an actor), the lidar marked it under the
+    footprint where the lidar, ahead, never clears it, and Nav2 had "no valid path" from there
+    ten times. Each goal Nav2 gives up is followed by a clearing round the chair, then again."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    cleared, fails = [], {"n": 0}
+    sim.clear_near = lambda size: cleared.append((round(sim.t, 1), size))
+    sim.clear_costmaps = lambda: cleared.append((round(sim.t, 1), math.inf))  # the last try's
+    real = sim.nav_state
+
+    def nav_state():
+        if sim.nav == "active" and fails["n"] < 2:
+            fails["n"] += 1
+            sim.nav = "failed"
+        return real()
+
+    sim.nav_state = nav_state
+    assert run(go, sim) == "arrived" and at(sim, "room_305")
+    assert len(cleared) >= 2 and all(size >= 1.6 for _t, size in cleared)
+
+
+def test_a_box_ahead_whose_stop_reads_behind_is_still_gone_round():
+    """The core says "Obstacle behind, stopping" for a thing ahead while something behind is
+    near too (review of #415): go_to goes by the request's behind flag, not the words."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.box, sim.via = (2, 10.0, 16.5), [(10.0, 17.4)]
+    sim.box_reason = "Obstacle behind, stopping"
+    assert run(go, sim) == "arrived" and at(sim, "room_305") and safe(sim)
+    assert any("Finding a way round" in t for t in sim.said) and go.reroutes == 0
+
+
+def test_before_a_way_is_given_up_the_costmaps_are_cleared_once():
+    """Nav2 finds no way again and again (walkers' marks across the lobby): the last try comes
+    after all the costmaps are cleared, then the way is given up as before."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    whole = []
+    sim.clear_costmaps = lambda: whole.append(round(sim.t, 1))
+    real = sim.nav_state
+
+    def nav_state():
+        if sim.nav == "active" and sim.t < 30.0:
+            sim.nav = "failed"
+        return real()
+
+    sim.nav_state = nav_state
+    assert run(go, sim) == "arrived"
+    assert whole and whole[0] < 30.0
+
+
+# ---- review of #415 (r1, N1): guards pinned
+
+
+def test_a_stop_decided_for_behind_is_not_gone_round_as_if_ahead():
+    """Pins _stopped_ahead's `not m.behind`: MANA holds the chair for what is behind it (the
+    request's behind flag) while Nav2's plan goes round something: no turning away for it."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3, wait_s=120.0)
+    sim.stops, sim.via = [(2.0, 60.0, "Obstacle behind, stopping")], [(10.0, 17.4)]
+    real = sim._decision
+    sim._decision = lambda: (lambda m: replace(m, behind=m.stop))(real())
+    assert run(go, sim) == "arrived" and at(sim, "room_305")
+    assert not any("Finding a way round" in t for t in sim.said)
+
+
+def test_held_whenever_nav2_drives_the_way_is_given_up_after_a_few_turns():
+    """MANA holds the chair only while Nav2 drives it, so each sweep frees it and the goal,
+    given again, is held again (review of #415). The way is given up after a few turns, never
+    turned for ever. (This bounds it through nav_retries: each turn ends its goal. The unsticks
+    limit itself is not reached in this path; with it removed this still passes.)"""
+    go, sim = trip("room 305", level=2, pose=FLOOR3, wait_s=40.0)
+    sim.via = [(10.0, 17.4)]
+    sim._box_ahead = lambda: sim.nav == "active"  # held whenever Nav2 drives, free otherwise
+    run(go, sim, seconds=400.0)
+    gave_up = next(
+        (i for i, t in enumerate(sim.said) if "blocked" in t or t.startswith("Wait")), None
+    )
+    assert gave_up is not None
+    assert 1 <= sum("Finding a way round" in t for t in sim.said[:gave_up]) <= go.unsticks
+
+
+def test_a_sweep_that_frees_the_chair_is_not_followed_by_a_back_off():
+    """Pins the back-off only when the sweep did not free the chair: the box is passed by
+    turning the way the plan goes, never by backing."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.box, sim.via = (2, 10.0, 16.5), [(10.0, 17.4)]
+    backs = []
+    real = sim.drive
+    sim.drive = lambda v, w: (backs.append(v) if v < 0 else None, real(v, w))[1]
+    assert run(go, sim) == "arrived" and any("Finding a way round" in t for t in sim.said)
+    assert not backs
