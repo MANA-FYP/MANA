@@ -201,3 +201,14 @@ def test_an_unacknowledged_alert_is_sent_again_after_the_clock_steps_back():
     assert [i for i, _ in box.due(Link.WIFI, 40.0)] == ["b-1"]  # the clock steps back 60 s
     assert box.due(Link.WIFI, 40.5) == []  # then every resend_s as before
     assert [i for i, _ in box.due(Link.WIFI, 41.0)] == ["b-1"]
+
+
+def test_wifi_steady_after_the_clock_steps_back_takes_the_alerts_back_after_back_s():
+    """#483: the steady wait started before a 60 s step back, so now minus it was negative and
+    alerts stayed on Bluetooth for a minute after Wi-Fi was steady again."""
+    s = LinkSelector(missed_to_leave=2, back_s=5.0)
+    assert s.update(MAX_MISSED, 0, 99.0) == Link.BLUETOOTH
+    assert s.update(0, 0, 100.0) == Link.BLUETOOTH  # Wi-Fi answers again: the wait starts
+    assert s.update(0, 0, 40.0) == Link.BLUETOOTH  # the clock steps back 60 s
+    assert s.update(0, 0, 44.9) == Link.BLUETOOTH
+    assert s.update(0, 0, 45.0) == Link.WIFI
