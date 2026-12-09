@@ -74,9 +74,10 @@ class OdomCheck:
                       latch_after_s=0 latches on the first disagreeing window. Time gated as
                       degenerate is not counted. trusted is also False while either source is
                       older than stale_s (not latched: it returns when both are fresh).
-    Under min_span_s of history there is nothing to compare. While degenerate is True nothing is
-    compared and the history is dropped, so after it a window of min_span_s builds up afresh and no
-    window spans the degenerate stretch; degenerate=None (not known) is the plain comparison."""
+    Under min_span_s of history there is nothing to compare. While degenerate is True, or either
+    source is stale, nothing is compared and the history is dropped, so after it a window of
+    min_span_s builds up afresh and no window spans that stretch; degenerate=None (not known) is
+    the plain comparison."""
 
     def __init__(
         self,
@@ -114,6 +115,12 @@ class OdomCheck:
         """a, b: the latest poses at time t; age_*_s: how long ago each source was heard;
         degenerate: the lidar does not fix the chair along some direction (None: not known)."""
         if max(age_a_s, age_b_s) > self.stale_s:  # a frozen pose against a moving one is no gap
+            # as for the degenerate stretch below: the stale time is not compared time, so it adds
+            # nothing to disagree_s, and no window spans it (a source back from a dropout may come
+            # back from a restart). Left out, the whole gap was added at the next compared update
+            # and latched the position untrusted after a few seconds of disagreement (#467)
+            self.history.clear()
+            self._last_t = None
             return Verdict(*self.last_gap, False, self.agree, True)
         if degenerate:
             self.history.clear()
