@@ -358,3 +358,29 @@ def test_a_turn_round_starts_away_from_an_edge_beside_the_chair():
         )
         p = f.step(fl.Sensed(0.1, (0.3, 0.0), ask, "DRIVE", 0.0, 0.3, (0.0, 0.0), 0.0))
         assert f.phase == fl.TURN and math.copysign(1.0, p.turn) == want
+
+
+def test_a_late_core_request_in_manual_tracks_keeps_the_tracks_and_the_view():
+    """#508: the gate passes no request once the core's is older than its watchdog. Manual
+    tracks read that as wheels: one late request half way up a flight asked for drive mode
+    there, and when the request came back the view turned forward though the chair was
+    climbing backwards."""
+    c = Chair()
+    manual = (fl.TRACKS, False, fl.MANUAL_REASON)
+    c.status, c.pitch = "STAIR", math.radians(-14.0)
+    for _ in range(int(ST.flip_s / 0.1) + 2):
+        p = c.step(driver=(-0.2, 0.0), request=manual)
+    assert (p.phase, p.reversed, p.forward) == (fl.MANUAL, True, 0.2)
+    p = c.step(driver=(-0.2, 0.0), request=None)  # the request late by one tick
+    assert (p.phase, p.mode, p.reversed, p.forward, p.turn) == (
+        fl.MANUAL,
+        "stair",
+        True,
+        0.0,
+        0.0,
+    )
+    p = c.step(driver=(-0.2, 0.0), request=manual)  # back again: still looking back
+    assert (p.phase, p.mode, p.reversed, p.forward) == (fl.MANUAL, "stair", True, 0.2)
+    # the core saying wheels still ends it
+    p = c.step(driver=(0.0, 0.0), request=(fl.WHEELS, False, fl.MANUAL_REASON))
+    assert (p.phase, p.mode) == (fl.DRIVE, "drive")
