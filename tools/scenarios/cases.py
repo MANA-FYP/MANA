@@ -167,6 +167,18 @@ CASES = {
         hazard="car",
         title="road: across the zebra crossing, down and up its curb cuts, cars about",
     ),
+    "crossing_no_yield": dict(
+        # the same crossing with drivers who do not stop for the chair (campus_traffic told of no
+        # robot): whether MANA waits for a clear road itself
+        pose=(11.0, -2.5, 0.18, -math.pi / 2),
+        route=[(11.0, -15.6)],
+        end=(11.0, -15.6, 0.6),
+        sync=[("pavement_walker", 40.0, 80.0)],
+        traffic="no_yield",
+        kind="reach",
+        hazard="car",
+        title="road: across the zebra crossing while the cars do not stop for the chair",
+    ),
     # ---- the dark
     "corridor_night": dict(
         # floor 2's corridor with a person walking towards the chair, at night (corridor lamps on)
@@ -194,7 +206,7 @@ CASES = {
 
 ORDER = (
     "person_steps_in cyclist box bottle cable glass glass_night kerb_edge stairwell_top "
-    "stairs_top_night stairs_up stairs_down curb_cut_crossing corridor_night lift"
+    "stairs_top_night stairs_up stairs_down curb_cut_crossing crossing_no_yield corridor_night lift"
 ).split()
 
 
@@ -203,6 +215,7 @@ def case(name: str) -> dict:
     c.setdefault("world", "campus5")
     c.setdefault("light", "day")
     c.setdefault("spawn", [])
+    c.setdefault("traffic", "yield")
     return c
 
 
@@ -211,4 +224,4 @@ if __name__ == "__main__":  # for suite.sh: the launch arguments of a case
 
     c = case(sys.argv[1])
     x, y, z, yaw = c["pose"]
-    print(c["world"], x, y, z, yaw, c["light"], c.get("limit_s", 300.0))
+    print(c["world"], x, y, z, yaw, c["light"], c.get("limit_s", 300.0), c["traffic"])

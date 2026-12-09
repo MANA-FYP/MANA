@@ -31,10 +31,13 @@ for rep in $(seq 1 "${REPS:-3}"); do
     R=$OUT/${c}_r$rep
     [ -f "$R/result.json" ] && continue  # done in an earlier pass
     mkdir -p "$R"
-    read -r WORLD X Y Z YAW LIGHT LIMIT < <(python3 /suite/cases.py "$c")
+    read -r WORLD X Y Z YAW LIGHT LIMIT TRAFFIC < <(python3 /suite/cases.py "$c")
+    # no_yield: the cars are moved by a traffic node told of no robot, so they never stop for it
+    TR=true; [ "$TRAFFIC" = no_yield ] && TR=false
     start "$R/sim.log" ros2 launch mana_sim sahara_campus.launch.py world:="$WORLD" \
       x:="$X" y:="$Y" z:="$Z" yaw:="$YAW" light:="$LIGHT" extras:="${EXTRAS:-true}" \
-      models:=/models $WEIGHTS report_log:="$R/reports.csv"
+      traffic:="$TR" models:=/models $WEIGHTS report_log:="$R/reports.csv"
+    [ "$TRAFFIC" = no_yield ] && start "$R/traffic.log" python3 -m mana_sim.campus_traffic nobody
     sleep "${UP_S:-45}"
     timeout 2700 python3 /suite/run_case.py --case "$c" --out "$R" --limit "$LIMIT" \
       --extras "${EXTRAS:-true}" > "$R/run.log" 2>&1
