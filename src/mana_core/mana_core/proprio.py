@@ -48,14 +48,18 @@ class ProprioParams:
     current_rise_rad: float = 0.04
     hold_s: float = 1.5  # a vote counts this long: a jump is over in a fraction of a second
     # the floor's level (#500): the 80th percentile of the nose up over the last level_m of driving,
-    # one sample every level_step_m. An upper percentile, not the median, as a level too high only
-    # loses a vote (the core slows for a possible step) and one too low makes a false one (#494):
+    # one sample every level_step_m, of the travel measured (odometry), not of the speed allowed:
+    # a chair standing with the joystick let go is still allowed its speed, and halfway down a curb
+    # 6 s of that put 2.2 m of nose down in the level, and the rear wheels landing voted (#520).
+    # An upper percentile, not the median, as a level too high only loses a vote (the core slows
+    # for a possible step) and one too low makes a false one (#494):
     # - it holds the floor through a nose down of up to 2.4 m (80% of 3 m): going down a curb the
-    #   nose is down for a wheelbase, 0.64 m, or 1.9 m if the travel counted is three times long;
+    #   nose is down for a wheelbase, 0.64 m, or 1.9 m if odometry counts three times too long;
     # - it learns a floor reading more nose down (a slope going down, an IMU mounted nose down)
     #   after 2.4 m: 6.7 s at 0.36 m/s, 24 s at 0.1 m/s;
     # - it comes back up within 0.6 m when that floor ends, before a curb there could be gone down.
-    # There is no level until level_m was driven (8.3 s at 0.36 m/s), nor while the chair stands.
+    # There is no level until level_m was driven (8.3 s at 0.36 m/s), and none without odometry.
+    # Nothing is learnt while the chair stands or creeps below min_mps.
     level_m: float = 3.0
     level_step_m: float = 0.02
     level_q: float = 0.8
@@ -80,16 +84,27 @@ class ProprioDetector:
         self._raw: deque[tuple[float, float]] = deque()  # (stamp, nose up) for smooth_s
         self._hist: deque[tuple[float, float, float, float]] = deque()  # stamp, up, travel, trust
         self._travel = 0.0
+        self._measured = 0.0  # the travel measured (odometry), for the floor's level only
         self._last: float | None = None
         n = max(1, round(self.params.level_m / self.params.level_step_m))
         self._floor: deque[float] = deque(maxlen=n)  # nose up, one every level_step_m of travel
-        self._next_floor = 0.0  # the travel of the next sample
+        self._next_floor = 0.0  # the measured travel of the next sample
         self.level: float | None = None  # the floor's level (nose up), once level_m was driven
 
-    def add(self, report, speed_mps: float = 0.0, motor_current_rise: bool = False):
+    def add(
+        self,
+        report,
+        speed_mps: float = 0.0,
+        motor_current_rise: bool = False,
+        measured_mps: float | None = None,
+    ):
         """One more MotionReport, with the speed the chair is driven at (as the core allowed it),
         and whether the motor current rose with it (the hook). Returns the vote when this report
-        completes a jump, else None."""
+        completes a jump, else None.
+
+        measured_mps is the speed odometry measures, for the floor's level only: not finite when
+        there is no fresh odometry, and then nothing is learnt of the floor. None takes speed_mps,
+        for a caller whose speed is measured."""
         p = self.params
         if report.trust < p.min_trust or not math.isfinite(report.pitch_rad):
             return None
@@ -97,8 +112,12 @@ class ProprioDetector:
             self._reset()  # the clock went back: a world reset, a bag played again
         dt = 0.0 if self._last is None else report.stamp - self._last
         self._last = report.stamp
+        measured = speed_mps if measured_mps is None else measured_mps
+        moved = math.isfinite(measured) and measured >= p.min_mps
         if 0.0 < dt <= p.window_s:
             self._travel += max(speed_mps, 0.0) * dt
+            if moved:
+                self._measured += measured * dt
         up = p.nose_up_sign * report.pitch_rad
         self._raw.append((report.stamp, up))
         while self._raw[0][0] < report.stamp - p.smooth_s:
@@ -108,9 +127,9 @@ class ProprioDetector:
             # a nose that came up while the chair stood (tilted back by a helper, the seat or the
             # tracks moving) is not a riser met: only what it does once driven counts (#495)
             self._hist.clear()
-        elif self._travel >= self._next_floor:
-            # only while driven: a chair standing still learns nothing of the floor it is on
-            self._next_floor = self._travel + p.level_step_m
+        if moved and self._measured >= self._next_floor:
+            # only while it moves: a chair standing still learns nothing of the floor it is on
+            self._next_floor = self._measured + p.level_step_m
             self._floor.append(smooth)
             if len(self._floor) == self._floor.maxlen:
                 ups = sorted(self._floor)

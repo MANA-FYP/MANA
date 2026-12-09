@@ -1045,7 +1045,10 @@ class DecisionCore:
         if self._newer(self.motion, report):
             self.motion = report
             if self.proprio is not None:
-                self.proprio.add(report, self._own_mps())
+                # the floor's level only from the speed measured: a chair standing still with the
+                # joystick let go is still allowed its speed (#520)
+                measured = self.close.speed_mps(report.stamp)
+                self.proprio.add(report, self._own_mps(), measured_mps=measured)
 
     def on_position(self, report: PositionReport) -> None:
         self._keep(self.positions, report.source, report)
