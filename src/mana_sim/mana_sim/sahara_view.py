@@ -119,7 +119,7 @@ def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarra
     out = np.array(pts, dtype=float, copy=True)
     x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
     band = np.abs(y) <= fp.half_m + st.side_m
-    lo = WHEELS_M
+    lo, rise = WHEELS_M, 0.0
     while lo < fp.front_m + FLOOR_BIN_M:
         here = (x >= lo) & (x < lo + FLOOR_BIN_M)
         sel = here & band
@@ -128,6 +128,10 @@ def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarra
             rise = min(max(0.0, float(np.percentile(z[sel], FLOOR_SHARE))), cap)
             out[here, 2] -= rise
         lo += FLOOR_BIN_M
+    # further on, solid() lets the floor rise from the front: from the floor found there (a ramp
+    # up that begins at the wheels is already 0.03 m up at the front: Gazebo, 9 Dec, the entrance
+    # ramp's foot held the chair, "something in the path" 0.2 m on)
+    out[x >= lo, 2] -= rise
     return out
 
 

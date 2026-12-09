@@ -197,3 +197,15 @@ def test_in_stair_mode_the_front_is_not_levelled():
     pts = floor_ahead(1 / 12)
     assert len(sv.level_front(pts, stair, ST)) == len(pts)
     assert np.array_equal(sv.level_front(pts, stair, ST), pts)
+
+
+def test_a_ramp_up_that_begins_at_the_wheels_is_not_in_the_path():
+    """Gazebo, 9 Dec: at the entrance ramp's foot (1:12 up, from the front wheels) the all-round
+    view had "something in the path" 0.2 m past the front: the floor there was already 0.03 m
+    up at the front, where solid() lets it begin to rise."""
+    pts = floor_ahead(1 / 12, x1=2.5)
+    assert len(sr.solid(pts, FP, ST))  # as it was
+    assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0
+    box = np.array([(1.2, y, z) for y in np.linspace(-0.3, 0.3, 6) for z in (0.25, 0.3)])
+    xy = sv.solid(np.concatenate([pts, box]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 1.2))  # a box on the ramp still stands up
