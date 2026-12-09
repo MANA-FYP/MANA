@@ -61,6 +61,12 @@ class Sidestep:
         """rad/s, positive to the left, for the side told now (1 left, -1 right, 0 none). shift_m:
         how far over the core asks (DriveRequest.steer_m, a gap that needs less than a corridor);
         0: one corridor (shift_m of the constructor)."""
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(yaw)):
+            # a NaN pose (odometry): no turn, and nothing kept from it. _clamp(NaN) is -limit,
+            # a full right turn even when told left, and a NaN origin or line stayed for good
+            # (#511). The side is not taken either, so a side told now moves the line from
+            # the next good pose.
+            return 0.0
         if self.origin is None:
             self.origin = (x, y, yaw)
         off, heading = self.lateral(x, y), _wrap(yaw - self.origin[2])
