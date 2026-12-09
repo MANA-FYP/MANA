@@ -109,8 +109,17 @@ class ProprioDetector:
         return self.vote
 
     def _rise(self, within) -> tuple[float, float]:
-        """How far the nose has come up since its lowest point among the entries that `within`
-        accepts, and the least trust from there on."""
+        """How far the nose has come up above level, or above its lowest point if that is higher,
+        among the entries that `within` accepts, and the least trust from there on.
+
+        Only the part of a rise above level counts. Going down a curb the front wheels drop
+        (nose down), and 0.64 m later the rear wheels drop and the nose comes back up to level in
+        a jerk of up to 0.19 rad: no riser, the chair went down (#494). The look back cannot be
+        a wheelbase of travel: the travel here is from the speed the core allows, not the speed
+        the chair goes, and may be three times too long. A riser met nose down (on a slope going
+        down) counts only its part above level, so it may give no vote: the core then does what
+        it does without one."""
         picked = [h for h in self._hist if within(h)]
         low = min(range(len(picked)), key=lambda i: picked[i][1])
-        return picked[-1][1] - picked[low][1], min(h[3] for h in picked[low:])
+        base = max(picked[low][1], 0.0)
+        return picked[-1][1] - base, min(h[3] for h in picked[low:])
