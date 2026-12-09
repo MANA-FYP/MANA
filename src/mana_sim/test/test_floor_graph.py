@@ -217,6 +217,30 @@ def test_the_entrance_ramp_is_driven_straight_along_its_middle_not_by_nav2():
     assert foot.y == top.y == 4.5  # the ramp's middle (y 3.6 to 5.4), its open side 0.9 m off
 
 
+@pytest.mark.parametrize("x, y", [(30.4, 4.5), (31.0, 4.0)])
+def test_from_the_ramps_foot_the_way_up_is_over_the_ramp_never_straight_past_its_side(x, y):
+    """At the ramp's foot the two nearest junctions were the foot's and the lobby's (9.5 m,
+    behind the ramp's side wall and the platform's edge): the lobby's was joined straight, and
+    the way to the lobby or the lift went past the ramp's side. Only junctions on the chair's
+    side of the ramp are joined."""
+    graph = FloorGraph.load(CONFIG)
+    for goal in ("lobby", "room_305"):
+        legs = graph.route(0, x, y, goal)
+        names = [n.name for n in legs[0].nodes]
+        assert names[:2] == ["ramp_foot@0", "entrance@0"] or names[0] == "entrance@0"
+        assert "entrance@0" in names and legs[0].hops[names.index("entrance@0")] == "door"
+
+
+def test_in_a_corridor_the_chair_still_joins_both_junctions_it_is_between():
+    """The ordinary case: between c13 and c21 on floor 2, both are joined (the way west to room
+    201 does not go east to c21 first, nor the way east to room 205 west to c13 first)."""
+    graph = FloorGraph.load(CONFIG)
+    west = [n.name for n in graph.route(1, 17.0, 16.5, "room_201")[0].nodes]
+    assert west[0] == "c13@1" and "c21@1" not in west
+    east = [n.name for n in graph.route(1, 17.0, 16.5, "room_205")[0].nodes]
+    assert east[0] == "c21@1" and "c13@1" not in east
+
+
 def test_the_lifts_door_time_is_the_worlds():
     graph = FloorGraph.load(CONFIG)
     assert graph.connectors["lift"]["open_s"] == campus_world.LIFT_OPEN_S >= 20.0

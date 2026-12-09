@@ -307,6 +307,10 @@ class FloorGraph:
             # only to what is reached without a ramp or a crossing on the way: those are driven
             # straight along them (a Nav2 goal past one is not planned: Gazebo, 9 Dec)
             region = self.region(near[0].name) if near else None
+            # the second junction too only on that side of a ramp or a crossing: standing at the
+            # ramp's foot, the lobby's junction (9.5 m off, past the ramp's side) was the second
+            # nearest and joined straight
+            near = [n for n in near if region is None or n.name in region]
             for n in on:
                 # straight to the lift's or the stairs' stop only where the level is driven
                 # straight (direct): driven junction by junction, a far stop is not one goal
