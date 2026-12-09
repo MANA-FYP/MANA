@@ -75,7 +75,9 @@ def setup(context):
     # of a turn on the spot was a 2 cm move sideways to AMCL, read as a bearing 90 degrees off and
     # rotation noise of sqrt(alpha1) x 1.57 rad: its heading fell 0.36 rad behind one turn
     # (alpha 0.01) or its particles spread 2 m (0.15) (Gazebo, 9 Dec). turn_centre_x: that point
-    # ahead of base_footprint (0: base_footprint itself)
+    # ahead of base_footprint (0: base_footprint itself). base_footprint is not at the turn centre
+    # (REP 105 has the base frame there for a differential drive): this works round it for AMCL
+    # only; the URDF's mounts all hang from base_footprint
     centre = float(a["turn_centre_x"])
     amcl = [params, {"base_frame_id": "turn_centre"}] if centre else [params]
     nodes = [
@@ -189,7 +191,11 @@ def generate_launch_description():
         "web_port": "8095",
         "lift": "true",
         "wait_s": "90.0",
-        "turn_centre_x": "0.0",
+        # SAHARA's (config/nav2_multifloor.yaml is its Nav2 config): 0.22 m ahead of base_footprint,
+        # its drive axle (median of 39 turns on the spot in the odometry, Gazebo, 9 Dec). The game's
+        # lab scripts start this launch on its own, so the default is the chair's; 0 for a robot
+        # whose base_footprint is its turn centre
+        "turn_centre_x": "0.22",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]
