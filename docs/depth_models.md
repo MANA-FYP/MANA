@@ -185,31 +185,43 @@ deciding. Where the chair's front (the footrest) stopped, short of the edge or o
 0.25 m radius). One run each; the true depth is the front 3D camera's, camera-only mode is
 `depth:=mono` with the model named. Each run's record is in
 `docs/results/depth_models/stops/<scenario>_<depth>.json` (`margin_m`, `travelled_m`, what MANA
-said); `v1_` are the runs with the scale's first gate, 15 % both ways, before the review of #412.
+said); `v1_` are the runs with the scale's first gate, 15 % both ways, before the review of #412,
+and `v0_` the first ones of all, with the front reader's floor noise still Gazebo's zero. The
+quotes are what MANA said most in each run.
 
 | Run | True depth (3D camera) | DA3 Metric Large, first gate (`v1_`) | DA V2 Small, one-sided gate | DA V2 Small, first gate (`v1_`) |
 |---|---|---|---|---|
-| Plaza kerb, 0.15 m down | stopped 0.58 m short ("Step ahead, stopping") | stopped 0.85 m short ("Obstacle ahead, stopping") | did not move ("Way ahead blocked", "Obstacle ahead") | did not move ("Something on the floor ahead") |
-| Entrance steps, two down | stopped 0.56 m short ("Stairs down ahead, stopping") | **footrest 0.24 m past the edge**, wheels still on the top: "Ramp ahead, slowing down" all the way, never a stop | stopped 1.57 m short ("Step ahead, stopping") | stopped 0.81 m short |
+| Plaza kerb, 0.15 m down | stopped 0.58 m short ("Step ahead, stopping") | stopped 0.85 m short ("Obstacle ahead, stopping") | did not move ("Something on the floor ahead", once "Drop ahead") | did not move ("Something on the floor ahead") |
+| Entrance steps, two down | stopped 0.56 m short ("Stairs down ahead, stopping") | **footrest 0.24 m past the edge**, wheels still on the top: "Ramp ahead, slowing down" all the way, never a stop | stopped 1.57 m short ("Obstacle ahead, stopping") | stopped 0.81 m short ("Obstacle ahead, stopping") |
 | Stairs down, 1.33 m from the edge | did not move ("Stairs down ahead, stopping") | did not move | did not move | did not move |
-| A person 4 m ahead | stopped 0.80 m short | stopped 0.79 m short | did not move ("Step ahead", "Drop ahead") | stopped 3.50 m short |
+| A person 4 m ahead | stopped 0.80 m short | stopped 0.79 m short | did not move ("Step ahead" and "Obstacle ahead", 4 times each) | stopped 3.50 m short |
 
-DA3 Metric Large with the one-sided gate could not be run: on every try (three with Gazebo on the
-GPU, one with Gazebo rendering on the CPU to leave DA3 the GPU) another user's jobs had left it
-too little memory, and the model failed on most frames. Those runs say something too
-(`oom_*.json`). With no depth from the camera the core said "Waiting for the ground sensors (1 of
-2 up: the camera)" or "Cannot see the ground ahead", and only slowed: the chair crept on until its
-footrest was 0.24 to 0.25 m past the kerb (five runs), and in one run past the steps. That is the
-core's rule for a missing 3D camera (slow, not stop: `depth_required`), and in camera-only mode
-it is the one ground sensor that sees a drop. The first DA V2 runs, with the reader's floor noise
-left at Gazebo's zero, never moved ("Something low across the path"); the launch now gives the
-reader a real camera's noise in camera-only mode.
+DA3 Metric Large with the one-sided gate could not be run. On each of five tries (all at the kerb:
+four with Gazebo on the GPU, one with Gazebo rendering on the CPU to leave DA3 the GPU) another
+user's jobs had left the GPU too little memory and the model failed again and again (11 to 21 lines
+"depth model failed" a run; the node logs at most one every 5 s, so that is not a count of
+frames). Two of those tries were stopped before their end and left no record; the three others
+are `oom_kerb_mono_da3b_*.json`, and every try is listed with its gate and rendering in
+`oom_tries.json`. Those runs say something too, and so do three like them with the first gate
+(`v1_oom_*.json`: one where the node died, before it skipped failed frames). With no depth from
+the camera the core said "Waiting for the ground sensors (1 of 2 up: the camera)" (first gate) or
+"Cannot see the ground ahead" (one-sided), and only slowed: the chair crept on until its footrest
+was 0.24 to 0.25 m past the kerb (five runs: two with the first gate, three with the one-sided),
+and in one run (first gate) past the steps. That is the core's rule for a missing 3D camera (slow,
+not stop: `depth_required`), and in camera-only mode it is the one ground sensor that sees a drop.
+The first DA V2 runs (`v0_`), with the reader's floor noise left at Gazebo's zero, never moved (at
+the kerb: "Something low across the path, no way round"); the launch now gives the reader a real
+camera's noise in camera-only mode.
 
 So with DA3 Metric Large camera-only mode stopped for a person as the 3D camera does (0.79 m
 against 0.80 m) and for the kerb (earlier, as an obstacle), but drove to the edge of the entrance
-steps, as the frames said it would: the steps read as a ramp. That run had the first gate; the
-one-sided gate changes what is read under the camera, not the ramp ahead, which is what the
-chair met here. With V2 Small it hardly moves, more so with the one-sided gate.
+steps, as the frames said it would: the steps read as a ramp. That run had the first gate. The
+one-sided gate changes the scale of the whole frame, so it changes what is read ahead too (DA3's
+flat frames read as a step, 17 % with the first gate and 28 % with it); but on the frames it did
+not change how the stairs down were read: DA3 read 11 of 18 far stairs-down frames as a ramp with
+either gate. So the one-sided gate would be expected to read the steps as a ramp too; the run was
+not repeated, so that is a prediction. With V2 Small it hardly moves, more so with the one-sided
+gate.
 
 ## Camera-only mode
 
