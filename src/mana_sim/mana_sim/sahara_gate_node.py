@@ -230,7 +230,11 @@ class SaharaGate(RobotGate):
     def stair_rear_on(self) -> bool:
         """The Stair-mode rear sensors count: backing up a flight (once on it) or on its top
         landing, the arms all down. They look at the floor or the sky in any other posture."""
-        return fl.stair_rear_on(self.flight.phase, self.flight.on_flight, self.reversed, self.arm)
+        st = self.flight.st
+        pitched = abs(self.pitch - st.flat_pitch_rad) > st.flight_rad
+        return fl.stair_rear_on(
+            self.flight.phase, self.flight.on_flight, self.reversed, self.arm, pitched
+        )
 
     def stair_rear_report(self, name: str, m: ObstacleReport) -> None:
         """A Stair-mode rear sensor's obstacle, to the core as one behind from their own source

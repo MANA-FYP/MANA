@@ -61,11 +61,15 @@ REVERSED = (BACK, DEPLOY_UP, CLIMB, TOP)
 STAIR_PHASES = (DEPLOY_UP, CLIMB, DEPLOY_DOWN, DESCEND)  # the chair in stair mode
 
 
-def stair_rear_on(phase: str, on_flight: bool, reversed_: bool, arm: float) -> bool:
+def stair_rear_on(
+    phase: str, on_flight: bool, reversed_: bool, arm: float, pitched: bool = False
+) -> bool:
     """Whether the Stair-mode rear sensors (STAIR_REAR) count: backing up a flight once on it, or
     on its top landing, the arms all down (arm, 0 to 1). In any other posture they look at the
-    floor or the sky."""
-    top = phase == TOP or (phase == CLIMB and on_flight)
+    floor or the sky. pitched: the chassis is tilted on the flight (away from its level stair
+    pitch): the sensors, level for the landing, then look into the steps behind and read the
+    next one as a thing 0.3 m away (Gazebo campus5, 9 Dec: the climb stood at its first step)."""
+    top = phase == TOP or (phase == CLIMB and on_flight and not pitched)
     return reversed_ and arm > 0.95 and top
 
 

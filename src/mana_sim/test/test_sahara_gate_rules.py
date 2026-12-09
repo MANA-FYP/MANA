@@ -111,6 +111,7 @@ def test_detector_reports_pass_going_forwards_when_a_fresh_3d_report_bears_them_
 def test_the_stair_rear_sensors_count_only_backing_up_a_flight_or_atop_it():
     on = fl.stair_rear_on
     assert on(fl.CLIMB, True, True, 1.0)
+    assert not on(fl.CLIMB, True, True, 1.0, pitched=True)  # tilted on the flight: the steps
     assert on(fl.TOP, False, True, 0.96)
     assert not on(fl.CLIMB, False, True, 1.0)  # at the foot, not yet on the flight
     assert not on(fl.TOP, False, True, 0.9)  # the arms still moving
