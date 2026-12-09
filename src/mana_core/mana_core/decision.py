@@ -373,6 +373,11 @@ class Limits:
     # depth DROP error (#297) once the lab has numbers.
     unconfirmed_margin_m: float = 0.4
     level_rad: float = 0.05  # about 3 degrees of tilt counts as level
+    # pitched nose down at least this much, the device is on a flight, not a ramp: a wheelchair
+    # ramp is at most 1:12 (0.08 rad), a steep kerb ramp 1:8 (0.12 rad), and a flight of stairs
+    # 0.5 rad or more (Gazebo, going down: 0.34 to 0.5 rad). Only this steep, or with the flight
+    # seen within down_forget_s, does being pitched keep a yes to stairs down (review of #354)
+    flight_pitch_rad: float = 0.2
     level_hold_s: float = 2.0  # level this long before going back to wheels
     # on tracks for a step or a curb, the chair stays on them this long after a sensor last
     # confirmed or still measured one: a curb seen from an oblique view flickers, and every
@@ -700,6 +705,7 @@ class DecisionCore:
         self.down_start_m = 0.0  # where they begin, along the way the device has travelled
         self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
         self.down_yes_m = 0.0  # and how far the device had travelled then
+        self.down_yes_odo: float | None = None  # and the odometer then (CloseApproach), if known
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -1039,6 +1045,7 @@ class DecisionCore:
             self.down_ok = True  # also just after the question, which one reading can end
             self.down_flight_m = self.down_start_m
             self.down_yes_m = self.travelled_m
+            self.down_yes_odo = self.close.odometer(self.now)
         elif command in (Command.SPEED_UP, Command.SLOW_DOWN):
             self.automatic = False
             step = SPEED_STEP if command == Command.SPEED_UP else -SPEED_STEP
@@ -1312,7 +1319,26 @@ class DecisionCore:
         12-riser flight the camera, looking down it, saw the level floor at its foot, and the 3D
         camera's stairs down alone stopped the chair on the stairs for good. A drop still stops."""
         m = self.motion if self._ok(self.motion) else None
-        return self.down_ok and m is not None and m.pitch_rad > self.limits.level_rad
+        return self.down_ok and m is not None and self._down_pitched(m.pitch_rad)
+
+    def _down_pitched(self, pitch_rad: float) -> bool:
+        """Pitched nose down on the flight the yes was for: as steep as stairs, or tipping over
+        onto them, with the flight seen within down_forget_s or, by odometry, within FLIGHT_RUN_M
+        of where the yes was given. A ramp's pitch alone is not a flight: it kept a yes for as
+        long as the chair was on a ramp, far from the stairs it was given for, and stood in for a
+        second sensor at any stairs down there (review of #354). The distance holds a slow tip: on
+        tracks at a crawl the chair can tip for longer than down_forget_s with the flight out of
+        view under the camera, and it lost the yes on the brink (review of #418). Only measured
+        odometry counts: travelled_m stands still while the slides move, and the monitor has
+        the same odometer to agree with. Without it, the time alone."""
+        lim = self.limits
+        odo, at = self.close.odometer(self.now), self.down_yes_odo
+        near = at is not None and odo is not None and abs(odo - at) <= FLIGHT_RUN_M
+        return pitch_rad > lim.level_rad and (
+            pitch_rad >= lim.flight_pitch_rad
+            or self.now - self.down_seen_at <= lim.down_forget_s
+            or near
+        )
 
     def _still_down(self) -> bool:
         """After the yes, a sensor still sees those stairs: its own stairs down, or the camera
