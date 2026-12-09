@@ -569,6 +569,12 @@ class GoToNode(Node, Robot):
             return None
         return scan_checks.door_ahead(scan[1], near_m, far_m)
 
+    def wall_beside(self, left: bool, near_m: float, far_m: float):
+        scan = self._points()
+        if scan is None or abs(self.pitch()) > 0.1:  # a 1:12 ramp is 0.083 rad
+            return None
+        return scan_checks.wall_beside(scan[1], left, near_m, far_m)
+
     def wall_turn(self, near_m: float, far_m: float, half_width_m: float):
         scan = self._points()
         if scan is None or abs(self.pitch()) > 0.1:

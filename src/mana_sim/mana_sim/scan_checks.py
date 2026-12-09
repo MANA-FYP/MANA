@@ -36,6 +36,25 @@ def way_clear(bearings, points, depth_m: float, half_width_m: float, front_m: fl
     return not bool(np.any(inside))
 
 
+def wall_beside(
+    points, left: bool, near_m: float, far_m: float, out_m: float = 1.6, rms_m: float = 0.03
+):
+    """The straight wall beside the chair, on its left (or right), between near_m and far_m
+    ahead of base_link and within out_m of its line: (its direction from the chair's heading,
+    rad, left positive; how far its face is from the chair's line, m, left positive). None:
+    fewer than 20 points, less than 1 m of it, or not one straight line (a planter, a person)."""
+    pts = points[np.isfinite(points).all(axis=1)]
+    s = 1.0 if left else -1.0
+    x, y = pts[:, 0], pts[:, 1]
+    pts = pts[(x > near_m) & (x < far_m) & (s * y > 0.3) & (s * y < out_m)]
+    if len(pts) < 20 or np.ptp(pts[:, 0]) < 1.0:
+        return None
+    a, b = np.polyfit(pts[:, 0], pts[:, 1], 1)
+    if float(np.sqrt(np.mean((pts[:, 1] - (a * pts[:, 0] + b)) ** 2))) > rms_m:
+        return None
+    return math.atan(a), b / math.sqrt(1.0 + a * a)
+
+
 def sees_past(points, depth_m: float, half_width_m: float, least: int = 5) -> bool:
     """Whether the lidar sees anything further than depth_m ahead of base_link within
     half_width_m of the chair's line: past the plane of an open door, what is behind it. A shut
