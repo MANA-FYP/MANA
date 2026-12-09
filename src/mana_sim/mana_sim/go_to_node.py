@@ -74,11 +74,8 @@ COMMANDS = {
 FRESH_S = 1.0  # a scan, a drive request or an odometry older than this is not used
 CLOUD_REACH_M = 4.0  # MANA's obstacles nearer than this go to Nav2 (mana_cloud)
 DEPTH_SEES_M = 3.0  # the 3D camera's reach (structure max_range_m): its nothing clears to there
-# the 3D camera and the detector: the all-round view's report is the nearest point anywhere round
-# the front (walls beside the chair while it turns among them), and marked along its bearing it
-# laid lethal cells across floor 3's corridor before the lift (Gazebo, 9 Dec: "no valid path")
+# the 3D camera and the detector (what is marked: scan_checks.mana_marks; not the all-round view)
 CLOUD_SOURCES = (ObstacleReport.DEPTH_CAMERA, ObstacleReport.DETECTOR)
-CLOUD_BEARING_RAD = 0.4  # and only what is that near straight ahead
 MAX_BODY = 1024
 
 
@@ -215,16 +212,17 @@ class GoToNode(Node, Robot):
         d = float(m.distance_m)
         if m.behind or m.source not in CLOUD_SOURCES or m.trust < 0.3:
             return
-        if any(w in m.label.lower() for w in ("person", "walk", "cycl", "rider")):
-            return  # people move: MANA waits for them, and go_to takes another way after a while
-        if "wall" in m.label.lower():
-            return  # in the level's map already; marked again, a little off it, it narrows the way
         at = self.origin.get(m.source, self.go.profile.front_m)
-        ahead = math.isfinite(m.bearing_rad) and abs(m.bearing_rad) <= CLOUD_BEARING_RAD
-        if math.isfinite(d) and 0.0 <= d <= CLOUD_REACH_M and ahead:
-            r = at + d
-            c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
-            pts = [(r * c - k * s, r * s + k * c, 0.3) for k in (-0.15, -0.05, 0.05, 0.15)]
+        depth = m.source == ObstacleReport.DEPTH_CAMERA
+        scan = self._points() if depth and m.label.lower() == "wall" else None
+        marks = None
+        if math.isfinite(d) and d <= CLOUD_REACH_M:
+            half = self.go.profile.half_width_m
+            marks = scan_checks.mana_marks(
+                depth, m.label, d, m.bearing_rad, at, half, None if scan is None else scan[1]
+            )
+        if marks is not None:
+            pts = [(x, y, 0.3) for x, y in marks]
         elif m.source == ObstacleReport.DEPTH_CAMERA and (not math.isfinite(d) or d > DEPTH_SEES_M):
             # only the 3D camera's "nothing ahead" clears (the all-round view reports nothing
             # past 2 m on: its rays took MANA's box off the costmap as fast as the 3D camera put

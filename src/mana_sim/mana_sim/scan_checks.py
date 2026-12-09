@@ -156,3 +156,55 @@ def box_fix(points, guess, box, search_m: float = 0.6, search_rad: float = 0.35)
     if x is None and y is None:
         return None
     return x, y, math.atan2(math.sin(yaw), math.cos(yaw))
+
+
+PEOPLE = ("person", "walk", "cycl", "rider")  # labels of things that move: MANA waits for them
+
+
+def mana_marks(
+    depth: bool,
+    label: str,
+    distance_m: float,
+    bearing_rad: float,
+    origin_m: float,
+    half_m: float,
+    points=None,
+    line_m: float = 0.15,
+    seen_m: float = 0.3,
+) -> list[tuple[float, float]] | None:
+    """Where in the chair's frame (x ahead, y left, from base_link) a report of MANA's 3D camera
+    (depth) or of its detector puts something for Nav2's costmap (go_to_node mana_cloud): a
+    short line across its bearing, distance_m ahead of its sensor, origin_m ahead of base_link,
+    and as far to the side as the bearing from the sensor says. None: nothing to mark.
+
+    - People: never (they move, MANA waits for them).
+    - The 3D camera: anything whose place lies within the chair's half width half_m and 0.1 m of
+      its line (the reader checks a corridor that wide: near the body a thing at its edge is more
+      than 0.4 rad off; review of #415). Its "wall" is any blocked bin the whole corridor across,
+      a box as wide as the chair too, so it is marked unless the lidar (points, base frame) has a
+      return within seen_m of it: then it is the lidar's, in the map or the lidar's own layer.
+    - The detector: what lies within 0.4 rad of straight ahead, and not its class "wall".
+    The all-round view is never marked: its nearest point round the front, marked along its
+    bearing, laid lethal cells across floor 3's corridor while the chair turned (Gazebo, 9 Dec)."""
+    low = label.lower()
+    if any(w in low for w in PEOPLE):
+        return None
+    if not (math.isfinite(distance_m) and distance_m >= 0.0 and math.isfinite(bearing_rad)):
+        return None
+    if abs(bearing_rad) >= 1.4:
+        return None
+    # the distance is ahead of the sensor and the bearing from it (structure.find: the nearest
+    # blocked bin, the middle of its blocked cells)
+    x, y = origin_m + distance_m, distance_m * math.tan(bearing_rad)
+    c, s = math.cos(bearing_rad), math.sin(bearing_rad)
+    if depth:
+        if abs(y) > half_m + 0.1:
+            return None
+        if low == "wall" and points is not None:
+            p = points[np.isfinite(points).all(axis=1)]
+            if len(p) and float(np.min(np.hypot(p[:, 0] - x, p[:, 1] - y))) <= seen_m:
+                return None
+    elif low == "wall" or abs(bearing_rad) > 0.4:
+        return None
+    ks = np.linspace(-line_m, line_m, 4)
+    return [(x - k * s, y + k * c) for k in ks]

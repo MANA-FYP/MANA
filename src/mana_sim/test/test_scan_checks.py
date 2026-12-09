@@ -14,6 +14,8 @@ from mana_sim.scan_checks import (
     way_clear,
 )
 
+from mana_sim import scan_checks
+
 BOX = [0.3, 3.925, 6.3, 14.925]  # the stairwell (campus_world.STAIR)
 
 
@@ -268,3 +270,38 @@ def test_no_doorway_in_a_blank_wall_or_a_shut_door():
     assert door_ahead(pts, 0.8, 2.4) is None
     _b, pts = scan(lift(0.0), 0.0, 0.0, 0.0, mount=(0.775, 0, 0), fov=math.radians(240), rays=480)
     assert door_ahead(pts, 0.8, 2.4) is None  # the lift's door shut, set back 0.125 m in its wall
+
+
+# ---- what go_to_node marks in Nav2's costmap from MANA's reports (mana_marks)
+
+HALF = 0.38  # the SAHARA chair's half width
+
+
+def test_a_box_straight_ahead_is_marked_where_the_3d_camera_puts_it():
+    marks = scan_checks.mana_marks(True, "obstacle", 1.2, 0.0, 0.45, HALF)
+    assert marks and all(abs(x - 1.65) < 1e-9 for x, _y in marks)
+    assert max(y for _x, y in marks) - min(y for _x, y in marks) == pytest.approx(0.3)
+
+
+def test_a_thing_at_the_corridors_edge_close_in_is_marked_whatever_its_bearing():
+    """Review of #415: a 0.25 m box 0.85 m on at the corridor's edge reads 0.41 rad off; the
+    0.4 rad gate dropped it. The 3D camera's things are taken by their offset from the line."""
+    assert scan_checks.mana_marks(True, "obstacle", 0.85, 0.41, 0.45, HALF)
+    assert scan_checks.mana_marks(True, "obstacle", 0.8, 0.5, 0.45, HALF)
+    assert scan_checks.mana_marks(True, "obstacle", 1.5, 0.6, 0.45, HALF) is None  # 1.1 m aside
+
+
+def test_the_3d_cameras_wall_is_marked_unless_the_lidar_has_it():
+    """Its "wall" is any bin blocked the whole corridor across: a box as wide as the chair
+    under the lidar's plane too (review of #415)."""
+    assert scan_checks.mana_marks(True, "wall", 1.2, 0.0, 0.45, HALF, np.array([[5.0, 0.0]]))
+    lidar = np.array([[1.66, 0.02], [np.nan, np.nan]])
+    assert scan_checks.mana_marks(True, "wall", 1.2, 0.0, 0.45, HALF, lidar) is None
+
+
+def test_the_detector_marks_what_is_ahead_but_not_its_walls_or_people():
+    assert scan_checks.mana_marks(False, "wallet", 2.0, 0.1, 0.45, HALF)
+    assert scan_checks.mana_marks(False, "wall", 2.0, 0.1, 0.45, HALF) is None
+    assert scan_checks.mana_marks(False, "suitcase", 2.0, 0.6, 0.45, HALF) is None
+    assert scan_checks.mana_marks(False, "person", 2.0, 0.0, 0.45, HALF) is None
+    assert scan_checks.mana_marks(True, "obstacle", math.inf, 0.0, 0.45, HALF) is None
