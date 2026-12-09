@@ -32,4 +32,10 @@ mana_core:
     static_nearer_m: 0.1
     static_spread_m: 0.15
     static_surface_m: 0.6
+    # after the yes to stairs down, its 3D camera blind (leaning back on the tracks), the yes holds
+    # until the front is this far past where the flight began: the body's front (0.8 m on) is
+    # 0.56 m ahead of the tracks' front in stair mode, and the chair tips onto the flight once its
+    # weight is over the edge (Gazebo, campus5 flight B, 9 Dec: the yes lapsed with the body 0.4 m
+    # over the edge and the chair level, and MANA asked again there)
+    down_over_m: 1.0
     lidar_min_m: 0.3  # the lidar's minimum range (sahara_sensors.urdf.xacro)

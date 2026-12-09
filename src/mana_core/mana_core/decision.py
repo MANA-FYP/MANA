@@ -391,6 +391,10 @@ class Limits:
     # within down_near_m of where it saw them begin, both from the sensor's own distance (second
     # and third reviews of #262): at the chair's slow speed down_forget_s alone is half a metre
     down_near_m: float = 0.3
+    # after the yes, with the 3D camera blind, the front may go this far past where the stairs
+    # began before the device is pitched on them (_short_of_the_flight); a device whose front
+    # (front_tracks_m) reaches well past its tracks tips onto the flight later (SAHARA: 1.0)
+    down_over_m: float = 0.3
     # a step down no taller than this is a flight's riser (as the 3D camera's reader has it): only
     # stairs down with such a step are the flight a yes was for (review of #318)
     riser_max_m: float = 0.25
@@ -1318,7 +1322,7 @@ class DecisionCore:
         return self.down_ok and m is not None and m.pitch_rad > self.limits.level_rad
 
     def _short_of_the_flight(self) -> bool:
-        """After the yes, on the tracks (decided), the front not yet a down_near_m past where those
+        """After the yes, on the tracks (decided), the front not yet down_over_m past where those
         stairs began (down_flight_m), along the way the device has travelled, and the 3D camera
         blind: they are still there, though out of its sight. SAHARA leans back 46 degrees on its
         tracks on level ground: its 3D camera, 0.6 rad down on the wheels, then looks 0.2 rad up
@@ -1339,7 +1343,7 @@ class DecisionCore:
             self.decision.mode == Mode.TRACKS
             and not any(r.source == Source.DEPTH_CAMERA for r in self._grounds())
             and math.isfinite(ahead)
-            and gone + self.mount.front_m(Mode.TRACKS, False) <= ahead + self.limits.down_near_m
+            and gone + self.mount.front_m(Mode.TRACKS, False) <= ahead + self.limits.down_over_m
         )
 
     def _still_down(self) -> bool:
