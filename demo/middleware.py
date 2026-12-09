@@ -377,8 +377,9 @@ def _direction_deg(way: tuple[float, float | None, str]) -> float:
 # steps counted. Nearer than EDGE_VIEW_M, where the camera may not see the ground at the edge, a
 # report from the same source that does not show it is taken as the edge still there, at the
 # distance left. It is forgotten only on evidence: level ground seen while the edge should still be
-# in view, a turn of more than EDGE_TURN_DEG, or walking EDGE_PAST_M past it. Standing still keeps
-# it: no timeout. Our own design: published aids found keep a drop per frame only (26 Nov search).
+# in view, a turn of more than EDGE_TURN_DEG held for EDGE_TURN_HOLD_S, or walking EDGE_PAST_M past
+# it. Standing still keeps it: no timeout. Our own design: published aids found keep a drop per
+# frame only (26 Nov search).
 # Review of #256: only a drop seen in two frames in a row at the core's min_trust is remembered,
 # and level ground clears it only with EDGE_LAG_M (about one step not yet counted) plus
 # EDGE_LAG_SHARE of the distance walked since, to spare: the step count can lag or miss steps.
@@ -386,6 +387,11 @@ EDGE_VIEW_M = 1.0
 EDGE_LAG_M = STEP_MAX_M  # one step the count may not have caught yet, at its longest
 EDGE_LAG_SHARE = 0.2
 EDGE_TURN_DEG = 45.0
+# and the turn must hold this long: indoors the compass swings past EDGE_TURN_DEG with the person
+# standing still (GUIDE_TURN_DEG), and one such reading forgot the edge for good (#471). Shorter
+# than GUIDE_TURN_GAP_S: that only spaces out what is said, this holds a stop the person turned
+# away from.
+EDGE_TURN_HOLD_S = 1.0
 EDGE_PAST_M = 1.0
 EDGE_SEEN_M = 3.0  # an edge further than this is not remembered: the phone's depth is rough there
 
@@ -398,6 +404,7 @@ class Edge:
     ground: Ground  # DROP or STAIRS_DOWN
     trust: float = 1.0  # the trust it was seen with (at least the core's min_trust)
     dropped_m: float = 0.0  # Navigator.dropped_m when it was seen
+    turned_at: float | None = None  # since when the heading has been EDGE_TURN_DEG off
 
 
 USER_STOP_TEXT = "MANA deactivated. Press GO or say go to restart."
@@ -1328,7 +1335,7 @@ class Middleware:
         now = self.clock() if now is None else now
         trust = confidence * camera_trust_factor(self.brightness)
         if self.on_foot:
-            kept = self._edge(source, ground, distance_m, trust)
+            kept = self._edge(source, ground, distance_m, trust, now)
             send = send or kept != (ground, distance_m, trust)
             ground, distance_m, trust = kept
         if not send:
@@ -1340,13 +1347,19 @@ class Middleware:
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 
     def _edge(
-        self, source: Source, ground: Ground, distance_m: float, trust: float = 1.0
+        self,
+        source: Source,
+        ground: Ground,
+        distance_m: float,
+        trust: float = 1.0,
+        now: float | None = None,
     ) -> tuple[Ground, float, float]:
         """The ground, distance and trust to report on foot: a drop seen nearer than EDGE_SEEN_M
         in two frames in a row is remembered, and while it is not cleared, reported at the
         distance left with the trust it was seen with, unless a new drop report is nearer."""
+        now = self.clock() if now is None else now
         walked, heading = self._walked(), self.nav.track.heading
-        kept = self._kept(source, ground, trust)
+        kept = self._kept(source, ground, trust, now)
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
             if near and trust >= self.core.limits.min_trust:
@@ -1376,7 +1389,7 @@ class Middleware:
         return self.nav.track.step_m + held + self.nav.dropped_m
 
     def _kept(
-        self, source: Source, ground: Ground, trust: float = 0.0
+        self, source: Source, ground: Ground, trust: float, now: float
     ) -> tuple[Ground, float, float] | None:
         """The edge remembered for this source as (ground, distance left, trust), or None. It is
         forgotten here on the evidence _edge describes: ground and trust are what the source
@@ -1389,11 +1402,16 @@ class Middleware:
         # steps let go at a pause may have been a hand shaking the phone: they bring the edge
         # nearer, but do not walk the person past it
         past = left + self.nav.dropped_m - edge.dropped_m < -EDGE_PAST_M
-        turned = (
+        off = (
             heading is not None
             and edge.heading is not None
             and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
         )
+        if not off:
+            edge.turned_at = None
+        elif edge.turned_at is None or now < edge.turned_at:  # or the clock went back
+            edge.turned_at = now
+        turned = off and now - edge.turned_at >= EDGE_TURN_HOLD_S
         lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
         # level ground the core would ignore is no evidence either: one dim frame erased the
         # edge (#470)
@@ -1416,7 +1434,8 @@ class Middleware:
         for source in list(self._edges):
             if now - self._ground_sent.get(source, -math.inf) <= self.core.limits.max_age_s:
                 continue
-            kept = self._kept(source, Ground.UNKNOWN)  # nothing seen: only a turn or walking past
+            # nothing seen: only a turn or walking past forgets it
+            kept = self._kept(source, Ground.UNKNOWN, 0.0, now)
             if kept is not None:
                 ground, distance_m, trust = kept
                 self.core.on_ground(GroundReport(now, trust, source, ground, distance_m))
