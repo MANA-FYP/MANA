@@ -1544,3 +1544,23 @@ def test_a_stop_for_what_is_behind_the_chair_is_not_waited_for_going_on():
     )
     assert run(go, sim) == "arrived" and at(sim, "room_305")
     assert not any(t.startswith("Waiting") for t in sim.said) and go.reroutes == 0
+
+
+def test_after_nav2_finds_no_way_what_it_marked_under_the_chair_is_cleared_first():
+    """Gazebo, 9 Dec: a walker went through the chair (an actor), the lidar marked it under the
+    footprint where the lidar, ahead, never clears it, and Nav2 had "no valid path" from there
+    ten times. Each goal Nav2 gives up is followed by a clearing round the chair, then again."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    cleared, fails = [], {"n": 0}
+    sim.clear_near = lambda size: cleared.append((round(sim.t, 1), size))
+    real = sim.nav_state
+
+    def nav_state():
+        if sim.nav == "active" and fails["n"] < 2:
+            fails["n"] += 1
+            sim.nav = "failed"
+        return real()
+
+    sim.nav_state = nav_state
+    assert run(go, sim) == "arrived" and at(sim, "room_305")
+    assert len(cleared) >= 2 and all(size >= 1.6 for _t, size in cleared)

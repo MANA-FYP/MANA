@@ -124,6 +124,11 @@ class Robot:
     def clear_costmaps(self) -> None:  # forget what the planner's sensors marked (a person
         pass  # gone by): before the same ways are tried again
 
+    def clear_near(self, size_m: float) -> None:
+        """Forget what the planner's sensors marked in a square size_m across round the chair:
+        a person who walked through it leaves marks under its footprint that its own lidar,
+        ahead, never clears, and Nav2 then finds no way from where it stands."""
+
     def relocalise(self, x: float, y: float, yaw: float) -> None:  # the chair is here, on
         pass  # this level's map: for a localisation that is told (AMCL's initial pose)
 
@@ -687,6 +692,7 @@ class GoTo:
                 gone = not (yield from self._until(lambda: not self._stopped_ahead(), self.wait_s))
             if gone:
                 raise Blocked(self._piece(leg, step), self._blocked_words(leg))
+            r.clear_near(2.0)  # Nav2 failed: nothing it marked under the chair holds it again
             yield from self._until(lambda: False, 2.0)  # the costmaps catch up
 
     def _stopped_ahead(self) -> bool:
@@ -780,7 +786,7 @@ class GoTo:
         r, p = self.robot, self.profile
         start, t0, free = self._here()[2], r.now(), None
         while r.now() - t0 < seconds:
-            if r.mana().stop:
+            if self._stopped_ahead():
                 free = None
             else:
                 free = r.now() if free is None else free
@@ -791,7 +797,7 @@ class GoTo:
             r.drive(0.0, side * min(p.turn_rps, 0.3))
             yield
         r.drive(0.0, 0.0)
-        return not r.mana().stop
+        return not self._stopped_ahead()
 
     @staticmethod
     def _way_on(here: tuple, via, goal: tuple) -> float:

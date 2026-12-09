@@ -45,7 +45,7 @@ from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav2_msgs.action import NavigateToPose
-from nav2_msgs.srv import ClearEntireCostmap, LoadMap
+from nav2_msgs.srv import ClearCostmapAroundRobot, ClearEntireCostmap, LoadMap
 from nav_msgs.msg import Odometry
 from nav_msgs.msg import Path as NavPath
 from rclpy.action import ActionClient
@@ -173,6 +173,10 @@ class GoToNode(Node, Robot):
         self.load_map = self.create_client(LoadMap, "map_server/load_map")
         self.clear = [
             self.create_client(ClearEntireCostmap, f"{c}/clear_entirely_{c}")
+            for c in ("global_costmap", "local_costmap")
+        ]
+        self.clear_round = [
+            self.create_client(ClearCostmapAroundRobot, f"{c}/clear_around_{c}")
             for c in ("global_costmap", "local_costmap")
         ]
         self.create_timer(TICK_S, self.tick)
@@ -426,6 +430,11 @@ class GoToNode(Node, Robot):
         for client in self.clear:
             if client.service_is_ready():
                 client.call_async(ClearEntireCostmap.Request())
+
+    def clear_near(self, size_m: float) -> None:
+        for client in self.clear_round:
+            if client.service_is_ready():
+                client.call_async(ClearCostmapAroundRobot.Request(reset_distance=float(size_m)))
 
     def relocalise(self, x: float, y: float, yaw: float) -> None:
         self._place = [(x, y, yaw), self.odom(), [self.now()]]
