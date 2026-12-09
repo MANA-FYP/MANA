@@ -115,6 +115,8 @@
 <img id="view" alt="" draggable="false">
 <div id="off-frame"></div>
 <button id="mana" class="glass" title="M: MANA on or off"><span class="dot"></span><span id="manatxt">MANA ON</span></button>
+<div id="restarting" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(2,6,23,.88); color:#fff; place-items:center; text-align:center; font:600 30px system-ui, sans-serif"><div>Restarting the game&hellip;<br><span style="font-size:18px; font-weight:400; opacity:.85">about 2 minutes &middot; this page reloads by itself</span></div></div>
+<div id="seen" class="glass" style="display:none; position:fixed; right:16px; top:92px; width:330px; padding:10px 12px; border-radius:12px; z-index:20; font-size:15px; line-height:1.35"><div id="seen_h" style="font-weight:700; font-size:13px; letter-spacing:.06em; opacity:.8; margin-bottom:6px">MANA SEES</div><div id="seen_rows"></div></div>
 <nav id="rail" class="glass">
   <button data-drawer="play" data-ico="pin" title="Go to (Enter)"></button>
   <button data-drawer="dr_missions" data-ico="flag" title="Missions"></button>
@@ -126,6 +128,8 @@
   <button id="b_inset" data-ico="cam" title="Show the chair's camera in a corner"></button>
   <button id="b_help" data-ico="help" title="Keys and help (H)"></button>
   <button id="b_presenter" data-ico="screen" title="Presenter mode: the status, the stairs and the speed only (T)"></button>
+  <hr>
+  <button id="b_restart" data-ico="restart" title="Restart the game (about 2 minutes)"></button>
 </nav>
 <div id="play" class="drawer glass"><h3>Go to</h3>
   <input id="dest" placeholder="room 305, lobby, lift 3 ..." autocomplete="off">
@@ -211,9 +215,44 @@ const ICON = {
   depth: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
   top: '<path d="M12 2.5v8"/><path d="M8.5 7l3.5 3.5L15.5 7"/><rect x="4" y="14" width="16" height="7" rx="1.5"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8"/>',
+  restart: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
 };
 const svg = (k) => `<svg class="i" viewBox="0 0 24 24">${ICON[k] || ICON.info}</svg>`;
 document.querySelectorAll("[data-ico]").forEach((el) => (el.innerHTML = svg(el.dataset.ico)));
+// the camera views' panel: what MANA's sensors report now on the side the cameras look
+function drawSeen(m) {
+  const box = document.getElementById("seen");
+  const cam = ["front", "rear", "depth"].includes(m.view);
+  if (!cam || !m.seen) { box.style.display = "none"; return; }
+  const side = m.cam === "rear" ? "rear" : "front";
+  box.style.display = "block";
+  document.getElementById("seen_h").textContent = `MANA SEES \u00b7 ${side === "rear" ? "BEHIND" : "AHEAD"}`;
+  const rows = document.getElementById("seen_rows");
+  rows.replaceChildren();
+  const list = m.seen[side] || [];
+  if (!list.length) {
+    const r = document.createElement("div"); r.textContent = "Nothing near: clear"; r.style.color = "#4ade80";
+    rows.append(r); return;
+  }
+  for (const it of list) {
+    const r = document.createElement("div");
+    const parts = [it.what, it.m == null ? "" : `${it.m.toFixed(1)} m`, it.where, it.by].filter(Boolean);
+    r.textContent = parts.join(" \u00b7 ");
+    r.style.color = it.what === "person" ? "#f87171" : it.ground ? "#fbbf24" : it.unsure ? "#94a3b8" : "#e2e8f0";
+    rows.append(r);
+  }
+}
+// Restart: the lab stops and starts the game; the page waits, then reloads once it answers again
+document.getElementById("b_restart").addEventListener("click", async () => {
+  if (!confirm("Restart the game? It takes about 2 minutes.")) return;
+  document.getElementById("restarting").style.display = "grid";
+  try { await fetch("/api/restart", { method: "POST" }); } catch (e) { /* going down */ }
+  const poll = async () => {
+    try { const r = await fetch("/maps.json", { cache: "no-store" }); if (r.ok) { location.reload(); return; } } catch (e) { /* not yet */ }
+    setTimeout(poll, 5000);
+  };
+  setTimeout(poll, 75000);  // the old game is gone well before this
+});
 
 // the main view and the inset: which channel each shows (1 chase, 2 chair's camera, 3 depth)
 const ROUTE = { chase: [1, 2], top: [1, 2], front: [2, 1], rear: [2, 1], depth: [3, 2] };
@@ -297,6 +336,7 @@ function onText(m) {
   $("mwhy").textContent = `MANA: ${d.why}`;
   $("why").title = d.why + (m.gate_note ? ` (${m.gate_note})` : "");
   drawStage(m.stage, m.ask);
+  try { drawSeen(m); } catch (e) { /* the panel only */ }
   drawView(m);
   $("speed").textContent = m.speed.toFixed(2);
   $("floor").textContent = m.floor;

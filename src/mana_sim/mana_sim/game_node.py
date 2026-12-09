@@ -53,7 +53,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
-from mana_msgs.msg import DriveRequest, UserCommand, UserMessage
+from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport, UserCommand, UserMessage
 from mana_sim import campus_world as cw
 from mana_sim import game as g
 from mana_sim import game_map as gm
@@ -339,6 +339,12 @@ class Game(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "sahara/status", self.on_status, latched)
         self.create_subscription(String, "go_to/status", self.on_goto_status, latched)
+        # what MANA's sensors report now, for the camera views' "MANA sees" panel
+        self.seen: dict = {}
+        for topic in ("/obstacle", "/rear/obstacle", "/mana_detector/obstacle"):
+            self.create_subscription(ObstacleReport, topic, self.on_seen_obstacle, 10)
+        for topic in ("/ground", "/rear/ground"):
+            self.create_subscription(GroundReport, topic, self.on_seen_ground, 10)
         self.create_timer(0.05, self.tick)
 
         # Gazebo: the images and the odometry here, one node each; the service calls and the
@@ -428,6 +434,84 @@ class Game(Node):
             self._fcount[ch] += 1
 
     # ---- ROS in
+
+    SEEN_BY = {
+        0: "camera",
+        1: "3D camera",
+        2: "lidar",
+        3: "stairs model",
+        4: "detector",
+        5: "all-round view",
+        6: "stair sensors",
+        7: "cliff sensor",
+        8: "ultrasonic",
+    }
+    SEEN_GROUND = {1: "ramp", 2: "stairs up", 3: "stairs down", 4: "kerb", 5: "drop"}
+
+    def on_seen_obstacle(self, m) -> None:
+        try:
+            if m.trust < 0.3 or not math.isfinite(m.distance_m):
+                return
+            name = m.label or "obstacle"
+            key = ("o", bool(m.behind), int(m.source), name)
+            self.seen[key] = (time.time(), name, float(m.distance_m), float(m.bearing_rad))
+        except Exception:  # the panel only: never the node
+            pass
+
+    def on_seen_ground(self, m) -> None:
+        try:
+            name = self.SEEN_GROUND.get(int(m.ground))
+            if name is None or m.trust < 0.3:
+                return
+            if int(m.source) == 3:  # the stairs model: stairs, not which way
+                name = "stairs"
+            key = ("g", bool(m.behind), int(m.source), name)
+            self.seen[key] = (time.time(), name, float(m.distance_m), math.nan)
+        except Exception:
+            pass
+
+    def seen_now(self) -> dict:
+        """The reports of the last 0.8 s, front and rear, nearest first (the page's panel)."""
+        out: dict = {"front": [], "rear": []}
+        try:
+            now = time.time()
+            for key, (t, name, dist, bearing) in list(self.seen.items()):
+                if now - t > 0.8:
+                    self.seen.pop(key, None)
+                    continue
+                kind, behind, src, _ = key
+                where = ""
+                if not behind and math.isfinite(bearing):
+                    where = "ahead" if abs(bearing) < 0.25 else ("left" if bearing > 0 else "right")
+                out["rear" if behind else "front"].append(
+                    {
+                        "what": name,
+                        "m": round(dist, 1) if math.isfinite(dist) else None,
+                        "where": where,
+                        "by": self.SEEN_BY.get(src, "sensor"),
+                        "ground": kind == "g",
+                    }
+                )
+            for side in out.values():
+                # the stairs model alone is one sensor: shown as a question until the 3D camera
+                # (or the stair sensors) also reads a step there, as MANA's own rule has it
+                steps = {"stairs up", "stairs down", "kerb", "drop"}
+                depth = any(r["ground"] and r["by"] != "stairs model" and r["what"] in steps
+                            for r in side)  # fmt: skip
+                for r in side:
+                    if r["by"] == "stairs model":
+                        if depth:
+                            r["what"] += " (confirmed)"
+                        else:
+                            r["what"] = r["what"].replace("stairs", "stairs?")
+                            r["by"] = "camera only, not confirmed"
+                            r["ground"] = False
+                            r["unsure"] = True
+                side.sort(key=lambda r: 99.0 if r["m"] is None else r["m"])
+                del side[7:]
+        except Exception:
+            pass
+        return out
 
     def on_gate(self, m: Twist) -> None:
         self.gate_out, self.gate_at = (m.linear.x, m.angular.z), time.time()
@@ -887,6 +971,7 @@ class Game(Node):
             "mana_on": self.mana_on,
             "decision": {"state": d.state, "percent": d.percent, "why": d.why},
             "why_shown": g.reason_shown(stage, d),  # MANA's reason under the pill
+            "seen": self.seen_now(),  # the camera views' "MANA sees" panel
             # the big line: STOP only for a chair MANA holds still (game.headline)
             "headline": g.headline(
                 d,
@@ -1079,6 +1164,7 @@ class Web:
             web.get("/maps.json", self.maps),
             web.get("/map/{level}.png", self.map_png),
             web.get("/static/{name}", self.static),  # g2 map: game_map.js, game_map.css
+            web.post("/api/restart", self.restart),  # the page's Restart button
         ])  # fmt: skip
 
     def key(self) -> str | None:
@@ -1119,6 +1205,14 @@ class Web:
                                   # sent once: the page's places and the connectors
                                   "places": self.g.places,
                                   "connectors": gm.connectors(self.g.graph)})  # fmt: skip
+
+    async def restart(self, request):
+        """The page's Restart: a request file in the game's out folder, which the lab's
+        restart watcher (scripts/restart_watch.sh) turns into a full stop and start of the
+        game. The key is checked as for every request (keyed)."""
+        out = Path(os.environ.get("MANA_GAME_OUT", "/ws/out"))
+        (out / "RESTART").write_text(f"{time.time():.0f}\n", encoding="utf-8")
+        return web.json_response({"ok": True})
 
     async def static(self, request):  # the map's own script and style, nothing else
         name = request.match_info["name"]
