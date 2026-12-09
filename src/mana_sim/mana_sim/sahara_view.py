@@ -16,6 +16,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from mana_core.decision import PASSING
 from mana_core.two_way import way
 
 from mana_sim import surround as sr
@@ -180,10 +181,14 @@ def surround_way(
 
 def stair_rear_pick(seen: dict, now: float, max_age_s: float):
     """The Stair-mode rear sensors' report for the core: the nearest of their fresh ones (seen:
-    name -> (time, report)), so that one sensor does not take the other's place; None when none
-    is fresh."""
+    name -> (time, report)) that is in the path, else the nearest passing one, so that one sensor
+    does not take the other's place; None when none is fresh. The core only slows for a passing
+    label (PASSING: a narrow passage, something close beside) and stops for any other, so the
+    lidar's narrow passage at 0.30 m, taken as the nearer, hid the camera's obstacle in the path
+    at 0.35 m, and the core slowed for it instead of stopping (#465)."""
     fresh = [r for at, r in seen.values() if 0.0 <= now - at <= max_age_s]
-    return min(fresh, key=lambda r: r.distance_m) if fresh else None
+    in_path = [r for r in fresh if r.label not in PASSING]
+    return min(in_path or fresh, key=lambda r: r.distance_m) if fresh else None
 
 
 def walker_check(asked: tuple[float, float]) -> tuple[float, float] | None:

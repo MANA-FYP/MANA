@@ -36,6 +36,10 @@ class PositionSelector:
         on_gps = self.source == Source.GPS
         changing = error > self.out_m if on_gps else error < self.back_m
         start = min(now, lost_since) if on_gps and lost_since is not None else now
+        if self._since is not None and now < self._since:
+            # the clock stepped back: count again from here, or the switch waits until the clock
+            # is past _since again, about a minute with no position after a 60 s step (#482)
+            self._since = start
         self._since = (start if self._since is None else self._since) if changing else None
         if self._since is not None and now - self._since >= (self.out_s if on_gps else self.back_s):
             self._since, on_gps = None, not on_gps

@@ -98,3 +98,32 @@ def test_a_start_with_no_end_is_not_an_outage(tmp_path):
 
     _, log = logs(tmp_path, [(125.0, "on"), (145.0, "off"), (185.0, "on")])
     assert read_outages(log) == [(125.0, 145.0)]
+
+
+def test_an_outage_that_never_comes_back_to_gps_fails():
+    """#466: switched to the lidar map in 1.5 s and never back to GPS after the outage; with
+    back_s None it passed on the switch alone."""
+    r = reports((GPS, 0, 26.5), (LIDAR, 26.5, 120))
+    (o,) = outcomes(r, [(25.0, 55.0)])
+    assert o.switch_s == pytest.approx(1.5) and o.changes == 1 and o.back_s is None
+    assert not o.passed
+
+
+def test_gps_reported_during_the_outage_after_the_switch_fails():
+    """#466: away to the lidar map for half a second, then GPS again for the rest of the
+    dropout. Two changes and GPS "back" at the end passed, though GPS was lost throughout."""
+    r = reports((GPS, 0, 26.5), (LIDAR, 26.5, 27.0), (GPS, 27.0, 80))
+    (o,) = outcomes(r, [(25.0, 55.0)])
+    assert o.changes == 2 and o.back_s == pytest.approx(0.0)
+    assert o.gps_after_s == pytest.approx(28.0) and not o.passed
+
+
+def test_gps_half_a_second_before_the_logged_end_still_passes():
+    """The outage's end is from the fault log, the reports from /position: GPS reported 0.5 s
+    before the logged end is skew, not GPS during the outage."""
+    r = reports((GPS, 0, 26.5), (LIDAR, 26.5, 54.5), (GPS, 54.5, 80))
+    (o,) = outcomes(r, [(25.0, 55.0)])
+    assert o.gps_after_s == pytest.approx(0.5) and o.passed
+    r = reports((GPS, 0, 26.5), (LIDAR, 26.5, 54.0), (GPS, 54.0, 80))
+    (o,) = outcomes(r, [(25.0, 55.0)])
+    assert o.gps_after_s == pytest.approx(1.0) and not o.passed

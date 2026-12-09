@@ -41,8 +41,9 @@ class Source(IntEnum):
     # lidar, fused by mana_sim sahara_gate_node): its distances are from the device's end already
     STAIR_REAR = 6
     # a line of downward time-of-flight beams at the device's end (as a robot vacuum's cliff
-    # sensors): a drop or a step down just ahead, without light or a camera (mana_perception
-    # proximity). Ground reports only, distances from its sensor (Mount.cliff_m)
+    # sensors): FLAT, or DROP with its depth for the floor going down just ahead (a step down
+    # too, never CURB), without light or a camera (mana_perception proximity). Ground reports
+    # only, distances from its sensor (Mount.cliff_m)
     CLIFF = 7
     # an ultrasonic ring at the device's end: the nearest echo in each cone, glass included, which
     # the 3D camera and the lidar see through (mana_perception proximity). Obstacle reports only,
@@ -729,8 +730,9 @@ class DecisionCore:
         self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
         # where the ground the 3D camera last measured ends, from the device's own point (_blind,
         # D20): in travelled_m (NaN: none measured); by odometry, the pose then and how far ahead
-        # of the camera (None: no odometry then); and the odometry's gaps then (CloseApproach)
-        self._seen_to: tuple = (math.nan, None, 0)
+        # of the camera (None: no odometry then); the odometry's gaps then (CloseApproach); and
+        # travelled_m then (TwoWayCore.look)
+        self._seen_to: tuple = (math.nan, None, 0, -math.inf)
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self._obstacle_seen_at = -math.inf  # _update_obstacle_latch
@@ -800,7 +802,7 @@ class DecisionCore:
             at = self.travelled_m + self._own_mps() * (report.stamp - self.now)
             pose = self.close.pose(report.stamp)
             seen = None if pose is None else (*pose, _reach(report))
-            self._seen_to = (at + reach, seen, self.close.gaps)
+            self._seen_to = (at + reach, seen, self.close.gaps, self.travelled_m)
         r = self._from_front(report)
         if (
             r.source == Source.DEPTH_CAMERA
@@ -1062,7 +1064,7 @@ class DecisionCore:
         if command == Command.NO:
             self.down_ok = False
             return
-        if trust < self.limits.min_trust:
+        if not trust >= self.limits.min_trust:  # NaN trust is not trusted either, as _ok (#472)
             return
         if command == Command.GO:
             self.stopped_by_user = False
@@ -1088,6 +1090,13 @@ class DecisionCore:
     def tick(self, now: float) -> Decision:
         if now < self.now:
             self.tracks.clear()  # the clock went back: the trends are from another run
+            # and the times counted from keep how long ago they were: stopped_at left ahead of
+            # the clock made the time since the stop negative, read as no stop, and travel the
+            # chair never made was counted at full speed, enough to pass a held drop's edge
+            # (#475). A stop still braking goes on braking; one long done stays done.
+            jump = self.now - now
+            self.stopped_at -= jump
+            self.mode_changed_at -= jump
         else:
             self.travelled_m += self._own_mps() * (now - self.now)
         self.now = now
@@ -1816,7 +1825,7 @@ class DecisionCore:
         on leave it as soon as the point does (review of #414). Else from the speeds the core
         allowed, straight on (an upper bound on the way gone, also while the device stood still).
         False when nothing was measured or the way gone cannot be told."""
-        place, seen, gaps = self._seen_to
+        place, seen, gaps, _ = self._seen_to
         front = self.mount.front_m(self.mode, self._switching())
         pose = self.close.pose(self.now)
         if seen is not None and pose is not None and self.close.gaps == gaps:
@@ -2008,12 +2017,19 @@ class DecisionCore:
             return BUMP_SLOW
         return None
 
+    def _tilt_known(self) -> bool:
+        """A fresh, trusted motion report with a pitch and a roll. A NaN angle is no reading: its
+        tip margin would come out as inf (min(inf, nan) is inf), and a tip stop was let go at
+        full speed on it (#473)."""
+        m = self.motion
+        return self._ok(m) and math.isfinite(m.pitch_rad) and math.isfinite(m.roll_rad)
+
     def _tip_margin_deg(self) -> float:
-        """The static tip-over margin now, or inf when it is unknown: no fresh motion report, or
-        no centre of mass or support for the mode in the Mount."""
+        """The static tip-over margin now, or inf when it is unknown: no fresh motion report with
+        both angles, or no centre of mass or support for the mode in the Mount."""
         mount = self.mount
         length, width = mount.support_m(self.mode if self.automatic else self.user_mode)
-        if not self._ok(self.motion) or not (mount.com_height_m > 0 and length > 0 and width > 0):
+        if not self._tilt_known() or not (mount.com_height_m > 0 and length > 0 and width > 0):
             return math.inf
         m = self.motion
         return tip_margin(
@@ -2038,7 +2054,7 @@ class DecisionCore:
 
     def _tipping(self) -> bool:
         held = self.decision.reason == TIP_STOP  # a stop holds until the margin is back up
-        if held and not self._ok(self.motion):
+        if held and not self._tilt_known():
             return True  # the IMU dropped out: a stop is not released by what it cannot see
         lim = self.limits
         margin = self._tip_margin_deg()
@@ -2062,7 +2078,7 @@ class DecisionCore:
         speed = lim.slow if self.automatic else min(lim.slow, self.user_speed)
         held = self.decision.reason == TIP_STOP
         margin = self._tip_margin_deg()
-        lost = held and not self._ok(self.motion)  # the IMU dropped out: keep stopping
+        lost = held and not self._tilt_known()  # the IMU dropped out: keep stopping
         if lost or margin < lim.margin_stop_deg + (lim.margin_release_deg if held else 0.0):
             if self._on_flight() and not lost:
                 self._set(mode, False, speed, TIP_STAIRS, Priority.WARNING)

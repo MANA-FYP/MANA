@@ -118,6 +118,30 @@ IMU), and the all-round view's, on the chassis (`base_link`) in `urdf/sahara_cam
 
 There is no rider in the model: nothing stands for the rider's legs in front of the front camera.
 
+With `extras:=true` (`urdf/sahara_extras.urdf.xacro`, mounts in `config/sahara_mounts.yaml`
+`extras`), read by `mana_perception` `proximity_node` in the drive phase only:
+
+- **Cliff lines**: 7 downward time-of-flight beams at each end, 0.25 m up and 0.6 rad down, over
+  +-0.75 rad. They meet level floor 0.37 m ahead, 0.41 m to each side (past the wheels' lines).
+  They report `GroundReport.CLIFF`: FLAT, or DROP with its depth (never CURB). Limits:
+  - They read the floor against the chair's own level, so at a change of slope a step reads too
+    shallow or too deep (only 1:12 ramps on the campus).
+  - With a side 0.04 m or less from a kerb's edge they latch a drop stop.
+  - The stop they latch holds while they are quiet (on manual tracks).
+- **Ultrasonic ring**: three cones ahead and one behind, 0.5 m up. It reports
+  `ObstacleReport.ULTRASONIC`, and it sees glass. Ahead, it leaves to the lidar:
+  - an echo the lidar has at the same range in that cone;
+  - an echo behind a nearer lidar return that is in the path.
+
+  Nearer than 0.35 m, the lidar's blind range, it leaves an echo to the close approach only while
+  that echo is the lidar's, come in as the chair came on (`proximity.Ring`). Limit: an echo at
+  the same range as a lidar return off the path, in its cone, is taken for that return, even
+  glass in the path.
+- **Glass in Gazebo 8.15**: `visibility_mask` is honoured by `gpu_lidar` only. The 3D cameras
+  (`depth_camera`, `rgbd_camera`) render glass whatever their mask (`runs/g4_sensors/probe`). So
+  in simulation every 3D camera sees glass, which real ones mostly do not, and the ring's worth
+  against glass cannot be measured here.
+
 ## What the gate checks besides the core
 
 - A detector report reaches the core only while the chair goes forwards, and then only when a

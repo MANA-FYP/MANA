@@ -238,6 +238,24 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
     )
 
 
+def _lean(d, h, settings):
+    """The slope of the ground just before each bin: the line through the ramp_bins bins ending
+    there when they are seen without a gap, follow it as closely as a ramp does and are no steeper
+    than one; else 0. On a ramp the ground across a stretch the camera could not see changes by
+    this slope as well, which is no step."""
+    lean = np.zeros(len(d))
+    n = settings.ramp_bins
+    for i in range(n - 1, len(d)):
+        x, y = d[i - n + 1 : i + 1], h[i - n + 1 : i + 1]
+        if x[-1] - x[0] > (n - 0.5) * settings.bin_m:
+            continue
+        slope, at_zero = np.polyfit(x, y, 1)
+        fit = np.sqrt(np.mean((slope * x + at_zero - y) ** 2))
+        if fit <= settings.ramp_fit_m and settings.ramp_slope <= abs(slope) <= settings.ramp_max:
+            lean[i] = slope
+    return lean
+
+
 def _steps(d, h, settings):
     """Sharp height changes along the profile: (edge distance, change) pairs, nearest first.
 
@@ -246,17 +264,45 @@ def _steps(d, h, settings):
       blurs a riser over a few bins, so the run is judged by its average slope; a ramp, even a
       steep one, climbs more slowly and for longer.
     - A lower level seen past a stretch the camera could not see: the ground hidden behind the
-      edge of a drop or of a stair tread.
+      edge of a drop or of a stair tread. Or a higher one: a patch of floor with no reading (dark,
+      glossy) just before a curb hid the curb, where the same patch before a step down did not.
+      Either way the edge is put at the start of the stretch, the nearer it can be.
+
+    On a ramp, both are measured from the ramp's line carried on (_lean), not from level: going
+    up, the ground past a step down is higher by the slope times the stretch between them, which
+    made an 8 cm step read as nothing and a 15 cm one as 9 cm. Each side's own line is carried to
+    the edge: where the ramp ends at the step, the far side is level and has no slope to take off
+    (from the near side's line alone a 6 cm lip at the top or foot of a 10 degree ramp read as
+    nothing, review of #459).
     """
     dh, dd = np.diff(h), np.diff(d)
+    lean = _lean(d, h, settings)  # of the ground before each bin
+    ahead = -_lean(-d[::-1], h[::-1], settings)[::-1]  # and of the ground from each bin on
     hidden = dd > 1.5 * settings.bin_m  # ground the camera could not see between two bins
-    edge = hidden & (dh <= -settings.step_m)
+    # a fall: the far side's line carried back to the near edge, as the stretch hidden behind a
+    # step down is on the far side, which may go on up the ramp or be level ground. A rise is
+    # taken as seen: past a patch of unread floor the first bin may be partway up the riser, and
+    # a line from there would tilt and take the curb away. And it is one riser at most: taller,
+    # the stretch hid a riser and its tread (stairs), or a wall's foot, and the steps seen past it
+    # are read as before
+    edge = hidden & (
+        (dh - ahead[1:] * dd <= -settings.step_m)
+        | ((dh >= settings.step_m) & (dh <= settings.riser_max_m))
+    )
     fast = ~hidden & (np.abs(dh) >= settings.step_m / 4) & (np.abs(dh) / dd >= settings.steep / 4)
     found = []
     i = 0
     while i < len(dh):
         if edge[i]:
-            a = b = i
+            a = b = i  # and the riser seen just past the stretch, going the same way, is its own,
+            # as far as one riser goes: past that it is the next step of a flight
+            while (
+                b + 1 < len(dh)
+                and fast[b + 1]
+                and dh[b + 1] * dh[i] > 0
+                and abs(h[b + 2] - h[a]) <= settings.riser_max_m
+            ):
+                b += 1
         elif fast[i]:
             a = b = i  # grow the run while the height keeps changing fast the same way
             while b + 1 < len(dh) and fast[b + 1] and dh[b + 1] * dh[i] > 0:
@@ -270,9 +316,13 @@ def _steps(d, h, settings):
             continue
         # the height between the level ground on either side, not the sum of noisy jumps
         reach = 3 * settings.bin_m
-        before = h[(d <= d[a]) & (d >= d[a] - reach)]
-        after = h[(d >= d[b + 1]) & (d <= d[b + 1] + reach)]
-        total = float(np.median(after) - np.median(before))
+        before = (d <= d[a]) & (d >= d[a] - reach)
+        after = (d >= d[b + 1]) & (d <= d[b + 1] + reach)
+        # each side's own line carried to the edge: a step at a ramp's end lands on level ground
+        at = d[a] if edge[a] else (d[a] + d[b + 1]) / 2.0
+        near = float(np.median(h[before])) + lean[a] * (at - float(np.median(d[before])))
+        far = float(np.median(h[after])) - ahead[b + 1] * (float(np.median(d[after])) - at)
+        total = far - near
         if abs(total) >= settings.step_m:
             found.append((d[a] + settings.bin_m / 2.0, total))
         i = b + 1

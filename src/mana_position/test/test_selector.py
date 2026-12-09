@@ -133,3 +133,23 @@ def test_each_limit_is_reached_at_its_own_value():
     run(s, [(3, None)])
     assert s.source == Source.LIDAR_MAP
     assert {source for _, source in run(s, [(10, 8.0)], start=3.0)} == {Source.LIDAR_MAP}
+
+
+def test_a_clock_step_back_while_gps_is_being_left_still_switches_in_out_s():
+    """#482: the time the outage began was kept from before the step, so now minus it stayed
+    negative and GPS with no fix stayed chosen for about a minute after a 60 s step back."""
+    s = PositionSelector(out_s=1.5)
+    assert s.update(None, True, 100.0) == Source.GPS
+    assert s.update(None, True, 100.5) == Source.GPS
+    assert s.update(None, True, 40.6) == Source.GPS  # the clock steps back 60 s
+    assert s.update(None, True, 42.0) == Source.GPS
+    assert s.update(None, True, 42.1) == Source.LIDAR_MAP  # out_s after the step
+
+
+def test_a_clock_step_back_while_gps_is_coming_back_still_takes_it_in_back_s():
+    s = PositionSelector(back_s=5.0)
+    run(s, [(3, None)])
+    assert s.update(3.0, True, 100.0) == Source.LIDAR_MAP  # good fixes from here
+    assert s.update(3.0, True, 40.0) == Source.LIDAR_MAP  # the clock steps back 60 s
+    assert s.update(3.0, True, 44.9) == Source.LIDAR_MAP
+    assert s.update(3.0, True, 45.0) == Source.GPS

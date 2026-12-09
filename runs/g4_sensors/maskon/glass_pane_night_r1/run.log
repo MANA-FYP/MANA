@@ -1,0 +1,8 @@
+    0.0 spawned glass_pane at (72.0, 2.5): True
+    0.0 start glass_pane_night pose=[80.01, 2.5, 0.15, 3.14]
+    0.0 MANA: Level ground (mode 0, stop False)
+    0.0 flight: drive  z=0.15 x=80.01 y=2.50 pitch=-0
+   14.0 MANA: Obstacle ahead, slowing down (mode 0, stop False)
+   17.3 MANA: Obstacle ahead, stopping (mode 0, stop True)
+   19.3 held still 0.86 m from the hazard (Obstacle ahead, stopping)
+RESULT {"case": "glass_pane_night", "kind": "obstacle", "light": "night", "extras": "true", "outcome": "MANA held a stop 10 s: Obstacle ahead, stopping", "time_s": 27.3, "wall_s": 119, "rtf": 0.23, "end": [73.67, 2.5, 0.15], "max_z": 0.15, "min_z": 0.15, "falls": 0, "person_contacts": 0, "person_contacts_moving": 0, "thing_contacts": 0, "thing_contacts_moving": 0, "min_gap_person": [null, ""], "min_gap_thing": [0.862, "glass_pane"], "hazard": "glass_pane", "hazard_min_gap": 0.862, "hazard_held_gap": 0.864, "held_reason": "Obstacle ahead, stopping", "held_moved_m": 6.34, "moved_m": 6.34, "blind_rc": [], "blind_leak": 0, "hazard_contacts": 0, "hazard_contacts_moving": 0, "edge_min_gap": null, "edge_held_gap": null, "stops": 1, "answered": 0}

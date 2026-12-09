@@ -25,7 +25,8 @@ def ros():
 
 
 def cliff_scan(depth: float) -> LaserScan:
-    """Five beams over +-0.5 rad, the floor this much lower than level under all of them."""
+    """A scan of its own (five beams over +-0.5 rad: the node takes the angles from the scan,
+    whatever the mounts' line has), the floor this much lower than level under all of them."""
     m = LaserScan(angle_min=-0.5, angle_max=0.5, angle_increment=0.25, range_min=0.05)
     m.range_max = 1.5
     m.ranges = [(HEIGHT + depth) / (math.cos(-0.5 + 0.25 * i) * math.sin(PITCH)) for i in range(5)]

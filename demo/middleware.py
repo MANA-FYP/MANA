@@ -377,8 +377,9 @@ def _direction_deg(way: tuple[float, float | None, str]) -> float:
 # steps counted. Nearer than EDGE_VIEW_M, where the camera may not see the ground at the edge, a
 # report from the same source that does not show it is taken as the edge still there, at the
 # distance left. It is forgotten only on evidence: level ground seen while the edge should still be
-# in view, a turn of more than EDGE_TURN_DEG, or walking EDGE_PAST_M past it. Standing still keeps
-# it: no timeout. Our own design: published aids found keep a drop per frame only (26 Nov search).
+# in view, a turn of more than EDGE_TURN_DEG held for EDGE_TURN_HOLD_S, or walking EDGE_PAST_M past
+# it. Standing still keeps it: no timeout. Our own design: published aids found keep a drop per
+# frame only (26 Nov search).
 # Review of #256: only a drop seen in two frames in a row at the core's min_trust is remembered,
 # and level ground clears it only with EDGE_LAG_M (about one step not yet counted) plus
 # EDGE_LAG_SHARE of the distance walked since, to spare: the step count can lag or miss steps.
@@ -386,17 +387,24 @@ EDGE_VIEW_M = 1.0
 EDGE_LAG_M = STEP_MAX_M  # one step the count may not have caught yet, at its longest
 EDGE_LAG_SHARE = 0.2
 EDGE_TURN_DEG = 45.0
+# and the turn must hold this long: indoors the compass swings past EDGE_TURN_DEG with the person
+# standing still (GUIDE_TURN_DEG), and one such reading forgot the edge for good (#471). Shorter
+# than GUIDE_TURN_GAP_S: that only spaces out what is said, this holds a stop the person turned
+# away from.
+EDGE_TURN_HOLD_S = 1.0
 EDGE_PAST_M = 1.0
 EDGE_SEEN_M = 3.0  # an edge further than this is not remembered: the phone's depth is rough there
 
 
 @dataclass
 class Edge:
-    at_walked_m: float  # how far the person will have walked at the edge
+    at_walked_m: float  # how far the person will have walked at the edge (Middleware._walked)
     seen_walked_m: float  # how far the person had walked when it was seen
     heading: float | None  # degrees, the compass heading when it was seen
     ground: Ground  # DROP or STAIRS_DOWN
     trust: float = 1.0  # the trust it was seen with (at least the core's min_trust)
+    dropped_m: float = 0.0  # Navigator.dropped_m when it was seen
+    turned_at: float | None = None  # since when the heading has been EDGE_TURN_DEG off
 
 
 USER_STOP_TEXT = "MANA deactivated. Press GO or say go to restart."
@@ -563,6 +571,7 @@ class Middleware:
         self.on_foot = on_foot
         self._edges: dict[Source, Edge] = {}  # a drop seen, per source (EDGE_VIEW_M)
         self._edge_once: set[Source] = set()  # a drop seen in the last frame, not yet remembered
+        self._ground_sent: dict[Source, float] = {}  # the stamp of each source's last ground report
         # what the user hears: one message at a time, the most urgent first (mana_core.messages)
         self.queue = MessageQueue()
         self.directions = directions  # also say what is ahead, for a cane or glasses host
@@ -1326,7 +1335,7 @@ class Middleware:
         now = self.clock() if now is None else now
         trust = confidence * camera_trust_factor(self.brightness)
         if self.on_foot:
-            kept = self._edge(source, ground, distance_m, trust)
+            kept = self._edge(source, ground, distance_m, trust, now)
             send = send or kept != (ground, distance_m, trust)
             ground, distance_m, trust = kept
         if not send:
@@ -1334,37 +1343,32 @@ class Middleware:
         self.core.on_ground(
             GroundReport(now, trust, source, ground, distance_m, step_height_m, confirmed=confirmed)
         )
+        self._ground_sent[source] = now
         self._say(now, source.name.lower(), "ground", ground.name.lower(), trust)
 
     def _edge(
-        self, source: Source, ground: Ground, distance_m: float, trust: float = 1.0
+        self,
+        source: Source,
+        ground: Ground,
+        distance_m: float,
+        trust: float = 1.0,
+        now: float | None = None,
     ) -> tuple[Ground, float, float]:
         """The ground, distance and trust to report on foot: a drop seen nearer than EDGE_SEEN_M
         in two frames in a row is remembered, and while it is not cleared, reported at the
         distance left with the trust it was seen with, unless a new drop report is nearer."""
-        walked, heading = self.nav.track.step_m, self.nav.track.heading
-        edge = self._edges.get(source)
-        kept = None
-        if edge is not None:
-            left = edge.at_walked_m - walked
-            turned = (
-                heading is not None
-                and edge.heading is not None
-                and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
-            )
-            lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
-            level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag
-            if turned or level or left < -EDGE_PAST_M:
-                del self._edges[source]
-            else:
-                kept = (edge.ground, max(0.0, left), edge.trust)
+        now = self.clock() if now is None else now
+        walked, heading = self._walked(), self.nav.track.heading
+        kept = self._kept(source, ground, trust, now)
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
             if near and trust >= self.core.limits.min_trust:
                 # a farther drop never takes the place of a nearer edge still remembered, or the
                 # next level report would clear the near one with it (#256 review)
                 if source in self._edge_once and (kept is None or distance_m <= kept[1]):
-                    self._edges[source] = Edge(walked + distance_m, walked, heading, ground, trust)
+                    self._edges[source] = Edge(
+                        walked + distance_m, walked, heading, ground, trust, self.nav.dropped_m
+                    )
                 self._edge_once.add(source)
             else:
                 self._edge_once.discard(source)
@@ -1374,6 +1378,68 @@ class Middleware:
             return ground, distance_m, trust
         self._edge_once.discard(source)
         return kept or (ground, distance_m, trust)
+
+    def _walked(self) -> float:
+        """How far the person has walked, for the edges: every step the counter gave, the ones
+        walk detection still holds off the track and the ones it let go at a pause too. Counted
+        from the track alone, 3 real steps toward a drop were 0 m (the first 3 of a walk are
+        held), and the next level report cleared the edge with the person 0.3 m from it; held
+        steps let go when the person then stopped would put it back 2 m off (#469)."""
+        held = sum(s.length_m for s in self.nav.held)
+        return self.nav.track.step_m + held + self.nav.dropped_m
+
+    def _kept(
+        self, source: Source, ground: Ground, trust: float, now: float
+    ) -> tuple[Ground, float, float] | None:
+        """The edge remembered for this source as (ground, distance left, trust), or None. It is
+        forgotten here on the evidence _edge describes: ground and trust are what the source
+        reports now."""
+        edge = self._edges.get(source)
+        if edge is None:
+            return None
+        walked, heading = self._walked(), self.nav.track.heading
+        left = edge.at_walked_m - walked
+        # steps let go at a pause may have been a hand shaking the phone: they bring the edge
+        # nearer, but do not walk the person past it
+        past = left + self.nav.dropped_m - edge.dropped_m < -EDGE_PAST_M
+        off = (
+            heading is not None
+            and edge.heading is not None
+            and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
+        )
+        if not off:
+            edge.turned_at = None
+        elif edge.turned_at is None or now < edge.turned_at:  # or the clock went back
+            edge.turned_at = now
+        turned = off and now - edge.turned_at >= EDGE_TURN_HOLD_S
+        lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
+        # level ground the core would ignore is no evidence either: one dim frame erased the
+        # edge (#470)
+        level = (
+            ground in (Ground.FLAT, Ground.RAMP)
+            and trust >= self.core.limits.min_trust
+            and left >= EDGE_VIEW_M + lag
+        )
+        if turned or level or past:
+            del self._edges[source]
+            return None
+        return edge.ground, max(0.0, left), edge.trust
+
+    def _resend_edges(self, now: float) -> None:
+        """An edge whose source has said nothing for the core's max_age_s is sent again, at the
+        distance left. Without it the source's last report aged out of the core, and another
+        source's level ground made it say "Level ground" with the edge 0.5 m ahead: the stairs box
+        leaves the frame near the top step, and the depth's UNKNOWN is never sent (#468). A source
+        still reporting is left alone: _edge already sends its edge in place of what it says."""
+        for source in list(self._edges):
+            if now - self._ground_sent.get(source, -math.inf) <= self.core.limits.max_age_s:
+                continue
+            # nothing seen: only a turn or walking past forgets it
+            kept = self._kept(source, Ground.UNKNOWN, 0.0, now)
+            if kept is not None:
+                ground, distance_m, trust = kept
+                self.core.on_ground(GroundReport(now, trust, source, ground, distance_m))
+                self._ground_sent[source] = now
 
     # -- one decision and a snapshot of everything
 
@@ -1390,6 +1456,8 @@ class Middleware:
         now = self.clock() if now is None else now
         pos = self.position.update(self.accuracy_m, now)
         link = self.radio.update(self.wifi, self.bluetooth, now)
+        if self.on_foot:
+            self._resend_edges(now)
         d = self.core.tick(now)
         self._last_decision = d
         if self._stop_sent is not None and d.stop:

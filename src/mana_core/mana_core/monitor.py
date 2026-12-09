@@ -80,16 +80,18 @@ class Monitor:
 
     # ---- inputs: the latest report per source (a late, older one is dropped)
 
-    def _keep(self, held: dict, key, report) -> None:
+    def _takes(self, old, report) -> bool:
         """As the core does: a late older report is dropped, unless the clock went back, or the
         one held is stamped ahead of the clock (it would otherwise hide every later report)."""
-        old = held.get(key)
-        if (
+        return (
             old is None
             or report.stamp >= old.stamp
             or old.stamp - report.stamp > self.lim.clock_back_s
             or old.stamp - self.now > self.lim.max_age_s
-        ):
+        )
+
+    def _keep(self, held: dict, key, report) -> None:
+        if self._takes(held.get(key), report):
             held[key] = report
 
     def on_ground(self, report: GroundReport) -> None:
@@ -111,7 +113,9 @@ class Monitor:
         self._keep(self.links, report.link, report)
 
     def on_motion(self, report: MotionReport) -> None:
-        if self.motion is None or report.stamp >= self.motion.stamp:
+        # as every other report: after the clock went back, the old run's motion would otherwise
+        # be held until the clock passed its stamp, and the pitch on a flight never seen (#474)
+        if self._takes(self.motion, report):
             self.motion = report
 
     def on_command(self, command: Command, trust: float) -> None:
