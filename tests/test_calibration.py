@@ -178,3 +178,10 @@ def test_too_few_calibration_errors_start_at_inf_and_do_not_stay_there():
     assert all(math.isinf(m) for m in margins[:8])  # 10 + 8 = 18 errors: still too few
     assert math.isfinite(margins[8])  # the 19th
     assert 0.1 < aci.margin < 0.4 and aci.miss_rate <= 0.05
+
+
+def test_a_window_too_small_for_alpha_is_refused():
+    """A window of 10 errors never holds the 19 a 95% margin needs: it would stay +inf."""
+    with pytest.raises(ValueError):
+        AdaptiveMargin([0.1] * 30, alpha=0.05, window=10)
+    assert math.isfinite(AdaptiveMargin([0.1] * 30, alpha=0.05, window=19).margin)

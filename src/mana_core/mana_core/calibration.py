@@ -62,6 +62,8 @@ class AdaptiveMargin:
     ):
         if not errors:
             raise ValueError("needs calibration errors")
+        if math.isinf(conformal_margin([0.0] * window, alpha)):  # the margin would stay +inf
+            raise ValueError("window too small for alpha: needs at least 1/alpha - 1 errors")
         self.alpha, self.gamma = alpha, gamma
         self.floor = conformal_margin(errors, alpha)
         self._scores = deque(errors, maxlen=window)
