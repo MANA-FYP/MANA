@@ -1,8 +1,9 @@
 """The close approach behind (D21, Mount.ring_clear_m): SAHARA backs up to a wall that its rear
 3D camera and its rear ultrasonic ring both see as a straight face wider than a person, standing
 still, and stops 0.3 m off it (plus its travel at the crawl). Everything else behind keeps the full
-obstacle_stop_m (0.8 m). The autopilot needs the back of the chair within 0.39 m of the
-stairwell's east wall to reach flight B's line on campus5's half landing.
+obstacle_stop_m (0.8 m), measured from where the tracks would reach (0.46 m further back): on
+campus5's half landing that held the autopilot's chair 1.35 m off the east wall, off flight B's
+line (go_to._to_line: its middle within 0.16 m of x 3.04, the back within 0.59 m of the wall).
 
 Closed loop as core_node runs it: TwoWayCore and TwoWayMonitor looking behind, SAHARA's rear mount
 (sahara_mounts.yaml), a chair reversing at what it is sent after its reaction time, odometry from
@@ -41,7 +42,7 @@ DT = 0.1
 CONFIG = sahara.load(str(ROOT / "src" / "mana_sim" / "config" / "sahara_mounts.yaml"))
 CORE_YAML = (ROOT / "src" / "mana_sim" / "config" / "sahara_core.yaml").read_text()
 BACK_MPS = 0.3  # the autopilot backs at this (go_to's back_mps)
-LINE_M = 0.39  # flight B's line: the back of the chair this near the east wall
+STOP_M = 0.39  # D21: 0.3 m and the travel at the crawl (0.08 m), where the stop comes
 # the full margin behind: obstacle_stop_m from the furthest point the tracks would reach (0.46 m
 # behind the wheels' end), less what the chair travels at the autopilot's speed after the stop
 FULL = 1.0
@@ -212,7 +213,7 @@ def back_up(
 
 def test_a_wall_behind_both_sensors_see_is_backed_up_to_within_the_line():
     gaps, out = back_up()
-    assert 0.25 <= min(gaps) <= LINE_M, min(gaps)
+    assert 0.25 <= min(gaps) <= STOP_M, min(gaps)
     assert out[-1][0]  # it stands, stopped for the wall
     # within the full stop distance it crawls
     assert all(
@@ -326,7 +327,7 @@ def test_the_east_wall_called_an_obstacle_near_by_the_3d_camera_is_still_the_wal
     1.35 m and "obstacle" from 1.2 m in, a face 1.6 m long at -0.34 rad; with structure required
     the chair was held 1.1 m off it. Its face's length tells it from a person."""
     gaps, _ = back_up(face=1.6, near=("obstacle", -0.34))
-    assert min(gaps) <= LINE_M
+    assert min(gaps) <= STOP_M
     gaps, _ = back_up(face=1.6, near=(WALKER, -0.34))  # never a walker
     assert min(gaps) >= 0.75
 
@@ -337,7 +338,7 @@ def test_a_missed_ring_scan_or_a_short_camera_frame_does_not_drop_the_wall():
     the stop then held the chair 1.1 m off for good. A missed scan is not the face gone, and the
     face is as long as the longest frame of the last second shows."""
     gaps, _ = back_up(ring_miss=3, face_dips=3, face=1.6, near=("obstacle", -0.34))
-    assert min(gaps) <= LINE_M
+    assert min(gaps) <= STOP_M
     # still never on one sensor: the ring missing every scan keeps the full margin
     gaps, _ = back_up(ring_miss=1)
     assert min(gaps) >= FULL
@@ -348,9 +349,9 @@ def test_with_the_3d_camera_s_view_filled_by_the_wall_the_cliff_line_keeps_the_g
     fills its view) and D20 stopped SAHARA 0.6 m off it. With the face agreed and the cliff line
     reading level floor behind, the static stop holds; without the cliff line, D20 does."""
     gaps, _ = back_up()
-    assert min(gaps) <= LINE_M
+    assert min(gaps) <= STOP_M
     gaps, _ = back_up(cliff_on=False)
-    assert min(gaps) > LINE_M
+    assert min(gaps) > STOP_M
 
 
 def test_a_drop_behind_with_a_wall_just_past_it_still_stops_the_chair():
@@ -373,5 +374,5 @@ def test_the_rear_cliff_report_going_stale_mid_crawl_stops_the_chair():
     """The wall fills the 3D camera's view; the cliff line's reports stop 0.7 m off the wall:
     after max_age_s D20 stops the chair, short of the line."""
     gaps, out = back_up(cliff_until=0.7)
-    assert min(gaps) > LINE_M
+    assert min(gaps) > STOP_M
     assert out[-1][0]

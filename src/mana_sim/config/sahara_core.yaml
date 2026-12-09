@@ -40,8 +40,9 @@ mana_core:
     # (D21): a face both see as straight, wider than a person (the ring from beyond 1.2 m) and
     # standing still is stopped for 0.3 m from the back, on wheels and level only. 0.3 is the
     # 0.2 m ahead plus 0.1 m because no detector looks behind. With the travel at the crawl the
-    # stop comes 0.38 m off the wall. Flight B's line needs the back of the chair within 0.39 m
-    # of the stairwell's east wall (go_to._to_line, campus5).
+    # stop comes 0.38 m off the wall (Gazebo: the chair stood 0.35 m off campus5's east wall).
+    # On flight B's line go_to needs the chair's middle within 0.16 m of x 3.04: its back within
+    # 0.59 m of that wall (go_to._to_line).
     rear:
       ring_clear_m: 0.3
     lidar_min_m: 0.3  # the lidar's minimum range (sahara_sensors.urdf.xacro)

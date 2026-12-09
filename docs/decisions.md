@@ -533,7 +533,7 @@ As after any stop, the driver may turn on the spot and reverse slowly (D3). A ch
 
 Distances for this pair are measured from the back the chair has on its wheels (0.46 m behind its centre), not from the furthest point its tracks would reach (0.92 m). The furthest point held SAHARA 1.3 m off the wall. The rule is off whenever the tracks are down or coming down.
 
-**The margin, 0.3 m:** the 0.2 m used ahead (0.1 m for the sensors' distance error, as a safety scanner's supplement, and 0.1 m for the unmeasured mount), plus 0.1 m because no detector looks behind. With the travel at the crawl (0.15 m/s for the 0.5 s reaction, then 1.5 m/s² braking: 0.08 m) the stop comes 0.38 m off the wall, and the chair stands about 0.3 m off. On campus5's half landing the autopilot (`go_to._to_line`) needs the back of the chair within 0.39 m of the stairwell's east wall to reach flight B's line. The ring's range noise in Gazebo is 0.01 m.
+**The margin, 0.3 m:** the 0.2 m used ahead (0.1 m for the sensors' distance error, as a safety scanner's supplement, and 0.1 m for the unmeasured mount), plus 0.1 m because no detector looks behind. With the travel at the crawl (0.15 m/s for the 0.5 s reaction, then 1.5 m/s² braking: 0.08 m) the stop comes 0.38 m off the wall. In Gazebo the chair stood 0.35 m off campus5's east wall. On the half landing the autopilot (`go_to._to_line`) takes flight B from its line: the chair's middle within 0.16 m of x 3.04 (the line's tolerance less the turn about the pivot), so its back within 0.59 m of the stairwell's east wall. go_to backed for a place past the line by the pivot (0.235 m off the wall) and gave the flight up when MANA held it short. It now takes being held on the line as on it. The ring's range noise in Gazebo is 0.01 m.
 
 **Why:** behind, SAHARA has no lidar and no detector, so the close approach ahead (3D camera, lidar and a detector looking) never applied. The full margin from the tracks' end held the backing chair 1.3 m off the east wall on the 2.5 m landing, short of flight B's line, and the autopilot stood there (g1's finding, 9 December). Relying on the detector behind (DET=1) was rejected: none is mounted there.
 
@@ -551,6 +551,13 @@ Distances for this pair are measured from the back the chair has on its wheels (
 - **The ring alone or the camera alone:** the full margin.
 - **A wall that starts moving** once the chair is 0.6 m off: stopped within 0.3 s, and held.
 - **On tracks, while the undercarriage changes, or tilted:** the full margin.
+- **A drop 0.3 m before the wall:** the cliff line reads it, so D20 and the drop stop the chair short of the edge.
+- **A person stepping in 0.25 m behind during the crawl:** stopped at once, and held.
+- **The cliff line's reports gone mid-crawl:** D20 stops the chair short of the D21 stop.
+- **Missed ring scans, and short camera frames:** the wall still holds.
+- **The east wall the camera calls "obstacle" near:** still the wall; a walker label is not.
+- **The all-round view's report at 0.27 rad on the wall:** the same face.
+- `src/mana_sim/test/test_go_to.py`: held at the D21 stop on the half landing, the trip takes the next flight.
 - **`ring_face`:** a wall at 1.3 m is wide, a person at 1.3 m is not a face, and a person at 0.8 m is a face too narrow.
 
 `tools/verify_tree.py` stays clean.
