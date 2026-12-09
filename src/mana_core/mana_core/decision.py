@@ -1785,10 +1785,28 @@ class DecisionCore:
             return False
         if any(r.source == Source.DEPTH_CAMERA for r in self._grounds()):
             return False
+        if self._backing_to_wall():
+            return False
         d = self.decision
         held = d.stop and (d.reason == BLIND_STOP or d.reason.startswith(WAITING))
         stop_m = self.drop_stop_m() + (self.limits.release_m if held else 0.0)
         return not self._on_seen_ground(stop_m)
+
+    def _backing_to_wall(self) -> bool:
+        """D21 and D20: backing up to the face the 3D camera and the ultrasonic ring agree on, the
+        3D camera's view is that wall, not ground: it is alive (its fresh report is half of the
+        agreement) and its ground report is unknown. The cliff line reads the floor just behind
+        level then (a fresh, trusted CLIFF report of flat floor), the second ground sensor that
+        way, and the static stop distance holds. In Gazebo D20 stopped SAHARA 0.6 m off the east
+        wall with the cliff line reading flat floor 0.37 m behind (9 Dec)."""
+        c = self.ground.get(Source.CLIFF)
+        return (
+            self.close.pair == Source.ULTRASONIC
+            and Source.DEPTH_CAMERA in self.close.credited
+            and c is not None
+            and self._ok(c)
+            and c.ground == Ground.FLAT
+        )
 
     def _on_seen_ground(self, stop_m: float) -> bool:
         """Whether the point stop_m ahead of the front is on the ground the 3D camera last

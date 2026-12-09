@@ -108,8 +108,18 @@ def depth_report(t, gap, label, face, bearing=0.0):
     )
 
 
-def ground(t):
-    return GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, math.nan, math.nan, 3.0)
+def ground(t, gap=math.inf):
+    """The rear 3D camera's ground: level, until the wall fills its view (Gazebo: unknown, trust
+    0, from about 0.9 m off the east wall)."""
+    if gap < 0.9:
+        return GroundReport(t, 0.0, Source.DEPTH_CAMERA, Ground.UNKNOWN, math.nan, math.nan, 0.6)
+    seen = min(3.0, gap + END - REAR.depth_camera_m)  # level ground up to the wall's foot
+    return GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, math.nan, math.nan, seen)
+
+
+def cliff(t):
+    """The rear cliff line: level floor 0.37 m behind it (Gazebo)."""
+    return GroundReport(t, 0.9, Source.CLIFF, Ground.FLAT, math.nan, math.nan, 0.37)
 
 
 def back_up(
@@ -126,6 +136,7 @@ def back_up(
     near=None,  # (label, bearing) the 3D camera gives the face within 1.2 m instead
     ring_miss=0,  # every this many scans the ring finds no face (inf)
     face_dips=0,  # every this many frames the 3D camera measures the face 0.52 m long
+    cliff_on=True,  # the rear cliff line reads level floor
 ):
     """Backs the chair at BACK_MPS towards the face, start behind its back; the gaps and what
     the monitor (the chair's last check) let through, each tick."""
@@ -142,7 +153,9 @@ def back_up(
         for who in (core, monitor):
             who.on_odometry(t, -v)
             who.on_motion(MotionReport(t, 1.0, pitch, 0.0, False))
-            who.on_ground(ground(t), behind=True)
+            who.on_ground(ground(t, here), behind=True)
+            if cliff_on:
+                who.on_ground(cliff(t), behind=True)
             if camera:
                 lab, bearing = near if near and here < 1.2 else (label, 0.0)
                 f = 0.52 if face_dips and k % face_dips == 0 else face
@@ -305,3 +318,13 @@ def test_a_missed_ring_scan_or_a_short_camera_frame_does_not_drop_the_wall():
     # still never on one sensor: the ring missing every scan keeps the full margin
     gaps, _ = back_up(ring_miss=1)
     assert min(gaps) >= FULL
+
+
+def test_with_the_3d_camera_s_view_filled_by_the_wall_the_cliff_line_keeps_the_ground():
+    """Gazebo, 9 Dec: 0.9 m off the east wall the rear 3D camera's ground went unknown (the wall
+    fills its view) and D20 stopped SAHARA 0.6 m off it. With the face agreed and the cliff line
+    reading level floor behind, the static stop holds; without the cliff line, D20 does."""
+    gaps, _ = back_up()
+    assert min(gaps) <= LINE_M
+    gaps, _ = back_up(cliff_on=False)
+    assert min(gaps) > LINE_M
