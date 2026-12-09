@@ -309,31 +309,53 @@ def test_the_detector_marks_what_is_ahead_but_not_its_walls_or_people():
 
 # ---- what go_to_node clears in Nav2's costmap from the 3D camera's reading (clear_band)
 
+CELL = 0.05  # the costmaps' resolution (nav2_multifloor.yaml)
+
+
+def cell(x, y):
+    return math.floor(x / CELL), math.floor(y / CELL)
+
+
+def cleared(points):
+    """The cells Nav2's rays cross, from base_link to each point (sampled finely; the end cell
+    left out, as the costmap's own raytrace may)."""
+    out = set()
+    for x, y in points:
+        n = int(math.hypot(x, y) / 0.005)
+        out |= {cell(x * k / n, y * k / n) for k in range(n)}
+        out.discard(cell(x, y))
+    return out
+
 
 def test_the_3d_cameras_corridor_is_cleared_up_to_short_of_its_nearest_thing():
     band = scan_checks.clear_band(1.5, 0.45, HALF)
     marks = scan_checks.mana_marks(True, "obstacle", 1.5, 0.0, 0.45, HALF)
-    assert all(abs(x - 1.75) < 1e-9 for x, _y in band)
-    assert min(x for x, _y in marks) - max(x for x, _y in band) == pytest.approx(0.2)
+    far = max(x for x, _y in band)
+    assert far == pytest.approx(1.75)  # 0.2 m short of the box
+    assert not cleared(band) & {cell(x, y) for x, y in marks}
     # as wide as the corridor the reader checks, no wider
     assert max(abs(y) for _x, y in band) == pytest.approx(HALF + 0.1)
 
 
-def test_a_walkers_old_mark_in_the_corridor_is_under_the_rays_and_a_box_beyond_is_not():
-    """The lobby (Gazebo, 9 Dec): the walker's marks 1 m ahead stayed after it walked on; the
-    camera now reads the counter 2.5 m ahead. The rays from the chair's middle to the band pass
-    over the walker's old place, never over the counter's (or a box's) own mark."""
-    band = scan_checks.clear_band(2.5, 0.45, HALF)
-    old, far = (1.45, 0.1), (2.95, 0.0)
+def test_every_cell_of_a_walkers_old_line_across_the_corridor_is_cleared():
+    """The lobby (Gazebo, 9 Dec): a walker crossed 1 m ahead of the camera and its marks stayed;
+    the camera now reads the counter 2.5 m ahead. Review of #415: 5 rays left most of the line
+    (one lethal cell is inflated to 1.2 m); the rays now lie a cell apart."""
+    gone = cleared(scan_checks.clear_band(2.5, 0.45, HALF))
+    for x in (0.85, 1.45, 2.5):  # near the chair, the walker's, just before the counter
+        line = {cell(x, float(y)) for y in np.arange(-HALF, HALF + 0.01, CELL)}
+        assert line <= gone, x
 
-    def under(p):
-        return any(
-            0.0 < p[0] < x and abs(p[1] - y * p[0] / x) < 0.05 for x, y in band
-        )  # within a cell of a ray
 
-    assert under(old) and not under(far)
+def test_nothing_is_cleared_past_the_detectors_thing_and_nothing_for_glass():
+    """Review of #415: the camera reads through glass (and a thing the detector names may be
+    out of its view): the band ends short of the detector's last thing, and glass stops it."""
+    glass_x = 0.45 + 1.5
+    band = scan_checks.clear_band(2.8, 0.45, HALF, held_x=glass_x)
+    assert band and max(x for x, _y in band) == pytest.approx(glass_x - 0.2)
+    assert scan_checks.clear_band(2.8, 0.45, HALF, held_x=glass_x, glass=True) == []
 
 
 def test_nothing_is_cleared_when_the_thing_is_against_the_camera():
-    assert scan_checks.clear_band(0.15, 0.45, HALF) == []
+    assert scan_checks.clear_band(0.4, 0.45, HALF) == []  # within its nearest reading + 0.2 m
     assert scan_checks.clear_band(math.inf, 0.45, HALF) == []

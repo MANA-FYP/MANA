@@ -73,6 +73,9 @@ COMMANDS = {
 }
 FRESH_S = 1.0  # a scan, a drive request or an odometry older than this is not used
 CLOUD_REACH_M = 4.0  # MANA's obstacles nearer than this go to Nav2 (mana_cloud)
+# the detector's last thing in the way is kept from the 3D camera's clearing this long (the
+# core's GLASS_S, mana_core.decision: the camera reads through glass)
+HELD_S = 5.0
 DEPTH_SEES_M = 3.0  # the 3D camera's reach (structure max_range_m): its nothing clears to there
 # the 3D camera and the detector (what is marked: scan_checks.mana_marks; not the all-round view)
 CLOUD_SOURCES = (ObstacleReport.DEPTH_CAMERA, ObstacleReport.DETECTOR)
@@ -130,6 +133,7 @@ class GoToNode(Node, Robot):
         self._plan: list[tuple[float, float]] = []  # Nav2's plan for the goal it drives to
         self._started = False
         self._place = None  # the pose to give AMCL, and when (set_level)
+        self._held = None  # the detector's last thing in the way: (time, x ahead, glass)
 
         self.cmd = self.create_publisher(Twist, p("cmd_topic", "/cmd_vel_driver").value, 10)
         self.user = self.create_publisher(UserCommand, "user_command", 10)
@@ -219,17 +223,20 @@ class GoToNode(Node, Robot):
         scan = self._points() if depth and m.label.lower() == "wall" else None
         marks = None
         half = self.go.profile.half_width_m
+        # the detector's last thing in the way, kept from the camera's clearing (glass: all of it)
+        held = self._held if self._held and self.now() - self._held[0] < HELD_S else None
         if depth and math.isfinite(d) and d <= DEPTH_SEES_M:
-            self._send(
-                self.free_cloud, [(x, y, 0.3) for x, y in scan_checks.clear_band(d, at, half)]
-            )
+            band = scan_checks.clear_band(d, at, half, held and held[1], bool(held and held[2]))
+            self._send(self.free_cloud, [(x, y, 0.3) for x, y in band])
         if math.isfinite(d) and d <= CLOUD_REACH_M:
             marks = scan_checks.mana_marks(
                 depth, m.label, d, m.bearing_rad, at, half, None if scan is None else scan[1]
             )
+        if marks is not None and not depth:
+            self._held = (self.now(), min(x for x, _y in marks), "glass" in m.label.lower())
         if marks is not None:
             pts = [(x, y, 0.3) for x, y in marks]
-        elif m.source == ObstacleReport.DEPTH_CAMERA and (not math.isfinite(d) or d > DEPTH_SEES_M):
+        elif depth and held is None and (not math.isfinite(d) or d > DEPTH_SEES_M):
             # only the 3D camera's "nothing ahead" clears (the all-round view reports nothing
             # past 2 m on: its rays took MANA's box off the costmap as fast as the 3D camera put
             # it there, and Nav2 planned straight at it; Gazebo, 9 Dec). The points lie past the

@@ -40,8 +40,8 @@ def points(msgs):
     return [tuple(float(v) for v in p) for m in msgs for p in pc.read_points(m, ("x", "y"))]
 
 
-def depth(distance_m, label="obstacle"):
-    m = ObstacleReport(source=ObstacleReport.DEPTH_CAMERA, distance_m=distance_m, trust=0.9)
+def depth(distance_m, label="obstacle", source=ObstacleReport.DEPTH_CAMERA):
+    m = ObstacleReport(source=source, distance_m=distance_m, trust=0.9)
     m.label = label
     return m
 
@@ -60,3 +60,22 @@ def test_a_person_is_not_marked_but_the_way_before_them_is_cleared(node):
     go.on_obstacle(depth(1.2, "person"))
     spin()
     assert not got["/mana_cloud"] and points(got["/mana_clear"])
+
+
+def test_glass_the_detector_names_is_not_cleared_by_the_camera_reading_past_it(node):
+    """Review of #415: the camera reads the wall 2.8 m out through a glass door 1.5 m out."""
+    go, got, spin = node
+    go.on_obstacle(depth(1.5, "glass", ObstacleReport.DETECTOR))
+    go.on_obstacle(depth(2.8, "wall"))
+    go.on_obstacle(depth(float("inf")))  # nor by its "nothing ahead" fan
+    spin()
+    assert points(got["/mana_cloud"]) and not got["/mana_clear"]
+    assert any(abs(x - 1.95) < 1e-3 for x, _y in points(got["/mana_cloud"]))  # the glass
+
+
+def test_a_suitcase_the_detector_names_ends_the_cameras_band_short_of_it(node):
+    go, got, spin = node
+    go.on_obstacle(depth(1.0, "suitcase", ObstacleReport.DETECTOR))
+    go.on_obstacle(depth(2.5, "counter"))
+    spin()
+    assert max(x for x, _y in points(got["/mana_clear"])) <= 0.45 + 1.0 - 0.2 + 1e-3
