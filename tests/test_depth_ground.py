@@ -400,6 +400,91 @@ def test_a_drop_whose_edge_runs_at_an_angle_across_the_path_is_still_a_fall():
     assert r.distance_m <= 1.15
 
 
+# ---- a kerb ramp's foot under the camera (#382): the ramp watched in does not become a curb
+
+
+SAHARA_FRONT = dp.Camera.from_fov(320, 240, 1.2, 1.20, 0.6)
+KERB = math.tan(0.1047)  # the city's kerb ramp: 6 degrees, 0.12 m rise
+
+
+def read_foot(memory, ground, t):
+    image = render(ground, cam=SAHARA_FRONT, rows=240, cols=320)
+    return memory.read(image, SAHARA_FRONT, now_s=t)
+
+
+def test_a_kerb_ramp_watched_in_is_not_a_curb_when_its_foot_goes_under_the_camera():
+    memory = dp.FlightMemory()
+    reads = []
+    for i, foot in enumerate(np.arange(2.0, -0.55, -0.15)):  # crawling in, half a second a frame
+        ground = lambda a, foot=foot: np.clip((a - foot) * KERB, 0.0, 0.12)  # noqa: E731
+        r = read_foot(memory, ground, i * 0.5)
+        reads.append((round(float(foot), 2), r.ground, r.distance_m))
+    assert all(g != dp.CURB for _, g, _ in reads), reads
+    assert any(g == dp.RAMP and d == 0.0 for f, g, d in reads if f < 0), reads
+
+
+def test_a_real_curb_is_still_a_curb_all_the_way_in():
+    memory = dp.FlightMemory()
+    for i, edge in enumerate(np.arange(2.0, 0.25, -0.15)):
+        ground = lambda a, edge=edge: np.where(a < edge, 0.0, 0.12)  # noqa: E731
+        r = read_foot(memory, ground, i * 0.5)
+        assert r.ground == dp.CURB, (edge, r)
+
+
+def test_a_slope_too_steep_for_a_ramp_is_still_an_edge_all_the_way_in():
+    memory = dp.FlightMemory()
+    reads = []
+    for i, foot in enumerate(np.arange(1.5, -0.4, -0.15)):  # 19 degrees: no ramp, never remembered
+        ground = lambda a, foot=foot: np.clip((a - foot) * 0.35, 0.0, 0.12)  # noqa: E731
+        reads.append(read_foot(memory, ground, i * 0.5).ground)
+    assert dp.RAMP not in reads, reads
+    assert reads[-1] == dp.CURB, reads
+
+
+def test_a_step_down_right_after_a_ramp_is_still_a_curb():
+    # the reviewer's repro: a ramp read near, then the very next frame a step down in the blind
+    # zone; the chair never climbs onto a step down, so the memory must not take it for the ramp
+    memory = dp.FlightMemory()
+    ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, ramp_near, 0.0).ground == dp.RAMP
+    step_down = lambda a: np.full_like(a, -0.15)  # noqa: E731
+    r = read_foot(memory, step_down, 0.5)
+    assert (r.ground, r.distance_m) == (dp.CURB, 0.0), r
+    assert r.step_height_m == pytest.approx(0.15, abs=0.03), r
+
+
+def test_any_other_reading_closes_the_ramp_memory():
+    # a ramp read near, then level floor, then a kerb up in the blind zone: the level frames end
+    # the memory long before it fades, so the kerb is a kerb
+    memory = dp.FlightMemory()
+    ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, ramp_near, 0.0).ground == dp.RAMP
+    for i in range(2):  # one level second: far inside the old six-second window
+        assert read_foot(memory, flat, 0.5 + i * 0.5).ground == dp.FLAT
+    kerb_under = lambda a: np.where(a > 0.0, 0.12, 0.0)  # noqa: E731
+    assert read_foot(memory, kerb_under, 1.5).ground == dp.CURB
+
+
+def test_the_converted_ramp_keeps_the_edges_height():
+    memory = dp.FlightMemory()
+    ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, ramp_near, 0.0).ground == dp.RAMP
+    foot_under = lambda a: np.clip((a + 0.2) * KERB, 0.0, 0.12)  # noqa: E731
+    r = read_foot(memory, foot_under, 0.5)
+    assert (r.ground, r.distance_m) == (dp.RAMP, 0.0), r
+    assert math.isfinite(r.step_height_m), r
+
+
+def test_the_ramp_memory_fades():
+    memory = dp.FlightMemory()
+    ramp_near = lambda a: np.clip((a - 1.0) * KERB, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, ramp_near, 0.0).ground == dp.RAMP
+    for i in range(14):  # seven level seconds go by
+        read_foot(memory, flat, 0.5 + i * 0.5)
+    curb_now = lambda a: np.where(a < 0.4, 0.0, 0.12)  # noqa: E731
+    assert read_foot(memory, curb_now, 7.5).ground == dp.CURB
+
+
 # ---- the chair's pitch from the floor plane, for when the IMU is lost (#156)
 
 

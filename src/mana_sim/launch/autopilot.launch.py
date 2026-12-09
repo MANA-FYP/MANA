@@ -17,7 +17,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -30,6 +30,32 @@ def lattice_file():
     )
 
 
+def map_server(context):
+    """map:=<file.yaml>: nav2 map_server serves that map (mana_sim.city_map writes one from the
+    city's own geometry, in world coordinates, #382). Left empty, nothing is started and /map
+    comes from slam_toolbox localising on a saved map, as before (#78)."""
+    path = LaunchConfiguration("map").perform(context)
+    if not path:
+        return []
+    sim = {"use_sim_time": True}
+    return [
+        Node(
+            package="nav2_map_server",
+            executable="map_server",
+            name="map_server",
+            output="screen",
+            parameters=[{"yaml_filename": path, **sim}],
+        ),
+        Node(
+            package="nav2_lifecycle_manager",
+            executable="lifecycle_manager",
+            name="lifecycle_manager_map",
+            output="screen",
+            parameters=[{"autostart": True, "node_names": ["map_server"], **sim}],
+        ),
+    ]
+
+
 def generate_launch_description():
     params = LaunchConfiguration("params")
     config = os.path.join(get_package_share_directory("mana_sim"), "config")
@@ -40,6 +66,13 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument("params", default_value=default, description="Nav2 parameters"),
+            DeclareLaunchArgument(
+                "map",
+                default_value="",
+                description="a map .yaml for nav2 map_server (mana_sim.city_map); empty: none, "
+                "/map comes from slam_toolbox as before",
+            ),
+            OpaqueFunction(function=map_server),
             Node(
                 package="nav2_controller",
                 executable="controller_server",

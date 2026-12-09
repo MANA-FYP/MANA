@@ -1,0 +1,258 @@
+# Nav2 for the SAHARA wheelchair (#382): config/nav2.yaml (the simulated chair's, #78) with
+# SAHARA's footprint, speeds and sensors. Its commands go through MANA like any driver's
+# (cmd_vel/autopilot -> driver_select -> the SAHARA host, capped by the core): MANA stays the
+# safety authority. Nav2's static map (mana_sim.city_map) marks the curbs' lines, the risers and
+# the brinks from the world's geometry; its lidar sees none of them. With `world.launch.py chair:=sahara` odometry is Gazebo's ground truth and
+# `map` is `odom` (a static transform), so the static layer takes a map in world coordinates
+# (mana_sim.city_map) from map_server (`autopilot.launch.py map:=<city>.yaml`).
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    robot_base_frame: base_link
+    odom_topic: /odom  # Gazebo's ground truth (sahara_world_bridge.yaml)
+    bt_loop_duration: 10
+    default_server_timeout: 1000  # ms: the planner answers late on a busy computer
+    wait_for_service_timeout: 5000
+    navigators: ["navigate_to_pose"]
+    # the tree is navigate_no_recovery.xml (the launch file gives its path), as the simulated
+    # chair's: no recoveries or retries, so a goal stalled by a long MANA stop is aborted, not
+    # kept alive by spins and back-ups that would set the chair off when the stop lifts
+    navigate_to_pose:
+      plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
+
+controller_server:
+  ros__parameters:
+    use_sim_time: true
+    controller_frequency: 10.0
+    min_x_velocity_threshold: 0.001
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.3
+    progress_checker_plugins: ["progress_checker"]
+    goal_checker_plugins: ["goal_checker"]
+    controller_plugins: ["FollowPath"]
+    # MANA may stop the chair for a while (a person, a question): the progress checker is given
+    # 60 s, as on the simulated chair
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.3
+      movement_time_allowance: 60.0
+    goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.35
+      yaw_goal_tolerance: 0.5
+      stateful: true
+    FollowPath:
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 40
+      model_dt: 0.1
+      batch_size: 1000
+      iteration_count: 1
+      vx_std: 0.2
+      vy_std: 0.0
+      wz_std: 0.4
+      # SAHARA's top speed on wheels is 1.0 m/s; MANA's caps near hazards bite well below
+      # it, and asking low keeps MPPI's samples near what the chair will really do
+      vx_max: 0.4
+      vx_min: 0.0
+      vy_max: 0.0
+      wz_max: 0.8
+      ax_max: 1.0
+      ax_min: -1.0
+      az_max: 2.0
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: "DiffDrive"
+      prune_distance: 2.0
+      transform_tolerance: 0.3
+      enforce_path_inversion: false
+      visualize: false
+      regenerate_noises: false
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
+                "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.81
+        critical_cost: 300.0
+        consider_footprint: true
+        collision_cost: 1000000.0
+        near_goal_distance: 1.0
+        trajectory_point_step: 2
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.5
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 1.0
+        mode: 0
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: true
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      global_frame: odom
+      robot_base_frame: base_link
+      rolling_window: true
+      width: 8
+      height: 8
+      resolution: 0.05
+      # SAHARA in Drive mode, base_link at its middle: the footrest 0.74 m ahead, the back of the
+      # wheels 0.46 m behind, 0.75 m wide (config/sahara_mounts.yaml; Nav2 drives it on wheels
+      # only, never on the tracks)
+      footprint: "[[0.74, 0.375], [0.74, -0.375], [-0.46, -0.375], [-0.46, 0.375]]"
+      plugins: ["obstacle_layer", "floor_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: "LaserScan"
+          marking: true
+          clearing: true
+          max_obstacle_height: 2.0
+          raytrace_max_range: 8.0
+          obstacle_max_range: 7.5
+      # what lies on the floor below the lidar's plane (a cable, a bottle, litter), from the front
+      # 3D camera (depth_node floor_cloud, `floor_cloud:=true` of sahara.launch.py /
+      # world.launch.py chair:=sahara). A layer of its own with no clearing, as the simulated
+      # chair's (config/nav2.yaml): the lidar's rays pass over the low things and must never
+      # clear them; the footprint clears it and the window rolls past it.
+      floor_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: floor
+        floor:
+          topic: /floor_cloud
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: -1.0  # at their height above the floor: below base_link
+          max_obstacle_height: 2.0
+          obstacle_max_range: 4.0
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        inflation_radius: 0.9  # at least the footprint's circumscribed radius, 0.83 m
+        cost_scaling_factor: 4.0
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: true
+      update_frequency: 1.0
+      publish_frequency: 1.0
+      global_frame: map
+      robot_base_frame: base_link
+      resolution: 0.05
+      track_unknown_space: true
+      footprint: "[[0.74, 0.375], [0.74, -0.375], [-0.46, -0.375], [-0.46, 0.375]]"
+      # no scan layer here: the one-plane lidar always strikes a rising ramp a couple of
+      # metres ahead and paints a wall across it, and standing at the foot no new rays
+      # come to clear it, so every plan up a ramp is refused. The static map already holds
+      # what that lidar could map, ramps free; the local costmap keeps the scan (it clears
+      # as the chair moves) and MANA stays the protection for what no map holds (#382)
+      plugins: ["static_layer", "floor_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /map
+        map_subscribe_transient_local: true
+      floor_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: floor
+        floor:
+          topic: /floor_cloud
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: -1.0
+          max_obstacle_height: 2.0
+          obstacle_max_range: 4.0
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        inflation_radius: 0.9
+        cost_scaling_factor: 4.0
+
+planner_server:
+  ros__parameters:
+    use_sim_time: true
+    expected_planner_frequency: 1.0
+    planner_plugins: ["GridBased"]
+    # the same state lattice as the simulated chair's: it plans with the footprint and lets the
+    # chair turn on the spot
+    GridBased:
+      plugin: "nav2_smac_planner::SmacPlannerLattice"
+      # lattice_filepath: set by launch/autopilot.launch.py, from the nav2_smac_planner package
+      allow_unknown: false
+      tolerance: 0.3
+      max_planning_time: 5.0
+      allow_reverse_expansion: false
+      rotation_penalty: 5.0
+      cost_penalty: 4.0
+      smooth_path: true
+
+behavior_server:
+  ros__parameters:
+    use_sim_time: true
+    local_costmap_topic: local_costmap/costmap_raw
+    global_costmap_topic: global_costmap/costmap_raw
+    local_footprint_topic: local_costmap/published_footprint
+    global_footprint_topic: global_costmap/published_footprint
+    cycle_frequency: 10.0
+    behavior_plugins: ["spin", "backup", "wait"]
+    spin:
+      plugin: "nav2_behaviors::Spin"
+    backup:
+      plugin: "nav2_behaviors::BackUp"
+    wait:
+      plugin: "nav2_behaviors::Wait"
+    local_frame: odom
+    global_frame: map
+    robot_base_frame: base_link
+    transform_tolerance: 0.3
+    simulate_ahead_time: 2.0
+    max_rotational_vel: 0.8
+    min_rotational_vel: 0.3
+    rotational_acc_lim: 2.0
+
+lifecycle_manager_navigation:
+  ros__parameters:
+    use_sim_time: true
+    autostart: true
+    node_names: ["controller_server", "planner_server", "behavior_server", "bt_navigator"]
