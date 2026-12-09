@@ -122,6 +122,17 @@ def test_the_same_side_is_said_again_only_after_repeat_s():
     assert said == [(0.2, move_text(LEFT)), (7.2, move_text(LEFT))]
 
 
+def test_after_the_clock_goes_back_the_side_is_told_again_as_by_a_new_guide():
+    """A side told at 100 s was kept with its time: after a world reset to 0 s the same obstacle
+    was never told again until the new clock passed 107 s (#496)."""
+    g, q = SteerGuide(repeat_s=7.0), MessageQueue()
+    play(g, [(inf, 1.8, 1.0)] * 3, t0=100.0, queue=q)
+    assert g.side == LEFT
+    frames = [(inf, 1.8, 1.0)] * 100  # 10 s from 0 s
+    assert play(g, frames, queue=q) == play(SteerGuide(repeat_s=7.0), frames)
+    assert g.hint(9.9) == LEFT
+
+
 def test_the_host_hint_lapses_when_the_reports_stop():
     g = SteerGuide()
     play(g, [(inf, 1.8, 1.0)] * 3)
