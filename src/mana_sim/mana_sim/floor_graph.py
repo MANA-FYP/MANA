@@ -74,6 +74,7 @@ class FloorGraph:
     places: tuple[str, ...] = ()  # what a user may ask for
     inner: set[str] = field(default_factory=set)  # nodes reached only through their doorway
     gates: list = field(default_factory=list)  # (level, x0, y0, x1, y1, span) of each crossing
+    ramps: list = field(default_factory=list)  # (level, x0, x1, y0, y1): each ramp's box
     # edge name -> ((x0, y0), (x1, y1)): the face of a straight wall along a straight hop
     guides: dict[str, tuple] = field(default_factory=dict)
 
@@ -144,6 +145,8 @@ class FloorGraph:
             for level in levels(e.get("levels", "all")):
                 if f"{a}@{level}" in g.nodes and f"{b}@{level}" in g.nodes:
                     g.join(f"{a}@{level}", f"{b}@{level}", kind)
+                    if "box" in e:  # a ramp's surface and side wall: no straight way across it
+                        g.ramps.append((level, *map(float, e["box"])))
                     if "guide" in e:  # a straight wall beside the hop (_through steers by it)
                         name = "-".join(sorted((f"{a}@{level}", f"{b}@{level}")))
                         g.guides[name] = tuple(tuple(map(float, p)) for p in e["guide"])
@@ -301,7 +304,13 @@ class FloorGraph:
             for n in on
             if n.name in self.inner and (math.hypot(n.x - x, n.y - y) < 0.6 or self.within(n, x, y))
         ]
-        sides = [n for n in self.nearest(level, x, y, 99) if not self.over_gate(level, here, n)]
+        # not straight over a road (a crossing's gate), nor over a ramp: at the ramp's foot the
+        # lobby's junction was the second nearest, joined straight past the ramp's side
+        sides = [
+            n
+            for n in self.nearest(level, x, y, 99)
+            if not self.over_gate(level, here, n) and not self.over_ramp(level, here, n)
+        ]
         near = [n for n in sides[:2] if n.name not in cut]
         if at:
             # in a room or on the stairwell's landing: the way on is out through its door
@@ -374,6 +383,31 @@ class FloorGraph:
             px, py = a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)
             if abs((px - mx) * -uy + (py - my) * ux) <= span:
                 return True
+        return False
+
+    def over_ramp(self, level: int, a: Node, b: Node) -> bool:
+        """The straight way from a to b goes over a ramp (its box: its surface and its side
+        wall) that a is not on: the ramp is driven along its middle by its hop, never across or
+        down its side."""
+        for lv, x0, x1, y0, y1 in self.ramps:
+            if lv != level or (x0 <= a.x <= x1 and y0 <= a.y <= y1):
+                continue
+            lo, hi = 0.0, 1.0  # the part of the segment inside the box (Liang-Barsky)
+            for p, q in (
+                (a.x - b.x, a.x - x0),
+                (b.x - a.x, x1 - a.x),
+                (a.y - b.y, a.y - y0),
+                (b.y - a.y, y1 - a.y),
+            ):
+                if p == 0.0:
+                    if q < 0.0:
+                        break  # parallel to this side and outside it
+                    continue
+                t = q / p
+                lo, hi = (max(lo, t), hi) if p < 0.0 else (lo, min(hi, t))
+            else:
+                if lo <= hi:
+                    return True
         return False
 
     def _crosses_blocked(self, a: Node, b: Node, blocked) -> bool:

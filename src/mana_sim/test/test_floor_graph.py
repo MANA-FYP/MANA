@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 from mana_sim.campus_world import CORR, LANDING_Y, LIFT_DOOR, STAIR, STAIR_SPINE, occupancy
-from mana_sim.floor_graph import FloorGraph, NoRoute
+from mana_sim.floor_graph import FloorGraph, Node, NoRoute
 
 from mana_sim import campus_small, campus_world
 
@@ -215,6 +215,72 @@ def test_the_entrance_ramp_is_driven_straight_along_its_middle_not_by_nav2():
     assert names[i - 1] == "ramp_foot@0" and leg.hops[i] == "door"
     foot, top = leg.nodes[i - 1], leg.nodes[i]
     assert foot.y == top.y == 4.5  # the ramp's middle (y 3.6 to 5.4), its open side 0.9 m off
+
+
+@pytest.mark.parametrize("x, y", [(30.4, 4.5), (31.0, 4.0)])
+def test_from_the_ramps_foot_the_way_up_is_over_the_ramp_never_straight_past_its_side(x, y):
+    """At the ramp's foot the two nearest junctions were the foot's and the lobby's (9.5 m,
+    behind the ramp's side wall and the platform's edge): the lobby's was joined straight, and
+    the way to the lobby or the lift went past the ramp's side. A junction whose straight way
+    from the chair goes over the ramp (its box) is not joined."""
+    graph = FloorGraph.load(CONFIG)
+    for goal in ("lobby", "room_305"):
+        legs = graph.route(0, x, y, goal)
+        names = [n.name for n in legs[0].nodes]
+        assert names[:2] == ["ramp_foot@0", "entrance@0"] or names[0] == "entrance@0"
+        assert "entrance@0" in names and legs[0].hops[names.index("entrance@0")] == "door"
+
+
+def test_from_the_platform_or_the_ramp_itself_the_lobby_is_not_reached_down_the_ramp():
+    """Review of #533: with the near junctions kept to the nearest one's side, from the
+    platform 0.4 m before the ramp's top (the foot nearest) the way to the lobby went down the
+    ramp to its foot and back up by the ramp hop. The foot's straight way from there goes over
+    the ramp: not joined; from on the ramp, up to its top as on main."""
+    graph = FloorGraph.load(CONFIG)
+    names = [n.name for n in graph.route(0, 25.6, 4.5, "lobby")[0].nodes]
+    assert "ramp_foot@0" not in names
+    on_ramp = [n.name for n in graph.route(0, 26.5, 4.5, "lobby")[0].nodes]
+    assert on_ramp[0] == "entrance@0" and "ramp_foot@0" not in on_ramp
+
+
+@pytest.mark.parametrize(
+    "x, y, goal, first, never",
+    [
+        (-10.5, 3.25, "plaza", "plaza_west@0", ("lift@0", "c02@0", "c10@0")),  # car_park_ramp
+        (55.0, 8.0, "bus_stop", "zebra60_n@0", ("c46@0", "lobby@0")),  # east of the building
+    ],
+)
+def test_outside_the_buildings_ends_the_way_stays_outside(x, y, goal, first, never):
+    """Review of #533: outside the building's west and east ends the nearest junction is a
+    corridor's, inside; kept to its side, the way to the plaza (from the car park's ramp) and to
+    the bus stop went through the ground floor and out over the ramp. Only the ramp drops a
+    junction now: the outdoor one is joined, as on main."""
+    graph = FloorGraph.load(CONFIG)
+    legs = graph.route(0, x, y, goal)
+    names = [n.name for leg in legs for n in leg.nodes]
+    assert names[0] == first and not set(never) & set(names)
+    assert all(leg.level == 0 for leg in legs)
+
+
+def test_over_ramp_is_the_straight_way_over_the_ramps_box():
+    graph = FloorGraph.load(CONFIG)
+    n = graph.nodes
+    foot = Node("here", 0, 30.4, 4.5)
+    assert graph.over_ramp(0, foot, n["lobby@0"])  # over its side, at x 29.6, y 4.9
+    assert not graph.over_ramp(0, Node("here", 0, 25.6, 4.5), n["entrance@0"])
+    assert graph.over_ramp(0, Node("here", 0, 25.6, 4.5), n["ramp_foot@0"])
+    assert not graph.over_ramp(0, Node("here", 0, 27.0, 4.5), n["ramp_foot@0"])  # on it
+    assert not graph.over_ramp(1, foot, n["lobby@0"])  # another level
+
+
+def test_in_a_corridor_the_chair_still_joins_both_junctions_it_is_between():
+    """The ordinary case: between c13 and c21 on floor 2, both are joined (the way west to room
+    201 does not go east to c21 first, nor the way east to room 205 west to c13 first)."""
+    graph = FloorGraph.load(CONFIG)
+    west = [n.name for n in graph.route(1, 17.0, 16.5, "room_201")[0].nodes]
+    assert west[0] == "c13@1" and "c21@1" not in west
+    east = [n.name for n in graph.route(1, 17.0, 16.5, "room_205")[0].nodes]
+    assert east[0] == "c21@1" and "c13@1" not in east
 
 
 def test_the_lifts_door_time_is_the_worlds():
