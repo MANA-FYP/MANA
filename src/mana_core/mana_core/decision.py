@@ -1956,12 +1956,19 @@ class DecisionCore:
             return BUMP_SLOW
         return None
 
+    def _tilt_known(self) -> bool:
+        """A fresh, trusted motion report with a pitch and a roll. A NaN angle is no reading: its
+        tip margin would come out as inf (min(inf, nan) is inf), and a tip stop was let go at
+        full speed on it (#473)."""
+        m = self.motion
+        return self._ok(m) and math.isfinite(m.pitch_rad) and math.isfinite(m.roll_rad)
+
     def _tip_margin_deg(self) -> float:
-        """The static tip-over margin now, or inf when it is unknown: no fresh motion report, or
-        no centre of mass or support for the mode in the Mount."""
+        """The static tip-over margin now, or inf when it is unknown: no fresh motion report with
+        both angles, or no centre of mass or support for the mode in the Mount."""
         mount = self.mount
         length, width = mount.support_m(self.mode if self.automatic else self.user_mode)
-        if not self._ok(self.motion) or not (mount.com_height_m > 0 and length > 0 and width > 0):
+        if not self._tilt_known() or not (mount.com_height_m > 0 and length > 0 and width > 0):
             return math.inf
         m = self.motion
         return tip_margin(
@@ -1986,7 +1993,7 @@ class DecisionCore:
 
     def _tipping(self) -> bool:
         held = self.decision.reason == TIP_STOP  # a stop holds until the margin is back up
-        if held and not self._ok(self.motion):
+        if held and not self._tilt_known():
             return True  # the IMU dropped out: a stop is not released by what it cannot see
         lim = self.limits
         margin = self._tip_margin_deg()
@@ -2010,7 +2017,7 @@ class DecisionCore:
         speed = lim.slow if self.automatic else min(lim.slow, self.user_speed)
         held = self.decision.reason == TIP_STOP
         margin = self._tip_margin_deg()
-        lost = held and not self._ok(self.motion)  # the IMU dropped out: keep stopping
+        lost = held and not self._tilt_known()  # the IMU dropped out: keep stopping
         if lost or margin < lim.margin_stop_deg + (lim.margin_release_deg if held else 0.0):
             if self._on_flight() and not lost:
                 self._set(mode, False, speed, TIP_STAIRS, Priority.WARNING)
