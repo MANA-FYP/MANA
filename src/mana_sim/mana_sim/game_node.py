@@ -68,6 +68,7 @@ GOTO_FRESH_S = 3.0  # go_to's status (every 0.5 s) older than this: go_to is not
 AUTO_SILENT_S = 0.5  # in autopilot, nothing from go_to for this long: stand still
 PLACES_EVERY_S = 10.0  # the places go to the page with the state this often
 ANSWERS = {"yes": UserCommand.YES, "no": UserCommand.NO}
+WHEELS_WAIT_S = 30.0  # a new start waits this long at most for the chair to be on its wheels
 WINDOW = 6  # frames sent to a page and not yet shown there (3 kept the video near 10 fps)
 KEYS_QUIET_S = 0.6  # no keys from the page for this long: stand still and end "go to"
 GATE_SILENT_S = 0.5  # MANA on and nothing from the gate for this long: stand still
@@ -484,6 +485,11 @@ class Game(Node):
     def on_status(self, m: String) -> None:
         self.chair_mode = m.data
 
+    def on_wheels(self) -> bool:
+        """The chair stands on its wheels, the arms all up (sahara_controller's DRIVE)."""
+        words = self.chair_mode.split()
+        return bool(words) and words[0].upper() == "DRIVE"
+
     # ---- out
 
     def send_chair(self, cmd: tuple[float, float]) -> None:
@@ -688,6 +694,10 @@ class Game(Node):
             self.note(f"Could not move to {where}")
         else:
             self.reset_pub.publish(String(data=where))  # the gate's flight phase: drive again
+            # a new start is on the wheels: a chair moved part way up a flight kept its tracks
+            # down, stood 0.16 m low, and its leaning cameras read "Drop ahead" (Gazebo, 9 Dec)
+            self.posture = None
+            self.mode_pub.publish(String(data="drive"))
             # go_to: the level's map, and the chair's place on it for the localisation, once
             # the odometry has the chair there (go_to carries the place on by the odometry since)
             t0 = time.time()
@@ -695,9 +705,13 @@ class Game(Node):
                 self.pose and math.hypot(self.pose[0] - x, self.pose[1] - y) < 0.5
             ):
                 time.sleep(0.1)
+            t0 = time.time()
+            while time.time() - t0 < WHEELS_WAIT_S and not self.on_wheels():
+                time.sleep(0.1)
             time.sleep(0.5)
-            # MANA's core afresh (core_node allow_reset), once the chair is there: an edge from
-            # the last start held "Drop ahead, stopping" on level floor (Gazebo, 9 Dec, g7)
+            # MANA's core afresh (core_node allow_reset), once the chair is there on its wheels:
+            # an edge from the last start held "Drop ahead, stopping" on level floor (Gazebo,
+            # 9 Dec, g7), and the leaning cameras' drop while the wheels came down did too
             self.core_reset_pub.publish(Empty())
             self.goto_pub.publish(String(data=f"here {lvl} {x:.3f} {y:.3f} {yaw:.4f}"))
         return ok
