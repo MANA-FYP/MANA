@@ -37,8 +37,10 @@ edges:
   - {between: [c42, c46]}   # floor 4: the cable lies across this piece
   - {between: [c21, lobby]}
   - {between: [lobby, entrance]}
-  # up the entrance ramp (1:12, 1.8 m wide) straight along its middle, not by Nav2
-  - {between: [entrance, ramp_foot], kind: ramp}
+  # up the entrance ramp (1:12, 1.8 m wide) straight along its middle, not by Nav2. box: the
+  # ramp itself, x0 x1 y0 y1 (campus_world.entrance: x 26 to 29.6, y 3.6 to 5.4, its side wall
+  # to 5.5): no straight way from a point beside it to a junction goes over it
+  - {between: [entrance, ramp_foot], kind: ramp, box: [26.0, 29.6, 3.6, 5.5]}
   - {between: [ramp_foot, plaza]}
   - {between: [ramp_foot, plaza_west]}
   - {between: [plaza_west, zebra12_n]}
