@@ -65,6 +65,7 @@ ARM_JOINT = "rear_arm_left_joint"
 STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was seen
 TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
 EDGE_SIDE_M = 3.0  # edges this near decide which way round the chair turns (edge_side)
+EDGE_LOW_M = 0.12  # the floor this far below the chair's: an edge (a flight down, a kerb)
 
 
 class SaharaGate(RobotGate):
@@ -366,6 +367,10 @@ class SaharaGate(RobotGate):
         if not fresh:
             return
         pts = sv.posture(np.concatenate(fresh), *self.lean())
+        # the floor falling away within EDGE_SIDE_M (the chair's own frame): which side it is on
+        low = pts[(pts[:, 2] < -EDGE_LOW_M) & (np.abs(pts[:, 0]) < EDGE_SIDE_M)]
+        low = low[np.abs(low[:, 1]) < EDGE_SIDE_M]
+        self.edge_y = (now, float(np.mean(low[:, 1])) if len(low) >= 20 else 0.0)
         rev, pts, fp = sv.surround_way(pts, self.footprint(False), self.asked_x, self.behind)
         self.behind, st = rev, self.settings()
         xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now, rev))
@@ -427,14 +432,10 @@ class SaharaGate(RobotGate):
     def edge_side(self, now: float) -> float:
         """The side (+1 left, -1 right, 0 none) of the edges the all-round view has within
         EDGE_SIDE_M of the chair, in the chair's own frame."""
-        low = self.kept_view(self.drops, now)
-        if low is None:
+        at, y = getattr(self, "edge_y", (-math.inf, 0.0))
+        if not 0.0 <= now - at <= self.max_age_s or abs(y) < 0.3:
             return 0.0
-        near = low[(np.abs(low[:, 0]) < EDGE_SIDE_M) & (np.abs(low[:, 1]) < EDGE_SIDE_M)]
-        if len(near) < 5:
-            return 0.0
-        y = float(np.mean(near[:, 1])) * (-1.0 if self.reversed else 1.0)
-        return 0.0 if abs(y) < 0.2 else math.copysign(1.0, y)
+        return math.copysign(1.0, y)
 
     # ---- the gate
 
