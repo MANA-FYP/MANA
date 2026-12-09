@@ -1,0 +1,11 @@
+g4's scenario runner (tools/scenarios on g4-sensors-conditions), case kerb_edge_no_depth with
+EXTRAS=false (no cliff or ultrasonic sensors), SAHARA campus, Gazebo on the lab PC, 9 Dec. The front
+3D camera's reader is stopped at 0 s; the driver starts at about 50 s and drives at the kerb.
+Per run: run.log (events), result.json (the score: edge_min_gap is the front to the kerb edge line,
+negative past it), trace.jsonl.gz (10 Hz: pose, the core's reason, stop and limit, the command).
+
+before_r1     g4-sensors-conditions 0800528 as is (the core only slows): front 0.31 m PAST the edge
+first_fix_r1  0800528 + a first, uncommitted version of D20 that counted the way from the speeds
+              allowed only: stopped at 5.3 s before the chair moved, 2.61 m from the edge
+odometry_r1   0800528 + the core of 68cf2fa (odometry, a 0.3 rad turn allowance): stopped at
+              59.3 s, 0.59 m short of the edge, after 2.06 m
