@@ -168,6 +168,11 @@ class FloorEstimator:
             self._t = t
             self._last = self._estimate(0.0, False)
             return self._last
+        if self._t is not None and t < self._t:
+            # the clock went back (a world reset, a bag played again): the history is from the
+            # old clock, t - its first time stayed negative, it was never trimmed and the rate
+            # stayed 0, so no lift was seen until the clock passed the old time
+            self._hist.clear()
         dt = max(t - (self._t if self._t is not None else t), 1e-3)
         self._t = t
         raw = pressure_to_height(pressure_hpa, self._p0, p.temp_k)
