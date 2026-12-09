@@ -202,28 +202,53 @@ def turned(pose, w, dt, pivot=TURN_CENTRE):
     return px - pivot * math.cos(yaw), py - pivot * math.sin(yaw), yaw
 
 
+def moved(pose, fwd, w, dt, pivot=TURN_CENTRE):
+    """The chair turned w * dt about its pivot, then on fwd * dt."""
+    x, y, yaw = turned(pose, w, dt, pivot)
+    return x + fwd * dt * math.cos(yaw), y + fwd * dt * math.sin(yaw), yaw
+
+
+def nearest_wall(pose, extra=None) -> float:
+    wall = WALL if extra is None else np.concatenate([WALL, extra])
+    return float(sr.gap(chair(wall, pose), FP).min())
+
+
 def run_turn(pose, way, sticky, pivot_model, stale_every=2, ticks=400, extra=None):
     """The gate holding a turn round (0.4 rad/s, 20 Hz) with the all-round view fresh one tick in
-    stale_every: the nearest the chair's footprint (about its real pivot) comes to the wall."""
-    held, nearest = 0.0, math.inf
-    wall = WALL if extra is None else np.concatenate([WALL, extra])
+    stale_every: the nearest the chair's footprint (about its real pivot) comes to the wall.
+    sticky: the gate's own hold (sahara_view.gate_hold); else surround.hold alone, as before."""
+    held, nearest = (0.0, 0.0), math.inf
     for k in range(ticks):
         v = views(pose, fresh=k % stale_every == 0, pivot=pivot_model, extra=extra)
-        xy, fp, st = v[0]
         turn = 0.4 * way
-        why = ""
-        if xy is not None:
-            _, turn, why = sr.hold(xy, fp, 0.0, turn, st)
         if sticky:
-            if sv.turn_still_held(held, turn, v):
-                turn, why = 0.0, sr.HELD_TURN
-            elif turn and math.copysign(1.0, turn) == held:
-                held = 0.0
-            if not turn and why:
-                held = way
+            _, turn, _, held = sv.gate_hold(0.0, turn, v, True, held, 1.0)
+        elif v[0][0] is not None:
+            _, turn, _ = sr.hold(v[0][0], FP, 0.0, turn, v[0][2])
         pose = turned(pose, turn, 0.05)
-        nearest = min(nearest, float(sr.gap(chair(wall, pose), FP).min()))
+        nearest = min(nearest, nearest_wall(pose, extra))
     return nearest, pose
+
+
+def run_face(pose, extra=None, stale_every=2, seconds=40.0):
+    """The flight turning round at the top (FACE), the gate holding its plan each tick (20 Hz)
+    with the all-round view fresh one tick in stale_every: (nearest to a wall, the last phase)."""
+    f, dt, held, gate_held = fl.Flight(), 0.05, (0.0, 0.0), False
+    s = fl.Sensed(now=0.0, driver=(0.3, 0.0), request=(fl.WHEELS, False, ""), status="DRIVE",
+                  pitch=0.0, yaw=pose[2], xy=pose[:2], speed=0.0)  # fmt: skip
+    f._go(fl.FACE, replace(s, clears=sv.turn_clears(views(pose, extra=extra))))
+    nearest = nearest_wall(pose, extra)
+    for k in range(int(seconds / dt)):
+        v = views(pose, fresh=k % stale_every == 0, extra=extra)
+        s = replace(s, now=k * dt, yaw=pose[2], xy=pose[:2], held=gate_held)
+        plan = f.step(s)
+        if plan.phase != fl.FACE:
+            break
+        fwd, turn, why, held = sv.gate_hold(plan.forward, plan.turn, v, True, held, 1.0)
+        gate_held = why.startswith("turn held")
+        pose = moved(pose, fwd, turn, dt)
+        nearest = min(nearest, nearest_wall(pose, extra))
+    return nearest, f.phase
 
 
 def test_a_turn_held_at_a_wall_stays_held_while_the_view_is_stale():
@@ -235,10 +260,11 @@ def test_a_turn_held_at_a_wall_stays_held_while_the_view_is_stale():
     assert before < ST.margin_m  # the gate as it was: into the margin
     after, _ = run_turn(TOP_POSE, -1.0, sticky=True, pivot_model=TURN_CENTRE)
     assert after >= ST.margin_m - 1e-6
-    held = views(TOP_POSE)
-    assert not sv.turn_still_held(0.0, -0.4, held)  # nothing held: nothing kept
-    assert sv.turn_still_held(-1.0, -0.4, views(TOP_POSE, fresh=False))  # stale: kept
-    assert not sv.turn_still_held(-1.0, 0.4, views(TOP_POSE, fresh=False))  # the other way: free
+    stale = views(TOP_POSE, fresh=False)
+    assert not sv.still_held(0.0, -0.4, views(TOP_POSE), turning=True)  # nothing held
+    assert sv.still_held(-1.0, -0.4, stale, turning=True)  # stale: kept
+    assert not sv.still_held(-1.0, 0.4, stale, turning=True)  # the other way: free
+    assert sv.still_held(-1.0, -0.08, stale, turning=False)  # a forward speed the same way
 
 
 def test_at_flight_as_top_the_turn_round_goes_the_way_that_clears():
@@ -270,3 +296,31 @@ def test_the_flight_turns_round_the_way_that_clears():
     f.side = 1.0
     f._go(fl.FACE, replace(s, clears=(True, True), edge_side=1.0))
     assert f.side == -1.0  # both clear: the edge's side decides, as before
+
+
+def test_held_both_ways_round_the_back_off_does_not_go_into_the_wall():
+    """Review of #521: held both ways round between two walls, the flight backs away; a forward
+    speed held at the wall went through every stale tick, to a gap of 0. Held that way, it stays
+    held while the view is stale. With one wall, the flight turns round the way that clears."""
+    east = np.array([(1.9, y) for y in np.arange(6.3, 9.88, 0.02)])
+    nearest, _ = run_face(TOP_POSE, extra=east)
+    assert nearest >= ST.margin_m - 1e-6
+    nearest, phase = run_face(TOP_POSE)
+    assert nearest >= ST.margin_m and phase == fl.DRIVE  # turned round
+
+
+def test_a_forward_speed_held_stays_held_on_a_stale_view_and_the_frame_counts():
+    behind_wall = np.array([(-(FP.rear_m + 0.04), y) for y in np.linspace(-0.6, 0.6, 30)])
+    fresh = [(behind_wall, FP, ST), (None, CONTACT, ST)]
+    # backing (forward in the reversed travel frame, way -1): the wall is ahead there
+    flipped = [(sv.flip(behind_wall), sr.Footprint(FP.rear_m, FP.front_m, FP.half_m), ST),
+               (np.zeros((0, 2)), CONTACT, ST)]  # fmt: skip
+    fwd, _, why, held = sv.gate_hold(0.08, 0.0, flipped, True, (0.0, 0.0), -1.0)
+    assert fwd == 0.0 and why == sr.HELD_FORWARD and held == (-1.0, 0.0)
+    stale = [(None, FP, ST), (None, CONTACT, ST)]
+    fwd, _, _, held = sv.gate_hold(0.08, 0.0, stale, True, held, -1.0)
+    assert fwd == 0.0 and held == (-1.0, 0.0)  # still backing: held
+    fwd, _, _, _ = sv.gate_hold(0.08, 0.0, stale, True, held, 1.0)
+    assert fwd == 0.08  # forward in the chair's frame, away from the wall: free
+    fwd, _, _, _ = sv.gate_hold(0.08, 0.0, fresh, True, (0.0, 0.0), 1.0)
+    assert fwd == 0.08  # the same wall, checked in the frame going away from it
