@@ -174,13 +174,22 @@ def test_the_rear_ring_reports_a_person_closer_than_range_min():
 
 
 def test_the_front_ring_still_leaves_an_echo_under_range_min_to_the_close_approach():
-    """Ahead, under min_m, the close approach decides; -inf read as range_min stays under it."""
+    """Ahead, under min_m, -inf reads as range_min (#486). The close approach decides only for an
+    echo the lidar tracked coming in from beyond min_m (#460's Ring); with no history it is
+    reported, so the device stops."""
     ring = px.RingSettings(CONES, half_width_m=0.4, min_m=0.35, explain_m=0.25)
-    angles = [-0.85 + i * 0.05 for i in range(35)]
-    ranges = [math.inf] * 35
-    ranges[17] = -math.inf
-    echoes = px.cone_echoes(ranges, angles[0], 0.05, 0.05, CONES)
-    assert math.isinf(px.ring_read(echoes, ring, []).distance_m)
+
+    def echoes(r):
+        ranges = [math.inf] * 35
+        ranges[17] = r  # straight ahead
+        return px.cone_echoes(ranges, -0.85, 0.05, 0.05, CONES)
+
+    near = echoes(-math.inf)
+    assert px.ring_read(near, ring, []).distance_m == pytest.approx(0.05)
+
+    tracked = px.Ring(ring)
+    assert math.isinf(tracked.read(echoes(0.40), 0.0, [(0.42, 0.0)]).distance_m)  # the lidar's
+    assert math.isinf(tracked.read(near, 0.1, [], travel_m=0.35).distance_m)
 
 
 def test_an_echo_ahead_is_reported_without_a_lidar():
