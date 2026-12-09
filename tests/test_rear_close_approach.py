@@ -137,6 +137,9 @@ def back_up(
     ring_miss=0,  # every this many scans the ring finds no face (inf)
     face_dips=0,  # every this many frames the 3D camera measures the face 0.52 m long
     cliff_on=True,  # the rear cliff line reads level floor
+    cliff_until=-math.inf,  # and stops reporting from this gap in (its node gone)
+    drop_m=None,  # a drop this far in front of the face (between the chair and the wall)
+    person_from=None,  # from this gap in, a person stands 0.25 m behind the chair's back
 ):
     """Backs the chair at BACK_MPS towards the face, start behind its back; the gaps and what
     the monitor (the chair's last check) let through, each tick."""
@@ -144,18 +147,38 @@ def back_up(
     if tracks:
         core.on_command(Command.TRACKS, 1.0)
     gap, v, sent, gaps, out = start, 0.0, [], [], []
-    t = 100.0
+    t, person, cliff_gone = 100.0, None, False
     for k in range(int(seconds / DT)):
         t += DT
         here = gap - (moves(t) if moves else 0.0)  # the face behind the back on wheels
         core.look(True)
         monitor.look(True)
+        if person_from is not None and person is None and here < person_from:
+            person = gap - 0.25  # where the person stands, counted as the chair's gap is
+        people = gap - person if person is not None else math.inf  # behind its back now
+        cliff_gone = cliff_gone or here < cliff_until
+        edge = here - drop_m if drop_m is not None else math.inf  # the drop's edge, behind
         for who in (core, monitor):
             who.on_odometry(t, -v)
             who.on_motion(MotionReport(t, 1.0, pitch, 0.0, False))
-            who.on_ground(ground(t, here), behind=True)
-            if cliff_on:
-                who.on_ground(cliff(t), behind=True)
+            if edge < 0.9 + END - REAR.depth_camera_m and here >= 0.9:  # the camera sees it
+                g = GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.DROP, edge, 0.5, edge)
+                who.on_ground(g, behind=True)
+            else:
+                who.on_ground(ground(t, min(here, edge)), behind=True)
+            if cliff_on and not cliff_gone:
+                c = cliff(t)
+                if edge <= 0.37 + END - REAR.cliff_m:  # the cliff line's beams are over it
+                    c = replace(c, ground=Ground.DROP, distance_m=edge, step_height_m=0.5)
+                who.on_ground(c, behind=True)
+            if math.isfinite(people):  # standing: the 3D camera's obstacle, the ring's echo
+                for r in (
+                    depth_report(t, people, "obstacle", 0.44),
+                    ring_report(t, people, 0.22),
+                    ObstacleReport(t, 0.9, Source.SURROUND, people - 0.04, "", 0.0, 0.0),
+                ):
+                    who.on_obstacle(r, behind=True)
+                continue
             if camera:
                 lab, bearing = near if near and here < 1.2 else (label, 0.0)
                 f = 0.52 if face_dips and k % face_dips == 0 else face
@@ -182,7 +205,7 @@ def back_up(
         dv = REAR.decel_mps2 * DT
         v = min(w, v + dv) if w > v else max(w, v - dv)
         gap -= v * DT
-        gaps.append(gap - (moves(t) if moves else 0.0))
+        gaps.append(min(gap - (moves(t) if moves else 0.0), people, edge))
         out.append((stop, limit, d.reason, core.mode))
     return gaps, out
 
@@ -328,3 +351,27 @@ def test_with_the_3d_camera_s_view_filled_by_the_wall_the_cliff_line_keeps_the_g
     assert min(gaps) <= LINE_M
     gaps, _ = back_up(cliff_on=False)
     assert min(gaps) > LINE_M
+
+
+def test_a_drop_behind_with_a_wall_just_past_it_still_stops_the_chair():
+    """A drop 0.3 m in front of the wall: the face is agreed, but the cliff line reads the
+    drop, not level floor, so D20 (and the drop itself) stop the chair short of its edge."""
+    gaps, out = back_up(drop_m=0.3)
+    assert min(gaps) > 0.0  # the back never over the edge
+    assert out[-1][0]
+
+
+def test_a_person_stepping_in_behind_during_the_crawl_gets_the_full_margin():
+    """Crawling in to the agreed wall, a person steps in 0.25 m behind the chair's back: a new,
+    near, narrow track, the full margin, a stop at once."""
+    gaps, out = back_up(person_from=0.7)
+    first = next(i for i, g in enumerate(gaps) if g < 0.3)  # the person is in
+    assert all(stop for stop, *_ in out[first + 1 :])
+
+
+def test_the_rear_cliff_report_going_stale_mid_crawl_stops_the_chair():
+    """The wall fills the 3D camera's view; the cliff line's reports stop 0.7 m off the wall:
+    after max_age_s D20 stops the chair, short of the line."""
+    gaps, out = back_up(cliff_until=0.7)
+    assert min(gaps) > LINE_M
+    assert out[-1][0]
