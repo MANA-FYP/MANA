@@ -15,7 +15,7 @@ from mana_msgs.msg import ObstacleReport
 
 @pytest.fixture
 def node():
-    rclpy.init()
+    rclpy.init(args=["--ros-args", "-p", "web_port:=0"])  # no page
     go, probe = GoToNode(), rclpy.create_node("probe")
     got = {"/mana_cloud": [], "/mana_clear": []}
     for topic, seen in got.items():
