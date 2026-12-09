@@ -123,3 +123,37 @@ def test_with_the_odometry_a_curb_cuts_slope_is_a_ramp_and_a_kerb_a_drop(ros):
     # back on level floor, then a kerb's 0.15 m all at once: a drop
     assert at(3.0, 0.0) == GroundReport.FLAT and at(3.025, 0.15) == GroundReport.DROP
     node.destroy_node()
+
+
+def test_the_odometry_on_the_nodes_odom_topic_reaches_the_ramp_watch(ros):
+    """The merge with main's ring odometry (#415): two on_odom methods, the later one main's,
+    left RampWatch without the beams' spot and every ramp a drop. The odometry is published on
+    the node's own odom topic here (as the launch remaps it), not handed to a method."""
+    from nav_msgs.msg import Odometry
+
+    params = [rclpy.parameter.Parameter("cliff_front_x_m", value=0.76)]
+    node = ProximityNode(parameter_overrides=params)
+    probe = rclpy.create_node("probe")
+    odom = probe.create_publisher(Odometry, "odom", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    executor.add_node(probe)
+    sent = []
+    node.ground.publish = sent.append
+
+    def at(x: float, depth: float) -> int:
+        m = Odometry()
+        m.pose.pose.position.x, m.pose.pose.orientation.w = x, 1.0
+        odom.publish(m)
+        end = time.monotonic() + 1.0
+        while time.monotonic() < end and (node.pose is None or abs(node.pose[0] - x) > 1e-9):
+            executor.spin_once(timeout_sec=0.02)
+        node.on_cliff(cliff_scan(depth), False)
+        return sent[-1].ground
+
+    assert node.spot(False) is None  # nothing yet
+    got = [at(0.025 * k, max(0.0, (0.025 * k - 0.5) / 12)) for k in range(60)]
+    assert node.spot(False) is not None
+    assert GroundReport.DROP not in got and GroundReport.RAMP in got
+    for n in (node, probe):
+        n.destroy_node()
