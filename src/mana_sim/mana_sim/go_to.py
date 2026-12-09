@@ -188,6 +188,12 @@ class Robot:
         chair's left along the wall; its width). None: none found."""
         return None
 
+    def wall_beside(self, left: bool, near_m: float, far_m: float) -> tuple | None:
+        """The straight wall beside the chair on its left (or right), near_m to far_m ahead
+        (the lidar): (its direction from the chair's heading, rad, left positive; its face's
+        distance from the chair's line, m, left positive). None: none seen."""
+        return None
+
     def wall_turn(self, near_m: float, far_m: float, half_width_m: float) -> float | None:
         """How far the chair is turned (rad, left positive) from square to the wall ahead of
         it, between near_m and far_m ahead and half_width_m either side; None: no one wall."""
@@ -1039,7 +1045,14 @@ class GoTo:
             if not (yield from self._turn(head)):
                 raise Blocked(leg.edges[i], self._blocked_words(leg))
         last, at, held = r.now(), self._here(), None
+        # a long hop out of doors (the entrance ramp: 9.9 m) is steered by odometry from one
+        # placement: 3 degrees out there is 0.5 m off at its end. A straight wall along it
+        # (the graph's guide) places the chair again, across the line and in heading, from
+        # the lidar as it passes
+        guide = self.graph.guides.get(leg.edges[i]) if outside and head == yaw else None
         for _ in self._line(b.x, b.y, head, v, 600.0):
+            if guide is not None:
+                self._by_guide(guide, head)
             here = self._here()
             if math.hypot(here[0] - at[0], here[1] - at[1]) > 0.1:
                 at, last = here, r.now()
@@ -1061,6 +1074,35 @@ class GoTo:
             self._release()  # out of the stairwell
         if end is not None and last_hop and head == yaw:
             yield from self._turn(end)
+
+    def _by_guide(self, guide: tuple, head: float) -> None:
+        """Place the chair again from the guide wall beside it (its face from (x0, y0) to
+        (x1, y1)), when the lidar sees a straight wall where that one should be: at least 1 m
+        of it in view, within 0.4 m and 0.15 rad of where the placement has it."""
+        p = self.profile
+        (x0, y0), (x1, y1) = guide
+        ux, uy = x1 - x0, y1 - y0
+        n = math.hypot(ux, uy)
+        ux, uy = ux / n, uy / n
+        if ux * math.cos(head) + uy * math.sin(head) < 0.0:
+            x0, y0, ux, uy = x1, y1, -ux, -uy  # along the way the chair goes
+        nx, ny = -uy, ux  # to the left of that way
+        hx, hy, hyaw = self._here()
+        along = (hx - x0) * ux + (hy - y0) * uy
+        across = (hx - x0) * nx + (hy - y0) * ny  # < 0: the wall on the chair's left
+        near, far = p.front_m, 4.0
+        if min(along + far, n) - max(along + near, 0.0) < 1.0:
+            return  # not 1 m of it in the lidar's view beside the chair
+        seen = self.robot.wall_beside(across < 0.0, near, far)
+        if seen is None:
+            return
+        turn, off = seen
+        wall = math.atan2(uy, ux)
+        yaw = wrap(wall - turn)  # the chair's heading, from the wall's direction
+        to = -off  # the chair's place across the wall's line
+        if abs(to - across) > 0.4 or abs(wrap(yaw - hyaw)) > 0.15:
+            return  # not that wall (or the placement is further out than this corrects)
+        self._place(hx + (to - across) * nx, hy + (to - across) * ny, yaw)
 
     def _onto(self, a, yaw: float):
         """Onto the door's line through a, facing along it. Only what the chair is off across

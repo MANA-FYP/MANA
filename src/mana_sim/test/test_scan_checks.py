@@ -11,6 +11,7 @@ from mana_sim.scan_checks import (
     sees_past,
     to_base,
     wall_angle,
+    wall_beside,
     way_clear,
 )
 
@@ -187,6 +188,23 @@ def test_the_chairs_own_front_is_not_an_obstacle():
     bearings, pts = scan(lift(1.4) + own, 0.0, 0.0, 0.0)
     assert way_clear(bearings, pts, 3.9, 0.6, front_m=0.74) is True
     assert way_clear(bearings, pts, 3.9, 0.6, front_m=0.0) is False
+
+
+def test_a_straight_wall_beside_the_chair_gives_its_direction_and_distance():
+    """The entrance ramp's side wall, 0.9 m to the left, the chair 0.05 rad off its line."""
+    a = 0.05
+    wall = [((0.5, 0.9 + 0.5 * math.tan(a)), (4.5, 0.9 + 4.5 * math.tan(a)))]
+    _b, pts = scan(wall, 0.0, 0.0, 0.0)
+    turn, off = wall_beside(pts, True, 0.74, 4.0)
+    assert turn == pytest.approx(a, abs=0.01) and off == pytest.approx(0.9, abs=0.02)
+    assert wall_beside(pts, False, 0.74, 4.0) is None  # nothing on the right
+
+
+def test_no_one_straight_wall_beside_is_none():
+    """A planter 0.6 m off, then a wall 1.2 m off: two lines, not one."""
+    step = [((1.0, 0.6), (2.5, 0.6)), ((2.5, 1.2), (4.0, 1.2))]
+    _b, pts = scan(step, 0.0, 0.0, 0.0)
+    assert wall_beside(pts, True, 0.74, 4.0) is None
 
 
 def test_the_lane_may_be_a_line_beside_the_chairs_own():

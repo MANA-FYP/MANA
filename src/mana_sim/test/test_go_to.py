@@ -60,6 +60,8 @@ class Sim(Robot):
         self.turned = 0.0  # rad the chair has turned by its own drive (not Nav2's), in all
         self.relocalised = []  # (t, the place told, the true one)
         self.yaw_off = 0.0  # the localisation's heading is this far out, at the ground floor's lift
+        self.yaw_err = 0.0  # and this far out everywhere
+        self.walls_seen = []  # ((x0, y0), (x1, y1)): straight walls the lidar sees beside it
         self.loc_off = (0.0, 0.0)  # and its place this far out, everywhere
         self.landing_walls = False  # MANA stops the chair 0.94 m before a stairwell's wall
         self.lone_step = False  # backing to a flight, MANA takes its first riser for a lone step
@@ -454,7 +456,7 @@ class Sim(Robot):
             return self.x + 0.12, self.y - 5.6, wrap(self.yaw + 3.0)
         near_lift = abs(self.x - LIFT["stop"]["x"]) < 3.0 and self.level == 0
         x, y = self.x + self.loc_off[0], self.y + self.loc_off[1]
-        return x, y, wrap(self.yaw + (self.yaw_off if near_lift else 0.0))
+        return x, y, wrap(self.yaw + (self.yaw_off if near_lift else 0.0) + self.yaw_err)
 
     def odom(self):  # another frame than the map's: turned 0.7 rad and shifted
         c, s = math.cos(0.7), math.sin(0.7)
@@ -724,6 +726,24 @@ class Sim(Robot):
         d = min(doors, key=lambda d: abs(d - self.x))
         left = -(d - self.x) if facing > 0 else d - self.x
         return wrap(self.yaw - facing), left, 1.2
+
+    def wall_beside(self, left, near_m, far_m):
+        """A wall of walls_seen with at least 1 m of it between near_m and far_m ahead, on that
+        side within 1.6 m: (its direction from the heading, its face's distance, left +)."""
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        for (x0, y0), (x1, y1) in self.walls_seen:
+            ends = [
+                ((x - self.x) * c + (y - self.y) * s, -(x - self.x) * s + (y - self.y) * c)
+                for x, y in ((x0, y0), (x1, y1))
+            ]
+            (ax, ay), (bx, by) = sorted(ends)
+            if min(bx, far_m) - max(ax, near_m) < 1.0 or abs(bx - ax) < 1e-9:
+                continue
+            a = (by - ay) / (bx - ax)
+            off = (ay - a * ax) / math.sqrt(1.0 + a * a)
+            if (off > 0) == left and 0.3 < abs(off) < 1.6:
+                return math.atan(a), off
+        return None
 
     def wall_turn(self, near_m, far_m, half_width_m):
         at_lift = abs(self.x - LIFT["stop"]["x"]) < 1.0 and WALLS[0] < self.y < DOOR_Y
@@ -1179,6 +1199,48 @@ def test_a_turn_held_for_good_in_the_lift_is_said_and_nothing_driven():
     assert run(go, sim) == "failed" and safe(sim)
     assert sim.said[-1] == "I could not turn round in the lift. I am in the lift"
     assert sim.y > DOOR_Y + 0.5 and sim.level == 1
+
+
+RAMP = ((26.0, 5.4), (29.6, 5.4))  # the entrance ramp's side wall (floor_graph.yaml guide)
+
+
+def _over_the_ramp(pose, goal, err, walls):
+    """A trip over the entrance ramp (x 26 to 29.6, its middle y 4.5) with the localisation's
+    heading err out; walls: what the lidar sees beside the way. The furthest off the ramp's
+    middle while on it, the trip's end."""
+    go, sim = trip(goal, pose=pose)
+    sim.yaw_err, sim.walls_seen = err, walls
+    most = [0.0]
+
+    def each():
+        if RAMP[0][0] <= sim.x <= RAMP[1][0]:
+            most[0] = max(most[0], abs(sim.y - 4.5))
+
+    return run(go, sim, seconds=900, each=each), most[0], sim
+
+
+WAYS = [((20.5, 4.5, 0.0), "plaza"), ((40.0, 1.5, math.pi), "lobby")]  # down it, up it
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("err", [math.radians(3), -math.radians(3)])
+def test_the_ramp_hop_is_steered_by_the_ramps_side_wall(way, err):
+    """The 9.9 m hop over the entrance ramp is driven straight by odometry from one placement:
+    the localisation's heading 3 degrees out there took the chair 0.48 m off the ramp's middle
+    on it (down) and 0.52 m off at the hop's end (up), at the ramp's open side. The side wall
+    along it (the graph's guide) places the chair again as the lidar sees it."""
+    end, off, sim = _over_the_ramp(*way, err, [RAMP])
+    assert end == "arrived" and safe(sim)
+    assert off < 0.1
+
+
+def test_a_wall_not_where_the_guide_is_does_not_place_the_chair():
+    """A straight wall 1.5 m north of the ramp's middle (where the guide's is 0.9 m) is not the
+    guide: the chair is not placed by it (as with no wall seen, 3 degrees out)."""
+    far = ((26.0, 6.0), (29.6, 6.0))
+    end, off, sim = _over_the_ramp(*WAYS[0], math.radians(3), [far])
+    _end, alone, _sim = _over_the_ramp(*WAYS[0], math.radians(3), [])
+    assert end == "arrived" and off == pytest.approx(alone) and off > 0.3
 
 
 def test_a_lift_that_does_not_come_is_left_for_the_stairs():
