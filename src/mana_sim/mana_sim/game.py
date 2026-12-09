@@ -430,10 +430,12 @@ def astar(blocked: np.ndarray, start: tuple, goal: tuple, near=None) -> list | N
 NEAR_COST = 3.0
 
 
-def plan_path(occupied: np.ndarray, info: dict, a: tuple, b: tuple, cell_m=0.1) -> list:
+def plan_path(
+    occupied: np.ndarray, info: dict, a: tuple, b: tuple, cell_m=0.1, margin_m=12.0
+) -> list:
     """Points (x, y) from a to b on one floor's map (occupied: True where occupied, rows from the
     north; info: resolution and origin), on cells of cell_m, at least 0.2 m off what is occupied
-    and kept 0.6 m off where it can. Searched within 12 m round the two ends. [] if no way."""
+    and kept 0.6 m off where it can. Searched within margin_m round the two ends. [] if no way."""
     res0, (ox, oy) = info["resolution"], info["origin"]
     big_h, big_w = occupied.shape
     f = max(1, round(cell_m / res0))
@@ -443,7 +445,7 @@ def plan_path(occupied: np.ndarray, info: dict, a: tuple, b: tuple, cell_m=0.1) 
         return big_h - 1 - int((py - oy) / res0), int((px - ox) / res0)
 
     (ra, ca), (rb, cb) = fine(*a), fine(*b)
-    m = int(12.0 / res0)
+    m = int(margin_m / res0)
     r0, c0 = max(0, min(ra, rb) - m), max(0, min(ca, cb) - m)
     sub = occupied[r0 : min(big_h, max(ra, rb) + m + 1), c0 : min(big_w, max(ca, cb) + m + 1)]
     h, w = sub.shape[0] // f, sub.shape[1] // f

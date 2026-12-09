@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MANA campus drive</title>
+<link rel="icon" href="data:,">
 <style>
   :root { --go: #22c55e; --slow: #f59e0b; --stop: #ef4444; --ink: #f8fafc; --panel: rgba(15, 23, 42, .72); }
   * { box-sizing: border-box; }
@@ -48,12 +49,13 @@
   #play button { margin: 2px 2px; padding: 5px 8px; border-radius: 8px; border: 0; background: #334155; color: var(--ink); cursor: pointer; font-size: 15px; }
   #play button:hover { background: #475569; }
   #play input { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--ink); }
-  #help { right: 16px; bottom: 16px; font-size: 15px; width: 280px; display: none; }
+  #help { right: calc(var(--mm) + 36px); bottom: 16px; font-size: 15px; width: 300px; display: none; }
   body.help #help { display: block; }
   #notes { left: 50%; bottom: 150px; transform: translateX(-50%); font-size: 18px; text-align: center; text-shadow: 0 1px 3px #000; background: none; }
   #mission { font-size: 18px; display: none; text-align: center; }
   #link { left: 50%; top: 45%; transform: translateX(-50%); font-size: 20px; display: none; }
 </style>
+<link rel="stylesheet" href="static/game_map.css">
 </head>
 <body>
 <img id="view" alt="" draggable="false">
@@ -76,10 +78,9 @@
 <div id="side" class="panel">
   <div class="lbl">Chair's camera</div><img id="front" alt="">
   <div class="lbl">3D camera (near: red, far: blue)</div><img id="depth" alt="">
-  <div class="lbl" id="maplbl">Map</div><canvas id="map" width="250" height="210"></canvas>
 </div>
 <div id="play" class="panel">
-  <div class="k">Go to (Enter): a room or place</div>
+  <div class="k">Go to (Enter): MANA drives there. Map: G</div>
   <input id="dest" placeholder="room 305, lobby, lift 3 ..." autocomplete="off">
   <div class="k" style="margin-top:8px">Missions</div><div id="missions"></div>
   <div class="k" style="margin-top:6px">Start at</div><div id="starts"></div>
@@ -98,7 +99,9 @@
 </div>
 <div id="help" class="panel"><b>Keys</b> W A S D or arrows: drive, Shift: faster, Space: stop (also ends "go to")<br>
   Mouse drag: look round, wheel: zoom, C: camera back<br>M: MANA on/off, Q stand, E recline, R stair, F drive<br>
-  1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go<br>H: hide this help</div>
+  1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go (MANA drives there)<br>
+  Tab or G: the map; click a place or the floor on any floor to set the route, then Go<br>H: hide this help</div>
+<script src="static/game_map.js"></script>
 <script>
 "use strict";
 const DEBUG = new URLSearchParams(location.search).get("debug") === "1";  // ?debug=1: frame rates and delays
@@ -107,7 +110,7 @@ if (location.search.includes("k=")) history.replaceState(null, "", location.path
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const imgs = { 1: view, 2: $("front"), 3: $("depth") };
-let ws, offset = 0, bestRtt = 1e9, lat = [], st = null, maps = null, mapImg = {}, said = 0, lastKeys = "";
+let ws, offset = 0, bestRtt = 1e9, lat = [], st = null, maps = null, said = 0, lastKeys = "";
 const held = new Set();
 
 function connect() {
@@ -188,33 +191,9 @@ function onText(m) {
     mi.innerHTML = m.mission.done ? `<b>Done: ${esc(m.mission.title)}</b> in ${m.mission.s} s`
       : `<b>${esc(m.mission.title)}</b> ${m.mission.s} s<br><span class="k">${esc(m.mission.hint)}</span>`;
   } else mi.style.display = "none";
-  drawMap();
+  MapUI.update(m);  // the minimap, the next turn, the full map (game_map.js)
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
-
-function drawMap() {
-  if (!maps || !st) return;
-  const L = maps.levels[st.level], cv = $("map"), g = cv.getContext("2d");
-  $("maplbl").textContent = `Map: ${L.name}`;
-  if (!mapImg[st.level]) { mapImg[st.level] = new Image(); mapImg[st.level].src = `map/${st.level}.png`; }
-  const img = mapImg[st.level], span = 40, sc = cv.width / span;  // 40 m across
-  const [x, y, , h] = st.pose;
-  const px = (wx) => (wx - x) * sc + cv.width / 2, py = (wy) => cv.height / 2 - (wy - y) * sc;
-  g.fillStyle = "#111827"; g.fillRect(0, 0, cv.width, cv.height);
-  if (img.complete && img.naturalWidth) {
-    const col = (x - span / 2 - L.origin[0]) / L.res, row = L.h - (y + span / 2 - L.origin[1]) / L.res;
-    g.globalAlpha = 0.9; g.imageSmoothingEnabled = false;
-    g.drawImage(img, col, row, span / L.res, span / L.res, 0, 0, cv.width, cv.height); g.globalAlpha = 1;
-  }
-  if (st.path.length) { g.strokeStyle = "#38bdf8"; g.lineWidth = 2; g.beginPath();
-    st.path.forEach(([a, b], i) => (i ? g.lineTo(px(a), py(b)) : g.moveTo(px(a), py(b)))); g.stroke(); }
-  const goal = st.goal ? [st.goal[2], st.goal[3]] : st.mission && !st.mission.done && st.mission.goal[0] === st.level ? [st.mission.goal[1], st.mission.goal[2]] : null;
-  if (goal) { g.fillStyle = "#facc15"; g.beginPath(); g.arc(px(goal[0]), py(goal[1]), 6, 0, 7); g.fill(); }
-  g.fillStyle = "#f472b6"; for (const [a, b] of st.people) { g.beginPath(); g.arc(px(a), py(b), 4, 0, 7); g.fill(); }
-  g.fillStyle = "#fb923c"; for (const [, a, b] of st.drops) g.fillRect(px(a) - 3, py(b) - 3, 6, 6);
-  g.save(); g.translate(cv.width / 2, cv.height / 2); g.rotate(-h);
-  g.fillStyle = st.mana_on ? "#22c55e" : "#ef4444"; g.beginPath(); g.moveTo(9, 0); g.lineTo(-7, 6); g.lineTo(-7, -6); g.fill(); g.restore();
-}
 
 function keyAxes() {
   const f = (held.has("KeyW") || held.has("ArrowUp") ? 1 : 0) - (held.has("KeyS") || held.has("ArrowDown") ? 1 : 0);
@@ -244,11 +223,6 @@ document.addEventListener("keydown", (e) => {
 });
 document.addEventListener("keyup", (e) => { held.delete(e.code); if (e.code === "Space") spaceDown = false; drawKeys(); send(keyAxes()); });
 window.addEventListener("blur", () => { held.clear(); spaceDown = false; drawKeys(); send(keyAxes()); });
-$("dest").addEventListener("keydown", (e) => {
-  if (e.code === "Enter") { send({ t: "goto", name: e.target.value }); e.target.blur(); }
-  if (e.code === "Escape") e.target.blur();
-  e.stopPropagation();
-});
 $("mana").onclick = () => send({ t: "mana", on: !(st && st.mana_on) });
 $("clear").onclick = () => send({ t: "clear" });
 document.querySelectorAll("[data-drop]").forEach((b) => (b.onclick = () => send({ t: "drop", what: b.dataset.drop })));
@@ -265,6 +239,7 @@ window.addEventListener("mousemove", (e) => {
 view.addEventListener("wheel", (e) => { send({ t: "cam", zoom: e.deltaY > 0 ? 1.12 : 1 / 1.12 }); e.preventDefault(); }, { passive: false });
 fetch("maps.json").then((r) => r.json()).then((m) => {
   maps = m;
+  MapUI.init(m, send);  // the "go to" box's suggestions and Enter are the map's too
   $("missions").innerHTML = Object.entries(m.missions).map(([k, t]) => `<button data-mission="${k}">${esc(t)}</button>`).join("");
   $("starts").innerHTML = m.starts.map((k) => `<button data-start="${k}">${k}</button>`).join("");
   document.querySelectorAll("[data-mission]").forEach((b) => (b.onclick = () => send({ t: "mission", id: b.dataset.mission })));
