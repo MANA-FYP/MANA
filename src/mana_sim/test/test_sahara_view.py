@@ -245,3 +245,18 @@ def test_no_rise_is_carried_past_the_bins_read():
     far = pts[pts[:, 0] > FP.front_m + sv.RAMP_PAST_M + 0.05]
     out = sv.level_front(pts, FP, ST)
     assert np.array_equal(out[pts[:, 0] > FP.front_m + sv.RAMP_PAST_M + 0.05], far)
+
+
+def test_a_curb_cut_up_a_little_past_the_wheels_with_depth_noise_is_floor():
+    """Gazebo, 9 Dec (the far kerb of the zebra): the 1:12 cut up began 0.07 m past the front
+    wheels, read with about 1 cm of noise; "something in the path" at 0 m held the chair."""
+    rng = np.random.default_rng(1)
+    pts = np.array(
+        [
+            (x, y, max(0.0, (x - 0.47) / 12) + rng.normal(0.0, 0.01))
+            for x in np.arange(0.5, 2.5, 0.05)
+            for y in np.linspace(-0.6, 0.6, 12)
+        ]
+    )
+    assert len(sr.solid(pts, FP, ST))  # as it was
+    assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0

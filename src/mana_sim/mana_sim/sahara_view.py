@@ -104,7 +104,7 @@ FLOOR_SHARE = 20.0  # the percentile of a bin's heights that is its floor
 FLOOR_MIN_POINTS = 6
 RAMP_PAST_M = 0.6  # a rise is taken for floor only if it goes on this far past the front
 RAMP_MIN_SLOPE = 0.04  # and rises at least this much a metre (less is level floor, as before)
-RAMP_FIT_M = 0.012  # with no bin's floor further than this from one straight slope
+RAMP_FIT_M = 0.02  # with no bin's floor further than this from one straight slope (1 cm noise)
 RAMP_MIN_BINS = 6  # of bins seen
 
 
@@ -118,8 +118,9 @@ def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarra
     path" 0.2 m on) and at a slope down's foot, still pitched on it, the level floor ahead (the
     zebra's curb cut: 0.07 m at the footrest, "something in the path" at 0 m; Gazebo, 9 Dec, both
     held the chair for good). The floor in each bin (a low percentile across the path) is taken
-    for a slope only where every bin's lies on one straight rise of RAMP_MIN_SLOPE to climb_per_m
-    from the wheels, on to RAMP_PAST_M past the front; then each bin is lowered by its own floor,
+    for a slope only where every bin's lies within RAMP_FIT_M of one straight rise of
+    RAMP_MIN_SLOPE to climb_per_m from the wheels, on to RAMP_PAST_M past the front (a cut that
+    begins a little past the wheels too); then each bin is lowered by its own floor,
     none past the bins read. A board across the path, or a board and a box behind it, does not
     rise on along one slope, and is left as it was (review of #415)."""
     if not len(pts) or fp.front_m - WHEELS_M > 0.6:  # stair mode's footprint: as it was
@@ -141,7 +142,7 @@ def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarra
     slope = float(np.dot(xs, fs) / np.dot(xs, xs))  # one straight rise from the wheels
     if not RAMP_MIN_SLOPE <= slope <= st.climb_per_m:
         return pts
-    if np.max(np.abs(fs - slope * xs)) > RAMP_FIT_M or np.any(np.diff(fs) < -0.005):
+    if np.max(np.abs(fs - slope * xs)) > RAMP_FIT_M or np.any(np.diff(fs) < -0.01):
         return pts
     out = np.array(pts, dtype=float, copy=True)
     for (b, f), d in zip(bins, xs, strict=True):
