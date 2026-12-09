@@ -112,7 +112,8 @@ def make_game(gn, mana_on=True):
     game.driver_pub, game.chair_pub = Pub(), Pub()
     game.score = lambda: None
     game.levels = LEVELS
-    game.navi = gm.Navigator(GRAPH, lambda *a: [], gm.places(DEST["destinations"], LEVELS), LEVELS,
+    places = gm.places(DEST["destinations"], LEVELS)
+    game.navi = gm.Navigator(GRAPH, lambda lv, a, b: [a, b], places, LEVELS,
                              note=lambda text: game.notes.append((time.time(), text)))  # fmt: skip
     return game
 

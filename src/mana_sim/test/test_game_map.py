@@ -19,7 +19,11 @@ GRAPH = FloorGraph.load(MAPS)
 PLACES = gm.places(DEST["destinations"], LEVELS)
 
 
-def straight(level, a, b):  # a planner with no map: the legs' own nodes are used
+def straight(level, a, b):  # a planner with no walls: a straight line
+    return [tuple(a), tuple(b)]
+
+
+def nowhere(level, a, b):  # a planner that finds nothing
     return []
 
 
@@ -116,6 +120,9 @@ def test_turn_hints_count_the_metres_to_the_bend():
         dict(route[0], pts=[[0, 0], [8, 0], [8.5, -0.5], [9.5, -0.5], [10, 0], [20, 0], [20, 10]])
     ]
     assert gm.nav_status(jog, 0, 1.0, 0.0, 0.0)["next"] == "In 19 m turn left"
+    # a 0.5 m nudge onto the goal at the leg's end is not a turn either (review of #410)
+    stub = [dict(route[0], pts=[[0, 0], [10, 0], [10, 0.5]])]
+    assert gm.nav_status(stub, 0, 1.0, 0.0, 0.0)["next"] == "Room 1 in 10 m"
 
 
 def test_a_click_on_another_floor_is_a_point_goal():
@@ -133,8 +140,35 @@ def test_the_planner_path_is_used_and_simplified():
         return [(a[0] + (b[0] - a[0]) * t / 50, a[1] + (b[1] - a[1]) * t / 50) for t in range(51)]
 
     route = gm.plan_route(GRAPH, plan, 2, 8.0, 16.5, "corridor_east_3")
-    assert len(route) == 1 and len(route[0]["pts"]) == 2 and len(route[0]["_dense"]) == 51
-    assert "_dense" not in gm.public(route)[0]
+    assert len(route) == 1 and len(route[0]["pts"]) == 2 and route[0]["planned"]
+    assert len(route[0]["_follow"]) == 18  # every third cell of the grid path, and its end
+    assert "_follow" not in gm.public(route)[0]
+
+
+def test_a_leg_the_planner_cannot_do_whole_is_planned_hop_by_hop():
+    nodes = [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (9.0, 5.0)]
+
+    def short(level, a, b):  # finds only paths up to 6 m, as plan_path's 12 m window
+        if math.dist(a, b) > 6:
+            return []
+        return [(a[0] + (b[0] - a[0]) * t / 10, a[1] + (b[1] - a[1]) * t / 10) for t in range(11)]
+
+    dense, follow, planned = gm.leg_path(short, 0, nodes)
+    assert planned and all(n in follow for n in nodes)  # no corner dropped
+    assert len(dense) == 31 and gm.length(dense) == pytest.approx(14.0)
+    hop_fails = lambda level, a, b: [] if a == (5.0, 0.0) else short(level, a, b)  # noqa: E731
+    dense, follow, planned = gm.leg_path(hop_fails, 0, nodes)
+    assert not planned and follow[-1] == (9.0, 5.0) and (5.0, 5.0) in follow
+
+
+def test_the_autopilot_does_not_drive_a_leg_with_no_planned_path():
+    notes = []
+    nav = gm.Navigator(GRAPH, nowhere, PLACES, LEVELS, note=notes.append)
+    nav.set_goal((2, 8.0, 16.5), "room 305", auto=True)
+    assert wait_for(lambda: nav.state == "driving")
+    assert nav.route[0]["planned"] is False  # drawn from the graph's nodes
+    assert nav.command(2, 8.0, 16.5, 0.0) == (0.0, 0.0) and not nav.auto
+    assert "No planned path" in notes[-1]
 
 
 def test_typed_places_resolve_to_the_chairs_floor_first():
@@ -230,7 +264,7 @@ def test_navigator_plans_again_once_the_chair_strays():
     assert wait_for(lambda: nav.state == "driving")
     nav.planned_at -= gm.REPLAN_S + 1
     nav.update(2, 20.0, 12.0, 0.0)  # 4.5 m off the corridor
-    assert wait_for(lambda: len(calls) == 2) and calls[-1] == (20.0, 12.0)
+    assert wait_for(lambda: (20.0, 12.0) in calls)  # the way from where the chair is
 
 
 def test_the_planner_process_runs_plan_path():
@@ -242,6 +276,37 @@ def test_the_planner_process_runs_plan_path():
     finally:
         p.pool.shutdown()
     assert pts and max(y for _, y in pts) > 7.4  # round the wall's end
+
+
+def crosses(grid, info, a, b) -> bool:
+    """The segment a-b passes over an occupied cell of the map (sampled every 2 cm)."""
+    res, (ox, oy) = info["resolution"], info["origin"]
+    n = max(1, int(math.dist(a, b) / 0.02))
+    for t in range(n + 1):
+        x, y = a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n
+        if grid[grid.shape[0] - 1 - int((y - oy) / res), int((x - ox) / res)]:
+            return True
+    return False
+
+
+@pytest.mark.skipif(importlib.util.find_spec("cv2") is None, reason="needs OpenCV")
+def test_the_plaza_to_room_105_keeps_off_the_walls_drawn_and_driven():
+    # review of #410: plan_path's 12 m window found no path for the whole leg, the route fell
+    # back to the graph's nodes and the autopilot drove through the building
+    import cv2
+
+    info = yaml.safe_load((MAPS / "level0.yaml").read_text())
+    grid = cv2.imread(str(MAPS / info["image"]), cv2.IMREAD_GRAYSCALE) < 128
+    ginfo = {"resolution": info["resolution"], "origin": info["origin"][:2]}
+
+    def plan(level, a, b):
+        return gm.plan_on(grid, ginfo, a, b)
+
+    route = gm.plan_route(GRAPH, plan, 0, 40.0, 1.5, "room_105", levels=LEVELS)
+    assert [leg["kind"] for leg in route] == ["drive"] and route[0]["planned"]
+    drawn, followed = route[0]["pts"], route[0]["_follow"]
+    assert not [s for s in zip(drawn, drawn[1:], strict=False) if crosses(grid, ginfo, *s)]
+    assert not [s for s in zip(followed, followed[1:], strict=False) if crosses(grid, ginfo, *s)]
 
 
 @pytest.mark.skipif(importlib.util.find_spec("cv2") is None, reason="needs OpenCV")
