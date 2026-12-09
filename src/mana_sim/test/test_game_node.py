@@ -120,7 +120,8 @@ def make_game(gn, mana_on=True):
     game.plan_pts, game.flight, game.mana_mode, game.posture = [], "drive", "drive", None
     game.score = lambda: None
     game.levels, game.graph = LEVELS, GRAPH
-    game.navi = gm.Navigator(GRAPH, lambda *a: [], gm.places(DEST["destinations"], LEVELS), LEVELS,
+    places = gm.places(DEST["destinations"], LEVELS)
+    game.navi = gm.Navigator(GRAPH, lambda lv, a, b: [a, b], places, LEVELS,
                              note=lambda text: game.notes.append((time.time(), text)))  # fmt: skip
     return game
 

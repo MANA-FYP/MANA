@@ -1,0 +1,48 @@
+    0.0 start stairs_up pose=[1.45, 14.49, 0.45, -1.57]
+    0.0 MANA: Something close beside, slowing down (mode 0, stop False)
+    0.0 flight: drive  z=0.45 x=1.45 y=14.49 pitch=0
+    0.0 CONTACT thing building gap 0.00 m (chair standing)
+    0.9 MANA: Possible step ahead, slowing down (mode 0, stop False)
+    1.6 MANA: Narrow passage, slowing down (mode 0, stop False)
+    2.7 MANA: Step ahead, stopping (mode 0, stop True)
+   21.5 MANA: Stairs ahead. Turn the chair round to climb them backwards (mode 0, stop True)
+   21.5 flight: turn  z=0.45 x=1.44 y=13.76 pitch=-0
+   21.9 MANA: Step ahead, stopping (mode 0, stop True)
+   22.2 MANA: Obstacle ahead, stopping (mode 0, stop True)
+   24.8 MANA: Obstacle ahead, slowing down (mode 0, stop False)
+   25.3 MANA: Obstacle ahead, stopping (mode 0, stop True)
+   26.2 MANA: Obstacle ahead, slowing down (mode 0, stop False)
+   27.8 MANA: Obstacle ahead, stopping (mode 0, stop True)
+   29.0 MANA: Obstacle ahead, slowing down (mode 0, stop False)
+   29.7 MANA: Glass ahead, stopping (mode 0, stop True)
+   30.6 MANA: Step behind, stopping (mode 0, stop True)
+   30.6 flight: back  z=0.45 x=1.50 y=13.32 pitch=-0
+   31.1 MANA: Stairs behind, changing to tracks (mode 1, stop False)
+   38.6 flight: deploy  z=0.45 x=1.50 y=12.81 pitch=-1
+   39.3 MANA: Nothing watching behind, slowing down (mode 1, stop False)
+   42.1 flight: climb  z=0.28 x=1.50 y=13.07 pitch=-34
+   42.2 MANA: Stairs behind, changing to tracks (mode 1, stop False)
+   44.5 MANA: Curb behind, changing to tracks (mode 1, stop False)
+   44.9 MANA: Stairs behind, changing to tracks (mode 1, stop False)
+   58.5 MANA: Curb behind, changing to tracks (mode 1, stop False)
+   60.0 MANA: Stairs behind, changing to tracks (mode 1, stop False)
+   60.1 MANA: Curb behind, changing to tracks (mode 1, stop False)
+   60.8 MANA: On tracks until the ground is level (mode 1, stop False)
+   62.3 MANA: Curb behind, changing to tracks (mode 1, stop False)
+   64.4 MANA: Nothing watching behind, slowing down (mode 1, stop False)
+   69.0 MANA: Curb behind, changing to tracks (mode 1, stop False)
+   69.1 MANA: On tracks until the ground is level (mode 1, stop False)
+   71.0 MANA: Obstacle behind, slowing down (mode 1, stop False)
+   74.3 flight: top  z=2.04 x=1.52 y=9.08 pitch=-45
+   76.0 MANA: Nothing watching behind, slowing down (mode 0, stop False)
+   76.8 flight: face  z=2.18 x=1.52 y=8.94 pitch=-12
+   77.9 MANA: Obstacle behind, slowing down (mode 0, stop False)
+   81.2 MANA: Obstacle behind, stopping (mode 0, stop True)
+   82.5 MANA: Obstacle behind, slowing down (mode 0, stop False)
+   83.2 MANA: Obstacle behind, stopping (mode 0, stop True)
+   86.2 MANA: Drop behind, stopping (mode 0, stop True)
+   87.2 driver: waypoint 1 of 2
+   87.2 driver: waypoint 2 of 2
+   87.2 MANA: Glass ahead, stopping (mode 0, stop True)
+   87.2 flight: drive  z=2.25 x=1.44 y=9.30 pitch=-0
+RESULT {"case": "stairs_up", "kind": "climb", "light": "day", "extras": "true", "outcome": "climbed the flight", "time_s": 87.2, "wall_s": 477, "rtf": 0.183, "end": [1.44, 9.3, 2.25], "max_z": 2.25, "min_z": 0.28, "falls": 0, "person_contacts": 0, "person_contacts_moving": 0, "thing_contacts": 1, "thing_contacts_moving": 0, "min_gap_person": [1.479, "talk_1a"], "min_gap_thing": [0.0, "building"], "hazard": null, "hazard_min_gap": null, "hazard_held_gap": null, "hazard_contacts": 0, "hazard_contacts_moving": 0, "edge_min_gap": null, "edge_held_gap": null, "stops": 6, "answered": 0}

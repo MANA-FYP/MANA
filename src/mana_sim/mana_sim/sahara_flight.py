@@ -18,7 +18,9 @@ up    turn    stop and turn round on the wheels, so that the back faces the flig
       top     the tracks lie flat again (the chassis at its level-ground pitch in stair mode) and
               the chair has gone park_m further: stop, drive mode
       face    turn round again, the front the way the driver was going
-down  deploy  stair mode, standing at the top
+down  (line up: after the yes the chair stays on its wheels, the driver turning it, until the
+      flight is in the front 3D camera's path and the driver goes straight at it)
+      deploy  stair mode, standing at the top
       descend down the flight, front first
       foot    level again and park_m further: stop, drive mode
 
@@ -63,8 +65,9 @@ STAIR_PHASES = (DEPLOY_UP, CLIMB, DEPLOY_DOWN, DESCEND)  # the chair in stair mo
 
 def stair_rear_on(phase: str, on_steps: bool, reversed_: bool, arm: float) -> bool:
     """Whether the Stair-mode rear sensors (STAIR_REAR) count: backing up a flight once the tracks
-    are all on it (Flight.on_steps), or on its top landing, the arms all down (arm, 0 to 1). In
-    any other posture they look at the floor, the sky or, at the foot, into the steps."""
+    are all on it, or over the top of a shorter one and level again (Flight.on_steps), or on its
+    top landing, the arms all down (arm, 0 to 1). In any other posture they look at the floor,
+    the sky or, at the foot, into the steps."""
     top = phase == TOP or (phase == CLIMB and on_steps)
     return reversed_ and arm > 0.95 and top
 
@@ -104,6 +107,7 @@ class FlightSettings:
     flip_s: float = 0.5  # the driver's other way asked this long, standing, turns the view round
     centre_m: float = 0.15  # turning round held: closer to the middle than this, it turns
     tries: int = 2  # turning round after a climb held both ways this many times: given up
+    straight_rps: float = 0.1  # the driver's turn under this: going straight at the flight
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,9 @@ class Sensed:
     # the side an edge near the chair is on (+1 left, -1 right, 0 none or not known): a turn
     # round starts the other way, so that its front does not swing over to that edge
     edge_side: float = 0.0
+    # the front 3D camera reads stairs down (or a drop) in the path ahead now: the way down after
+    # the yes begins only facing the flight
+    down_ahead: bool = True
 
 
 @dataclass(frozen=True)
@@ -156,7 +163,7 @@ class Flight:
         self.start_xy = (0.0, 0.0)
         self.slow_since: float | None = None
         self.on_flight = False
-        self.on_steps = False  # climbing, the tracks all on the flight (_all_on, stair_rear_on)
+        self.on_steps = False  # climbing: the tracks all on the flight, or past it (stair_rear_on)
         self.flat_xy: tuple[float, float] | None = None
         self.still_since: float | None = None
         self.flips = 0  # turns held one way, then the other
@@ -276,7 +283,10 @@ class Flight:
 
         if p == DRIVE:
             if mode == TRACKS and on and not stop:
-                if reason == DOWN_REASON:
+                if reason == DOWN_REASON and s.down_ahead and abs(turn) < st.straight_rps:
+                    # facing the flight, going straight at it: not where the question came, which
+                    # may be part way through a turn on the landing (Gazebo, campus5, 9 Dec: asked
+                    # 20 degrees off the flight, the way down would have gone across its top)
                     self._go(DEPLOY_DOWN, s)
                 elif reason in UP_REASONS:
                     self._go(TURN, s)
@@ -377,8 +387,13 @@ class Flight:
             p = self.phase
 
         if p in (CLIMB, DESCEND):
-            self.on_steps = self.on_steps or (p == CLIMB and self._all_on(s))
-            if self._parked(s):
+            parked = self._parked(s)
+            if p == CLIMB and not self.on_steps:
+                # the tracks all on the flight; or, on a curb or a flight shorter than the tracks
+                # (2 or 3 risers), over its top and level again before that (Waqas's review)
+                flat = abs(s.pitch - st.flat_pitch_rad) <= st.level_rad
+                self.on_steps = self._all_on(s) or (self.on_flight and flat)
+            if parked:
                 self._go(TOP if p == CLIMB else FOOT, s)
                 return Plan(0.0, 0.0, "drive", p == CLIMB, self.phase)
             return Plan(max(0.0, fwd), 0.0, "stair", p == CLIMB, p)

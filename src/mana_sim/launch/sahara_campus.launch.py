@@ -348,6 +348,7 @@ def mono_depth(a: dict, config: dict) -> list:
                 ("camera_info", "/mono/camera_info"),
                 ("depth/image", "/depth/image"),
                 ("depth/camera_info", "/depth/camera_info"),
+                ("odom", "/sahara/odom"),  # how far the chair went: the scale's relearning
             ],
         )
     ]
