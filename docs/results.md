@@ -2355,3 +2355,4 @@ to flight B, `landing_b` a lab-only start):
 | affbdf4 (#480), `stairs_plain.pt` | flight B, keys, 300 s | 2 | Both: "Step ahead, stopping" all 300 s, phases drive only; front classifier FLAT in 285 of 285 reports each |
 | affbdf4 (#480), `stairs_plain.pt` | stairs up, autopilot | 2 | Both climbed flight A (back to deploy 14.3 s and 9.8 s); neither reached flight B (held on the landing by "Obstacle behind", 1156 s and 879 s) |
 | main + #518 (3d1d8e1), `rgb_mend_s1.pt` | flight B, keys, 300 s | 1 | "Stairs ahead. Turn the chair round"; turn, back, "Stairs behind, changing to tracks", deploy, climb: z 5.85 to 6.32 on flight B when the 300 s ran out |
+| main + #518 (3d1d8e1), `rgb_mend_s1.pt` | flight B, keys, 900 s | 2 | Both passed: turn, back, deploy, climb, top, face; up to z 7.65 (floor 3's landing) in 231.4 s and 216.7 s; no contacts |
