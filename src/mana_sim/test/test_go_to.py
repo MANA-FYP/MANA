@@ -68,6 +68,7 @@ class Sim(Robot):
         # lowest speed, by its settings), on a landing as in the corridor
         self.two_way = False
         self.rear_stop_m = REAR_STOP_M  # D21: 0.35 m off a wall the rear sensors agree on
+        self.rear_crawl_mps = math.inf  # D21: backing across the stairwell no faster than this
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -216,6 +217,8 @@ class Sim(Robot):
             v = 0.0
         if v < 0 and self.two_way and self._wall_behind() < self.rear_stop_m:
             v = 0.0  # MANA looks behind a backing chair too ("Obstacle behind, stopping")
+        if v < 0 and self.two_way and self._in_stairwell() and abs(math.cos(self.yaw)) > 0.9:
+            v = max(v, -self.rear_crawl_mps)  # across the stairwell, its side wall behind
         if asked and not v and self.phase == "drive":
             self.held_s += dt  # asked to go by its driver, held by MANA
         before = self._flight()
@@ -1167,6 +1170,18 @@ def test_held_behind_at_the_d21_stop_on_a_landing_the_chair_takes_the_next_fligh
     sim.two_way = sim.landing_walls = True
     sim.rear_stop_m = 0.35
     assert run(go, sim) == "arrived" and safe(sim)
+    assert sim.level == 1 and go.blocked == set()
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_a_slow_crawl_to_the_d21_stop_is_not_given_up(gate):
+    """g9, 9 Dec (affbdf4, a slow lab): backing across the half landing at about 0.03 m/s, the
+    chair was 0.3 m short of flight B's line when go_to's 40 s ran out, and the trip gave the
+    flight up. While the chair still gains on the line, the time is not up."""
+    go, sim = trip("room 205", use=("stairs",), gate=gate)
+    sim.two_way = sim.landing_walls = True
+    sim.rear_stop_m, sim.rear_crawl_mps = 0.35, 0.03
+    assert run(go, sim, seconds=3000) == "arrived" and safe(sim)
     assert sim.level == 1 and go.blocked == set()
 
 

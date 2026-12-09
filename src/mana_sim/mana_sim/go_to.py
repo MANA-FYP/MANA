@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
 
 TICK_S = 0.1
+GAIN_M = 0.05  # _line(gaining=True): this much nearer the end is the chair still getting there
 SPEED_STEP = 0.25  # one SLOW_DOWN or SPEED_UP of the user's speed with MANA (decision.SPEED_STEP)
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # as MANA's own question
 ASK_TURN = "Turn the chair round"  # in MANA's question at stairs up ahead (core: climb_reverse)
@@ -477,10 +478,15 @@ class GoTo:
         r.drive(0.0, 0.0)
         return False
 
-    def _line(self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None):
+    def _line(
+        self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None, gaining=False
+    ):
         """Along the line through (x, y) with heading yaw, forwards (v > 0) or backwards, until
-        the chair has passed (x, y) along it, within seconds; stop(): give up now. True: there."""
+        the chair has passed (x, y) along it, within seconds; stop(): give up now. True: there.
+        gaining: within seconds of the chair last coming GAIN_M nearer, so that a crawl MANA
+        lets (D21 behind) is not given up while it still gets there."""
         t0, held, last = self.robot.now(), 0.0, self.robot.now()
+        best = math.inf
         c, s = math.cos(yaw), math.sin(yaw)
         # the time MANA holds the chair (up to wait_s) is not the move's own
         while self.robot.now() - t0 < seconds + min(held, self.wait_s):
@@ -493,6 +499,8 @@ class GoTo:
             if ahead <= 0.0:
                 self.robot.drive(0.0, 0.0)
                 return True
+            if gaining and ahead < best - GAIN_M:
+                best, t0 = ahead, now
             if stop is not None and stop():
                 break
             side = -(hx - x) * s + (hy - y) * c  # left of the line: positive
@@ -1139,7 +1147,10 @@ class GoTo:
             to = x - math.cos(away) * p.pivot_m
             on = lambda: abs(self._here()[0] - x) <= tol - p.pivot_m  # noqa: E731
             held = lambda: self.robot.mana().stop and on()  # noqa: E731
-            done = yield from self._line(to, self._here()[1], away, -p.back_mps, 40.0, stop=held)
+            # within 40 s of the last 5 cm gained: on a slow lab, crawling at the wall behind,
+            # the chair took 40 s for 1 m and was 0.3 m short when a flat 40 s ran out (g9, 9 Dec)
+            here = self._here()[1]
+            done = yield from self._line(to, here, away, -p.back_mps, 40.0, held, gaining=True)
             ok = ok and (done or held())
         ok = ok and (yield from self._turn(yaw))
         yield from self._fix(c, 5)
