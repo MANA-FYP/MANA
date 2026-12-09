@@ -2401,6 +2401,37 @@ def test_going_down_a_curb_with_one_sensor_seeing_another_ahead_never_leaves_the
     assert c.proprio.vote is None
 
 
+@pytest.mark.parametrize("odometry", [False, True])
+@pytest.mark.parametrize("pause_s", [6.0, 8.0])
+def test_a_pause_halfway_down_a_curb_never_leaves_the_wheels(pause_s, odometry):
+    """4 m of floor, then down a curb with the 3D camera alone seeing a curb ahead, and the user
+    lets go for pause_s with the front wheels 0.3 m past the edge. The core still allowed its
+    0.36 m/s, the floor's level learnt that as travel nose down, the rear wheels landing were a
+    jump from there, and the chair changed to tracks on one sensor's word (#494, #520). The level
+    is learnt only from the speed odometry measures, and without odometry there is none."""
+    c = DecisionCore(mount=CHAIR_TOP)
+    s, paused, got = -4.0, 0.0, []
+    for i in range(6000):
+        t = NOW + i / 100
+        c.on_motion(MotionReport(t, 0.9, pitch_rad=curb_down_pitch(max(s, 0.0))))
+        stands = s >= 0.3 and paused < pause_s
+        moving = 0.0 if stands else c._own_mps()
+        if odometry:
+            c.on_odometry(t, moving)
+        paused += 0.01 if stands else 0.0
+        s += moving * 0.01
+        if i % 5 == 0:
+            for source, kind, distance, trust in DARK_CURB:
+                c.on_ground(GroundReport(t, trust, source, kind, distance))
+            got.append(c.tick(t))
+        if s > 1.5:
+            break
+    assert s > 1.5 and paused >= pause_s  # the rear wheels came down after the pause
+    assert {d.mode for d in got} == {Mode.WHEELS}
+    assert c.proprio.vote is None
+    assert (c.proprio.level is not None) == odometry
+
+
 # the scripted scenarios play the same with and without the vote
 
 
