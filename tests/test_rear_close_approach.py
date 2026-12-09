@@ -123,6 +123,8 @@ def back_up(
     pitch=0.0,
     tracks=False,
     near=None,  # (label, bearing) the 3D camera gives the face within 1.2 m instead
+    ring_miss=0,  # every this many scans the ring finds no face (inf)
+    face_dips=0,  # every this many frames the 3D camera measures the face 0.52 m long
 ):
     """Backs the chair at BACK_MPS towards the face, start behind its back; the gaps and what
     the monitor (the chair's last check) let through, each tick."""
@@ -131,7 +133,7 @@ def back_up(
         core.on_command(Command.TRACKS, 1.0)
     gap, v, sent, gaps, out = start, 0.0, [], [], []
     t = 100.0
-    for _ in range(int(seconds / DT)):
+    for k in range(int(seconds / DT)):
         t += DT
         here = gap - (moves(t) if moves else 0.0)  # the face behind the back on wheels
         core.look(True)
@@ -142,9 +144,13 @@ def back_up(
             who.on_ground(ground(t), behind=True)
             if camera:
                 lab, bearing = near if near and here < 1.2 else (label, 0.0)
-                who.on_obstacle(depth_report(t, here, lab, face, bearing), behind=True)
+                f = 0.52 if face_dips and k % face_dips == 0 else face
+                who.on_obstacle(depth_report(t, here, lab, f, bearing), behind=True)
             if ring:
-                who.on_obstacle(ring_report(t, here, half_wide), behind=True)
+                missed = ring_miss and k % ring_miss == 0
+                who.on_obstacle(
+                    ring_report(t, math.inf if missed else here, half_wide), behind=True
+                )
         d = core.tick(t)
         verdict = monitor.check(t, d.stop, d.speed_limit)
         stop, limit = verdict.stop, verdict.speed_limit
@@ -279,3 +285,15 @@ def test_the_east_wall_called_an_obstacle_near_by_the_3d_camera_is_still_the_wal
     assert min(gaps) <= LINE_M
     gaps, _ = back_up(face=1.6, near=(WALKER, -0.34))  # never a walker
     assert min(gaps) >= 0.75
+
+
+def test_a_missed_ring_scan_or_a_short_camera_frame_does_not_drop_the_wall():
+    """Gazebo, 9 Dec: one ring scan in a few found no face, and the rear 3D camera's face length
+    on the east wall read 0.52 to 1.8 m frame by frame; each dropped the credit for a tick and
+    the stop then held the chair 1.1 m off for good. A missed scan is not the face gone, and the
+    face is as long as the longest frame of the last second shows."""
+    gaps, _ = back_up(ring_miss=3, face_dips=3, face=1.6, near=("obstacle", -0.34))
+    assert min(gaps) <= LINE_M
+    # still never on one sensor: the ring missing every scan keeps the full margin
+    gaps, _ = back_up(ring_miss=1)
+    assert min(gaps) >= FULL

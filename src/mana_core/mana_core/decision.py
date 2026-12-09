@@ -2455,7 +2455,11 @@ class CloseApproach:
         seen = self.seen.setdefault(r.source, [])
         odo = self.odometer(r.stamp)
         if odo is None or not math.isfinite(front_m):
-            seen.clear()
+            # the ring's scan with no face is a scan missed, not the face gone: its track lapses
+            # only when no report comes for max_age_s (in Gazebo one scan in a few lost the east
+            # wall, and every loss began the track again near, never wide from afar; D21)
+            if odo is None or r.source != Source.ULTRASONIC:
+                seen.clear()
             return
         place = odo + front_m
         if seen and (
@@ -2544,12 +2548,19 @@ class CloseApproach:
         return (
             d.label in (*WALL_LABELS, RING_OBSTACLE)
             and ring.label == ""
-            and d.surface_m >= lim.static_surface_m
-            and ring.surface_m > 0
+            and self._longest(Source.DEPTH_CAMERA) >= lim.static_surface_m
+            and self._longest(Source.ULTRASONIC) > 0
             and self.wide.get(Source.ULTRASONIC, False)
             and abs(d.place_m - ring.place_m) <= AGREE_M
             and abs(d.side_m) <= d.front_m * math.tan(RING_SPAN_RAD)  # False for NaN
         )
+
+    def _longest(self, source: Source) -> float:
+        """The longest face this sensor's track measured over APPROACH_WINDOW_S (D21): the rear
+        3D camera's face length on the east wall read 0.52 to 1.8 m frame by frame, and one short
+        frame dropped the credit and stopped the chair for good (Gazebo, 9 Dec). A person's is
+        short in every frame."""
+        return max((s.surface_m for s in self.seen.get(source, ())), default=0.0)
 
     def _handover(self, d: _Seen, now: float) -> bool:
         m, lim = self.mount, self.lim
