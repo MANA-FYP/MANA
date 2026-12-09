@@ -47,7 +47,7 @@ from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import Imu, JointState, LaserScan
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 
 from mana_msgs.msg import DriveRequest, GroundReport, MotionReport, ObstacleReport
 from mana_sim import converters as conv
@@ -87,6 +87,7 @@ class SaharaNode(Node):
         self.camera_x = abs(config["sensors"]["depth_link"]["xyz"][0])
         self.xy, self.yaw = (0.0, 0.0), 0.0
         self.edges: list[tuple[float, float, float]] = []
+        self.edge_view = (-math.inf, math.nan)  # the gate's all-round nearest edge: (time, m)
 
         self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
         self.create_subscription(String, "sahara/mode", self.on_mode, 10)
@@ -97,6 +98,12 @@ class SaharaNode(Node):
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.create_subscription(GroundReport, "rear/ground", self.on_rear_ground, 10)
         self.create_subscription(GroundReport, "ground", self.on_ground, 10)
+        self.create_subscription(
+            Float32,
+            "sahara/edge_near",
+            lambda m: setattr(self, "edge_view", (self.now(), m.data)),
+            10,
+        )
         self.create_subscription(ObstacleReport, "rear/obstacle", self.on_rear_obstacle, 10)
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         if self.host is None:  # whoever drives the chair: what is commanded
@@ -157,10 +164,15 @@ class SaharaNode(Node):
             self.slope if conv.fresh_tilt(self.tilt, now)[0] is not None else math.nan,
             self.speed,
             self.still,
-            sahara.edge_m(self.edges, self.xy, now),
+            sahara.edge_clear_m(sahara.edge_m(self.edges, self.xy, now), self.view_edge_m(now)),
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)
+
+    def view_edge_m(self, now: float) -> float:
+        """The gate's all-round nearest edge, NaN when not fresh (FRESH_S)."""
+        at, m = self.edge_view
+        return float(m) if 0.0 <= now - at <= FRESH_S else math.nan
 
     def on_odom(self, m: Odometry) -> None:
         self.speed = float(m.twist.twist.linear.x)

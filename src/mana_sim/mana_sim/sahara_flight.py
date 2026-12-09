@@ -69,8 +69,9 @@ STAIR_PHASES = (DEPLOY_UP, CLIMB, DEPLOY_DOWN, DESCEND)  # the chair in stair mo
 
 def stair_rear_on(phase: str, on_steps: bool, reversed_: bool, arm: float) -> bool:
     """Whether the Stair-mode rear sensors (STAIR_REAR) count: backing up a flight once the tracks
-    are all on it (Flight.on_steps), or on its top landing, the arms all down (arm, 0 to 1). In
-    any other posture they look at the floor, the sky or, at the foot, into the steps."""
+    are all on it, or over the top of a shorter one and level again (Flight.on_steps), or on its
+    top landing, the arms all down (arm, 0 to 1). In any other posture they look at the floor,
+    the sky or, at the foot, into the steps."""
     top = phase == TOP or (phase == CLIMB and on_steps)
     return reversed_ and arm > 0.95 and top
 
@@ -173,7 +174,7 @@ class Flight:
         self.start_xy = (0.0, 0.0)
         self.slow_since: float | None = None
         self.on_flight = False
-        self.on_steps = False  # climbing, the tracks all on the flight (_all_on, stair_rear_on)
+        self.on_steps = False  # climbing: the tracks all on the flight, or past it (stair_rear_on)
         self.flat_xy: tuple[float, float] | None = None
         self.still_since: float | None = None
         self.flips = 0  # turns held one way, then the other
@@ -407,8 +408,13 @@ class Flight:
             p = self.phase
 
         if p in (CLIMB, DESCEND):
-            self.on_steps = self.on_steps or (p == CLIMB and self._all_on(s))
-            if self._parked(s):
+            parked = self._parked(s)
+            if p == CLIMB and not self.on_steps:
+                # the tracks all on the flight; or, on a curb or a flight shorter than the tracks
+                # (2 or 3 risers), over its top and level again before that (Waqas's review)
+                flat = abs(s.pitch - st.flat_pitch_rad) <= st.level_rad
+                self.on_steps = self._all_on(s) or (self.on_flight and flat)
+            if parked:
                 self._go(TOP if p == CLIMB else FOOT, s)
                 return Plan(0.0, 0.0, "drive", p == CLIMB, self.phase)
             return Plan(max(0.0, fwd), 0.0, "stair", p == CLIMB, p)

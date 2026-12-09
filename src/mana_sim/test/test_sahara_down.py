@@ -11,10 +11,13 @@ the chair's middle (its corner at x 2.16, y 12.4)."""
 
 import math
 
+import numpy as np
+import pytest
 from mana_core.decision import ASK_DOWN, Mode
 
 from mana_sim import sahara
 from mana_sim import sahara_flight as fl
+from mana_sim import sahara_view as sv
 
 ASKED_XY, ASKED_YAW, ASKED_M = (2.093, 14.562), -1.218, 1.85  # logged
 CAMERA_X = 0.45  # config/sahara_mounts.yaml depth_link
@@ -135,3 +138,38 @@ def test_the_host_lets_the_approach_on_slowly_and_never_near_the_edge():
 
 
 ST_APPROACH = fl.FlightSettings().approach_mps
+
+
+def test_an_edge_read_at_an_angle_is_measured_on_its_line_not_the_point_read():
+    """Waqas's review of #413 (repro_edge_oblique.py): the chair 55 degrees off square to the edge
+    line, 0.69 m from its middle; the 3D camera's reading straight ahead puts one point of the
+    edge 1.20 m off, and the turn went through. The all-round view sees the line's nearest
+    point: the turn is held."""
+    phi, d_perp = math.radians(55.0), 0.69
+    along = d_perp / math.cos(phi)  # where the heading meets the line: 1.20 m from the middle
+    cam = sahara.edge_m([(10.0, *sahara.edge_point((0.0, 0.0), 0.0, CAMERA_X, along - CAMERA_X))],
+                        (0.0, 0.0), 10.0)  # fmt: skip
+    assert cam >= sahara.TURN_CLEAR_M  # the point alone lets the turn through
+    # the line y = d_perp... seen all round: its points from the chair's side to ahead
+    line = np.array([(x, d_perp) for x in np.linspace(-1.0, 1.0, 21)])
+    # rotate into the chair's frame: the heading phi off the line's normal
+    c, s_ = math.cos(phi), math.sin(phi)
+    pts = np.stack([line[:, 0] * s_ + line[:, 1] * c, -line[:, 0] * c + line[:, 1] * s_], axis=1)
+    view = sv.nearest_m(pts)
+    assert view == pytest.approx(d_perp, abs=0.01)
+    edge = sahara.edge_clear_m(cam, view)
+    assert edge < sahara.TURN_CLEAR_M
+    assert host_drive(sahara.SaharaHost(), ASK, (0.0, 0.6), edge) == (0.0, 0.0)
+
+
+def test_the_logged_question_s_turn_with_the_all_round_view():
+    """The logged case: the edge's corner 2.16 m off, beyond the all-round view's reach (inf):
+    the turn goes. With the view not known, held, as before."""
+    cam = sahara.edge_m(logged_edges(), ASKED_XY, 10.0)
+    assert host_drive(sahara.SaharaHost(), ASK, (0.0, 0.6), sahara.edge_clear_m(cam, math.inf)) == (
+        0.0,
+        0.6,
+    )
+    assert math.isnan(sahara.edge_clear_m(cam, math.nan))
+    assert math.isnan(sahara.edge_clear_m(math.nan, 2.0))
+    assert sv.nearest_m(np.zeros((0, 2))) == math.inf

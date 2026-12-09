@@ -222,6 +222,12 @@ def turn_meets_walker(
 TURN_HORIZON_S = 1.0
 
 
+def nearest_m(edges: np.ndarray) -> float:
+    """How far the nearest edge point (drops(), in the chair's frame) is from the chair's middle;
+    inf when there is none within DROP_REACH_M of the wheels."""
+    return float(np.hypot(edges[:, 0], edges[:, 1]).min()) if len(edges) else math.inf
+
+
 def room(edges: np.ndarray, fp: sr.Footprint) -> tuple[float, float]:
     """(ahead, behind): how far the nearest edge point (drops()) is from the wheels or tracks
     (fp, contact()), straight ahead and straight behind within their width; DROP_REACH_M when
