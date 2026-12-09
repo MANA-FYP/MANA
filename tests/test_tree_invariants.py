@@ -90,3 +90,13 @@ def test_the_oracle_knows_the_waiting_and_bump_reasons():
     assert vt.reason_owners(bump) == {"slow"}
     assert vt.reason_names_one_branch(bump)
     assert not vt.reason_names_one_branch("Manual mode, and something else")
+
+
+def test_the_checker_sees_a_chair_that_drives_on_without_its_3d_camera(monkeypatch):
+    """D20: the camera's level ground alone, the 3D camera never up, on the chair: a stop. With
+    the blind branch taken out (the core as before D20) the checker reports it."""
+    spec = vt.Spec(grounds=((Source.CAMERA, Ground.FLAT, math.nan, math.nan, vt.GOOD),))
+    chair = vt.make_mount("chair")
+    assert not [i for i, *_ in vt.check(spec, chair, vt.run(spec, chair)) if i == vt.INV_BLIND]
+    monkeypatch.setattr(DecisionCore, "_blind", lambda self: False)
+    assert vt.INV_BLIND in [i for i, *_ in vt.check(spec, chair, vt.run(spec, chair))]

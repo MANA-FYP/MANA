@@ -14,7 +14,8 @@ moves: nothing started here publishes the chair's own command.
 Arguments: graph_dir (destinations.yaml, floor_graph.yaml and the level maps; default campus5's),
 level, x, y, yaw (where the chair starts; x and y not given: where its odometry says), cmd_topic,
 params, use (lift,stairs), auto_yes (answers the question before stairs down by itself: test
-runs only), web_port (0: no page), lift (false: the lift's topics are bridged elsewhere).
+runs only), web_port (0: no page), lift (false: the lift's topics are bridged elsewhere), wait_s
+(how long go_to waits out a stop of MANA's before it takes another way; default 90).
 """
 
 import os
@@ -60,7 +61,7 @@ def setup(context):
     a = {
         k: LaunchConfiguration(k).perform(context)
         for k in ("graph_dir", "level", "x", "y", "yaw", "cmd_topic", "params", "use")
-        + ("auto_yes", "web_port", "lift")
+        + ("auto_yes", "web_port", "lift", "wait_s")
     }
     config = os.path.join(get_package_share_directory("mana_sim"), "config")
     graph_dir = a["graph_dir"] or os.path.join(config, "campus5")
@@ -135,6 +136,7 @@ def setup(context):
                     "use": a["use"],
                     "auto_yes": ParameterValue(a["auto_yes"].lower() == "true", value_type=bool),
                     "web_port": int(a["web_port"]),
+                    "wait_s": float(a["wait_s"]),
                 },
             ],
         ),
@@ -166,6 +168,7 @@ def generate_launch_description():
         "auto_yes": "false",
         "web_port": "8095",
         "lift": "true",
+        "wait_s": "90.0",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]

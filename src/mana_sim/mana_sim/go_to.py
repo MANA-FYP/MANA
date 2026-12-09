@@ -116,6 +116,9 @@ class Robot:
     def nav_cancel(self) -> None:
         raise NotImplementedError
 
+    def clear_costmaps(self) -> None:  # forget what the planner's sensors marked (a person
+        pass  # gone by): before the same ways are tried again
+
     def relocalise(self, x: float, y: float, yaw: float) -> None:  # the chair is here, on
         pass  # this level's map: for a localisation that is told (AMCL's initial pose)
 
@@ -184,6 +187,9 @@ class GoTo:
     use: tuple[str, ...] = ("lift", "stairs")
     auto_yes: bool = False  # answer the question before the stairs down by itself (test runs)
     nav_retries: int = 2
+    max_reroutes: int = 8  # ways tried after a blocked one, before the trip fails
+    retries: int = 2  # every way blocked: tried again this many times, retry_s apart
+    retry_s: float = 15.0
     wait_s: float = 90.0  # a stop of MANA's is waited out this long before the way is blocked
     lift_wait_s: float = 120.0
     # the lift's door is taken to shut this long before it does (its open time: the
@@ -218,6 +224,7 @@ class GoTo:
     _user: Mana | None = None  # the user's choices as MANA had them before this trip's first hold
     _down_yes: bool = False  # the user has said yes to the stairs down being taken (_ask_down)
     _go_on: bool = False  # lined up before a flight: MANA's question to turn round is answered
+    _retries: int = 0  # times every way was blocked and tried again
 
     # ---- the user's side
     def start(self, text: str) -> bool:
@@ -230,7 +237,7 @@ class GoTo:
             self._note(f"I do not know a place called {text.strip()}", urgent=True)
             return False
         self.goal, self.state, self.reroutes, self.blocked = name, "running", 0, set()
-        self.stepwise, self.cuts = set(), {}
+        self.stepwise, self.cuts, self._retries = set(), {}, 0
         self.legs, self.leg, self._answer = [], 0, None
         self._user, self._down_yes = None, False
         self._run = self._trip(name)
@@ -270,6 +277,16 @@ class GoTo:
             "level": self.level,
             "leg": self.leg,
             "legs": [f"{leg.kind} {leg.level}>{leg.to_level} {leg.goal.name}" for leg in self.legs],
+            # each leg's points (its start, then the nodes it passes), for a map of the route
+            "route": [
+                {
+                    "kind": leg.kind,
+                    "level": leg.level,
+                    "to": leg.to_level,
+                    "pts": [[round(n.x, 2), round(n.y, 2)] for n in (leg.start, *leg.nodes) if n],
+                }
+                for leg in self.legs
+            ],
             "text": self.text,
             "reroutes": self.reroutes,
             "blocked": sorted(self.blocked),
@@ -303,7 +320,21 @@ class GoTo:
                 )
             except NoRoute:
                 why = f" ({', '.join(sorted(self.blocked))} blocked)" if self.blocked else ""
-                raise Failed(f"There is no way to {self._name(goal)}{why}") from None
+                # (only corridor pieces: a lift or stairs given up stays given up this trip)
+                stops = tuple(f"{c}@" for c in self.graph.connectors)
+                pieces = self.blocked and all(
+                    "@" in b and not any(c in b for c in stops) for b in self.blocked
+                )
+                if not pieces or self._retries >= self.retries:
+                    raise Failed(f"There is no way to {self._name(goal)}{why}") from None
+                # every way blocked: what blocked them may have moved on (people in a corridor
+                # MANA waited for): after a while the same ways again, never round for good
+                self._retries += 1
+                self._note(f"No other way{why}. Trying again in {self.retry_s:.0f} seconds")
+                yield from self._until(lambda: False, self.retry_s)
+                self.blocked, self.cuts = set(), {}
+                self.robot.clear_costmaps()
+                continue
             self._note(self._plan_words(goal))
             try:
                 for i, leg in enumerate(self.legs):
@@ -328,10 +359,12 @@ class GoTo:
                 else:
                     self.blocked.add(b.edge)
                 self.reroutes += 1
+                if self.reroutes > self.max_reroutes:  # never round and round for good
+                    raise Failed(f"{b.why}. I found no other way to {self._name(goal)}") from None
                 self._note(f"{b.why}. Looking for another way")
 
     def _name(self, place: str) -> str:
-        return place.replace("_", " ")
+        return "the point on the map" if place == "map_point" else place.replace("_", " ")
 
     def _plan_words(self, goal: str) -> str:
         parts = []
@@ -581,8 +614,15 @@ class GoTo:
         while True:
             r.nav_start(xy[0], xy[1], yaw)
             at, since, turned = r.odom(), r.now(), False
+            held = None  # since when MANA has stopped the chair without a break
             while r.nav_state() == "active":
                 here, now = r.pose(), r.odom()
+                held = (held or r.now()) if r.mana().stop else None
+                if held is not None and r.now() - held > self.wait_s:
+                    # Nav2 keeps driving into MANA's stop (something it does not see): the goal
+                    # ends here, and the waiting and the other way below take over
+                    r.nav_cancel()
+                    break
                 moved = math.hypot(now[0] - at[0], now[1] - at[1]) > 0.03
                 if moved or abs(wrap(now[2] - at[2])) > 0.05 or here is None:
                     at, since = now, r.now()
@@ -1200,8 +1240,13 @@ class GoTo:
             self._go_on = False
         if not taking():
             held = self._held_for_the_ground()
+            # MANA stopped for a step up its 3D camera alone sees (its camera's stairs model did
+            # not agree: in Gazebo, 9 Dec, the rising flight lay above its ground ROI): the map
+            # says this is the flight, so go_to takes it by hand, MANA on its tracks looking
+            # behind the chair. A drop or stairs down it stopped for are not taken
+            step = held and self.robot.mana().reason.startswith("Step ahead")
             self._hold()
-            return False if held else None  # stopped for the step: not a flight to take by hand
+            return False if held and not step else None
         last, at = r.now(), r.odom()
         while taking() or r.on_tracks() is not False or abs(r.pitch()) > p.level_rad:
             r.drive(p.stair_mps, 0.0)

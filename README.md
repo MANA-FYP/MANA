@@ -85,6 +85,7 @@ Sensors  ->  MANA decision layer  ->  Outputs
 | Obstacle in path | Object detector | Slow down or stop |
 | Siren or car horn | Audio model | Warn; slow near road |
 | User says "stop" | Voice model or Stop button | Stop, always |
+| 3D camera gone (chair) | No fresh ground report from it | Slower, only over the ground it last saw; then stop (D20) |
 
 ## 4. Models
 

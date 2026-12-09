@@ -1,0 +1,131 @@
+<?xml version="1.0"?>
+<!--
+  More sensors for MANA on the SAHARA chair, and its lamps: included by sahara_campus.urdf.xacro,
+  which defines the mount macro used here. None of them needs light.
+
+  extras (default true):
+    cliff sensors   a line of 5 time-of-flight beams at each end, 0.25 m up, tilted 0.6 rad down
+                    over +-0.5 rad: they meet level floor 0.37 m ahead of the sensor, across the
+                    chair's width (as a robot vacuum's cliff sensors, a drop sensed without a
+                    camera). /cliff/front/scan and /cliff/rear/scan, 20 Hz
+    ultrasonic ring a fan over each end's transducers, 0.5 m up: three cones ahead (0.6 rad each,
+                    at -0.55, 0 and 0.55 rad) and the same fan behind; up to 2.5 m. The fan's
+                    vertical spread is kept to +-0.08 rad so that the floor and a kerb stay out of
+                    it (a real transducer's cone is wider, and real rings reject the floor echo).
+                    It sees glass: no visibility mask, unlike the 3D cameras and the lidar.
+                    /ring/front/scan and /ring/rear/scan, 10 Hz
+    Gazebo's gpu_lidar stands in for each; mana_perception proximity_node reads them
+    (launch/sahara_campus.launch.py extras:=true).
+  headlights (default true): two spot lamps at the front and a dimmer one at the back, for the
+    RGB cameras in the dark (campus5 light:=night); they cast no shadows.
+
+  Mounts: config/sahara_mounts.yaml extras (from base_link in Drive mode: the footrest ends
+  0.743 m ahead, the back 0.456 m behind; the lidar is at 0.80 m, 0.30 m up, and the low surround
+  camera at 0.765 m, 0.30 m up, so the cliff line sits under it). ASSUMED, NOT MEASURED.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="extras" default="true"/>
+  <xacro:arg name="headlights" default="true"/>
+
+  <!-- a frame on base_link with nothing to see: no sensor of the chair's can read it as a thing -->
+  <!-- where each sits: config/sahara_mounts.yaml extras (mana_sim.sahara reads the same) -->
+  <xacro:property name="extras_at" value="${xacro.load_yaml('$(arg mounts)')['extras']}"/>
+  <xacro:macro name="extras_frame" params="name">
+    <link name="${name}"/>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}"/>
+      <origin xyz="${' '.join(str(v) for v in extras_at[name]['xyz'])}"
+              rpy="0 ${extras_at[name]['pitch']} ${extras_at[name]['yaw']}"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="cliff_line" params="end">
+    <xacro:extras_frame name="cliff_${end}_link"/>
+    <gazebo reference="cliff_${end}_link">
+      <sensor name="cliff_${end}" type="gpu_lidar">
+        <topic>cliff/${end}/scan</topic>
+        <gz_frame_id>cliff_${end}_link</gz_frame_id>
+        <update_rate>20</update_rate>
+        <always_on>true</always_on>
+        <lidar>
+          <scan><horizontal><samples>5</samples><resolution>1</resolution>
+            <min_angle>-0.5</min_angle><max_angle>0.5</max_angle></horizontal></scan>
+          <range><min>0.05</min><max>1.5</max><resolution>0.005</resolution></range>
+          <noise><type>gaussian</type><mean>0</mean><stddev>0.005</stddev></noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="ultrasonic_fan" params="end">
+    <xacro:extras_frame name="ring_${end}_link"/>
+    <gazebo reference="ring_${end}_link">
+      <sensor name="ring_${end}" type="gpu_lidar">
+        <topic>ring/${end}/scan</topic>
+        <gz_frame_id>ring_${end}_link</gz_frame_id>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <lidar>
+          <scan>
+            <horizontal><samples>35</samples><resolution>1</resolution>
+              <min_angle>-0.85</min_angle><max_angle>0.85</max_angle></horizontal>
+            <vertical><samples>3</samples><resolution>1</resolution>
+              <min_angle>-0.08</min_angle><max_angle>0.08</max_angle></vertical>
+          </scan>
+          <range><min>0.05</min><max>3.0</max><resolution>0.01</resolution></range>
+          <noise><type>gaussian</type><mean>0</mean><stddev>0.01</stddev></noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:if value="$(arg extras)">
+    <xacro:cliff_line end="front"/>
+    <xacro:cliff_line end="rear"/>
+    <xacro:ultrasonic_fan end="front"/>
+    <xacro:ultrasonic_fan end="rear"/>
+  </xacro:if>
+
+  <!-- the lamps hang on a link of their own (a fixed joint kept as a joint, not merged into
+       base_link), so that Gazebo moves them with the chair. A spot light shines along its
+       direction, in the link's frame -->
+  <xacro:macro name="lamp" params="name xyz dir reach inner outer">
+    <light name="${name}" type="spot">
+      <pose>${xyz} 0 0 0</pose>
+      <direction>${dir}</direction>
+      <diffuse>1 0.97 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation><range>${reach}</range><constant>0.3</constant><linear>0.03</linear>
+        <quadratic>0.004</quadratic></attenuation>
+      <spot><inner_angle>${inner}</inner_angle><outer_angle>${outer}</outer_angle>
+        <falloff>1.0</falloff></spot>
+      <cast_shadows>false</cast_shadows>
+    </light>
+  </xacro:macro>
+
+  <xacro:if value="$(arg headlights)">
+    <link name="headlight_link">
+      <inertial>
+        <mass value="0.05"/>
+        <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+      </inertial>
+    </link>
+    <joint name="headlight_link_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="headlight_link"/>
+      <origin xyz="0.72 0 0.60" rpy="0 0 0"/>
+    </joint>
+    <gazebo reference="headlight_link_joint">
+      <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
+    <gazebo reference="headlight_link">
+      <xacro:lamp name="headlight_left" xyz="0.05 0.25 0" dir="1 0 -0.3" reach="25"
+                  inner="0.35" outer="0.75"/>
+      <xacro:lamp name="headlight_right" xyz="0.05 -0.25 0" dir="1 0 -0.3" reach="25"
+                  inner="0.35" outer="0.75"/>
+      <xacro:lamp name="backlight" xyz="-1.25 0 0.5" dir="-1 0 -0.6" reach="10"
+                  inner="0.5" outer="1.0"/>
+    </gazebo>
+  </xacro:if>
+</robot>
