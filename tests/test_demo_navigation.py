@@ -3,6 +3,7 @@ whose answer is known."""
 
 import math
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -237,6 +238,17 @@ def test_a_fix_with_an_accuracy_of_0_is_taken_as_good_to_a_metre():
     assert track.on_gps(fix_at(track, 0, 0, 10.0, 0.0))  # the same time: no division by 0
     assert track.on_gps(fix_at(track, 1, 0, 11.0, 0.0))  # a metre on, a second later
     assert len(track.refused) == 0 and track.x > 0.3
+
+
+def test_a_fix_that_is_not_a_number_is_not_taken():
+    """JSON allows NaN: a NaN accuracy or place made the position NaN for good (review of #498)."""
+    for bad in ({"accuracy_m": float("nan")}, {"lat": float("nan")}, {"t": float("inf")}):
+        track = Track()
+        assert track.on_gps(Fix(0.0, 31.5204, 74.3587, 4.0))
+        f = Fix(1.0, 31.52041, 74.3587, 4.0)
+        assert not track.on_gps(replace(f, **bad))
+        assert track.on_gps(Fix(2.0, 31.52042, 74.3587, 4.0))
+        assert math.isfinite(track.x) and math.isfinite(track.y) and math.isfinite(track.var)
 
 
 def test_a_track_put_right_by_gps_adds_no_distance_but_the_walk_on_does():

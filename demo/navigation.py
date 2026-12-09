@@ -254,6 +254,12 @@ class Track:
 
     def on_gps(self, fix: Fix) -> bool:
         """Take a fix into the position. Returns whether it was used."""
+        if not all(math.isfinite(v) for v in (fix.t, fix.lat, fix.lon)) or (
+            fix.accuracy_m is not None and math.isnan(fix.accuracy_m)
+        ):
+            # JSON allows NaN: a fix like that is no fix. Taken, it made the position and its
+            # variance NaN for the rest of the session (review of #498)
+            return False
         if fix.accuracy_m is not None and fix.accuracy_m < BEST_GPS_M:
             # no fix is exact: an accuracy of 0 (the Geolocation API allows it, mock locations
             # send it) made the variance 0, so the next fix at the same time divided 0 by 0 and
