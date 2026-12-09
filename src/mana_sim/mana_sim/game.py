@@ -99,9 +99,13 @@ def decision(request: tuple[bool, float, str, int] | None, tracks: int = 1) -> D
     if request is None:
         return Decision("WAIT", 0, "MANA is starting")
     stop, limit, reason, mode = request
-    pct = int(round(100 * max(0.0, min(1.0, limit))))
     if stop:
         return Decision("STOP", 0, reason or "stop")
+    # a speed limit that is not a number is not "clear": min(1.0, nan) is 1.0, which read as
+    # GO 100 % (#516). MANA has answered (not WAIT), but with no speed it allows: STOP
+    if not math.isfinite(limit):
+        return Decision("STOP", 0, reason or "speed limit not known")
+    pct = int(round(100 * max(0.0, min(1.0, limit))))
     if mode == tracks:
         return Decision("STOP", 0, reason or "tracks needed: no driving on wheels")
     if pct < 100:
@@ -126,9 +130,11 @@ def mode_allowed(
         return True, ""
     if request is None:  # the core not started, dead, or quiet for over a second
         return False, "MANA is not answering"
-    if abs(speed_mps) > 0.05:
+    # written so that a speed or pitch that is not a number (NaN: not known) is refused: with
+    # `abs(x) > limit` a NaN passed as a standstill on level ground (#516)
+    if not abs(speed_mps) <= 0.05:
         return False, "stop first"
-    if want in ("stand", "recline") and abs(pitch_rad) > math.radians(4):
+    if want in ("stand", "recline") and not abs(pitch_rad) <= math.radians(4):
         return False, "not on a slope"
     if want == "stair":
         reason = request[2].lower()
