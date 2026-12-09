@@ -22,8 +22,9 @@ with, for the SAHARA chair:
   the SAHARA node);
 - the object detector's reports pass while the chair goes forwards, when a 3D sensor bears them
   out (sahara_view.detector_passes);
-- behind in stair mode atop a flight, the backrest's 3D camera and levelled lidar to the core as
-  STAIR_REAR (sahara_flight.stair_rear_on, sahara_view.stair_rear_pick);
+- behind in stair mode on a flight, the backrest's levelled lidar, and atop it its 3D camera too,
+  to the core as STAIR_REAR (sahara_flight.stair_rear_on, stair_camera_on,
+  sahara_view.stair_rear_pick);
 - no turning on the tracks while the chassis is pitched (on a flight).
 
 Topics, beyond robot_gate_node's (remapped in launch/sahara_campus.launch.py):
@@ -51,7 +52,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.parameter import Parameter
 from rclpy.parameter_client import AsyncParameterClient
 from sensor_msgs.msg import Imu, JointState, LaserScan
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 
 from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
 from mana_sim import converters as conv
@@ -64,6 +65,7 @@ from mana_sim.robot_gate_node import RobotGate
 ARM_JOINT = "rear_arm_left_joint"
 STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was seen
 TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
+DOWN_FRESH_S = 1.0  # the front 3D camera's stairs down this recent: the flight is ahead
 
 
 class SaharaGate(RobotGate):
@@ -110,6 +112,7 @@ class SaharaGate(RobotGate):
             climb_per_m=p("tracks_climb_per_m", 0.7).value,
         )
         self.step = None  # (time, x, y in odometry) where a step up was read to begin
+        self.down_at = -math.inf  # when the front 3D camera last read stairs down or a drop ahead
         self.status = ""
         self.arm = 0.0  # 0 on the wheels, 1 with the tracks down
         self.reason = ""
@@ -130,6 +133,9 @@ class SaharaGate(RobotGate):
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
         self.flight_pub = pub(String, "flight", 10)
+        # the all-round view's nearest edge from the chair's middle, for the host's turn at a
+        # stairs-down edge (sahara.edge_clear_m)
+        self.edge_pub = pub(Float32, "sahara/edge_near", 10)
         self.asked_pub = pub(Twist, "asked", 10)
         self.ground_pub = pub(GroundReport, "ground", 10)  # the kept camera's (flight_witness)
         # behind in Stair mode (urdf/sahara_campus.urdf.xacro): [x, z] of the backrest's 3D camera
@@ -182,6 +188,8 @@ class SaharaGate(RobotGate):
             return
         if m.source != GroundReport.DEPTH_CAMERA:
             return
+        if not behind and m.ground in (GroundReport.STAIRS_DOWN, GroundReport.DROP):
+            self.down_at = now
         yaw = self.yaw + (math.pi if self.reversed else 0.0)
         cx = self.camera_x(self.facing())
         at = sv.step_ahead(m.ground, m.distance_m, m.step_height_m, cx)
@@ -226,9 +234,10 @@ class SaharaGate(RobotGate):
     # ---- behind in Stair mode, atop a flight
 
     def stair_rear_on(self) -> bool:
-        """The Stair-mode rear sensors count: backing up a flight (once on it) or on its top
-        landing, the arms all down. They look at the floor or the sky in any other posture."""
-        return fl.stair_rear_on(self.flight.phase, self.flight.on_flight, self.reversed, self.arm)
+        """The Stair-mode rear sensors count: backing up a flight (once the tracks are all on it)
+        or on its top landing, the arms all down. They look at the floor, the sky or, at the foot,
+        into the steps in any other posture."""
+        return fl.stair_rear_on(self.flight.phase, self.flight.on_steps, self.reversed, self.arm)
 
     def stair_rear_report(self, name: str, m: ObstacleReport) -> None:
         """A Stair-mode rear sensor's obstacle, to the core as one behind from their own source
@@ -272,7 +281,11 @@ class SaharaGate(RobotGate):
         self.stair_rear_report("lidar", r)
 
     def on_stair_camera(self, m: ObstacleReport) -> None:
-        if not self.stair_rear_on() or not math.isfinite(m.distance_m):
+        f, stair = self.flight, self.status.upper().startswith("STAIR")
+        pitched = f.pitched(self.pitch, stair)
+        if not fl.stair_camera_on(f.phase, f.on_steps, self.reversed, self.arm, pitched):
+            return
+        if not math.isfinite(m.distance_m):
             return
         self.get_logger().info(
             f"stair rear camera: {m.label or 'obstacle'} {m.distance_m:.2f} m at "
@@ -370,6 +383,7 @@ class SaharaGate(RobotGate):
         xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now, rev))
         self.solid = (now, xy, rev)
         self.drops = (now, sv.drops(pts, sv.contact(self.arm, rev)), rev)
+        self.edge_pub.publish(Float32(data=sv.nearest_m(self.drops[1])))
         found = sr.report(xy, fp, st)
         pose = self.pose_at(now)
         motion = sv.walker_check(self.asked)  # in the travel frame
@@ -443,6 +457,7 @@ class SaharaGate(RobotGate):
                 held=self.held,
                 sent=self.sent[0],
                 room=self.room(now),
+                down_ahead=0.0 <= now - self.down_at <= DOWN_FRESH_S,
             )
         )
         self.reversed = plan.reversed
