@@ -9,8 +9,9 @@ from geometry_msgs.msg import Twist, Vector3
 from mana_core.core_node import CoreNode
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.parameter import Parameter
+from std_msgs.msg import Empty
 
-from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
+from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport, UserCommand
 
 
 @pytest.fixture
@@ -160,3 +161,45 @@ def test_a_warning_when_nothing_has_said_which_way(ros, asked):
 def test_climb_reverse_needs_the_sensors_behind(ros):
     with pytest.raises(ValueError, match="rear_sensors"):
         CoreNode(parameter_overrides=[Parameter("climb_reverse", value=True)])
+
+
+def test_a_reset_is_only_taken_where_allowed(ros):
+    """mana/reset (a simulation's new start) is not even listened to by default: a device never
+    starts afresh like this."""
+    topics = lambda b: [s.topic_name for s in b.node.subscriptions]  # noqa: E731
+    bench = Bench(rear_sensors=True)
+    assert "/mana/reset" not in topics(bench)
+    bench.node.destroy_node()
+    bench = Bench(rear_sensors=True, allow_reset=True)
+    assert "/mana/reset" in topics(bench)
+    bench.node.destroy_node()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_a_reset_leaves_nothing_of_the_last_start(ros, reset):
+    """Gazebo, 9 Dec (g7): after the stairs down, a new start on level floor was held with "Drop
+    ahead, stopping" for good: the game reset the gate, not the core. Here the yes at stairs
+    down, the edge and the tracks are kept without a reset; after one, level ground on wheels."""
+    bench = Bench(rear_sensors=True, allow_reset=True)
+    for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA):
+        bench.ground(GroundReport.STAIRS_DOWN, 0.8, source=source)
+    bench.node.tick()
+    bench.node.on_command(UserCommand(command=UserCommand.YES, source=UserCommand.TOUCH, trust=1.0))
+    bench.ground(GroundReport.DROP, 0.3)
+    bench.node.tick()
+    assert (
+        bench.node.core.down_ok and bench.requests[-1].reason == "Going down the stairs on tracks"
+    )
+    old = bench.node.core
+    if reset:
+        bench.node.on_reset(Empty())
+    bench.ground()
+    bench.ground(behind=True)
+    bench.node.tick()
+    last = bench.requests[-1]
+    if reset:
+        assert bench.node.core is not old and not bench.node.core.down_ok
+        assert last.reason == "Level ground" and not last.stop, last
+    else:
+        assert bench.node.core.down_ok and last.reason != "Level ground", last
+    bench.node.destroy_node()

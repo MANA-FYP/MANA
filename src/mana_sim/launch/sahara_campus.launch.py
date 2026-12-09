@@ -170,6 +170,7 @@ def setup(context):
         + ("detector_weights", "glass_weights", "mounts", "report_log")
         + ("chair_cmd", "chair_mode", "extras", "headlights", "light", "stairs_roi_m")
         + ("depth", "depth_model", "depth_weights", "depth_device", "depth_scale", "depth_path")
+        + ("allow_reset",)
     }
     if a["depth"] not in ("camera", "mono"):
         raise RuntimeError(f"depth:={a['depth']} is neither camera nor mono")
@@ -291,6 +292,7 @@ def setup(context):
             extras,
             front,
             float(a["stairs_roi_m"]),
+            a["allow_reset"] == "true",
         )
         if mono:
             out += mono_depth(a, config)
@@ -392,6 +394,7 @@ def mana_nodes(
     extras: bool = False,
     front: dict | None = None,
     stairs_roi_m: float = 5.0,
+    allow_reset: bool = False,
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -567,7 +570,7 @@ def mana_nodes(
     # and the cliff sensors with extras: the core waits for each to have reported once, so that
     # the cliff and the 3D camera, up first, do not set full speed before the camera is up
     count = (2 if weights else 1) + (1 if extras else 0)
-    sensors = {"ground_sensors": count, "report_log": report_log}
+    sensors = {"ground_sensors": count, "report_log": report_log, "allow_reset": allow_reset}
     core_node = Node(
         package="mana_core",
         executable="core_node",
@@ -619,6 +622,8 @@ def generate_launch_description():
         "depth_device": "",
         "depth_scale": "",
         "depth_path": "",
+        # true: the core starts afresh on /mana/reset (the game's new start; never a device)
+        "allow_reset": "false",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]

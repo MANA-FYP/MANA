@@ -51,7 +51,7 @@ from nav_msgs.msg import Path as NavPath
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import String
+from std_msgs.msg import Empty, String
 
 from mana_msgs.msg import DriveRequest, UserCommand, UserMessage
 from mana_sim import campus_world as cw
@@ -304,6 +304,7 @@ class Game(Node):
         self.mode_pub = self.create_publisher(String, "chair_mode", 10)
         self.goto_pub = self.create_publisher(String, "go_to", 10)
         self.reset_pub = self.create_publisher(String, "reset_flight", 1)
+        self.core_reset_pub = self.create_publisher(Empty, "/mana/reset", 1)
         self.user_pub = self.create_publisher(UserCommand, "user_command", 10)
         self.create_subscription(Twist, "gate_out", self.on_gate, 10)
         self.create_subscription(String, "mana_mode", self.on_mana_mode, 10)
@@ -695,6 +696,9 @@ class Game(Node):
             ):
                 time.sleep(0.1)
             time.sleep(0.5)
+            # MANA's core afresh (core_node allow_reset), once the chair is there: an edge from
+            # the last start held "Drop ahead, stopping" on level floor (Gazebo, 9 Dec, g7)
+            self.core_reset_pub.publish(Empty())
             self.goto_pub.publish(String(data=f"here {lvl} {x:.3f} {y:.3f} {yaw:.4f}"))
         return ok
 
