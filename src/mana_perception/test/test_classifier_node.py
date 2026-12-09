@@ -96,3 +96,67 @@ def test_in_the_dark_the_report_is_trusted_less_as_for_the_detector(ros):
 def test_an_unsupported_encoding_sends_nothing(ros):
     reports, fake = run("stairs", 0.9, encoding="mono8", seconds=1.0)
     assert reports == [] and fake.frames == []
+
+
+# ---- backend lines: a stair-lines model that reads the 3D camera's depth as well
+
+
+class DepthModel(FixedModel):
+    """Remembers the depth it was given with each frame."""
+
+    def __init__(self, label, probability):
+        super().__init__(label, probability)
+        self.depths = []
+
+    def classify(self, rgb, *depth):
+        self.depths.append(depth[0] if depth else "none given")
+        return super().classify(rgb)
+
+
+def run_lines(backend, seconds=10.0):
+    from rclpy.parameter import Parameter
+
+    fake = DepthModel("stairs", 0.9)
+    prm = [
+        Parameter("backend", value=backend),
+        Parameter("camera_height_m", value=1.25),
+        Parameter("camera_pitch_rad", value=0.3),
+        Parameter("depth_height_m", value=1.20),
+        Parameter("depth_pitch_rad", value=0.6),
+    ]
+    node = ClassifierNode(model=fake, parameter_overrides=prm)
+    probe = rclpy.create_node("probe")
+    reports = []
+    probe.create_subscription(GroundReport, "ground", reports.append, 10)
+    image_pub = probe.create_publisher(Image, "camera/image", 10)
+    depth_pub = probe.create_publisher(Image, "depth/image", 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    executor.add_node(probe)
+    image = Image(height=ROWS, width=COLS, encoding="rgb8", is_bigendian=0, step=COLS * 3)
+    image.data = np.full((ROWS, COLS, 3), 200, np.uint8).tobytes()
+    depth = Image(height=120, width=160, encoding="32FC1", is_bigendian=0, step=160 * 4)
+    depth.data = np.full((120, 160), 2.0, np.float32).tobytes()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not any(isinstance(d, np.ndarray) for d in fake.depths):
+        depth_pub.publish(depth)
+        executor.spin_once(timeout_sec=0.02)
+        image_pub.publish(image)
+        executor.spin_once(timeout_sec=0.05)
+    for n in (node, probe):
+        n.destroy_node()
+    return reports, fake
+
+
+def test_backend_lines_gives_the_model_the_3d_cameras_depth_in_this_cameras_view(ros):
+    _, fake = run_lines("lines")
+    seen = [d for d in fake.depths if isinstance(d, np.ndarray)]
+    assert seen, "the model never got the depth"
+    assert seen[0].shape == (ROWS // 2, COLS // 2)  # the colour frame's view, at half its size
+    # pitched 0.3 rad more down, the 3D camera covers the lower part of this camera's view only
+    assert (seen[0][-1] > 0).mean() > 0.9 and (seen[0][0] == 0).all()
+
+
+def test_the_default_backend_reads_no_depth(ros):
+    _, fake = run_lines("seg", seconds=2.0)
+    assert fake.frames and set(fake.depths) == {"none given"}  # classify(rgb) alone, as before

@@ -18,6 +18,8 @@ Arguments:
   headless    true (default): Gazebo's server only, rendering for the sensors
   traffic     campus5: the moving cars and the cyclist (mana_sim.campus_traffic)
   stairs_roi_m  the RGB stairs classifiers' ground reach (default 5; 0: the whole picture)
+  stairs_backend  seg (default): stairs_weights is a stairs segmentation model; lines: a stair-lines
+              model (tools/train_stair_lines.py), which also reads the 3D camera beside each camera
   stairs_weights  stairs segmentation weights for the RGB cameras' ground classifier
               (mana_perception classifier_node, needs torch): the camera's half of the core's
               two-sensor rule for stairs. Without them the core has the 3D camera alone, stops
@@ -169,6 +171,7 @@ def setup(context):
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
         + ("detector_weights", "glass_weights", "mounts", "report_log")
         + ("chair_cmd", "chair_mode", "extras", "headlights", "light", "stairs_roi_m")
+        + ("stairs_backend",)
         + ("depth", "depth_model", "depth_weights", "depth_device", "depth_scale", "depth_path")
     }
     if a["depth"] not in ("camera", "mono"):
@@ -291,6 +294,7 @@ def setup(context):
             extras,
             front,
             float(a["stairs_roi_m"]),
+            stairs_backend=a["stairs_backend"],
         )
         if mono:
             out += mono_depth(a, config)
@@ -392,6 +396,7 @@ def mana_nodes(
     extras: bool = False,
     front: dict | None = None,
     stairs_roi_m: float = 5.0,
+    stairs_backend: str = "seg",
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -419,19 +424,33 @@ def mana_nodes(
                     "camera_pitch_rad": config["sensors"][frame]["pitch"],
                     "camera_hfov_rad": 1.2,  # sahara_sensors.urdf.xacro's cameras
                     "ground_max_m": stairs_roi_m,
+                    # lines: a stair-lines model that reads the 3D camera beside this camera too
+                    "backend": stairs_backend,
+                    "depth_height_m": config["sensors"][depth_frame]["xyz"][2],
+                    "depth_pitch_rad": config["sensors"][depth_frame]["pitch"],
+                    "depth_hfov_rad": 1.2,
                     **sim,
                 }
             ],
             additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "2"},
-            remappings=[("camera/image", image), ("ground", ground)],
+            remappings=[("camera/image", image), ("ground", ground), ("depth/image", depth)],
         )
-        for name, image, ground, frame in (
-            ("mana_ground_classifier", "/camera/image", "/ground", "camera_link"),
+        for name, image, ground, frame, depth, depth_frame in (
+            (
+                "mana_ground_classifier",
+                "/camera/image",
+                "/ground",
+                "camera_link",
+                "/depth/image",
+                "depth_link",
+            ),
             (
                 "mana_ground_classifier_rear",
                 "/rear/camera/image",
                 "/rear/ground",
                 "rear_camera_link",
+                "/rear/depth/image",
+                "rear_depth_link",
             ),
         )
         if weights
@@ -608,6 +627,7 @@ def generate_launch_description():
         # reading as stairs, but a flight going up lies above that ground (Gazebo, 9 Dec: the
         # campus stairwell's flight read "level", so MANA never took it)
         "stairs_roi_m": "5.0",
+        "stairs_backend": "seg",  # lines: stairs_weights is a stair-lines model (with depth)
         "chair_cmd": "",
         "chair_mode": "",
         "extras": "true",
