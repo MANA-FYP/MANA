@@ -24,7 +24,7 @@ cannot do what is asked.
 import math
 
 import yaml
-from mana_core.decision import ASK_DOWN, Mode
+from mana_core.decision import ASK_DOWN, Ground, Mode
 from mana_core.two_way import said_behind
 
 from mana_sim.host import WATCHDOG_S, Host
@@ -41,6 +41,11 @@ EDGE_AWAY_M = 0.3
 # is 0.55 m from it and a skid-steered turn drifted 0.4 m (Gazebo, stairs.sdf, 5 Dec), with 0.25 m
 # to spare; the body's front corners (0.88 m) stay clear of it too
 TURN_CLEAR_M = 1.2
+# after the yes, on the wheels, the chair goes on to where its tracks come down (the gate's
+# approach) no faster than APPROACH_MPS and only with the edge read APPROACH_STOP_M or more from its
+# middle: the front wheels 0.49 m short of it
+APPROACH_MPS = 0.1
+APPROACH_STOP_M = 0.9
 EDGE_KEEP_S = 30.0  # an edge read this long ago still counts where it was read (odometry)
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
@@ -55,6 +60,9 @@ UP_REASONS = tuple(
 DOWN_REASON = "Going down the stairs on tracks"  # the core's TRACKS after the user's yes
 DOWN_REASONS = (ASK_DOWN, said_behind(ASK_DOWN), DOWN_REASON)  # all about stairs down
 RAMP_RAD = 0.29  # steeper than this the chair is on a flight, not a ramp (depth.Settings.ramp_max)
+# no flight rises more than this between landings (IBC 1011.8: 12 ft, 3.66 m): a drop deeper
+# than that under the front camera is not the flight it is going down (descent_drop)
+FLIGHT_RISE_MAX_M = 3.7
 # a landing reads this far off past_m * tan(slope): slope, odometry, frame noise
 LANDING_TOL_M = 0.1
 LANDING_SEEN_M = 1.0  # a landing under the camera is ground running on at least this far behind it
@@ -242,6 +250,39 @@ def edge_m(edges: list[tuple[float, float, float]], xy: tuple[float, float], now
     return min(near) if near else math.nan
 
 
+def descent_drop(
+    ground: int, distance_m: float, depth_m: float, share: float, going_down: bool
+) -> bool:
+    """Whether a front 3D camera's ground report is the flight the chair is going down front
+    first, read as a drop: all in Stair mode (share), going down (going_down: after MANA's stairs
+    down, nose down on a flight), a drop right under the camera (distance exactly 0: its blind
+    zone), of no depth measured or no deeper than one flight can be (FLIGHT_RISE_MAX_M). Leaning
+    back 14 degrees on a 33 degree flight the camera looks over the nosings at the landing below:
+    a drop there of no depth measured, or of the flight's height (1.57 m on campus5's flight B),
+    held the chair on the flight for good; at the foot, still tilted 0.22 rad, another held it
+    with its front on the landing (Gazebo, 9 Dec). The SAHARA node sends it as unknown (UNKNOWN,
+    trust 0), as the rear reader does the landing under it at the top of a climb (#401): a drop
+    read further off stays one, and so does every drop after it on that flight (the node's
+    drop_came), and a drop deeper than a flight stops the chair (review of #417)."""
+    return (
+        ground == Ground.DROP
+        and distance_m == 0.0
+        and not abs(depth_m) > FLIGHT_RISE_MAX_M
+        and share >= 1.0 - ARMS_AT_END
+        and going_down
+    )
+
+
+def going_down(was: bool, share: float, slope: float, down: bool) -> bool:
+    """Going down a flight front first on the tracks (descent_drop): MANA has asked about or is
+    taking stairs down (SaharaHost.down), all in Stair mode, from a nose-down slope steeper than
+    RAMP_RAD until the slope is under LEVEL_RAD (level, or nose up) or out of Stair mode. A slope
+    not known (NaN: the IMU quiet) ends it (review of #417)."""
+    if not down or share < 1.0 - ARMS_AT_END or not slope >= LEVEL_RAD:
+        return False
+    return was or slope > RAMP_RAD
+
+
 def edge_clear_m(camera_m: float, view_m: float) -> float:
     """How far the stairs-down edge is from the chair's middle, for the turn at it: the nearer of
     the front 3D camera's reading (edge_m) and the all-round view's nearest edge point (the
@@ -376,10 +417,11 @@ class SaharaHost(Host):
       with no stop again.
     - On the tracks it turns only on level ground: never on a flight, after a stop either, nor
       while the slope is not known.
-    - At the stairs-down edge after the question, on its wheels, it does not go on, and it turns
-      on the spot only with the edge TURN_CLEAR_M or more from its middle (edge_clear_m: the
-      3D camera's reading and the all-round view's nearest edge point): a
-      skid-steered SAHARA sweeps its corners over an edge it is near (#394 review). The question
+    - At the stairs-down edge after the question, on its wheels, it does not go on (after the
+      yes only to where the tracks come down: APPROACH_MPS, the edge APPROACH_STOP_M or more from
+      its middle), and it turns on the spot only with the edge TURN_CLEAR_M or more from its
+      middle (edge_clear_m: the 3D camera's reading and the all-round view's nearest edge point):
+      a skid-steered SAHARA sweeps its corners over an edge it is near (#394 review). The question
       comes as soon as the 3D camera has the flight in the path, which a turn on a landing may
       bring into view 2 m off (Gazebo, campus5, 9 Dec): held there, the chair could not line up
       with the flight, and stood.
@@ -461,8 +503,12 @@ class SaharaHost(Host):
         self.last = now
         if self.down and on != Mode.TRACKS:
             self.edge, self.backed = True, 0.0
-            # at the edge on wheels: no turn near it either, its corners sweep over it
-            return 0.0, turn if edge_m >= TURN_CLEAR_M else 0.0
+            # at the edge on wheels: no turn near it either, its corners sweep over it; after the
+            # yes, on slowly to where the tracks come down, never nearer than APPROACH_STOP_M
+            go = 0.0
+            if reason == DOWN_REASON and not stop and not behind and edge_m >= APPROACH_STOP_M:
+                go = min(max(forward, 0.0), APPROACH_MPS)
+            return go, turn if edge_m >= TURN_CLEAR_M else 0.0
         if on == Mode.TRACKS and abs(slope) < LEVEL_RAD and math.isfinite(speed):
             self.level_m += abs(speed) * dt
         else:

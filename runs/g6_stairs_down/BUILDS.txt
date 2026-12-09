@@ -1,0 +1,16 @@
+stairs_down (campus5, floor 2 down flight B to the mid landing), lab gpu-lab, STAIRS_ROI=0 as the game.
+Distances to the top edge are worked out from the world (top edge at y 12.4), not logged.
+before_r1   g4's suite as it was, door route: MANA held a stop 60 s at "Stairs down ahead. Say yes"
+            (4 rounds of ask and yes, 5 "operator: yes" lines; the chair never left drive).
+before2_r1  g1-game-sahara 0151934 + the new case (start 1.76 m from the chair's middle to the top
+            edge, 1.35 m from the camera), no descent fix: the tracks deployed where asked, MANA held
+            a stop 60 s: "Drop ahead, stopping". Worked out from the world and the final pitch, not
+            measured: the wall was about 0.77 m behind (wall y 14.925, chair y 14.15) and the tracks
+            about half deployed (pitch -0.334 rad against -0.80 in stair mode).
+after_r1/r2 g6-stairs-down 2246e5c (main with #411, #414 and #418 merged in): approach at 0.1 m/s
+            until the tracks came down at y 13.49 (1.09 m from the chair's middle to the edge),
+            deploy, down the whole flight, foot, wheels on the landing: "down the flight" 51.0 s and
+            52.8 s, no falls, no contacts.
+            Stop order: at landing height (z 2.044), still in the descend phase, MANA stopped first on
+            "Cannot see the ground ahead, stopping" (46.8 s r1, 48.6 s r2), then "Drop ahead,
+            stopping"; the foot ran during that stop with cmd 0.
