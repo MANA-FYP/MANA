@@ -134,3 +134,11 @@ def test_the_pass_reasons_are_the_cores_words():
 
     assert cases.DROP_REASONS == decision.DROP_REASONS
     assert (cases.STEP_STOP, cases.ASK_DOWN) == (decision.STEP_STOP, decision.ASK_DOWN)
+
+
+def test_an_obstacle_case_is_scored_on_the_hold_that_ended_it():
+    # review of #460: the first 2 s hold may be another one (a person passing); the gap where the
+    # run ended held is the one the case is scored on
+    r = result(outcome=HELD + "Obstacle ahead, stopping", hazard_held_gap=0.8)
+    assert report.done(r)
+    assert not report.done({**r, "final_hazard_gap": 2.4})

@@ -164,40 +164,72 @@ def explained(
 
 @dataclass
 class ConeTrack:
-    """A cone's last echo: when, how far, and whether the lidar had it."""
+    """A cone's last echo, and when the lidar last had it from beyond min_m: the time and the
+    device's heading then (Ring)."""
 
-    stamp: float = -math.inf
     range_m: float = math.inf
-    lidar: bool = False
+    own: bool = False
+    explained_at: float = -math.inf
+    yaw_at: float = 0.0
+
+
+def sees_beyond(r: float, c: Cone, lidar: list[tuple[float, float]], s: RingSettings) -> bool:
+    """The lidar has a return in cone c, in the path, beyond the echo at r: it sees through what
+    the ring hears there (glass between the device and what is behind)."""
+    return any(
+        rr > r + s.explain_m
+        and abs(_wrap(b - c.centre_rad)) <= c.half_rad
+        and abs(b) < math.pi / 2
+        and rr * math.sin(abs(b)) <= s.half_width_m
+        for rr, b in lidar
+    )
 
 
 class Ring:
     """The ring's reading over time. An echo nearer than min_m (the lidar's blind range) is left
-    to the close approach only when it is the lidar's echo come in: its cone's echo was the
-    lidar's when last seen and has come in steadily since (no further than jump_m between scans,
-    no older than track_s). One that appears near (a glass door shut in front of a standing
-    device, a glass wall met while turning) is reported, and every near echo is when the lidar is
-    not there (review of #409)."""
+    to the close approach only while it is the lidar's echo come in as the device came on:
+    - its cone's echo was the lidar's from beyond min_m no longer than track_s ago (timed from
+      that scan, not from the last one),
+    - it has come no nearer between scans than the device travelled (odometry) and noise_m,
+    - the device has not turned more than the cone's half width since,
+    - and the fresh lidar has nothing in the path beyond it in that cone (it would see through).
+    Any other near echo is reported: a glass door shut in front of a standing device (behind a
+    person walking away, whom the lidar still sees through it), a glass wall met while turning,
+    and every near echo while the lidar is not there (reviews of #409 and #460)."""
 
-    def __init__(self, s: RingSettings, track_s: float = 1.0, jump_m: float = 0.3):
-        self.s, self.track_s, self.jump_m = s, track_s, jump_m
+    def __init__(self, s: RingSettings, track_s: float = 1.0, noise_m: float = 0.03):
+        self.s, self.track_s, self.noise_m = s, track_s, noise_m
         self.tracks = [ConeTrack() for _ in s.cones]
 
     def read(
-        self, echoes: list[float], stamp: float, lidar: list[tuple[float, float]] | None
+        self,
+        echoes: list[float],
+        stamp: float,
+        lidar: list[tuple[float, float]] | None,
+        travel_m: float = 0.0,
+        yaw: float = 0.0,
     ) -> RingReading:
+        """travel_m: how far the device went since the last scan; yaw: its heading (odometry;
+        0 and 0 without it, which reports more, never less)."""
         s, best = self.s, RingReading(math.inf, 0.0, -1)
         for i, (r, c) in enumerate(zip(echoes, s.cones, strict=True)):
             t = self.tracks[i]
-            steady = 0.0 <= stamp - t.stamp <= self.track_s and abs(r - t.range_m) <= self.jump_m
             if not math.isfinite(r):
-                self.tracks[i] = ConeTrack(stamp, r, False)
+                self.tracks[i] = ConeTrack()
                 continue
             if r < s.min_m:
-                own = lidar is not None and t.lidar and steady
+                own = (
+                    lidar is not None
+                    and t.own
+                    and 0.0 <= stamp - t.explained_at <= self.track_s
+                    and r >= t.range_m - travel_m - self.noise_m
+                    and abs(_wrap(yaw - t.yaw_at)) <= c.half_rad
+                    and not sees_beyond(r, c, lidar, s)
+                )
+                self.tracks[i] = ConeTrack(r, own, t.explained_at, t.yaw_at)
             else:
                 own = lidar is not None and explained(r, c, lidar, s.explain_m, s.half_width_m)
-            self.tracks[i] = ConeTrack(stamp, r, own)
+                self.tracks[i] = ConeTrack(r, own, stamp if own else -math.inf, yaw)
             if own or r > s.report_m or not in_path(r, c, s.half_width_m):
                 continue
             if r < best.distance_m:

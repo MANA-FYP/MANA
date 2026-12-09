@@ -650,6 +650,8 @@ class Run(Node):
             "hazard": self.hazard,
             "hazard_min_gap": r2(self.hazard_min),
             "hazard_held_gap": self.held_gap,
+            # where the hold that ended the run (if one did) left it: what report.done scores
+            "final_hazard_gap": r2(self.hazard_cur),
             "held_reason": self.held_reason,
             "held_moved_m": self.held_moved,
             "moved_m": round(math.dist(self.start_xy, (x, y)), 2) if self.start_xy else 0.0,

@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<sdf version="1.9"><world name="probe">
+  <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors"><render_engine>ogre2</render_engine></plugin>
+  <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+  <light type="directional" name="sun"><direction>-0.5 0.1 -0.9</direction></light>
+  <model name="rig"><static>true</static><pose>0 0 1 0 0 0</pose><link name="l">
+    <sensor name="dmask" type="depth_camera"><topic>/p/dmask</topic><update_rate>5</update_rate><always_on>1</always_on>
+      <camera><horizontal_fov>0.6</horizontal_fov><image><width>16</width><height>12</height><format>R_FLOAT32</format></image>
+      <clip><near>0.1</near><far>10</far></clip><visibility_mask>4294967293</visibility_mask></camera></sensor>
+    <sensor name="dplain" type="depth_camera"><topic>/p/dplain</topic><update_rate>5</update_rate><always_on>1</always_on>
+      <camera><horizontal_fov>0.6</horizontal_fov><image><width>16</width><height>12</height><format>R_FLOAT32</format></image>
+      <clip><near>0.1</near><far>10</far></clip></camera></sensor>
+    <sensor name="rgbd" type="rgbd_camera"><topic>/p/rgbd</topic><update_rate>5</update_rate><always_on>1</always_on>
+      <camera><horizontal_fov>0.6</horizontal_fov><image><width>16</width><height>12</height></image>
+      <clip><near>0.1</near><far>10</far></clip><visibility_mask>4294967293</visibility_mask></camera></sensor>
+    <sensor name="lmask" type="gpu_lidar"><topic>/p/lmask</topic><update_rate>5</update_rate><always_on>1</always_on>
+      <lidar><scan><horizontal><samples>3</samples><resolution>1</resolution><min_angle>-0.05</min_angle><max_angle>0.05</max_angle></horizontal></scan>
+      <range><min>0.1</min><max>10</max></range><visibility_mask>4294967293</visibility_mask></lidar></sensor>
+  </link></model>
+  <model name="glass"><static>true</static><pose>2 0 1 0 0 0</pose><link name="l">
+    <visual name="v"><geometry><box><size>0.02 2 2</size></box></geometry>
+      <material><ambient>0.6 0.75 0.8 1</ambient><diffuse>0.6 0.75 0.8 1</diffuse></material>
+      <transparency>0.65</transparency><visibility_flags>2</visibility_flags></visual></link></model>
+  <model name="wall"><static>true</static><pose>5 0 1 0 0 0</pose><link name="l">
+    <visual name="v"><geometry><box><size>0.2 4 3</size></box></geometry></visual></link></model>
+</world></sdf>

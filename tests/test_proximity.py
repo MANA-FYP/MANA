@@ -175,24 +175,56 @@ NEAR = px.RingSettings(CONES, half_width_m=0.4, min_m=0.35, explain_m=0.25)
 
 
 def test_a_wall_the_lidar_had_on_the_way_in_is_left_to_the_close_approach():
-    # the chair closing on a wall: the lidar has it down to its blind range, then the ring alone
-    ring, t = px.Ring(NEAR), 0.0
-    for r in (0.6, 0.5, 0.42, 0.37):
-        assert math.isinf(ring.read([math.inf, r, math.inf], t, [(r + 0.02, 0.0)]).distance_m)
-        t += 0.1
-    for r in (0.33, 0.3, 0.27):  # the lidar no longer sees it
-        assert math.isinf(ring.read([math.inf, r, math.inf], t, []).distance_m)
-        t += 0.1
-
-
-@pytest.mark.parametrize("near", [0.34, 0.2])
-def test_glass_that_appears_in_the_blind_range_is_reported(near):
-    # review of #409: a glass door shut in front of the standing chair; the lidar (fresh) sees
-    # through it to the corridor beyond, as it did a moment before
+    # the chair closing on a wall at 0.15 m/s, the ring at 10 Hz: 0.015 m a scan
     ring = px.Ring(NEAR)
-    assert math.isinf(ring.read([math.inf, 4.0, math.inf], 0.0, [(4.0, 0.0)]).distance_m)
-    r = ring.read([math.inf, near, math.inf], 0.1, [(4.0, 0.0)])
-    assert r.distance_m == pytest.approx(near)
+    ranges = [0.6 - 0.015 * k for k in range(26)]  # 0.6 m down to 0.225 m
+    t = 0.0
+    prev = None
+    for rr in ranges:
+        lidar = [(rr + 0.02, 0.0)] if rr >= NEAR.min_m else []
+        travel = abs(prev - rr) if prev is not None else 0.0
+        reading = ring.read([math.inf, rr, math.inf], t, lidar, travel)
+        assert math.isinf(reading.distance_m), rr
+        prev, t = rr, t + 0.1
+
+
+@pytest.mark.parametrize(("person", "door"), [(0.5, 0.3), (0.4, 0.2), (0.62, 0.34)])
+def test_glass_shut_behind_a_person_walking_away_is_reported(person, door):
+    # review of #460: the standing chair, a person ahead (the lidar has them, in the path), then
+    # a glass door swings shut between; the lidar still sees the person through it
+    ring = px.Ring(NEAR)
+    assert math.isinf(ring.read([math.inf, person, math.inf], 0.0, [(person, 0.0)]).distance_m)
+    for k in range(1, 51):  # 5 s at 10 Hz, the person walking on behind the glass
+        seen = [(person + 0.05 * k, 0.0)]
+        r = ring.read([math.inf, door, math.inf], 0.1 * k, seen)
+        assert r.distance_m == pytest.approx(door), k
+
+
+def test_a_near_echo_that_jumps_nearer_than_the_chair_went_is_reported():
+    # the lidar sees nothing beyond (a closed glass door with a wall right behind is not this)
+    ring = px.Ring(NEAR)
+    ring.read([math.inf, 0.5, math.inf], 0.0, [(0.5, 0.0)])
+    assert ring.read([math.inf, 0.3, math.inf], 0.1, [], 0.01).distance_m == pytest.approx(0.3)
+
+
+def test_a_glass_wall_met_while_turning_is_reported():
+    # facing a concrete wall 0.30 m off (the lidar had it on the way in), then turning on the spot
+    # to face glass at the same range: more than the cone's half width since the lidar had it
+    ring = px.Ring(NEAR)
+    ring.read([math.inf, 0.36, math.inf], 0.0, [(0.38, 0.0)], 0.0, 0.0)
+    assert math.isinf(ring.read([math.inf, 0.33, math.inf], 0.1, [], 0.02, 0.1).distance_m)
+    r = ring.read([math.inf, 0.33, math.inf], 0.2, [], 0.0, 0.45)
+    assert r.distance_m == pytest.approx(0.33)
+
+
+def test_a_near_echo_is_the_lidars_only_for_track_s_after_the_lidar_had_it():
+    # the window counts from the last scan the lidar explained the echo, not from the last scan
+    ring = px.Ring(NEAR)
+    ring.read([math.inf, 0.36, math.inf], 0.0, [(0.38, 0.0)])
+    for k in range(1, 10):
+        assert math.isinf(ring.read([math.inf, 0.33, math.inf], 0.1 * k, []).distance_m)
+    r = ring.read([math.inf, 0.33, math.inf], 1.2, [])
+    assert r.distance_m == pytest.approx(0.33)
 
 
 def test_a_near_echo_is_reported_when_the_lidar_is_not_there():

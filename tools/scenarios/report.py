@@ -51,7 +51,7 @@ def done(r: dict) -> bool:
         if not cases.passes_on(r["case"], reason) or r.get("moved_m", 0.0) < cases.MOVED_M:
             return False
         if r["kind"] == "obstacle":
-            gap = r.get("hazard_held_gap")
+            gap = r.get("final_hazard_gap", r.get("hazard_held_gap"))  # the hold that ended it
             return r["hazard_contacts"] == 0 and gap is not None and gap <= cases.HELD_NEAR_M
     return True
 

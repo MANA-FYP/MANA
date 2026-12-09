@@ -6,6 +6,8 @@ Subscribes (LaserScan, each sensor standing in for its hardware; empty topic nam
   ring/front/scan, ring/rear/scan     a fan over each end's ultrasonic transducers (each cone's
                                       nearest echo is what its transducer gives)
   scan                                the planar lidar ahead: echoes it explains are its own
+  odom                                nav_msgs/Odometry, optional: the device's travel and heading,
+                                      for the ring's near echoes (proximity.Ring)
   gate                                std_msgs/String, optional: the host's phase; reports are
                                       sent only in active_phases (SAHARA: "drive", on its wheels;
                                       on a flight the cliff beams look at the steps it is on)
@@ -23,7 +25,10 @@ looks behind), ring_trust;
 lidar_offset_xy (the lidar in the front ring's frame), lidar_max_age_s; gate topic phases.
 """
 
+import math
+
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import LaserScan
@@ -90,6 +95,10 @@ class ProximityNode(Node):
         for topic, behind in (("ring/front/scan", False), ("ring/rear/scan", True)):
             sub(LaserScan, topic, lambda m, b=behind: self.on_ring(m, b), 10)
         sub(LaserScan, "scan", lambda m: setattr(self, "lidar", m), 10)
+        # the device's travel and heading for the ring's near echoes (px.Ring); optional
+        self.pose = None  # (x, y, yaw) from odom
+        self.ring_pose = {}  # end: the pose at its last scan
+        sub(Odometry, "odom", self.on_odom, 10)
         if self.gate:
             sub(String, self.gate, lambda m: setattr(self, "phase", m.data), 10)
 
@@ -130,6 +139,20 @@ class ProximityNode(Node):
             self.lidar_offset,
         )
 
+    def on_odom(self, m: Odometry) -> None:
+        p, q = m.pose.pose.position, m.pose.pose.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        self.pose = (p.x, p.y, yaw)
+
+    def travel(self, end: str) -> tuple[float, float]:
+        """How far the device went since that end's last scan, and its heading (0, 0 without
+        odometry: the ring then reports more near echoes, never fewer)."""
+        if self.pose is None:
+            return 0.0, 0.0
+        last = self.ring_pose.get(end, self.pose)
+        self.ring_pose[end] = self.pose
+        return math.dist(last[:2], self.pose[:2]), self.pose[2]
+
     def on_ring(self, m: LaserScan, behind: bool) -> None:
         if not self.active():
             return
@@ -138,7 +161,8 @@ class ProximityNode(Node):
             list(m.ranges), m.angle_min, m.angle_increment, m.range_min, ring.s.cones, _layers(m)
         )
         lidar = None if behind else self.lidar_seen(_stamp_s(m))
-        r = ring.read(echoes, _stamp_s(m), lidar)
+        travel, yaw = self.travel("rear" if behind else "front")
+        r = ring.read(echoes, _stamp_s(m), lidar, travel, yaw)
         out = ObstacleReport(
             trust=float(self.ring_trust),
             source=ObstacleReport.ULTRASONIC,
