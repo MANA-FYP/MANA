@@ -86,6 +86,7 @@ class FlightSettings:
     flat_pitch_rad: float = -0.80  # the chassis on level ground in stair mode (-45.9 degrees)
     level_rad: float = 0.05  # within this of flat_pitch_rad: the tracks lie flat
     flight_rad: float = 0.12  # further than this from it: on the flight
+    settle_m: float = 0.25  # gone this far into a climb or a descent before a tilt is the flight
     park_m: float = 0.8  # on from where the tracks lay flat again, before the wheels come down
     # (turning round the chair swings its wheels 0.55 m about a point 0.19 m ahead of the base
     # origin: 0.8 m keeps them off the flight just climbed)
@@ -227,7 +228,11 @@ class Flight:
         """On the flight, then level again (tracks flat) for park_m."""
         st = self.st
         off = abs(s.pitch - st.flat_pitch_rad)
-        if off > st.flight_rad:
+        # on the flight: tilted away from the level stair pitch, once the chair has gone on from
+        # where the phase began (the tracks still settling after the deploy tilt it too: in
+        # Gazebo, 9 Dec, a descent that began 1.8 m before the top edge took that for the
+        # flight, then the level landing for its foot, and put the wheels down there)
+        if off > st.flight_rad and math.dist(s.xy, self.start_xy) > st.settle_m:
             self.on_flight, self.flat_xy = True, None
         elif self.on_flight and off <= st.level_rad:
             self.flat_xy = self.flat_xy or s.xy
