@@ -202,3 +202,73 @@ def test_on_the_flight_the_lidar_counts_and_the_camera_waits_for_the_level():
     assert fl.stair_camera_on(f.phase, f.on_steps, True, 1.0, False)
     assert fl.stair_camera_on(fl.TOP, False, True, 1.0, False)
     assert not fl.stair_camera_on(fl.CLIMB, False, True, 1.0, False)  # at the foot: not yet
+
+
+def short_flight(u: float, top: float, peak: float, over: float) -> float:
+    """A curb or a flight shorter than the tracks (Waqas's review of #413): backed u m from the
+    climb's start the tilt rises from the logged 0.202 rad to peak by top m, the chair tips over
+    the top edge until over m, and lies flat on the upper level after."""
+    if u < top:
+        a = 0.202 + (peak - 0.202) * u / top
+    elif u < over:
+        a = peak * (over - u) / (over - top)
+    else:
+        a = 0.0
+    return ST.flat_pitch_rad + a
+
+
+@pytest.mark.parametrize(
+    "name, top, peak, over",
+    [
+        ("curb 0.15 m", 0.45, 0.25, 0.6),  # level on top before 1.16 m backed
+        ("3 risers 0.17/0.33 (mana_route)", 0.6, 0.47, 1.0),  # its nosing line is 0.74 m long
+    ],
+)
+def test_on_a_curb_or_a_short_flight_the_rear_sensors_count_from_the_top_edge_to_top(
+    name, top, peak, over
+):
+    f = climbing(short_flight(0.0, top, peak, over))
+    t, u = ST.deploy_s, 0.0
+    seen = []
+    while f.phase == fl.CLIMB and u < 4.0:
+        t, u = t + 0.1, u + 0.01
+        p = f.step(sensed(t, short_flight(u, top, peak, over), (FOOT_XY[0], FOOT_XY[1] - u)))
+        seen.append((u, fl.stair_rear_on(p.phase, f.on_steps, p.reversed, 1.0)))
+    assert f.phase == fl.TOP, name
+    assert not any(c for x, c in seen if x < top)  # the foot and the steps rising behind
+    assert all(c for x, c in seen if x >= over + 0.02), name  # flat on top: on, through TOP
+    assert u < ST.tracks_m + over  # TOP before the old rule's 1.16 m ever counted, or soon after
+
+
+def test_a_climb_entered_on_level_ground_never_counts_the_tracks_all_on_a_flight():
+    """_all_on's pitch half: 1.5 m backed in CLIMB with the chassis at its level stair pitch is no
+    flight (on the old rule's distance alone it would be)."""
+    f = climbing(ST.flat_pitch_rad)
+    t = ST.deploy_s
+    for k in range(150):
+        t += 0.1
+        f.step(sensed(t, ST.flat_pitch_rad, (FOOT_XY[0], FOOT_XY[1] - 0.01 * (k + 1))))
+    assert not f.on_steps and not f.on_flight
+
+
+def test_the_deploy_tilt_where_the_chair_stands_is_not_the_flight_settle_m():
+    """c1f92a0 (g1, 9 Dec): a descent that began 1.8 m before the top edge took the tilt of the
+    tracks coming down for the flight, then the level landing for its foot. Tilted where it
+    stands and then level for longer than park_m and park_still_s, it stays in the descent."""
+    f = fl.Flight()
+    f.phase, f.since = fl.DEPLOY_DOWN, 0.0
+    down = (fl.TRACKS, False, fl.DOWN_REASON)
+
+    def s(t, pitch, y, speed):
+        return fl.Sensed(t, (0.3, 0.0), down, "STAIR", pitch, -math.pi / 2, (3.0, y), speed)
+
+    assert f.step(s(ST.deploy_s, -0.3, 14.0, 0.0)).phase == fl.DESCEND
+    for k in range(10):  # the tracks settling: tilted, standing
+        f.step(s(ST.deploy_s + 0.1 * (k + 1), -0.3, 14.0, 0.0))
+    t, y = ST.deploy_s + 1.0, 14.0
+    for _ in range(round((ST.park_m + 0.2) / 0.01)):  # level on, past park_m, and standing too
+        t, y = t + 0.1, y - 0.01
+        assert f.step(s(t, ST.flat_pitch_rad, y, 0.1)).phase == fl.DESCEND
+    for _ in range(round(ST.park_still_s / 0.1) + 5):
+        t += 0.1
+        assert f.step(s(t, ST.flat_pitch_rad, y, 0.0)).phase == fl.DESCEND

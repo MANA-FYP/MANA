@@ -52,7 +52,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.parameter import Parameter
 from rclpy.parameter_client import AsyncParameterClient
 from sensor_msgs.msg import Imu, JointState, LaserScan
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 
 from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
 from mana_sim import converters as conv
@@ -133,6 +133,9 @@ class SaharaGate(RobotGate):
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
         self.flight_pub = pub(String, "flight", 10)
+        # the all-round view's nearest edge from the chair's middle, for the host's turn at a
+        # stairs-down edge (sahara.edge_clear_m)
+        self.edge_pub = pub(Float32, "sahara/edge_near", 10)
         self.asked_pub = pub(Twist, "asked", 10)
         self.ground_pub = pub(GroundReport, "ground", 10)  # the kept camera's (flight_witness)
         # behind in Stair mode (urdf/sahara_campus.urdf.xacro): [x, z] of the backrest's 3D camera
@@ -380,6 +383,7 @@ class SaharaGate(RobotGate):
         xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now, rev))
         self.solid = (now, xy, rev)
         self.drops = (now, sv.drops(pts, sv.contact(self.arm, rev)), rev)
+        self.edge_pub.publish(Float32(data=sv.nearest_m(self.drops[1])))
         found = sr.report(xy, fp, st)
         pose = self.pose_at(now)
         motion = sv.walker_check(self.asked)  # in the travel frame
