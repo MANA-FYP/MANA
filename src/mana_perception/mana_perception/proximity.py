@@ -8,6 +8,14 @@ shorter range is something on the floor or a step up, which it cannot tell apart
 nothing of those (the 3D camera does). Its distance is where its beams meet the floor, from the
 sensor: the edge is no further.
 
+Going onto a ramp down (a curb cut) the beams meet its slope, lower than level by more and more
+as the device comes on, while it still stands level: 0.07 m on SAHARA at a 1:12 curb cut (Gazebo,
+9 Dec), past drop_min_m. A drop's edge is met all at once instead: the floor read falls by the
+drop's depth while the beams' spot moves a centimetre or two. With the device's odometry
+(RampWatch) a fall in the floor that only ever grew as fast as a ramp's slope, from level, and is
+no deeper than a ramp seen from level ground gives, is that ramp (RAMP); a fall that came at once,
+or is deeper, stays a drop until the floor read is level again.
+
 A step down is a drop, not a curb: the core takes a curb two sensors see for a step up to climb
 (Limits.climb_reverse asks to turn the chair round for one), and a wheelchair's front wheels go
 over a kerb's edge as over any drop. At the top of a flight, after the yes, the core takes a drop
@@ -29,7 +37,7 @@ import math
 from dataclasses import dataclass
 
 # GroundReport codes (as mana_msgs)
-FLAT, DROP = 0, 5
+FLAT, RAMP, DROP = 0, 1, 5
 
 
 @dataclass(frozen=True)
@@ -45,10 +53,11 @@ class CliffSettings:
 
 @dataclass(frozen=True)
 class CliffReading:
-    ground: int  # FLAT or DROP
+    ground: int  # FLAT or DROP (RAMP: from RampWatch)
     distance_m: float  # where the beams meet level floor, ahead of the sensor
     step_height_m: float  # how much lower the floor is; NaN when no echo came back
     beams: int  # beams that were read
+    depth_m: float = math.nan  # how much lower the deepest beam found the floor (inf: no echo)
 
 
 def floor_ahead_m(s: CliffSettings) -> float:
@@ -89,8 +98,48 @@ def cliff_read(
         return None
     ahead = floor_ahead_m(s)
     if deepest < s.drop_min_m:
-        return CliffReading(FLAT, math.nan, math.nan, read)
-    return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read)
+        return CliffReading(FLAT, math.nan, math.nan, read, deepest)
+    return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read, deepest)
+
+
+@dataclass(frozen=True)
+class RampSettings:
+    # the steepest ramp taken for one, rise per metre the beams' spot moves along it (1:8: steeper
+    # than a 1:12 curb cut, and the spot meets a slope ahead of the device a little further out)
+    grade: float = 0.125
+    noise_m: float = 0.01  # the floor read may change this much between two readings on its own
+    # no ramp reads deeper than this from level ground (SAHARA, 1:12: 0.07 m with its front wheels
+    # at the slope's start); deeper is a drop however it came (a kerb is 0.15 m, a riser 0.18 m)
+    max_m: float = 0.10
+    # the spot moved further than this between two readings (a jump of the odometry, a start
+    # put somewhere else): what was read before says nothing about the floor now
+    gap_m: float = 0.3
+
+
+class RampWatch:
+    """Tells a ramp down from a drop for one cliff line, from how its floor read changed as the
+    beams' spot moved (the odometry): see the module's notes. Without the spot (no odometry) a
+    reading is passed on as it is."""
+
+    def __init__(self, s: RampSettings | None = None):
+        self.s = s or RampSettings()
+        self.last: tuple | None = None  # (depth_m, spot) of the last reading
+        self.sloping = False  # the floor read has been level, or a ramp's, since it was level
+
+    def read(self, r: CliffReading, spot: tuple[float, float] | None) -> CliffReading:
+        last, self.last = self.last, (r.depth_m, spot)
+        if r.ground == FLAT:
+            self.sloping = spot is not None
+            return r
+        if r.ground != DROP or not self.sloping or last is None or spot is None or last[1] is None:
+            self.sloping = False
+            return r
+        moved = math.dist(spot, last[1])
+        gentle = r.depth_m - last[0] <= self.s.grade * moved + self.s.noise_m  # inf: never
+        if moved <= self.s.gap_m and gentle and r.depth_m <= self.s.max_m:
+            return CliffReading(RAMP, r.distance_m, r.step_height_m, r.beams, r.depth_m)
+        self.sloping = False  # a drop, until the floor reads level again
+        return r
 
 
 @dataclass(frozen=True)

@@ -116,6 +116,11 @@ class Robot:
     def nav_cancel(self) -> None:
         raise NotImplementedError
 
+    def nav_path(self) -> list[tuple[float, float]]:
+        """Nav2's plan for the goal it is driving to now (map frame, from the chair on); []
+        when there is none or it is not known."""
+        return []
+
     def clear_costmaps(self) -> None:  # forget what the planner's sensors marked (a person
         pass  # gone by): before the same ways are tried again
 
@@ -204,6 +209,15 @@ class GoTo:
     stuck_s: float = (
         6.0  # Nav2 standing this long with MANA holding the chair: turned along the way
     )
+    # Nav2 driving, its plan going round something on the chair's line, and MANA holding the
+    # chair this long without a break (the thing in its lane, which Nav2's forward-only
+    # controller keeps the nose on): go_to turns the chair the way the plan goes, or backs it
+    # off, and gives the goal again (_unstick); this many times a goal, then the waiting and
+    # another way as before. A plan straight on (someone Nav2 does not mark): waited for
+    unstick_s: float = 8.0
+    unsticks: int = 3
+    back_off_m: float = 0.6
+    look_m: float = 1.5  # how far on along Nav2's plan the chair is turned towards
 
     state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
     trips: int = 0  # how many were asked for
@@ -609,7 +623,7 @@ class GoTo:
         elsewhere with MANA holding the chair (swung at a wall on its way round something):
         go_to turns it along the way, through the points `via`, and gives the goal again."""
         r = self.robot
-        tries = turns = 0
+        tries = turns = unstuck = 0
         self._release()
         while True:
             r.nav_start(xy[0], xy[1], yaw)
@@ -618,6 +632,18 @@ class GoTo:
             while r.nav_state() == "active":
                 here, now = r.pose(), r.odom()
                 held = (held or r.now()) if r.mana().stop else None
+                if (
+                    held is not None
+                    and r.now() - held > self.unstick_s
+                    and unstuck < self.unsticks
+                    and here is not None
+                    and math.hypot(here[0] - xy[0], here[1] - xy[1]) >= self.near_m
+                    and self._plan_side(here) != 0.0
+                ):
+                    r.nav_cancel()
+                    unstuck, turned = unstuck + 1, True
+                    yield from self._unstick(here, via, xy)
+                    break
                 if held is not None and r.now() - held > self.wait_s:
                     # Nav2 keeps driving into MANA's stop (something it does not see): the goal
                     # ends here, and the waiting and the other way below take over
@@ -663,13 +689,96 @@ class GoTo:
             yield from self._until(lambda: False, 2.0)  # the costmaps catch up
 
     def _off_the_way(self, here: tuple, via, goal: tuple, by: float = 0.3) -> bool:
-        return abs(wrap(self._way_on(here, via, goal) - here[2])) > by
+        return abs(wrap(self._way(here, via, goal) - here[2])) > by
 
     def _face_the_way(self, here: tuple, via, goal: tuple):
         """go_to's own turn on the spot, along the way on (MANA lets a stopped chair turn)."""
         self._place(*here)
-        yield from self._turn(self._way_on(here, via, goal))
+        yield from self._turn(self._way(here, via, goal))
         self._frame = None
+
+    def _way(self, here: tuple, via, goal: tuple) -> float:
+        """The heading along the way on: Nav2's plan, while it drives one (round what its
+        costmaps hold, MANA's obstacles among them), else the route's points (_way_on)."""
+        on = self._plan_way(here)
+        return self._way_on(here, via, goal) if on is None else on
+
+    def _plan_way(self, here: tuple) -> float | None:
+        """The heading from the chair to the point of Nav2's plan look_m on from the chair (past
+        the point of it nearest the chair); None: no plan, or its end is under 0.3 m off."""
+        pts = self.robot.nav_path()
+        if len(pts) < 2:
+            return None
+        k = min(range(len(pts)), key=lambda i: math.dist(pts[i], here[:2]))
+        to = next((q for q in pts[k:] if math.dist(q, here[:2]) >= self.look_m), pts[-1])
+        if math.dist(to, here[:2]) < 0.3:
+            return None
+        return math.atan2(to[1] - here[1], to[0] - here[0])
+
+    def _plan_side(self, here: tuple, reach_m: float = 3.0, lane_m: float = 0.3) -> float:
+        """Which way Nav2's plan leaves the chair's lane (its line straight on, lane_m a side)
+        within reach_m along it: 1.0 left, -1.0 right, 0.0 not (or no plan): round something on
+        the chair's line that its costmaps hold."""
+        pts = self.robot.nav_path()
+        if len(pts) < 2:
+            return 0.0
+        c, s = math.cos(here[2]), math.sin(here[2])
+        k = min(range(len(pts)), key=lambda i: math.dist(pts[i], here[:2]))
+        went, prev = 0.0, pts[k]
+        for q in pts[k:]:
+            went += math.dist(q, prev)
+            prev = q
+            if went > reach_m:
+                break
+            dx, dy = q[0] - here[0], q[1] - here[1]
+            left = -dx * s + dy * c
+            if dx * c + dy * s > 0.0 and abs(left) > lane_m:
+                return math.copysign(1.0, left)
+        return 0.0
+
+    def _unstick(self, here: tuple, via, goal: tuple):
+        """MANA has held the chair for unstick_s while Nav2 drove: something stands in the
+        chair's lane, and Nav2's controller, forward only, keeps the nose on it. Round on the
+        spot the way Nav2's plan goes (round what its costmaps hold, MANA's obstacles among
+        them; else along the route), and on round that way until MANA lets the chair go, 0.8 rad
+        past it at most (MANA lets a stopped chair turn). Still held: back_off_m straight back
+        (MANA looks behind a backing chair and stops it there too), round to the way again, and
+        Nav2 plans from further off. Nothing MANA stops for is driven at: only turns on the
+        spot and a move away from it."""
+        r, p = self.robot, self.profile
+        self._note(f"Held: {r.mana().reason}. Finding a way round")
+        self._place(*here)
+        way = self._way(here, via, goal)
+        off = wrap(way - here[2])
+        side = self._plan_side(here) or (1.0 if off >= 0.0 else -1.0)
+        if not (yield from self._sweep(side, max(0.0, side * off) + 0.8)):
+            hx, hy, hyaw = self._here()
+            d = self.back_off_m
+            to = (hx - d * math.cos(hyaw), hy - d * math.sin(hyaw))
+            yield from self._line(*to, hyaw, -p.back_mps, d / p.back_mps + 4.0)
+            yield from self._turn(way, 15.0)
+        r.drive(0.0, 0.0)
+        self._frame = None
+
+    def _sweep(self, side: float, most: float, seconds: float = 20.0):
+        """On the spot to the left (side 1) or right, until MANA has let the chair go for half a
+        second, or it has turned `most` rad (a turn the gate holds: until the time is up). True:
+        MANA lets it go."""
+        r, p = self.robot, self.profile
+        start, t0, free = self._here()[2], r.now(), None
+        while r.now() - t0 < seconds:
+            if r.mana().stop:
+                free = None
+            else:
+                free = r.now() if free is None else free
+                if r.now() - free >= 0.5:
+                    break
+            if abs(wrap(self._here()[2] - start)) >= most:
+                break
+            r.drive(0.0, side * min(p.turn_rps, 0.4))
+            yield
+        r.drive(0.0, 0.0)
+        return not r.mana().stop
 
     @staticmethod
     def _way_on(here: tuple, via, goal: tuple) -> float:

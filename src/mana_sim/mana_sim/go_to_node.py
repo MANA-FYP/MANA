@@ -26,7 +26,8 @@ go_to.post_allowed).
 
 Parameters: graph_dir (destinations.yaml, floor_graph.yaml and the level maps), level, x, y, yaw
 (where the chair starts), use ("lift,stairs"), auto_yes, the topics
-(cmd_topic, odom_topic, scan_topic, imu_topic, status_topic, flight_topic), the frames
+(cmd_topic, odom_topic, scan_topic, imu_topic, status_topic, flight_topic, plan_topic: Nav2's
+plan, for the turn round what MANA holds the chair before), the frames
 (map_frame, base_frame), the chair's sizes (front_m, rear_m, pivot_m) and gate_flights (false:
 go_to does a flight up itself, asking MANA for the tracks; true: MANA's gate takes it).
 """
@@ -45,6 +46,7 @@ from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.srv import ClearEntireCostmap, LoadMap
 from nav_msgs.msg import Odometry
+from nav_msgs.msg import Path as NavPath
 from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -122,6 +124,7 @@ class GoToNode(Node, Robot):
         self._goal = None
         self._nav = "reached"
         self._nav_id = 0
+        self._plan: list[tuple[float, float]] = []  # Nav2's plan for the goal it drives to
         self._started = False
         self._place = None  # the pose to give AMCL, and when (set_level)
 
@@ -147,6 +150,8 @@ class GoToNode(Node, Robot):
         # neither shows Nav2, so that it plans round them instead of standing behind MANA's stop
         self.cloud = self.create_publisher(PointCloud2, "mana_cloud", 10)
         self.create_subscription(ObstacleReport, "obstacle", self.on_obstacle, 20)
+        # Nav2's plan (map frame), for go_to's turn the way it goes round what MANA stops for
+        self.create_subscription(NavPath, p("plan_topic", "/plan").value, self.on_plan, 10)
         self.lift_cmd = {}
         for name, c in self.graph.connectors.items():
             if c["kind"] == "lift":
@@ -215,6 +220,10 @@ class GoToNode(Node, Robot):
         out.point_step, out.row_step = 12, 12 * len(pts)
         out.data = struct.pack(f"<{3 * len(pts)}f", *(v for p in pts for v in p))
         self.cloud.publish(out)
+
+    def on_plan(self, m: NavPath) -> None:
+        if self._nav == "active" and m.header.frame_id in ("", self.map_frame):
+            self._plan = [(q.pose.position.x, q.pose.position.y) for q in m.poses]
 
     def on_request(self, m: DriveRequest) -> None:
         self._request = (self.now(), m)
@@ -355,7 +364,7 @@ class GoToNode(Node, Robot):
         goal.pose.pose.orientation.z, goal.pose.pose.orientation.w = quat(yaw)
         self._nav_id += 1
         mine = self._nav_id
-        self._nav, self._goal = "active", None
+        self._nav, self._goal, self._plan = "active", None, []
         if not self.nav.server_is_ready():
             self._nav = "failed"
             return
@@ -379,6 +388,9 @@ class GoToNode(Node, Robot):
 
     def nav_state(self) -> str:
         return self._nav
+
+    def nav_path(self):
+        return list(self._plan) if self._nav == "active" else []
 
     def nav_cancel(self) -> None:
         if self._goal is not None and self._nav == "active":

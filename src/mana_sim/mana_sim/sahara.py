@@ -205,13 +205,17 @@ def extras_mount(config: dict) -> dict:
 def proximity_settings(config: dict) -> dict:
     """mana_perception proximity_node's parameters for the cliff lines and the ring as mounted:
     the cliff line's height and tilt, half the chair's width, and the front lidar's place in the
-    front ring's frame (both look straight ahead)."""
+    front ring's frame (both look straight ahead); each cliff line's place along the chair and
+    its odometry, so that a curb cut's slope is told from a drop (proximity.RampWatch)."""
     e, s = config["extras"], config["sensors"]
     cliff, ring = e["cliff_front_link"], e["ring_front_link"]
     lidar = s["lidar_link"]["xyz"]
     return {
         "cliff_height_m": float(cliff["xyz"][2]),
         "cliff_pitch_rad": float(cliff["pitch"]),
+        "cliff_front_x_m": float(cliff["xyz"][0]),
+        "cliff_rear_x_m": float(e["cliff_rear_link"]["xyz"][0]),
+        "odom_topic": "/sahara/odom",
         "ring_half_width_m": float(config["chair"]["width_m"]) / 2 + 0.03,
         "lidar_offset_xy": [lidar[0] - ring["xyz"][0], lidar[1] - ring["xyz"][1]],
     }

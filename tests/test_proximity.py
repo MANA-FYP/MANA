@@ -158,6 +158,85 @@ def test_lidar_from_moves_returns_into_the_rings_frame():
     assert px.lidar_from([math.inf, 0.05], 0.0, 0.1, 0.1, 10.0, (0.0, 0.0)) == []
 
 
+# ---- a ramp down told from a drop by how the floor read changed (RampWatch)
+
+
+def slope_depth(into_m: float, grade: float = 1 / 12, s: px.CliffSettings = CLIFF) -> float:
+    """How much lower than level the cliff line reads a slope down that starts into_m behind the
+    point its beams meet level floor (negative: ahead of it), the device still level."""
+    t = math.tan(s.pitch_rad)
+    # the beam z = h - t x meets the slope z = -grade (x - x0), x0 = ahead - into_m
+    x0 = px.floor_ahead_m(s) - into_m
+    x = (s.height_m + grade * x0) / (t - grade)
+    return max(0.0, grade * (x - x0))
+
+
+def watch_along(depths_at: list[tuple[float, float]], watch=None):
+    """Readings at (spot along the way, depth under every beam), in order; the grounds read."""
+    w = watch or px.RampWatch()
+    return [w.read(read([d] * 5), (x, 0.0)).ground for x, d in depths_at]
+
+
+def test_a_curb_cut_seen_from_level_ground_is_a_ramp_not_a_drop():
+    # SAHARA at the zebra's curb cut (Gazebo, 9 Dec): 0.07 m read, past drop_min_m: a stop for a
+    # drop that was none. Coming on 2.5 cm a reading, the floor read falls as the slope does
+    got = watch_along([(k * 0.025, slope_depth(k * 0.025 - 0.4)) for k in range(56)])
+    assert px.DROP not in got and px.RAMP in got
+    assert slope_depth(0.95) == pytest.approx(0.075, abs=0.005)
+
+
+def test_a_kerb_met_from_level_ground_is_a_drop_and_stays_one():
+    got = watch_along([(k * 0.025, 0.0 if k < 10 else 0.15) for k in range(20)])
+    assert got[:10] == [px.FLAT] * 10 and set(got[10:]) == {px.DROP}
+
+
+def test_a_small_step_down_met_at_once_is_a_drop():
+    # deeper than drop_min_m, shallower than any ramp's limit: it came all at once
+    got = watch_along([(k * 0.01, 0.0 if k < 5 else 0.08) for k in range(10)])
+    assert set(got[5:]) == {px.DROP}
+
+
+def test_a_drop_met_at_the_foot_of_a_ramp_is_a_drop():
+    # down the ramp's start, then the floor falls away at once: a drop until level again
+    ramp = [(k * 0.025, slope_depth(k * 0.025 - 0.4)) for k in range(56)]
+    got = watch_along([*ramp, (1.4, 0.30), (1.42, 0.07), (1.44, 0.0)])
+    assert px.RAMP in got[:56] and got[56:] == [px.DROP, px.DROP, px.FLAT]
+
+
+def test_a_fall_deeper_than_any_ramp_seen_from_level_is_a_drop_however_slowly_it_came():
+    got = watch_along([(k * 0.1, 0.01 * k) for k in range(20)])
+    assert got[-1] == px.DROP and px.RAMP in got
+
+
+def test_with_no_level_reading_before_it_a_fall_is_a_drop():
+    # put at the curb cut by a start (or the odometry jumped): nothing says it grew as a ramp
+    assert watch_along([(0.0, 0.07), (0.025, 0.072)]) == [px.DROP, px.DROP]
+    w = px.RampWatch()
+    watch_along([(0.0, 0.0), (0.02, 0.05)], w)
+    assert watch_along([(2.0, 0.07)], w) == [px.DROP]
+
+
+def test_without_the_odometry_a_reading_is_passed_on_as_it_is():
+    w = px.RampWatch()
+    assert w.read(read([0.0] * 5), None).ground == px.FLAT
+    assert w.read(read([0.05] * 5), None).ground == px.FLAT
+    assert w.read(read([0.07] * 5), None).ground == px.DROP
+
+
+def test_no_echo_is_never_a_ramp():
+    w = px.RampWatch()
+    w.read(read([0.0] * 5), (0.0, 0.0))
+    w.read(read([0.05] * 5), (0.01, 0.0))
+    assert w.read(read([math.inf] * 5), (0.02, 0.0)).ground == px.DROP
+
+
+def test_a_cliff_ramp_slows_the_chair_and_does_not_stop_it():
+    c = core()
+    c.on_ground(GroundReport(NOW, 0.9, Source.CLIFF, Ground.RAMP, 0.365, 0.07, 0.365))
+    d = c.tick(NOW)
+    assert not (d.stop and d.reason in DROP_REASONS)
+
+
 # ---- the core: CLIFF and ULTRASONIC as sources
 
 NOW = 100.0
