@@ -340,3 +340,14 @@ def test_a_turn_round_that_makes_no_headway_goes_the_other_way():
         sides.append(math.copysign(1.0, p.turn) if p.turn else 0.0)
         t += 0.1
     assert f.phase == fl.TURN and 1.0 in sides and -1.0 in sides
+
+
+def test_a_turn_round_starts_away_from_an_edge_beside_the_chair():
+    for edge, want in ((1.0, -1.0), (-1.0, 1.0)):
+        f = fl.Flight()
+        ask = (fl.WHEELS, True, fl.TURN_REASONS[0])
+        p = f.step(
+            fl.Sensed(0.0, (0.3, 0.0), ask, "DRIVE", 0.0, 0.3, (0.0, 0.0), 0.0, edge_side=edge)
+        )
+        p = f.step(fl.Sensed(0.1, (0.3, 0.0), ask, "DRIVE", 0.0, 0.3, (0.0, 0.0), 0.0))
+        assert f.phase == fl.TURN and math.copysign(1.0, p.turn) == want

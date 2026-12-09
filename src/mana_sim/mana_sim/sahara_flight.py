@@ -113,6 +113,9 @@ class Sensed:
     # (ahead, behind): how far an edge is from the wheels or tracks along the chair, straight
     # ahead and behind (the all-round view's drops); None when not known
     room: tuple[float, float] | None = None
+    # the side an edge near the chair is on (+1 left, -1 right, 0 none or not known): a turn
+    # round starts the other way, so that its front does not swing over to that edge
+    edge_side: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -159,6 +162,10 @@ class Flight:
         self.start_xy = s.xy
         if phase in (TURN, FACE):
             self.target = _wrap(s.yaw + math.pi)
+            if s.edge_side:
+                # on a landing with the stairs down beside the flight up (campus5, 9 Dec): turned
+                # towards them, the chair faced their edge, where it may not turn, and stood
+                self.side = -s.edge_side
         if phase in (CLIMB, DESCEND):
             self.on_flight, self.flat_xy = False, None
 

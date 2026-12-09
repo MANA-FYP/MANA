@@ -64,6 +64,7 @@ from mana_sim.robot_gate_node import RobotGate
 ARM_JOINT = "rear_arm_left_joint"
 STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was seen
 TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
+EDGE_SIDE_M = 3.0  # edges this near decide which way round the chair turns (edge_side)
 
 
 class SaharaGate(RobotGate):
@@ -423,6 +424,18 @@ class SaharaGate(RobotGate):
         things = sv.room(xy, self.footprint())
         return min(edges[0], things[0]), min(edges[1], things[1])
 
+    def edge_side(self, now: float) -> float:
+        """The side (+1 left, -1 right, 0 none) of the edges the all-round view has within
+        EDGE_SIDE_M of the chair, in the chair's own frame."""
+        low = self.kept_view(self.drops, now)
+        if low is None:
+            return 0.0
+        near = low[(np.abs(low[:, 0]) < EDGE_SIDE_M) & (np.abs(low[:, 1]) < EDGE_SIDE_M)]
+        if len(near) < 5:
+            return 0.0
+        y = float(np.mean(near[:, 1])) * (-1.0 if self.reversed else 1.0)
+        return 0.0 if abs(y) < 0.2 else math.copysign(1.0, y)
+
     # ---- the gate
 
     def tick(self) -> None:
@@ -443,6 +456,7 @@ class SaharaGate(RobotGate):
                 held=self.held,
                 sent=self.sent[0],
                 room=self.room(now),
+                edge_side=self.edge_side(now),
             )
         )
         self.reversed = plan.reversed
