@@ -209,12 +209,22 @@ class FloorGraph:
         """A place of the user's own (a point clicked on the map): `name` on that level, joined
         to its nearest junction (on a level without junctions, to everything there), in place
         of the one before."""
+        self.inner.discard(name)
         if name in self.nodes:
             for e in self.adj.pop(name):
                 self.adj[e.b] = [f for f in self.adj[e.b] if f.b != name]
             del self.nodes[name]
         self.add(Node(name, level, x, y, None, "point"))
-        if self.nearest(level, x, y) is not None:
+        room = [
+            f"{c}@{level}"
+            for c, v in self.connectors.items()
+            if f"{c}@{level}" in self.nodes and (b := v.get("box"))
+            and b[0] <= x <= b[1] and b[2] <= y <= b[3]
+        ]  # fmt: skip
+        if room:  # in a stairwell: on its landing, reached from its stop, not the corridor
+            self.join(name, room[0])
+            self.inner.add(name)
+        elif self.nearest(level, x, y) is not None:
             self._to_junction(name)
         else:
             for n in [n for n in self.nodes.values() if n.level == level and n.name != name]:

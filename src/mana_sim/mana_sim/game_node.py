@@ -755,7 +755,7 @@ class Game(Node):
             x, y = g.finite(m.get("x"), math.nan), g.finite(m.get("y"), math.nan)
             if not (isinstance(lvl, int) and lvl in self.levels and math.isfinite(x + y)):
                 return
-            text = f"point {lvl} {x:.2f} {y:.2f}"
+            text = f"point {lvl} {x:.2f} {y:.2f}{m.get('via', '')}"
         with self.nav:
             self.path, self.goal = [], None
         self.trip_from = (self.goto_status or {}).get("trip", 0) + 1
@@ -896,8 +896,8 @@ class Game(Node):
         elif kind == "goto" and self.pose:
             if v["auto"] and self.goto_ready():
                 self.navi.cancel("")
-                via = f" by {v['via']}" if v.get("via") and "place" in v else ""
-                goal = {"place": v["place"] + via} if "place" in v else v
+                via = f" by {v['via']}" if v.get("via") else ""
+                goal = {"place": v["place"] + via} if "place" in v else {**v, "via": via}
                 self.auto_goto(goal)
                 return
             target = v["place"] if "place" in v else (v["level"], v["x"], v["y"])

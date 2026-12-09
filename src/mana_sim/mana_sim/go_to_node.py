@@ -249,17 +249,18 @@ class GoToNode(Node, Robot):
             self.go.cancel()
         elif low in ("yes", "no"):
             self.go.answer(low == "yes")
-        elif low.split()[:1] in (["point"], ["here"]):
-            self.on_place(low.split())
         elif text:
             use = self.use
             for word, only in (("stairs", ("stairs",)), ("lift", ("lift",))):
                 if low.endswith(f" by {word}"):
                     text, use = text[: -len(f" by {word}")], only
+            if text.lower().split()[:1] in (["point"], ["here"]):
+                self.on_place(text.lower().split(), use)
+                return
             self.go.use = use
             self.go.start(text)
 
-    def on_place(self, words: list[str]) -> None:
+    def on_place(self, words: list[str], use: tuple = ()) -> None:
         """'point <level> <x> <y>': go there; 'here <level> <x> <y> <yaw>': the chair is there
         now (moved by hand): any trip ends and the level's map and localisation are set."""
         try:
@@ -270,7 +271,7 @@ class GoToNode(Node, Robot):
             return
         if words[0] == "point":
             self.graph.set_point("map_point", level, xy[0], xy[1])
-            self.go.use = self.use
+            self.go.use = use or self.use
             self.go.start("map_point")
         elif len(xy) == 3:
             self.go.cancel()

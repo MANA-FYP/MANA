@@ -178,3 +178,13 @@ def test_a_connectors_levels_in_any_order_join_the_same_storeys(order):
     assert stairs == {(f"stairs@{k + d}", f"stairs@{k + 1 - d}") for k in range(4) for d in (0, 1)}
     assert all(e.cost_s > 0 for e in edges if e.kind == "lift")
     assert kinds(g.route(*LOBBY, "room_205", blocked={"lift"}))[1] == ("stairs", 0, 1, "stairs@1")
+
+
+def test_a_point_of_the_users_own_in_the_stairwell_is_reached_by_the_stairs():
+    graph = FloorGraph.load(CONFIG)
+    graph.set_point("map_point", 2, 2.0, 13.6)  # floor 3's landing
+    legs = graph.route(1, 2.0, 13.6, "map_point", use=("stairs",))  # from floor 2's landing
+    assert [leg.kind for leg in legs][-2:] == ["stairs", "drive"]
+    assert all(n.name != "c02@2" for n in legs[-1].nodes)  # not out into the corridor and back
+    graph.set_point("map_point", 2, 30.0, 16.5)  # moved: the old one's edges are gone
+    assert graph.route(2, 8.0, 16.5, "map_point")[-1].goal.x == 30.0
