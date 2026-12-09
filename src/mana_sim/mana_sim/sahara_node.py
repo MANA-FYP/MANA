@@ -102,6 +102,7 @@ class SaharaNode(Node):
         # the drop under it on a flight going down front first as unknown (sahara.descent_drop)
         front_in = self.declare_parameter("front_ground_in", "").value
         self.drop_came = False  # a drop read further off on this flight: drops stay drops
+        self.going_down = False  # going down a flight on the tracks (sahara.going_down)
         if front_in:
             self.create_subscription(GroundReport, front_in, self.on_front_ground, 10)
         self.create_subscription(
@@ -176,13 +177,13 @@ class SaharaNode(Node):
         self.command = (forward, now)
 
     def on_front_ground(self, m: GroundReport) -> None:
-        on_flight = self.share >= 1.0 - sahara.ARMS_AT_END and self.slope > sahara.RAMP_RAD
-        if not on_flight:
+        self.going_down = sahara.going_down(self.going_down, self.share, self.slope)
+        if not self.going_down:
             self.drop_came = False
         elif m.ground == GroundReport.DROP and m.distance_m != 0.0:
             self.drop_came = True
         if not self.drop_came and sahara.descent_drop(
-            m.ground, m.distance_m, m.step_height_m, self.share, self.slope
+            m.ground, m.distance_m, self.share, self.going_down
         ):
             m.ground, m.trust = GroundReport.UNKNOWN, 0.0
             m.distance_m = m.step_height_m = math.nan

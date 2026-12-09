@@ -177,17 +177,22 @@ def test_the_logged_question_s_turn_with_the_all_round_view():
 
 def test_going_down_front_first_the_drop_under_the_camera_is_the_flight():
     """Gazebo, campus5 flight B, 9 Dec: on the flight (body -0.23 rad, slope 0.57 nose down,
-    tracks all down) the front 3D camera read "drop" at 0 m with no depth, again and again, and
-    the core held the chair 0.2 m down the flight; then once with a depth of 1.57 m, which the core
-    latched. Sent as unknown; a drop read further off, on level ground, or before the tracks are
-    all down stays one."""
+    tracks all down) the front 3D camera read "drop" at 0 m with no depth, and once 1.57 m deep,
+    and the core held the chair 0.2 m down the flight; at the foot, tilted 0.22 rad with its
+    front on the landing, another held it. Sent as unknown; a drop read further off, on level
+    ground, or before the tracks are all down stays one."""
     from mana_core.decision import Ground
 
-    on = dict(share=1.0, slope=0.57)
-    assert sahara.descent_drop(Ground.DROP, 0.0, math.nan, **on)
-    assert not sahara.descent_drop(Ground.DROP, 0.6, math.nan, **on)  # further off
-    assert sahara.descent_drop(Ground.DROP, 0.0, 1.57, **on)  # the flight's height, logged
-    assert not sahara.descent_drop(Ground.DROP, 0.0, math.nan, share=1.0, slope=0.05)  # level
-    assert not sahara.descent_drop(Ground.DROP, 0.0, math.nan, share=0.5, slope=0.57)
-    assert not sahara.descent_drop(Ground.DROP, 0.0, math.nan, share=1.0, slope=0.2)  # a ramp
-    assert not sahara.descent_drop(Ground.FLAT, 0.0, math.nan, **on)
+    down = False
+    for slope in (0.0, 0.15, 0.57, 0.57, 0.33, 0.22):  # over the top, down, the foot
+        down = sahara.going_down(down, 1.0, slope)
+    assert down  # still tilted at the foot after the flight
+    assert not sahara.going_down(down, 1.0, 0.05)  # level on the landing: ended
+    assert not sahara.going_down(False, 1.0, 0.22)  # tilted 0.22 never after a flight: a ramp
+    assert not sahara.going_down(True, 0.5, 0.57)  # the arms moving
+    assert sahara.descent_drop(Ground.DROP, 0.0, 1.0, True)
+    assert sahara.descent_drop(Ground.DROP, 0.0, 1.0, True)  # any depth: 1.57 m logged
+    assert not sahara.descent_drop(Ground.DROP, 0.6, 1.0, True)  # further off
+    assert not sahara.descent_drop(Ground.DROP, 0.0, 1.0, False)  # not going down
+    assert not sahara.descent_drop(Ground.DROP, 0.0, 0.5, True)
+    assert not sahara.descent_drop(Ground.FLAT, 0.0, 1.0, True)

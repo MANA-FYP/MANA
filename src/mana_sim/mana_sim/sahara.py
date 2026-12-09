@@ -247,23 +247,27 @@ def edge_m(edges: list[tuple[float, float, float]], xy: tuple[float, float], now
     return min(near) if near else math.nan
 
 
-def descent_drop(ground: int, distance_m: float, step_m: float, share: float, slope: float) -> bool:
+def descent_drop(ground: int, distance_m: float, share: float, going_down: bool) -> bool:
     """Whether a front 3D camera's ground report is the flight the chair is going down front
-    first, read as a drop: all in Stair mode (share), nose down on a slope steeper than RAMP_RAD
-    (on the flight, not a ramp), a drop right under the camera (distance exactly 0: its blind
-    zone). Leaning back 14 degrees on a 33 degree flight the camera looks over the nosings at the
-    landing below: a drop there of no depth measured, or of the flight's height (1.57 m on
-    campus5's flight B), held the chair on the flight for good (Gazebo, 9 Dec); the core takes
-    either for a drop after the yes. The SAHARA node sends it as unknown (UNKNOWN, trust 0), as
-    the rear reader does the landing under it at the top of a climb (#401): a drop read further
-    off stays one, and so does every drop after it on that flight (the node's drop_came)."""
-    del step_m  # whatever depth: under the camera on the flight, it is the flight
-    return (
-        ground == Ground.DROP
-        and distance_m == 0.0
-        and share >= 1.0 - ARMS_AT_END
-        and slope > RAMP_RAD
-    )
+    first, read as a drop: all in Stair mode (share), going down (the SAHARA node's going_down:
+    nose down on a slope steeper than RAMP_RAD since, until level again at the foot), a drop right
+    under the camera (distance exactly 0: its blind zone), whatever its depth. Leaning back 14
+    degrees on a 33 degree flight the camera looks over the nosings at the landing below: a drop
+    there of no depth measured, or of the flight's height (1.57 m on campus5's flight B), held
+    the chair on the flight for good; at the foot, still tilted 0.22 rad, another held it with
+    its front on the landing (Gazebo, 9 Dec). The SAHARA node sends it as unknown (UNKNOWN, trust
+    0), as the rear reader does the landing under it at the top of a climb (#401): a drop read
+    further off stays one, and so does every drop after it on that flight (the node's
+    drop_came)."""
+    return ground == Ground.DROP and distance_m == 0.0 and share >= 1.0 - ARMS_AT_END and going_down
+
+
+def going_down(was: bool, share: float, slope: float) -> bool:
+    """Going down a flight on the tracks (descent_drop): from a nose-down slope steeper than
+    RAMP_RAD, all in Stair mode, until level (LEVEL_RAD) or out of Stair mode."""
+    if share < 1.0 - ARMS_AT_END or abs(slope) < LEVEL_RAD:
+        return False
+    return was or slope > RAMP_RAD
 
 
 def edge_clear_m(camera_m: float, view_m: float) -> float:
