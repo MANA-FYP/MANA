@@ -120,6 +120,24 @@ def test_a_drop_with_nothing_past_it_is_as_before(at):
         assert w.ahead_m != math.inf, w  # not seen (NaN), or blocked where the lower floor is
 
 
+@pytest.mark.parametrize(
+    "at, lower", [(1.0, -0.3), (1.0, -1.0), (1.2, -0.3), (1.2, -1.0), (1.6, -0.3), (2.2, -0.3)]
+)
+def test_a_drop_with_nothing_past_it_ends_each_corridor_at_its_edge(at, lower):
+    """The edge hides the lower floor just past it, so that floor comes into view further on: the
+    corridors ended there, open past the edge (an edge at 1.2 m, 1 m deep: 2.43 m; at 2.2 m and
+    0.3 m deep: 2.93 m). They end where the level floor seen before it does. (Deeper and further,
+    the lower floor is out of reach: the corridors are not seen, NaN, as before.)"""
+
+    def ground(a):
+        return np.where(a >= at, lower, 0.0)
+
+    for image in frames(syn.render(ground)):
+        w = st.lanes(image, syn.CAMERA, CHAIR)
+        for end in (w.left_m, w.ahead_m, w.right_m):
+            assert at - 0.1 <= end <= at, (at, lower, w)
+
+
 LEVEL = {  # name: (boxes, left, ahead, right): a wall or a doorway on our floor
     "wall 1.5 m": ([(1.5, 1.6, -W, W, 0.0, 2.5)], 1.5, 1.5, 1.5),
     "wall 1.9 m": ([(1.9, 2.0, -W, W, 0.0, 2.5)], 1.9, 1.9, 1.9),

@@ -314,6 +314,16 @@ def lanes(
         # #359: the side was kept open towards the drop while something stood further on)
         below = lane & (height < -st.drop_m) & (ahead < d)
         drop = float(np.percentile(ahead[below], 5)) if below.sum() >= st.min_points * cells else d
+        if drop < d:
+            # the edge hides the lower floor just past it, so that floor is first seen further on
+            # (2.43 m for an edge at 1.2 m, nothing past it): where the level floor seen before it
+            # ends two bins or more short of it, that is the edge. Not a drop running beside the
+            # path, whose level floor goes on beside the lower one, nor with too little level
+            # floor seen to tell
+            level = lane & (np.abs(height) <= st.drop_m) & (ahead < drop)
+            if np.count_nonzero(level) >= st.min_points * cells:
+                edge = _pct(ahead[level], 99)  # as the ground last seen before a wall, below
+                drop = edge if drop - edge >= 2.0 * st.bin_m else drop
         if d < math.inf:  # blocked: what stands there hides the floor behind it
             # unless an edge nearer in hides the ground it stands on: no ground seen for GAP_M
             # before it, or its foot lower than the ground seen just before it. The corridor then
