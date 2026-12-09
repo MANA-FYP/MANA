@@ -74,7 +74,11 @@ COMMANDS = {
 FRESH_S = 1.0  # a scan, a drive request or an odometry older than this is not used
 CLOUD_REACH_M = 4.0  # MANA's obstacles nearer than this go to Nav2 (mana_cloud)
 DEPTH_SEES_M = 3.0  # the 3D camera's reach (structure max_range_m): its nothing clears to there
-CLOUD_SOURCES = (ObstacleReport.DEPTH_CAMERA, ObstacleReport.SURROUND, ObstacleReport.DETECTOR)
+# the 3D camera and the detector: the all-round view's report is the nearest point anywhere round
+# the front (walls beside the chair while it turns among them), and marked along its bearing it
+# laid lethal cells across floor 3's corridor before the lift (Gazebo, 9 Dec: "no valid path")
+CLOUD_SOURCES = (ObstacleReport.DEPTH_CAMERA, ObstacleReport.DETECTOR)
+CLOUD_BEARING_RAD = 0.4  # and only what is that near straight ahead
 MAX_BODY = 1024
 
 
@@ -213,11 +217,14 @@ class GoToNode(Node, Robot):
             return
         if any(w in m.label.lower() for w in ("person", "walk", "cycl", "rider")):
             return  # people move: MANA waits for them, and go_to takes another way after a while
+        if "wall" in m.label.lower():
+            return  # in the level's map already; marked again, a little off it, it narrows the way
         at = self.origin.get(m.source, self.go.profile.front_m)
-        if math.isfinite(d) and 0.0 <= d <= CLOUD_REACH_M and math.isfinite(m.bearing_rad):
+        ahead = math.isfinite(m.bearing_rad) and abs(m.bearing_rad) <= CLOUD_BEARING_RAD
+        if math.isfinite(d) and 0.0 <= d <= CLOUD_REACH_M and ahead:
             r = at + d
             c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
-            pts = [(r * c - k * s, r * s + k * c, 0.3) for k in (-0.2, -0.1, 0.0, 0.1, 0.2)]
+            pts = [(r * c - k * s, r * s + k * c, 0.3) for k in (-0.15, -0.05, 0.05, 0.15)]
         elif m.source == ObstacleReport.DEPTH_CAMERA and (not math.isfinite(d) or d > DEPTH_SEES_M):
             # only the 3D camera's "nothing ahead" clears (the all-round view reports nothing
             # past 2 m on: its rays took MANA's box off the costmap as fast as the 3D camera put
