@@ -136,6 +136,9 @@ class SteerGuide:
         # every few seconds for five minutes (Gazebo, mws2, 4 Dec): under the stop the clear way
         # is not said, and the same side again is a repeat (repeat_s), not a new line
         self.quiet_under_stop = quiet_under_stop
+        self._reset()
+
+    def _reset(self) -> None:
         self._go_held = False
         self._held_side = 0  # the side told before a clear way that was not said
         self._last_side = 0
@@ -195,6 +198,11 @@ class SteerGuide:
         an obstacle stop with a person lying in front of the robot, Gazebo, 4 Dec): it waits until
         the stop is let go, and is said then if the way is still clear. Only with
         quiet_under_stop."""
+        if now < self.at:
+            # the clock went back (a world reset, a bag played again): start again, as the
+            # MessageQueue does, or the side told before stays told until the new clock passes
+            # the old one (#496)
+            self._reset()
         stopped = stopped and self.quiet_under_stop
         if self._state is not _CLEAR:
             self._go_held = False
