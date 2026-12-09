@@ -75,6 +75,7 @@ class FloorTracker:
         self._g: list[float] | None = None  # gravity in the phone's frame, from a slow average
         self._offset: float | None = None  # server clock minus phone clock
         self._t: float | None = None
+        self._phone_t: float | None = None  # the last reading's own time, on the phone's clock
         self._last_step_t = -1e9
         self._steps = 0
         self._ride: Ride | None = None
@@ -97,6 +98,15 @@ class FloorTracker:
         seen (the reading that waited least on the network)."""
         if not all(math.isfinite(v) for v in (t, ax, ay, az)):
             return  # JSON allows NaN and Infinity: a reading like that is no reading (#193)
+        if self._phone_t is not None and t < self._phone_t:
+            # the phone's clock started again (the page was reloaded): the offset and the times
+            # kept are on the old clock. Kept, the new readings land in the past until the new
+            # clock catches up, so the last second never leaves walking, no lift is felt and the
+            # trace stops (#489)
+            self._offset, self._t = None, None
+            self._recent.clear()
+            self._trace_t, self._loud_since = -1e9, None
+        self._phone_t = t
         if now is not None:
             off = now - t
             self._offset = off if self._offset is None else min(self._offset, off)
