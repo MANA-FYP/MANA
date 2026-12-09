@@ -99,8 +99,8 @@ def test_the_logged_stall_at_the_foot_of_the_flight():
     for k in range(300):  # the 30 s held at the foot, standing
         f.step(sensed(ST.deploy_s + 0.1 * (k + 1), FOOT_PITCH, FOOT_XY, 0.0))
     assert f.phase == fl.CLIMB
-    assert f.on_flight  # the old rule's flag: on the flight by the pitch alone
-    old = gate_report(fl.stair_rear_on(f.phase, f.on_flight, True, 1.0), *foot)
+    by_pitch = abs(FOOT_PITCH - ST.flat_pitch_rad) > ST.flight_rad  # the old rule: on the flight
+    old = gate_report(fl.stair_rear_on(f.phase, by_pitch, True, 1.0), *foot)
     assert old == pytest.approx(0.32, abs=0.01) and core_stops(old)  # the stall, as logged
     new = gate_report(fl.stair_rear_on(f.phase, f.on_steps, True, 1.0), *foot)
     assert new is None and not core_stops(new)
