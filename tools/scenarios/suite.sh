@@ -36,7 +36,7 @@ for rep in $(seq 1 "${REPS:-3}"); do
     TR=true; [ "$TRAFFIC" = no_yield ] && TR=false
     start "$R/sim.log" ros2 launch mana_sim sahara_campus.launch.py world:="$WORLD" \
       x:="$X" y:="$Y" z:="$Z" yaw:="$YAW" light:="$LIGHT" extras:="${EXTRAS:-true}" \
-      traffic:="$TR" models:=/models $WEIGHTS report_log:="$R/reports.csv"
+      traffic:="$TR" stairs_roi_m:="${STAIRS_ROI:-5.0}" models:=/models $WEIGHTS report_log:="$R/reports.csv"
     [ "$TRAFFIC" = no_yield ] && start "$R/traffic.log" python3 -m mana_sim.campus_traffic nobody
     sleep "${UP_S:-45}"
     timeout 14400 python3 /suite/run_case.py --case "$c" --out "$R" --limit "$LIMIT" \
