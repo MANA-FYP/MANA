@@ -83,8 +83,12 @@ def solid(
     (None: no step read ahead): there the floor may be on_steps.min_height_m higher, and
     on_steps.climb_per_m more for each metre past the step (the steps' nosings rise at the
     flight's slope from its first riser, not from the chair's front)."""
+    # the floor's own straight rise taken off first, with a step read ahead too: at the zebra's
+    # curb cut foot the 3D camera read the cut's sides as a curb, and before the step the rising
+    # road still stood up (Gazebo, 9 Dec); a riser is no straight rise, so stairs are not levelled
+    pts = level_front(pts, fp, st)
     if step_x is None or not len(pts):
-        return sr.solid(level_front(pts, fp, st), fp, st)
+        return sr.solid(pts, fp, st)
     near = pts[:, 0] < step_x - BEFORE_M
     far = pts[~near]
     x, z = far[:, 0], far[:, 2]

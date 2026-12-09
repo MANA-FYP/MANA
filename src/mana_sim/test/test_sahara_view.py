@@ -268,3 +268,13 @@ def test_level_floor_seen_from_a_slopes_foot_with_the_rise_past_the_wheels_is_fl
         pts = floor_ahead(1 / 12, x0=start, x1=2.5)
         pts = np.concatenate([pts, floor_ahead(0.0, x0=0.0, x1=start)])
         assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0, start
+
+
+def test_a_curb_read_ahead_does_not_keep_the_rising_floor_before_it_in_the_path():
+    """Gazebo, 9 Dec: at the curb cut's foot the 3D camera read a curb 1.4 m on (the cut's sides)
+    and the floor rising before it still stood up: the step's path skipped the levelling."""
+    pts = np.concatenate([floor_ahead(1 / 18, x0=0.15, x1=2.5), floor_ahead(0.0, x0=-0.5, x1=0.15)])
+    step_x = sv.step_ahead(4, 0.95, 0.12, 0.45)  # a curb read 0.95 m past the 3D camera
+    assert step_x == 1.4
+    assert len(sv.solid(pts, FP, ST, STEPS, step_x)) == 0
+    assert len(sv.solid(flight(), FP, ST, STEPS, sv.step_ahead(2, 1.05, 0.175, 0.50))) == 0
