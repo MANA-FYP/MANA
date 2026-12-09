@@ -47,6 +47,20 @@ def test_phrasings_pick_their_intent(text, intent):
     assert assistant.intent_of(text) == intent
 
 
+@pytest.mark.parametrize("text", ["what can you see", "what can you see ahead"])
+def test_what_can_you_see_is_answered_with_what_is_ahead_not_the_help_line(text):
+    """Any question with "what" and "can" was the help line, so the user asking what MANA sees
+    heard the list of commands instead of the person 1.2 m ahead."""
+    core = core_with_obstacle(1.2)
+    assert assistant.intent_of(text) == "ahead"
+    assert ask(text, core) == ask("what is ahead", core)
+    assert ask(text, core) != assistant.HELP
+
+
+def test_what_can_you_do_still_gets_the_help_line():
+    assert ask("what can you do", DecisionCore()) == ask("what can I say", DecisionCore())
+
+
 def test_why_gives_the_decisions_reason():
     core = core_with_obstacle(0.5)
     assert core.decision.stop
