@@ -822,15 +822,20 @@ class GoTo:
         r.lift_call(c, leg.to_level)
         turned = yield from self._turn(wrap(yaw + math.pi))
         there = lambda: r.lift_level(c) == leg.to_level  # noqa: E731
+        # _alight takes the door to open 3 s after the lift reports the level: the report is
+        # timed as it comes, not after a turn made again below, whose seconds would otherwise
+        # be taken for time the door still stands open (#512). A lift already there once the
+        # turn has ended came at a time not known: its door must be seen shut and open again
+        timed = not there()
         if not (yield from self._until(there, self.lift_wait_s)):
             r.lift_call(c, leg.to_level)
             if not (yield from self._until(there, self.lift_wait_s)):
                 raise Failed(f"The lift did not reach {name}. I am in the lift")
+        reported = r.now() if timed else None
         # a turn MANA's gate held (something beside the chair): again where the lift stands.
         # Never out facing the cabin's back wall
         if not turned and not (yield from self._turn(wrap(yaw + math.pi))):
             raise Failed("I could not turn round in the lift. I am in the lift")
-        reported = r.now()
         self.level = leg.to_level
         r.set_level(self.level, *self._here())
         # out into the corridor. The door that opens as the lift arrives is fresh; one found
