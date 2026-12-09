@@ -234,9 +234,10 @@ const MapUI = (() => {
       const pts = now ? ahead(leg.pts, me.x, me.y) : leg.pts;
       if (opts.trail && now) polyline(g, v, leg.pts, w * 0.55, C.routeDim);
       if (done) { polyline(g, v, leg.pts, w * 0.55, C.routeDim); return; }
-      polyline(g, v, pts, w + 4, C.casing);
-      polyline(g, v, pts, w, C.route);
-      if (opts.chev) chevrons(g, v, pts, opts.chev, w * 1.1);
+      const dash = leg.planned === false ? [w * 1.6, w * 1.2] : null;  // only straight between nodes
+      polyline(g, v, pts, w + 4, C.casing, dash);
+      polyline(g, v, pts, w, C.route, dash);
+      if (opts.chev && !dash) chevrons(g, v, pts, opts.chev, w * 1.1);
     });
     R.forEach((leg) => {  // the lift or stairs on the way: a badge with where it goes
       if (leg.kind === "drive" || (leg.level !== k && leg.to_level !== k)) return;
@@ -466,7 +467,7 @@ const MapUI = (() => {
 
   // ---- the destination card
   function stepWords(leg, i, R) {
-    if (leg.kind === "drive") return `Drive ${fmtDist(leg.dist_m)} to ${leg.to}`;
+    if (leg.kind === "drive") return `Drive ${fmtDist(leg.dist_m)} to ${leg.to}${leg.planned === false ? " (no planned path: drive it yourself)" : ""}`;
     if (leg.kind === "lift") return `Lift to ${leg.to}`;
     if (leg.to_level > leg.level) return `Stairs up to ${leg.to} (MANA climbs backwards)`;
     const first = !R.slice(0, i).some((l) => l.kind === "stairs" && l.to_level < l.level);  // asked once a trip

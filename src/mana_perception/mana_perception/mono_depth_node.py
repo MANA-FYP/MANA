@@ -14,6 +14,8 @@ Topics (remap them to the camera's):
   depth/image        sensor_msgs/Image, 32FC1 in metres, out_width wide, the colour frame's
                      header (stamp and frame), so the core ages it from when it was taken
   depth/camera_info  sensor_msgs/CameraInfo for it: the colour camera's, scaled to out_width
+  odom               nav_msgs/Odometry, optional: how far the chair travels between frames, which
+                     lets the held scale be learned again downwards (mono_depth.Scale)
 
 Parameters:
   model        a name in mono_depth.MODELS (default da3-metric-l)
@@ -25,20 +27,24 @@ Parameters:
   out_width    the depth image's width (default 320, the simulated 3D camera's); 0: the colour
                image's own
   scale        held (default): each frame scaled so the floor at the bottom of the image lies
-               camera_height_m below the camera, but only within 15 % of a held scale
-               (mono_depth.Scale, gated: a drop at the bottom still reads as a drop); frame: each
-               frame's own floor scale always (less noise, but a drop under the camera is scaled
-               away: for comparison only, docs/depth_models.md); none: the model's own metres
+               camera_height_m below the camera, but only within about 5 % below a held scale
+               and 15 % above it (mono_depth.Scale, gated: lower ground under the camera still
+               reads as a drop). A model without metres of its own (da3-s) sends nothing until
+               the scale is learned. frame: each frame's own floor scale always (less noise, but
+               a drop under the camera is scaled away: for comparison only,
+               docs/depth_models.md); none: the model's own metres
   camera_height_m, camera_pitch_rad  the camera's mount, for the scale (defaults 1.2, 0.6: the
                SAHARA chair's front 3D camera's place)
 """
 
 from __future__ import annotations
 
+import math
 import time
 
 import numpy as np
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -85,8 +91,6 @@ class MonoDepthNode(Node):
         how = self.declare_parameter("scale", "held").value
         if how not in ("held", "frame", "none"):
             raise ValueError(f"scale {how!r} is not held, frame or none")
-        differ = {"held": mono_depth.DIFFER, "frame": float("inf")}.get(how)
-        self.scale = None if differ is None else mono_depth.Scale(differ=differ)
         self.mount = (
             self.declare_parameter("camera_height_m", 1.2).value,
             self.declare_parameter("camera_pitch_rad", 0.6).value,
@@ -98,6 +102,14 @@ class MonoDepthNode(Node):
                 f"depth model {spec} on {estimator.device} in {time.monotonic() - t:.1f} s"
             )
         self.estimator = estimator
+        self.scale = None
+        if how != "none":
+            self.scale = mono_depth.Scale(self.mount[0], metric=estimator.metric)
+            if how == "frame":
+                self.scale.down = self.scale.up = float("inf")
+        self.at: tuple[float, float] | None = None  # the chair's x, y at the last frame read
+        self.pos: tuple[float, float] | None = None  # and now (odom)
+        self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.info: CameraInfo | None = None
         self.last: Time | None = None
         self.warned: set[str] = set()
@@ -110,6 +122,15 @@ class MonoDepthNode(Node):
         if text not in self.warned:
             self.warned.add(text)
             self.get_logger().warning(text)
+
+    def on_odom(self, m: Odometry) -> None:
+        self.pos = (m.pose.pose.position.x, m.pose.pose.position.y)
+
+    def travelled(self) -> float:
+        """How far the chair went since the last frame read (0 without odometry)."""
+        went = 0.0 if self.at is None or self.pos is None else math.dist(self.at, self.pos)
+        self.at = self.pos
+        return went
 
     def on_info(self, m: CameraInfo) -> None:
         if m.k[0] > 0 and m.width > 0:
@@ -153,7 +174,11 @@ class MonoDepthNode(Node):
         if self.scale is not None:
             k = info.k
             cam = dp.Camera(k[0], k[4], k[2], k[5], *self.mount)
-            depth = depth * self.scale.factor(depth, cam)
+            factor = self.scale.factor(depth, cam, self.travelled())
+            if factor is None:  # a model without metres, its scale not learned yet: nothing
+                self.warn_once("learning the depth model's scale: point at level floor")
+                return
+            depth = depth * factor
         depth = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan).astype("<f4")
         out = Image(height=rows, width=cols, encoding="32FC1", is_bigendian=0, step=cols * 4)
         out.header = m.header

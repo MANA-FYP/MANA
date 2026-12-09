@@ -6,6 +6,10 @@
 mana_core:
   ros__parameters:
     use_sim_time: true
+    # "Way clear, go ahead." not while a stop holds (steer.SteerGuide quiet_under_stop): with it off
+    # the guide said it under an obstacle stop for a box straight ahead of where the chair faced
+    # (review of #364)
+    steer_quiet_under_stop: true
     front_wheels_m: 0.70
     front_tracks_m: 0.70
     camera_m: 0.70

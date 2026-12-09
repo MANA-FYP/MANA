@@ -262,14 +262,17 @@ topics `depth_node` reads, so MANA runs with a colour camera where its 3D camera
 demo does. It needs torch and the model's package (`depth_anything_3` for the default; the
 `dav2-*` models only need transformers); `model` picks one of `mono_depth.MODELS`. Each frame is
 held to the floor (`scale:=held`, the camera's `camera_height_m` and `camera_pitch_rad`): its own
-floor scale within 15 % of a held one, else the held one, so a drop under the camera still reads
-as a drop. In the SAHARA campus world: `ros2 launch mana_sim sahara_campus.launch.py
+floor scale when it is at most about 5 % below a held one or 15 % above it, else the held one, so
+a kerb or a drop under the camera still reads as one. A model without metres of its own sends
+nothing until that scale is learned; with `odom` the held scale is learned again after a change of
+the model's scale. In the SAHARA campus world: `ros2 launch mana_sim sahara_campus.launch.py
 depth:=mono depth_path:=<the model's packages>`.
 
 What it is good for, measured against Gazebo's true depth (`docs/depth_models.md`): obstacles
-(with the default model, found in 101 of the 114 frames where the true depth has one, 0.12 m
+(with the default model, found in 93 of the 114 frames where the true depth has one, 0.12 m
 median error), not the ground. A monocular model smooths a step into a slope, so it reads most
-kerbs and stairs down as a ramp or level, and level floor as a step in about one frame in six.
+kerbs and stairs down as a ramp or level, and level floor as a step in more than one frame in
+four.
 Keep the 3D camera for the ground.
 
 ## The stub

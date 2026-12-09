@@ -54,15 +54,50 @@ def test_no_floor_scale_from_a_wall():
     assert md.floor_scale(wall, CAM) is None
 
 
-def test_a_frame_keeps_its_own_scale_only_near_the_held_one():
-    assert md.gated(1.1, 1.0) == 1.1  # within 15 %: the frame's own
-    assert md.gated(0.7, 1.0) == 1.0  # lower ground at the bottom (a drop): the held one
-    assert md.gated(1.3, 1.0) == 1.0  # nearer (a step up, feet): the held one
-    assert md.gated(None, 1.0) == 1.0  # no floor at the bottom: the held one
+def step_down(depth_m: float, at_m: float = 0.3):
+    """A perfect model's depth of ground depth_m lower than the chair's, from at_m ahead of the
+    camera's foot (nearer than the nearest ground the camera sees: it all is the lower ground)."""
+    return syn.render(syn.step(at_m, -depth_m), CAM, rows=240, cols=320)
 
 
-def test_held_scale_is_learned_from_floor_frames_in_a_row_and_then_gates():
-    s = md.Scale(learn=3, follow=0.5)
+def read(depth, k):
+    return dp.read_ground(np.nan_to_num(depth * k, nan=0.0, posinf=0.0), CAM).ground
+
+
+def test_the_gate_is_one_sided():
+    down = md.below_tol(1.2)
+    assert down == pytest.approx(0.06 / 1.26)  # the reader's blind_m at the camera's height
+    assert md.gated(1.1, 1.0, down) == 1.1  # above, within 15 %: the frame's own
+    assert md.gated(0.97, 1.0, down) == 0.97  # below, within 5 %: the frame's own
+    assert md.gated(0.92, 1.0, down) == 1.0  # lower ground under the camera: the held one
+    assert md.gated(1.3, 1.0, down) == 1.0  # nearer still (a step up, feet): the held one
+    assert md.gated(None, 1.0, down) == 1.0  # no floor at the bottom: the held one
+
+
+@pytest.mark.parametrize("drop_m", [0.10, 0.15, 0.20])
+def test_a_kerb_or_drop_just_under_the_camera_stays_a_step(drop_m):
+    """Waqas's review of #412: with the gate 15 % both ways, a perfect model's 0.10 to 0.20 m step
+    down 0.3 m ahead took its own scale (0.92 to 0.86) and read flat."""
+    depth = step_down(drop_m)
+    assert read(depth, 1.0) != dp.FLAT  # what the true depth reads
+    s = md.Scale(1.2, held=1.0)
+    k = s.factor(depth, CAM)
+    assert k == 1.0
+    assert read(depth, k) in (dp.CURB, dp.DROP, dp.STAIRS_DOWN)
+
+
+def test_a_chair_waiting_at_a_kerb_does_not_pull_the_held_scale_down():
+    """40 frames (8 s) at a 0.15 m kerb, then a 0.30 m drop under the camera: still a drop."""
+    s = md.Scale(1.2, held=1.0)
+    for _ in range(40):
+        s.factor(step_down(0.15), CAM)
+    assert s.held == 1.0
+    drop = step_down(0.30)
+    assert read(drop, s.factor(drop, CAM)) in (dp.DROP, dp.STAIRS_DOWN, dp.CURB)
+
+
+def test_learned_from_floor_frames_in_a_row():
+    s = md.Scale(1.2, learn=3)
     far = floor() * 1.25  # the model reads 25 % far
     assert s.factor(far, CAM) == pytest.approx(0.8, rel=0.01)  # its own, while learning
     wall = np.full((240, 320), 1.5, np.float32)
@@ -71,14 +106,46 @@ def test_held_scale_is_learned_from_floor_frames_in_a_row_and_then_gates():
     for _ in range(3):
         s.factor(far, CAM)
     assert s.held == pytest.approx(0.8, rel=0.01)
-    drop = floor() * 1.25 / 0.6  # the bottom rows 40 % lower than the floor would be
-    assert s.factor(drop, CAM) == pytest.approx(0.8, rel=0.01)  # held: the drop stays a drop
     assert s.factor(floor() * 1.2, CAM) == pytest.approx(1 / 1.2, rel=0.01)  # within: its own
     assert 0.8 < s.held < 1 / 1.2  # and the held one follows it
 
 
-def test_held_scale_ignores_a_frame_scale_out_of_bounds():
-    s = md.Scale(learn=1, bounds=(0.5, 2.0))
+def test_a_model_that_turns_nearer_is_learned_again():
+    s = md.Scale(1.2, held=1.0, relearn=10)
+    near = floor() * 0.7  # the model now reads 30 % near: its own scale 1.43
+    for _ in range(9):
+        assert s.factor(near, CAM) == 1.0
+    assert s.factor(near, CAM) == pytest.approx(1 / 0.7, rel=0.01)
+    assert s.held == pytest.approx(1 / 0.7, rel=0.01)
+
+
+def test_a_model_that_turns_farther_is_learned_again_only_while_the_chair_travels():
+    """Lower ground and a model reading farther look the same in one frame. Standing still, the
+    held scale stays (a drop stops the chair, which then does not travel); driven on for 1 m with
+    every frame lower, it was the model."""
+    far = floor() * 1.25  # own scale 0.8
+    still = md.Scale(1.2, held=1.0, relearn=10, relearn_m=1.0)
+    for _ in range(50):
+        assert still.factor(far, CAM) == 1.0
+    moving = md.Scale(1.2, held=1.0, relearn=10, relearn_m=1.0)
+    ks = [moving.factor(far, CAM, travelled_m=0.11) for _ in range(10)]
+    assert ks[:9] == [1.0] * 9 and ks[9] == pytest.approx(0.8, rel=0.01)
+
+
+def test_a_model_without_metres_gives_nothing_until_its_scale_is_learned():
+    s = md.Scale(1.2, metric=False, learn=3)
+    rel = floor() * 3.0  # relative units: own scale 0.33, outside a metric model's bounds
+    wall = np.full((240, 320), 1.5, np.float32)
+    wall[200:, :160] = 3.0
+    assert s.factor(wall, CAM) is None
+    assert s.factor(rel, CAM) == pytest.approx(1 / 3.0, rel=0.01)  # its own: a scale it can use
+    s.factor(rel, CAM)
+    s.factor(rel, CAM)
+    assert s.held == pytest.approx(1 / 3.0, rel=0.01)
+
+
+def test_a_metric_model_ignores_a_frame_scale_out_of_bounds():
+    s = md.Scale(1.2, learn=1, bounds=(0.5, 2.0))
     s.factor(floor() * 4.0, CAM)  # 0.25: not the floor of this camera
     assert s.held is None
 

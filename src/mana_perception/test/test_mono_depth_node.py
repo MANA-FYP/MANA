@@ -131,3 +131,36 @@ def test_a_frame_the_model_fails_on_is_skipped_and_the_node_runs_on(ros):
         n.destroy_node()
     assert len(calls) >= 2, "the node stopped after the failed frame"
     assert depths and np.allclose(np.frombuffer(bytes(depths[0].data), "<f4"), 2.0)
+
+
+def test_a_model_without_metres_sends_nothing_until_its_scale_is_learned(ros):
+    """Waqas's review of #412: a relative model's depth went out in its own units."""
+    floor = syn.render(syn.flat, CAM, rows=ROWS, cols=COLS)
+    wall = np.full((ROWS, COLS), 1.5, np.float32)
+    wall[400:, :320] = 3.0  # no floor at the bottom: nothing to learn from
+    frames = [wall, wall, floor * 3.0, floor * 3.0, floor * 3.0]  # relative units: 3 x metres
+    mono = MonoDepthNode(estimator=md.Estimator("rel", lambda rgb, fx: frames.pop(0), False, "cpu"),
+                         parameter_overrides=[Parameter("rate_hz", value=100.0)])  # fmt: skip
+    probe = rclpy.create_node("probe")
+    depths = []
+    probe.create_subscription(Image, "depth/image", depths.append, 10)
+    info_pub = probe.create_publisher(CameraInfo, "camera_info", 10)
+    image_pub = probe.create_publisher(Image, "image", 10)
+    ex = SingleThreadedExecutor()
+    for n in (mono, probe):
+        ex.add_node(n)
+    sec, end = 1_700_000_000, time.monotonic() + 8.0
+    while frames and time.monotonic() < end:
+        sec += 1
+        info_pub.publish(info_msg())
+        image_pub.publish(colour_msg((sec, 0)))
+        ex.spin_once(timeout_sec=0.05)
+    for _ in range(20):
+        ex.spin_once(timeout_sec=0.02)
+    for n in (mono, probe):
+        n.destroy_node()
+    assert not frames, "the model was not run on every frame"
+    assert len(depths) == 3  # none for the two walls; the floor frames in metres
+    d = np.frombuffer(bytes(depths[-1].data), "<f4").reshape(240, 320)
+    metres = md.resize(floor, 240, 320)
+    assert np.nanmedian(d[200:] / metres[200:]) == pytest.approx(1.0, rel=0.02)
