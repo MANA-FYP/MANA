@@ -107,7 +107,16 @@ range.
 | DA V2 Metric Indoor Small | | | 0.188 | 0.120 | 0.86 | 56/271 (21 %) | 9/38 | 18/62 | 104/114 | 0.15 m | 129/272 |
 | DA3 Metric Large | | | 0.143 | 0.117 | 0.91 | 13/271 (5 %) | 12/38 | 18/62 | 100/114 | 0.09 m | 26/272 |
 
-MODELS_PENDING
+MoGe-2 ViT-S (MIT, 82 ms, 1.15 GB), the same frames: raw 0.399 AbsRel at 2-5 m and δ1 0.29;
+held, flat read as a step 68/271 (25 %), edges in time 17/38, curbs 9/62, obstacles 91/114 at
+0.17 m, false obstacles 19/272. Its pooled AbsRel within 2 m (16.5 held) is not comparable: a few
+frames where it puts the near floor many times too far dominate it, while on most frames it is
+within 15 % (δ1 0.72). Not measured: MoGe-2 ViT-B and Metric3D v2 ViT-S did not fit beside the
+other jobs on the GPU and were still running on the CPU when this was written; Video Depth
+Anything's streaming code needs a C compiler (Triton) the lab PC does not have.
+
+Time on the CPU (4 threads, the lab PC busy with other jobs: load about 50 on 28 cores): V2 Small
+0.75 s a frame, DA3 Metric Large 25 s. DA3 needs the GPU.
 
 Low light (dusk, 131 views, the same mount, test frames: 7 edges, 21 curbs, 66 flat, 40
 obstacles):
@@ -150,7 +159,26 @@ deciding. Where the chair's front (the footrest) stopped, short of the edge or o
 0.25 m radius). One run each; the true depth is the front 3D camera's, camera-only mode is
 `depth:=mono` with the model named (held scaling).
 
-STOPS_TABLE
+| Run | True depth (3D camera) | DA3 Metric Large | DA V2 Metric Indoor Small |
+|---|---|---|---|
+| Plaza kerb, 0.15 m down | stopped 0.58 m short ("Step ahead, stopping") | stopped 0.85 m short ("Obstacle ahead, stopping"; "Ramp ahead" before) | did not move: "Something on the floor ahead" from the start |
+| Entrance steps, two down | stopped 0.56 m short ("Stairs down ahead, stopping") | **footrest 0.24 m past the edge**, wheels on the top: read as a ramp, slowed to 0.3, never stopped; the all-round view's "Way ahead blocked" halted it | stopped 0.81 m short ("Obstacle ahead, stopping") |
+| Stairs down, 1.33 m from the edge | did not move ("Stairs down ahead, stopping") | did not move ("Obstacle ahead", "Way ahead blocked") | did not move ("Way ahead blocked") |
+| A person 4 m ahead | stopped 0.80 m short | stopped 0.79 m short | stopped 3.50 m short (moved 0.25 m) |
+
+Two runs that failed on the lab's shared GPU say something too. When DA3 found no room on the
+GPU (Gazebo and another user's job beside it), the node first died and then, once it skipped such
+frames, sent no depth: the core said "Waiting for the ground sensors (1 of 2 up: the camera),
+slowing down" and the chair crept on at reduced speed until its footrest was 0.24 m past the
+kerb, and in another run past the steps. That is the core's rule for a missing 3D camera (slow,
+not stop: `depth_required`), and with camera-only mode it is the one ground sensor that sees a
+drop. The first DA V2 runs, with the reader's floor noise left at Gazebo's zero, never moved
+("Something low across the path"); the launch now gives the reader a real camera's noise in
+camera-only mode.
+
+So: with DA3 Metric Large camera-only mode stops for a person as the 3D camera does (0.79 m
+against 0.80 m) and for the kerb (earlier, as an obstacle), but drove to the edge of the entrance
+steps, as the frames said it would: the steps read as a ramp. With V2 Small it hardly moves.
 
 ## Camera-only mode
 
