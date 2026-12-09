@@ -25,7 +25,8 @@ def ros():
 
 
 def cliff_scan(depth: float) -> LaserScan:
-    """Five beams over +-0.5 rad, the floor this much lower than level under all of them."""
+    """A scan of its own (five beams over +-0.5 rad: the node takes the angles from the scan,
+    whatever the mounts' line has), the floor this much lower than level under all of them."""
     m = LaserScan(angle_min=-0.5, angle_max=0.5, angle_increment=0.25, range_min=0.05)
     m.range_max = 1.5
     m.ranges = [(HEIGHT + depth) / (math.cos(-0.5 + 0.25 * i) * math.sin(PITCH)) for i in range(5)]
@@ -97,12 +98,12 @@ def test_nothing_is_sent_outside_the_active_phase(ros):
 
 
 def test_with_the_odometry_a_curb_cuts_slope_is_a_ramp_and_a_kerb_a_drop(ros):
-    """odom_topic given: the cliff beams' spot is followed, and a fall in the floor read that
-    grew as the chair came on, as a ramp's does, is RAMP; one met all at once is DROP."""
+    """With the odometry (the node's odom): the cliff beams' spot is followed, and a fall in
+    the floor read that grew as the chair came on, as a ramp's does, is RAMP; one met all at
+    once is DROP."""
     from nav_msgs.msg import Odometry
 
     params = [
-        rclpy.parameter.Parameter("odom_topic", value="odom"),
         rclpy.parameter.Parameter("cliff_front_x_m", value=0.76),
     ]
     node = ProximityNode(parameter_overrides=params)

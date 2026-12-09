@@ -4,10 +4,12 @@
   which defines the mount macro used here. None of them needs light.
 
   extras (default true):
-    cliff sensors   a line of 5 time-of-flight beams at each end, 0.25 m up, tilted 0.6 rad down
-                    over +-0.5 rad: they meet level floor 0.37 m ahead of the sensor, across the
-                    chair's width (as a robot vacuum's cliff sensors, a drop sensed without a
-                    camera). /cliff/front/scan and /cliff/rear/scan, 20 Hz
+    cliff sensors   a line of 7 time-of-flight beams at each end, 0.25 m up, tilted 0.6 rad down
+                    over +-0.75 rad: they meet level floor 0.37 m ahead of the sensor, from
+                    0.41 m to the left to 0.41 m to the right, past the front wheels' lines
+                    (y +-0.327) and the chair's sides (0.375; tests/test_proximity.py checks it),
+                    as a robot vacuum's cliff sensors (a drop sensed without a camera).
+                    /cliff/front/scan and /cliff/rear/scan, 20 Hz
     ultrasonic ring a fan over each end's transducers, 0.5 m up: three cones ahead (0.6 rad each,
                     at -0.55, 0 and 0.55 rad) and the same fan behind; up to 2.5 m. The fan's
                     vertical spread is kept to +-0.08 rad so that the floor and a kerb stay out of
@@ -29,7 +31,6 @@
 
   <!-- a frame on base_link with nothing to see: no sensor of the chair's can read it as a thing -->
   <!-- where each sits: config/sahara_mounts.yaml extras (mana_sim.sahara reads the same) -->
-  <xacro:property name="extras_at" value="${xacro.load_yaml('$(arg mounts)')['extras']}"/>
   <xacro:macro name="extras_frame" params="name">
     <link name="${name}"/>
     <joint name="${name}_joint" type="fixed">
@@ -49,8 +50,11 @@
         <update_rate>20</update_rate>
         <always_on>true</always_on>
         <lidar>
-          <scan><horizontal><samples>5</samples><resolution>1</resolution>
-            <min_angle>-0.5</min_angle><max_angle>0.5</max_angle></horizontal></scan>
+          <scan><horizontal><samples>${extras_at['cliff_' + end + '_link']['beams']}</samples>
+            <resolution>1</resolution>
+            <min_angle>${-extras_at['cliff_' + end + '_link']['half_rad']}</min_angle>
+            <max_angle>${extras_at['cliff_' + end + '_link']['half_rad']}</max_angle>
+          </horizontal></scan>
           <range><min>0.05</min><max>1.5</max><resolution>0.005</resolution></range>
           <noise><type>gaussian</type><mean>0</mean><stddev>0.005</stddev></noise>
         </lidar>
@@ -81,6 +85,8 @@
   </xacro:macro>
 
   <xacro:if value="$(arg extras)">
+    <!-- read only with extras: a mounts file without that block still makes the chair -->
+    <xacro:property name="extras_at" value="${xacro.load_yaml('$(arg mounts)')['extras']}"/>
     <xacro:cliff_line end="front"/>
     <xacro:cliff_line end="rear"/>
     <xacro:ultrasonic_fan end="front"/>

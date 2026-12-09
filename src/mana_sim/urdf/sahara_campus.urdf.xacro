@@ -9,6 +9,14 @@
   Arguments: controllers and sim_mode (sahara.urdf.xacro's), mounts and sensors
   (sahara_sensors.urdf.xacro's), extras and headlights (sahara_extras.urdf.xacro's).
 -->
+<!--
+  Every 3D camera and lidar here carries sahara_sensors.urdf.xacro's no_glass_mask, as the front
+  3D camera and the lidar do: real ones see through glass. Gazebo 8.15 honours it for gpu_lidar
+  only; its depth_camera and rgbd_camera render glass whatever the mask (a probe world: masked
+  depth camera 1.99 m to a glass pane at 2 m, masked gpu_lidar 4.9 m to the wall behind it). Kept
+  for when it does (test_sahara_files.py). The ultrasonic ring and the cliff lines have none:
+  sound echoes off glass.
+-->
 <robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:include filename="$(find mana_sim)/urdf/sahara_sensors.urdf.xacro"/>
   <!-- cliff sensors, the ultrasonic ring and the lamps (args extras, headlights) -->
@@ -44,6 +52,7 @@
           <horizontal_fov>1.75</horizontal_fov>
           <image><width>160</width><height>120</height><format>R_FLOAT32</format></image>
           <clip><near>0.05</near><far>4.0</far></clip>
+          <visibility_mask>${no_glass_mask}</visibility_mask>
         </camera>
       </sensor>
     </gazebo>
@@ -80,6 +89,7 @@
         <horizontal_fov>1.2</horizontal_fov>
         <image><width>320</width><height>240</height><format>R_FLOAT32</format></image>
         <clip><near>0.1</near><far>6.0</far></clip>
+        <visibility_mask>${no_glass_mask}</visibility_mask>
       </camera>
     </sensor>
   </gazebo>
@@ -96,6 +106,7 @@
             <min_angle>-1.5708</min_angle><max_angle>1.5708</max_angle></horizontal>
         </scan>
         <range><min>0.1</min><max>8.0</max><resolution>0.01</resolution></range>
+        <visibility_mask>${no_glass_mask}</visibility_mask>
       </lidar>
     </sensor>
   </gazebo>

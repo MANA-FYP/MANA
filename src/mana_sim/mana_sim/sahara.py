@@ -221,7 +221,6 @@ def proximity_settings(config: dict) -> dict:
         "cliff_pitch_rad": float(cliff["pitch"]),
         "cliff_front_x_m": float(cliff["xyz"][0]),
         "cliff_rear_x_m": float(e["cliff_rear_link"]["xyz"][0]),
-        "odom_topic": "/sahara/odom",
         "ring_half_width_m": float(config["chair"]["width_m"]) / 2 + 0.03,
         "lidar_offset_xy": [lidar[0] - ring["xyz"][0], lidar[1] - ring["xyz"][1]],
     }

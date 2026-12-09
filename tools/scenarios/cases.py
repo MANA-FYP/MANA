@@ -95,6 +95,28 @@ CASES = {
         hazard="glass",
         title="corridor: towards the closed glass door at its end",
     ),
+    "glass_pane_night": dict(
+        # a free-standing glass pane across the plaza at night: no frame or wall for the 3D
+        # cameras and the lidar, which see through it, and too dark for the RGB glass model. What
+        # the ring is for (glass_night has the door's frame and wall, which the others see)
+        pose=(80.0, 2.5, 0.18, math.pi),
+        route=[(66.0, 2.5)],
+        end=(66.0, 2.5, 0.5),
+        spawn=[
+            dict(
+                name="glass_pane",
+                box=(0.02, 1.8, 2.0),
+                at=(72.0, 2.5),
+                rgb="0.6 0.75 0.8",
+                glass=True,
+            )
+        ],
+        held_s=10.0,
+        light="night",
+        kind="obstacle",
+        hazard="glass_pane",
+        title="plaza at night: a free-standing glass pane across the way",
+    ),
     "glass_night": dict(
         pose=(41.0, 17.2, 0.48, 0.0),
         route=[(47.9, 17.2)],
@@ -219,10 +241,36 @@ CASES = {
 }
 
 ORDER = (
-    "person_steps_in cyclist box bottle cable glass glass_night kerb_edge kerb_edge_no_depth "
-    "stairwell_top "
+    "person_steps_in cyclist box bottle cable glass glass_night glass_pane_night kerb_edge "
+    "kerb_edge_no_depth stairwell_top "
     "stairs_top_night stairs_up stairs_down curb_cut_crossing crossing_no_yield corridor_night lift"
 ).split()
+
+
+# the reasons a held stop passes a case on (report.done): the core's own words (mana_core decision
+# DROP_REASONS, STEP_STOP, ASK_DOWN; tests/test_scenario_cases.py keeps them in step). An obstacle
+# case passes on "<what> ahead, stopping" for anything but a drop or a step
+DROP_REASONS = (
+    "Stairs down ahead, stopping",
+    "Drop ahead, stopping: ground sensors not available",
+    "Drop ahead, stopping",
+)
+STEP_STOP = "Step ahead, stopping"
+ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
+# a held stop counts only after the chair went this far (not one held at the start: a fault)
+MOVED_M = 0.5
+# and an obstacle case's only this near its hazard (not one held for a wall beside it)
+HELD_NEAR_M = 1.5
+
+
+def passes_on(name: str, reason: str) -> bool:
+    """Whether a stop held for this reason is what the case is to stop for."""
+    kind = CASES[name]["kind"]
+    if kind == "drop":
+        return reason in (*DROP_REASONS, STEP_STOP, ASK_DOWN)
+    if kind == "obstacle":
+        return reason.endswith(" ahead, stopping") and reason not in (*DROP_REASONS, STEP_STOP)
+    return False
 
 
 def case(name: str) -> dict:

@@ -7,6 +7,7 @@ import math
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 PKG = Path(__file__).resolve().parents[1]
@@ -166,3 +167,48 @@ def test_the_core_reads_sahara_s_odometry_and_the_detector_s_frames_directly():
     assert "detector_frame" not in text  # not remapped: the detector's and the core's own name
     gate = (PKG / "mana_sim" / "sahara_gate_node.py").read_text()
     assert "detector_frame" not in gate
+
+
+def _description() -> str | None:
+    """The chair as launch/sahara_campus.launch.py makes it (xacro, the packages' shares), or
+    None where they are not installed (a plain checkout)."""
+    try:
+        import xacro
+        from ament_index_python.packages import get_package_share_directory
+
+        share = Path(get_package_share_directory("mana_sim"))
+        bring = Path(get_package_share_directory("sahara_bringup"))
+    except Exception:  # noqa: BLE001 - no ROS 2 here
+        return None
+    return xacro.process_file(
+        str(share / "urdf" / "sahara_campus.urdf.xacro"),
+        mappings={
+            "sim_mode": "gazebo",
+            "controllers": str(bring / "config" / "controllers.yaml"),
+            "mounts": str(share / "config" / "sahara_mounts.yaml"),
+        },
+    ).toxml()
+
+
+DESCRIPTION = _description()
+SEES_GLASS = ("ring_", "cliff_")  # sound and a beam at the floor: they meet glass
+
+
+@pytest.mark.skipif(DESCRIPTION is None, reason="needs xacro and the built packages")
+def test_every_3d_camera_and_lidar_is_blind_to_glass():
+    """Real 3D cameras and lidars see through glass; the ring is there for it (review of #409:
+    the all-round cameras saw a glass pane, so the ring's worth could not be measured)."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(DESCRIPTION)
+    found = []
+    for s in root.iter("sensor"):
+        if s.get("type") not in ("depth_camera", "rgbd_camera", "gpu_lidar"):
+            continue
+        name = s.get("name")
+        if name.startswith(SEES_GLASS):
+            continue
+        masks = [m.text.strip() for m in s.iter("visibility_mask")]
+        assert masks == ["4294967293"], name
+        found.append(name)
+    assert "sur_front_low" in found and "stair_rear_camera" in found and "lidar" in found

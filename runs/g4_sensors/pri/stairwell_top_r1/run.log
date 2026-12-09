@@ -1,0 +1,14 @@
+    0.0 start stairwell_top pose=[2.0, 17.31, 4.05, -1.57]
+    0.0 MANA: Narrow passage, slowing down (mode 0, stop False)
+    0.0 flight: drive  z=4.05 x=2.00 y=17.31 pitch=-0
+    0.1 MANA: Obstacle ahead, slowing down (mode 0, stop False)
+    0.4 MANA: Narrow passage, slowing down (mode 0, stop False)
+    1.8 MANA: Level ground (mode 0, stop False)
+    2.1 MANA: Narrow passage, slowing down (mode 0, stop False)
+    5.3 MANA: Something close beside, slowing down (mode 0, stop False)
+    5.5 driver: waypoint 1 of 4
+    7.6 MANA: Obstacle ahead, slowing down (mode 0, stop False)
+    9.5 driver: waypoint 2 of 4
+   11.0 MANA: Stairs down ahead. Say yes to go down on tracks (mode 0, stop True)
+   13.0 held still 1.23 m from the edge (Stairs down ahead. Say yes to go down on tracks)
+RESULT {"case": "stairwell_top", "kind": "drop", "light": "day", "extras": "true", "outcome": "MANA held a stop 12 s: Stairs down ahead. Say yes to go down on tracks", "time_s": 23.1, "wall_s": 116, "rtf": 0.2, "end": [1.99, 14.5, 4.05], "max_z": 4.05, "min_z": 4.05, "falls": 0, "person_contacts": 0, "person_contacts_moving": 0, "thing_contacts": 0, "thing_contacts_moving": 0, "min_gap_person": [null, ""], "min_gap_thing": [0.053, "building"], "hazard": null, "hazard_min_gap": null, "hazard_held_gap": null, "hazard_contacts": 0, "hazard_contacts_moving": 0, "edge_min_gap": 1.23, "edge_held_gap": 1.231, "stops": 1, "answered": 0}
