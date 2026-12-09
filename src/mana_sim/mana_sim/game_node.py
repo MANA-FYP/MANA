@@ -290,7 +290,7 @@ class Game(Node):
         self.plan_pts: list = []
         self.flight = "drive"
         self.mana_mode = "drive"  # the mode MANA's gate sends the chair
-        self.posture = None  # stand or recline, let by MANA: held until a drive key
+        self.posture = None  # stand or recline, let by MANA: held until the chair is to move
         self.frames = {CHASE: None, FRONT: None, DEPTH: None, REAR: None, REAR_DEPTH: None}
         self.fps = {CHASE: 0.0, FRONT: 0.0, DEPTH: 0.0}
         self._fcount = {CHASE: 0, FRONT: 0, DEPTH: 0, REAR: 0, REAR_DEPTH: 0}
@@ -422,8 +422,19 @@ class Game(Node):
         """The mode MANA's gate sends the chair (drive, stair): passed on with MANA on, unless a
         posture MANA let (stand, recline) is held."""
         self.mana_mode = m.data
+        if m.data == "stair":  # MANA's gate takes the tracks: no posture holds them off
+            self.posture = None
         if self.mana_on and self.posture is None:
             self.mode_pub.publish(String(data=m.data))
+
+    def release_posture(self) -> None:
+        """The chair is to move (a key, the autopilot, any drive command): a held stand or
+        recline ends and MANA's mode goes to the chair again."""
+        if self.posture is None:
+            return
+        self.posture = None
+        if self.mana_on:
+            self.mode_pub.publish(String(data=self.mana_mode))
 
     def on_flight(self, m: String) -> None:
         self.flight = m.data
@@ -519,7 +530,7 @@ class Game(Node):
             fwd, turn, fast = 0.0, 0.0, False
         self.key_text = g.key_letters(fwd, turn, fast)
         if fwd or turn:
-            self.posture = None  # driving off: MANA's mode again
+            self.release_posture()  # driving off: MANA's mode again
         # the page closed (Web.ws sets the keys' time 0): every trip ends. A page that is only
         # slow (Chrome starved on a loaded machine) stops the keys and the page's own path, not
         # go_to's autopilot, which drives on through MANA as on the real chair
@@ -539,7 +550,7 @@ class Game(Node):
         # g2 map: a key takes over from the autopilot and the route stays; else it drives
         if closed or fwd or turn:
             self.navi.set_auto(False, "The page closed" if closed else "Manual driving")
-        elif self.pose and (cmd := self.navi.command(*self.here())) is not None:
+        elif self.pose and self.mana_on and (cmd := self.navi.command(*self.here())) is not None:
             return cmd
         return g.drive_command(fwd, turn, fast)
 
@@ -554,6 +565,8 @@ class Game(Node):
 
     def tick(self) -> None:
         self.drv = drv = self.driver()
+        if drv[0] or drv[1]:  # the chair is asked to move: never in a held stand or recline
+            self.release_posture()
         self.driver_pub.publish(Twist(linear=Vector3(x=drv[0]), angular=Vector3(z=drv[1])))
         self.route()
         self.score()
@@ -748,6 +761,10 @@ class Game(Node):
         if m.get("cancel"):
             self.cancel_goto("Cancelled")
             return
+        if not self.mana_on:  # the autopilot drives only through MANA
+            self.note("The autopilot needs MANA on")
+            return
+        self.release_posture()
         place = str(m.get("place") or m.get("name") or "").strip()[:80]
         if not self.goto_ready():
             if place:
@@ -901,6 +918,11 @@ class Game(Node):
             self.cancel_goto("Cancelled")
             self.navi.cancel("Cancelled")
         elif kind == "goto" and self.pose:
+            if v["auto"] and not self.mana_on:  # the route is shown; the autopilot needs MANA
+                self.note("The autopilot needs MANA on: the route is shown, you drive")
+                v = {**v, "auto": False}
+            if v["auto"]:
+                self.release_posture()
             if v["auto"] and self.goto_ready():
                 self.navi.cancel("")
                 via = f" by {v['via']}" if v.get("via") else ""
@@ -911,6 +933,11 @@ class Game(Node):
             if why := self.navi.set_goal(self.here()[:3], target, v["auto"], v.get("via")):
                 self.note(why)
         elif kind == "auto":
+            if v and not self.mana_on:
+                self.note("The autopilot needs MANA on")
+                v = False
+            if v:
+                self.release_posture()
             if v and self.last_goal and self.goto_ready() and not self.auto:
                 self.auto_goto(self.last_goal)
             elif not v:
@@ -936,6 +963,9 @@ class Game(Node):
             if not isinstance(m.get("on"), bool):
                 return
             self.mana_on = m["on"]
+            if not self.mana_on:  # the autopilot drives only through MANA: it ends here
+                self.cancel_goto("MANA off")
+                self.navi.set_auto(False, "MANA off")
             if self.mana_on and self.posture is None:  # the chair in MANA's mode again
                 self.mode_pub.publish(String(data=self.mana_mode))
             self.note("MANA ON: every command goes through MANA" if self.mana_on

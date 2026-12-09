@@ -386,6 +386,39 @@ def test_the_autopilot_drives_through_go_to_and_a_drive_key_takes_over(gn):
     assert not game.auto and game.goto_pub.msgs[-1].data == "cancel"
 
 
+def test_a_held_stand_ends_when_the_autopilot_starts_the_gate_takes_the_tracks_or_it_moves(gn):
+    game = make_game(gn, mana_on=True)
+    goto_running(game, state="arrived")
+    game.posture = "stand"  # S, let by MANA at a standstill
+    game.on_mana_mode(NS(data="drive"))
+    assert game.mode_pub.msgs == []  # held while the chair stands still
+    game.on_page({"goto": {"place": "room 305", "auto": True}})
+    assert game.auto and game.posture is None and game.mode_pub.msgs[-1].data == "drive"
+    game.posture = "recline"
+    game.on_mana_mode(NS(data="stair"))  # MANA's gate goes to the tracks for a flight
+    assert game.posture is None and game.mode_pub.msgs[-1].data == "stair"
+    game.posture = "stand"
+    game.on_auto_cmd(NS(linear=NS(x=0.5), angular=NS(z=0.0)))
+    game.tick()  # asked to move: the stand ends
+    assert game.posture is None and game.mode_pub.msgs[-1].data == "stair"
+
+
+def test_mana_off_ends_the_autopilot_and_it_does_not_start_without_mana(gn):
+    game = make_game(gn, mana_on=True)
+    goto_running(game, state="arrived")
+    game.on_page({"goto": {"place": "room 305", "auto": True}})
+    game.on_auto_cmd(NS(linear=NS(x=0.8), angular=NS(z=0.0)))
+    game.on_page({"t": "mana", "on": False})
+    assert not game.auto and game.goto_pub.msgs[-1].data == "cancel"
+    game.tick()
+    assert game.chair_pub.last() == (0.0, 0.0)  # go_to's 0.8 m/s does not reach the chair
+    n = len(game.goto_pub.msgs)
+    game.on_page({"goto": {"place": "room 305", "auto": True}})
+    game.on_page({"t": "auto", "auto": True})
+    assert not game.auto and len(game.goto_pub.msgs) == n and not game.navi.auto
+    assert "The autopilot needs MANA on" in game.notes[-1][1]
+
+
 def test_go_tos_silence_stands_the_chair_and_its_end_turns_the_autopilot_off(gn):
     game = make_game(gn, mana_on=True)
     goto_running(game)
@@ -437,12 +470,12 @@ def wait_for(cond, s=5.0):
 
 
 def test_the_map_sets_a_goal_on_another_floor_and_keys_take_over_from_the_autopilot(gn):
-    game = make_game(gn, mana_on=False)
+    game = make_game(gn, mana_on=True)  # the autopilot only with MANA on
     game.pose = (8.0, 16.5, 7.65, 0.0, 0.0)  # floor 3's corridor, facing east
     game.on_page({"t": "goto", "goto": {"place": "room_305", "auto": True}})
     assert wait_for(lambda: game.navi.state == "driving")
     game.tick()
-    assert game.chair_pub.last()[0] > 0  # the autopilot drives the route
+    assert game.driver_pub.last()[0] > 0  # the autopilot drives the route, through MANA
     st = game.navi.state_fields()
     assert st["nav"]["goal"] == "Room 305" and st["route"][0]["level"] == 2
     assert "_follow" not in st["route"][0]
@@ -452,7 +485,7 @@ def test_the_map_sets_a_goal_on_another_floor_and_keys_take_over_from_the_autopi
     game.keys = (0.0, 0.0, False, time.time())
     game.on_page({"auto": True})
     game.tick()
-    assert game.navi.auto and game.chair_pub.last()[0] > 0
+    assert game.navi.auto and game.driver_pub.last()[0] > 0
     game.on_page({"t": "stop"})
     assert game.navi.auto is False
     game.on_page({"goto": {"level": 0, "x": 20.5, "y": 9.0}})  # a click on floor 1's lobby
