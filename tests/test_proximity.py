@@ -537,11 +537,42 @@ def test_standing_creep_from_level_is_not_a_ramp():
 def test_standing_on_a_ramp_the_read_creeping_on_is_a_drop():
     """Pins STEP_M: 0.85 m down a 1:12 ramp the chair stands and the read creeps 9 mm a reading.
     The whole fall is still within 1:8 of the level start, so only the reading it is measured
-    against, kept until the spot moves 1 cm, makes it a drop."""
+    against, kept until the spot moves STEP_M, makes it a drop."""
     ramp = [(k * 0.025, max(0.0, (k * 0.025 - 0.1) / 12)) for k in range(39)]  # to 7.1 cm
     x, d = ramp[-1]
     got = watch_along([*ramp, *[(x, d + 0.009 * k) for k in range(1, 4)]])  # to 9.8 cm
     assert px.RAMP in got[:39] and got[-1] == px.DROP
+
+
+def _spaced(spacings: list[float], grade: float = 1 / 12, start: float = 0.3, to: float = 0.075):
+    """Level, then a fall of `grade` to `to` m: readings with the spot moving by `spacings` in
+    turn (the depth from the spot)."""
+    out, x, k = [], 0.0, 0
+    while (d := 0.0 if x < start else grade * (x - start)) <= to + 1e-9:
+        out.append((round(x, 6), d))
+        x += spacings[k % len(spacings)]
+        k += 1
+    return out
+
+
+@pytest.mark.parametrize("spacings", [(0.04, 0.06), (0.045, 0.06), (0.03, 0.075), (0.049, 0.052)])
+def test_a_1_in_12_cut_is_a_ramp_at_uneven_reading_spacings(spacings):
+    """Review of #522 (F1): scans at 20 Hz take the spot from 50 Hz odometry, so at 1 m/s the
+    readings are 4 and 6 cm apart in turn. Measured from the 5 cm reference the gap was its lag
+    plus the spacing, over gap_m after the 4 cm step: a drop, and a stop on the cut."""
+    got = watch_along(_spaced(list(spacings)))
+    assert px.DROP not in got and px.RAMP in got
+
+
+@pytest.mark.parametrize("step", [0.025, 0.04])
+def test_a_1_in_12_cut_is_a_ramp_with_any_one_reading_missed(step):
+    """Review of #522 (F1): 2.5 and 4 cm a reading (0.5 and 0.8 m/s), one scan missed anywhere on
+    the cut: 5 or 8 cm between two readings, within gap_m, is no drop. From the 5 cm reference
+    the gap was its lag plus that: over gap_m at 4 cm, and at 2.5 cm in one place."""
+    pts = [(round(x + 0.01, 6), d) for x, d in _fall(step, 1 / 12, to=0.075)]
+    for k in range(1, len(pts) - 1):
+        got = watch_along(pts[:k] + pts[k + 1 :])
+        assert px.DROP not in got, k
 
 
 def test_a_fall_read_after_a_long_gap_is_a_drop():
@@ -579,7 +610,8 @@ def _deepest_ramp(pts):
 @pytest.mark.parametrize("gentle, run", [(1 / 12, 0.6), (1 / 12, 0.9), (1 / 20, 1.2)])
 def test_a_45_degree_lip_after_a_gentle_fall_is_a_drop_soon(gentle, run):
     """R2a: the gentle part left slack under the whole fall's 1:8 and the lip used it: RAMP down to
-    8-9.5 cm. With the step measured over 5 cm, the lip is a drop within 2.5 cm of it."""
+    8-9.5 cm. With the step measured over 5 cm, the lip is a drop within 2.5 cm of it, with no
+    noise in the read; with 3 mm of noise it can be one reading later (review of #522)."""
     pts = _then_lip(0.01, gentle, run, 1.0)
     deepest, got = _deepest_ramp(pts)
     assert deepest <= gentle * run + 0.025 and px.DROP in got
