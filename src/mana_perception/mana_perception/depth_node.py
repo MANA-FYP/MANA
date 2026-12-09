@@ -98,6 +98,7 @@ class DepthNode(Node):
         )
         self.floor_seen = floor_hazard.Persist()
         self.floor_wide = floor_hazard.Persist()  # out to the side corridors
+        self.floor_hits = floor_hazard.PersistHits()  # and each of their points, for the cloud
         self.steering, self.stopped, self.yaw = False, False, None
         self.route = structure.RouteHeading()
         self.chair_pitch: tuple[float, Time] | None = None  # (pitch, when it arrived)
@@ -306,10 +307,13 @@ class DepthNode(Node):
         side_m = structure.side_reach_m(self.structure)
         a, y, b = floor_hazard.hits(image, self.cam, self.floor, pitch, roll, side_m)
         seen = self.floor_wide.see(floor_hazard.nearest(a, y, b, self.floor, side_m))
+        # only the points seen in 3 of the last 5 frames too: the costmap's floor layer never
+        # clears, and a thing seen in one frame stayed in it for good (review of #369)
+        ha, hy, hb = self.floor_hits.see(a, y, b)
         if seen is not None:
-            self.publish_cloud(a, y, b, msg.header.stamp)
+            self.publish_cloud(ha, hy, hb, msg.header.stamp)
         turned = self.route.turned(self.steering, self.yaw, now.nanoseconds / 1e9, self.stopped)
-        low_pts = None if seen is None else (a, y)
+        low_pts = None if seen is None or not ha.size else (ha, hy)
         w = structure.lanes(
             image, self.cam, self.structure, pitch, roll, low=low_pts, yaw_rad=turned, pts=pts
         )
