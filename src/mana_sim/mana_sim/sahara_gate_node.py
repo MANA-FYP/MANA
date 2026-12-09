@@ -52,7 +52,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.parameter import Parameter
 from rclpy.parameter_client import AsyncParameterClient
 from sensor_msgs.msg import Imu, JointState, LaserScan
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 
 from mana_msgs.msg import DriveRequest, GroundReport, ObstacleReport
 from mana_sim import converters as conv
@@ -67,6 +67,7 @@ STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was see
 TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
 EDGE_SIDE_M = 3.0  # edges this near decide which way round the chair turns (edge_side)
 EDGE_LOW_M = 0.12  # the floor this far below the chair's: an edge (a flight down, a kerb)
+DOWN_FRESH_S = 1.0  # the front 3D camera's stairs down this recent: the flight is ahead
 
 
 class SaharaGate(RobotGate):
@@ -115,6 +116,7 @@ class SaharaGate(RobotGate):
             climb_per_m=p("tracks_climb_per_m", 0.7).value,
         )
         self.step = None  # (time, x, y in odometry) where a step up was read to begin
+        self.down_at = -math.inf  # when the front 3D camera last read stairs down or a drop ahead
         self.status = ""
         self.arm = 0.0  # 0 on the wheels, 1 with the tracks down
         self.reason = ""
@@ -135,6 +137,9 @@ class SaharaGate(RobotGate):
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
         self.flight_pub = pub(String, "flight", 10)
+        # the all-round view's nearest edge from the chair's middle, for the host's turn at a
+        # stairs-down edge (sahara.edge_clear_m)
+        self.edge_pub = pub(Float32, "sahara/edge_near", 10)
         self.asked_pub = pub(Twist, "asked", 10)
         self.ground_pub = pub(GroundReport, "ground", 10)  # the kept camera's (flight_witness)
         # behind in Stair mode (urdf/sahara_campus.urdf.xacro): [x, z] of the backrest's 3D camera
@@ -196,6 +201,8 @@ class SaharaGate(RobotGate):
             return
         if m.source != GroundReport.DEPTH_CAMERA:
             return
+        if not behind and m.ground in (GroundReport.STAIRS_DOWN, GroundReport.DROP):
+            self.down_at = now
         yaw = self.yaw + (math.pi if self.reversed else 0.0)
         cx = self.camera_x(self.facing())
         at = sv.step_ahead(m.ground, m.distance_m, m.step_height_m, cx)
@@ -400,6 +407,7 @@ class SaharaGate(RobotGate):
         xy = sv.solid(pts, fp, st, self.sst_tracks, self.step_x(now, rev))
         self.solid = (now, xy, rev)
         self.drops = (now, sv.drops(pts, sv.contact(self.arm, rev)), rev)
+        self.edge_pub.publish(Float32(data=sv.nearest_m(self.drops[1])))
         found = sr.report(xy, fp, st)
         pose = self.pose_at(now)
         motion = sv.walker_check(self.asked)  # in the travel frame
@@ -482,6 +490,7 @@ class SaharaGate(RobotGate):
                 sent=self.sent[0],
                 room=self.room(now),
                 edge_side=self.edge_side(now),
+                down_ahead=0.0 <= now - self.down_at <= DOWN_FRESH_S,
             )
         )
         self.reversed = plan.reversed

@@ -222,42 +222,81 @@ def floor_scale(depth: np.ndarray, cam: dp.Camera, rows_share=0.15, strip=0.3, s
     return mid if (q3 - q1) / mid <= spread else None
 
 
-DIFFER = 0.15  # a frame's own floor scale this far from the held one is not the floor's
+UP = 0.15  # a frame's own floor scale this far above the held one is still level floor
 
 
-def gated(own: float | None, held: float, differ: float = DIFFER) -> float:
-    """The scale for one frame: its own floor scale when it is within `differ` of the held one,
-    else the held one. A frame's own scale puts its bottom rows at the floor, which takes out the
-    model's error frame by frame (its depth bends and shifts between frames); but past a kerb or
-    the top of stairs the bottom rows are the lower ground, and their own scale would lift it to
-    the chair's level and hide the drop (demo/depth.py Reader, #138). Lower ground reads farther,
-    so its own scale differs from the held one; then the held one is kept, and the drop shows."""
-    return own if own is not None and abs(own / held - 1.0) <= differ else held
+def below_tol(height_m: float, blind_m: float = dp.DEFAULTS.blind_m) -> float:
+    """How far below the held scale a frame's own may lie and still be taken. Ground lower than
+    the chair's by d, under the camera, gives an own scale h / (h + d) of the held one; the reader
+    calls the nearest ground blind_m off the chair's level an edge (depth.Settings), so anything
+    lower than h / (h + blind_m) may be such an edge: about 5 % at 1.2 m."""
+    return blind_m / (height_m + blind_m)
+
+
+def gated(own: float | None, held: float, down: float, up: float = UP) -> float:
+    """The scale for one frame: its own floor scale when it is no more than `down` below the held
+    one and no more than `up` above it, else the held one. A frame's own scale puts its bottom rows
+    at the floor, which takes out the model's error frame by frame (its depth bends and shifts
+    between frames). But past a kerb or the top of stairs the bottom rows are the lower ground, and
+    their own scale would lift it to the chair's level and hide the drop (demo/depth.py Reader,
+    #138): lower ground gives a smaller own scale, so below the held one only `down` is allowed
+    (below_tol), and the drop shows. Above it (the floor read nearer: the model, or a step up) the
+    allowance is the wider `up`."""
+    ok = own is not None and held * (1.0 - down) <= own <= held * (1.0 + up)
+    return own if ok else held
 
 
 class Scale:
-    """The held scale for gated(): learned as the median of the first `learn` frames in a row
-    whose bottom rows are one floor (floor_scale), then following the frames it lets through by
-    `follow` of the difference. Until learned, a frame keeps its own scale, else 1.0 (the model's
-    own metres). Frames whose own scale is outside `bounds` (not this camera's floor) teach
-    nothing."""
+    """The held scale for gated(), for a camera height_m above the floor. Learned as the median of
+    the first `learn` frames in a row whose bottom rows are one floor (floor_scale); until then a
+    metric model keeps a frame's own scale, else its own metres (1.0), and a model without metres
+    gets none (None: nothing is published). Once learned it follows only the frames gated() takes,
+    by `follow` of the difference, so a chair waiting at a kerb does not pull it down to the kerb.
 
-    def __init__(self, learn: int = 3, follow: float = 0.1, differ: float = DIFFER,
-                 bounds=(0.5, 2.0)):  # fmt: skip
-        self.held: float | None = None
-        self.learn, self.follow, self.differ, self.bounds = learn, follow, differ, bounds
+    It is learned again when the frames keep disagreeing one way, which is a change of the model's
+    scale (indoors to outdoors, dusk) rather than an edge: `relearn` frames in a row above it; or,
+    below it, `relearn` frames in a row over which the chair has also travelled `relearn_m`. Lower
+    ground under the camera stops the chair, so it does not travel on through it: frames below the
+    held scale with the chair standing still never move it. Frames whose own scale is outside
+    `bounds` (not this camera's floor; metric models only) teach nothing."""
+
+    def __init__(self, height_m: float, metric: bool = True, learn: int = 3, follow: float = 0.1,
+                 up: float = UP, relearn: int = 10, relearn_m: float = 1.0,
+                 bounds=(0.5, 2.0), held: float | None = None):  # fmt: skip
+        self.down, self.up, self.metric = below_tol(height_m), up, metric
+        self.learn, self.follow, self.relearn, self.relearn_m = learn, follow, relearn, relearn_m
+        self.bounds = bounds if metric else None
+        self.held = held
         self._seen: list[float] = []
+        self._above: list[float] = []
+        self._below: list[float] = []
+        self._below_m = 0.0
 
-    def factor(self, depth: np.ndarray, cam: dp.Camera) -> float:
-        """The scale for this frame of the model's own depth."""
+    def factor(self, depth: np.ndarray, cam: dp.Camera, travelled_m: float = 0.0) -> float | None:
+        """The scale for this frame of the model's own depth; travelled_m: how far the chair went
+        since the last frame (0 when not known: then the held scale never moves down by a jump)."""
         own = floor_scale(depth, cam)
-        if own is not None and not self.bounds[0] <= own <= self.bounds[1]:
+        if own is not None and self.bounds and not self.bounds[0] <= own <= self.bounds[1]:
             own = None
         if self.held is None:
             self._seen = [*self._seen, own] if own is not None else []
             if len(self._seen) >= self.learn:
                 self.held = float(np.median(self._seen))
-            return own or 1.0
-        k = gated(own, self.held, self.differ)
-        self.held += (k - self.held) * self.follow
+            return own if own is not None else (1.0 if self.metric else None)
+        if own is None:
+            return self.held
+        k = gated(own, self.held, self.down, self.up)
+        if k == own:
+            self.held += (own - self.held) * self.follow
+            self._above, self._below, self._below_m = [], [], 0.0
+        elif own > self.held:
+            self._above, self._below, self._below_m = [*self._above, own], [], 0.0
+            if len(self._above) >= self.relearn:
+                self.held, k, self._above = float(np.median(self._above)), own, []
+        else:
+            self._below, self._above = [*self._below, own], []
+            self._below_m += max(0.0, travelled_m)
+            if len(self._below) >= self.relearn and self._below_m >= self.relearn_m:
+                self.held, k = float(np.median(self._below[-self.relearn :])), own
+                self._below, self._below_m = [], 0.0
         return k

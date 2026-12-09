@@ -36,6 +36,12 @@ LEVEL_RAD = 0.1  # a slope under this is level ground (ModeMap, SaharaHost's tur
 # backed this far from a stairs-down edge, the chair's corners (0.83 m from its middle, the front
 # 0.74 m) clear the edge on a turn on the spot
 EDGE_AWAY_M = 0.3
+# after the question about stairs down, on the wheels, a turn on the spot is let through only with
+# the edge at least this far from the chair's middle (the pivot; edge_clear_m): a wheel's corner
+# is 0.55 m from it and a skid-steered turn drifted 0.4 m (Gazebo, stairs.sdf, 5 Dec), with 0.25 m
+# to spare; the body's front corners (0.88 m) stay clear of it too
+TURN_CLEAR_M = 1.2
+EDGE_KEEP_S = 30.0  # an edge read this long ago still counts where it was read (odometry)
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
 # the core's reasons for TRACKS to climb up (mana_core.decision; "behind" while it looks behind):
@@ -221,6 +227,35 @@ def proximity_settings(config: dict) -> dict:
     }
 
 
+def edge_point(
+    xy: tuple[float, float], yaw: float, camera_x: float, distance_m: float
+) -> tuple[float, float]:
+    """Where (odometry) the edge a front 3D camera reading of stairs down or a drop puts it:
+    distance_m ahead of the camera, which is camera_x ahead of the chair's middle."""
+    d = camera_x + distance_m
+    return xy[0] + d * math.cos(yaw), xy[1] + d * math.sin(yaw)
+
+
+def edge_m(edges: list[tuple[float, float, float]], xy: tuple[float, float], now: float) -> float:
+    """How far the nearest edge point the front 3D camera read in the last EDGE_KEEP_S (edges:
+    (time, x, y)) is from the chair's middle at xy; NaN when there is none. One point of the
+    edge, straight ahead of the camera: read at an angle the edge's line is nearer than that
+    point (Waqas's review of #413), which is why the turn also needs the all-round view's
+    (edge_clear_m)."""
+    near = [math.dist(xy, (x, y)) for at, x, y in edges if 0.0 <= now - at <= EDGE_KEEP_S]
+    return min(near) if near else math.nan
+
+
+def edge_clear_m(camera_m: float, view_m: float) -> float:
+    """How far the stairs-down edge is from the chair's middle, for the turn at it: the nearer of
+    the front 3D camera's reading (edge_m) and the all-round view's nearest edge point (the
+    SAHARA gate's, from the floor all round the chair: it has the edge's shape, read at any
+    angle; inf with none within its reach); NaN when either is not known."""
+    if math.isnan(camera_m) or math.isnan(view_m):
+        return math.nan
+    return min(camera_m, view_m)
+
+
 def wheels_held(request: int | None, reason: str, share: float) -> bool:
     """Whether the chair is to stand (no move along, either way): the core asks for TRACKS, not to
     climb up, and Stair mode is not all in. On its wheels at a stairs-down edge, after the yes,
@@ -345,8 +380,13 @@ class SaharaHost(Host):
       with no stop again.
     - On the tracks it turns only on level ground: never on a flight, after a stop either, nor
       while the slope is not known.
-    - At the stairs-down edge after the question, on its wheels, it does not turn on the spot
-      either: a skid-steered SAHARA sweeps its corners over the edge (#394 review).
+    - At the stairs-down edge after the question, on its wheels, it does not go on, and it turns
+      on the spot only with the edge TURN_CLEAR_M or more from its middle (edge_clear_m: the
+      3D camera's reading and the all-round view's nearest edge point): a
+      skid-steered SAHARA sweeps its corners over an edge it is near (#394 review). The question
+      comes as soon as the 3D camera has the flight in the path, which a turn on a landing may
+      bring into view 2 m off (Gazebo, campus5, 9 Dec): held there, the chair could not line up
+      with the flight, and stood.
     - On the tracks it goes down a slope only after the yes: on a flight after a climb, a request
       with no stop decided for forward would take it front first down the flight it just climbed,
       with no yes (#394 review). Down is the way the chair goes with the ground falling that way:
@@ -384,12 +424,14 @@ class SaharaHost(Host):
         slope: float = math.nan,
         speed: float = math.nan,
         still: bool = False,
+        edge_m: float = math.nan,
     ) -> tuple[float, float]:
         """(forward m/s, turn rad/s). request is (mode, stop, speed_limit, behind, reason) of the
         last drive request, or None, received at received_at. chair is the mode SAHARA was last
         told, share how far its arms are into Stair mode (climb_share). asked is (forward, turn)
         from whoever drives, at asked_at. slope is the ground's (ground_pitch), NaN when not
-        known. still is the request's (DriveRequest.still): with its stop, no turn either."""
+        known. still is the request's (DriveRequest.still): with its stop, no turn either. edge_m:
+        how far the stairs-down edge read is from the chair's middle (edge_m()), NaN unknown."""
         on = Mode.TRACKS if chair == STAIR else Mode.WHEELS
         if chair != self.told:  # told back before the arms arrived: they are not there either
             self.told, self.there = chair, None
@@ -423,7 +465,8 @@ class SaharaHost(Host):
         self.last = now
         if self.down and on != Mode.TRACKS:
             self.edge, self.backed = True, 0.0
-            return 0.0, 0.0  # at the edge on wheels: not a turn either, its corners sweep over it
+            # at the edge on wheels: no turn near it either, its corners sweep over it
+            return 0.0, turn if edge_m >= TURN_CLEAR_M else 0.0
         if on == Mode.TRACKS and abs(slope) < LEVEL_RAD and math.isfinite(speed):
             self.level_m += abs(speed) * dt
         else:
