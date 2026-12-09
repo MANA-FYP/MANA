@@ -161,13 +161,15 @@ CASES = {
     ),
     "stairs_down": dict(
         # floor 2 down flight B after the yes, to the mid landing (z 2.25): from the landing, square
-        # to the flight 1.45 m before its top edge (x 2.9: the chair clear of the spine wall, 2.06
-        # to 2.16, and of the east wall), to the top, MANA's question, the yes, down. From the
+        # to the flight 1.3 m before its top edge (x 3.0: the chair clear of the spine wall, 2.06
+        # to 2.16, and of the east wall), to the top, MANA's question, the yes, down. 0.2 m further
+        # back the stairs classifier read the landing as flat and the 3D camera's stairs down
+        # alone stopped the chair with no question (Gazebo, 9 Dec). From the
         # door (2.0, 17.3) the chair cannot get there: going east along the 2.5 m landing, MANA's
         # 0.8 m margin stops it 0.95 m from the east wall with its middle at x 2.18, too far west
         # to go down the flight clear of the spine wall (Gazebo, 9 Dec)
-        pose=(2.9, 14.35, 4.08, -math.pi / 2),
-        route=[(2.9, 9.0)],
+        pose=(3.0, 14.15, 4.08, -math.pi / 2),
+        route=[(3.0, 9.0)],
         yes=True,
         kind="descend",
         goal_z=2.6,
