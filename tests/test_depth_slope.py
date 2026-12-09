@@ -203,3 +203,16 @@ def test_a_step_on_a_ramp_is_as_tall_as_it_is(deg, going, height, at):
     r = read(lambda y: rise * y + height * (y >= at), -going * math.radians(deg))
     assert r.ground == dp.CURB and r.distance_m == pytest.approx(at, abs=0.05)
     assert r.step_height_m == pytest.approx(abs(height), abs=0.01)
+
+
+@pytest.mark.parametrize("deg", [7, 10])
+@pytest.mark.parametrize("going", [1, -1], ids=["up", "down"])
+@pytest.mark.parametrize("height", [-0.06, 0.06, -0.10, 0.10])
+def test_a_step_where_a_ramp_ends_on_level_ground_is_as_tall_as_it_is(deg, going, height):
+    """A lip or a step where the ramp the chair is on ends, with level ground past it: measured
+    from the ramp's line carried past the edge, a 6 cm one at 10 degrees read as nothing (review
+    of #459). The far side's own line, level, is the one carried back to the edge."""
+    rise = going * math.tan(math.radians(deg))
+    r = read(lambda y: np.where(y < 1.6, rise * y, rise * 1.6 + height), -going * math.radians(deg))
+    assert r.ground == dp.CURB and r.distance_m == pytest.approx(1.6, abs=0.05)
+    assert r.step_height_m == pytest.approx(abs(height), abs=0.015)

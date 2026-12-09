@@ -247,12 +247,18 @@ def _steps(d, h, settings):
 
     On a ramp, both are measured from the ramp's line carried on (_lean), not from level: going
     up, the ground past a step down is higher by the slope times the stretch between them, which
-    made an 8 cm step read as nothing and a 15 cm one as 9 cm.
+    made an 8 cm step read as nothing and a 15 cm one as 9 cm. Each side's own line is carried to
+    the edge: where the ramp ends at the step, the far side is level and has no slope to take off
+    (from the near side's line alone a 6 cm lip at the top or foot of a 10 degree ramp read as
+    nothing, review of #459).
     """
     dh, dd = np.diff(h), np.diff(d)
-    lean = _lean(d, h, settings)
+    lean = _lean(d, h, settings)  # of the ground before each bin
+    ahead = -_lean(-d[::-1], h[::-1], settings)[::-1]  # and of the ground from each bin on
     hidden = dd > 1.5 * settings.bin_m  # ground the camera could not see between two bins
-    edge = hidden & (dh - lean[:-1] * dd <= -settings.step_m)
+    # the far side's line carried back to the near edge: the stretch hidden behind a step down
+    # is on the far side, which may go on up the ramp or be level ground
+    edge = hidden & (dh - ahead[1:] * dd <= -settings.step_m)
     fast = ~hidden & (np.abs(dh) >= settings.step_m / 4) & (np.abs(dh) / dd >= settings.steep / 4)
     found = []
     i = 0
@@ -274,8 +280,11 @@ def _steps(d, h, settings):
         reach = 3 * settings.bin_m
         before = (d <= d[a]) & (d >= d[a] - reach)
         after = (d >= d[b + 1]) & (d <= d[b + 1] + reach)
-        apart = float(np.median(d[after]) - np.median(d[before]))
-        total = float(np.median(h[after]) - np.median(h[before])) - lean[a] * apart
+        # each side's own line carried to the edge: a step at a ramp's end lands on level ground
+        at = d[a] if edge[a] else (d[a] + d[b + 1]) / 2.0
+        near = float(np.median(h[before])) + lean[a] * (at - float(np.median(d[before])))
+        far = float(np.median(h[after])) - ahead[b + 1] * (float(np.median(d[after])) - at)
+        total = far - near
         if abs(total) >= settings.step_m:
             found.append((d[a] + settings.bin_m / 2.0, total))
         i = b + 1
