@@ -66,6 +66,7 @@ CASES = {
 }
 TIP_HOLD_S = 5.0  # a tipping stop is held this long, then the run backs off
 STILL_MPS = 0.03  # at or under this the chair stands
+STOP_SAID_S = 0.5  # the core must ask to stop within this of the STOP being said
 SLIP_MIN_MPS = 0.2  # as converters.wheel_slip: below this there is too little movement to tell
 TIPPED_ROLL, TIPPED_PITCH = 0.7, 1.0
 # a sample: t x y z roll pitch yaw v wheels_mps slip mode stop limit reason
@@ -98,16 +99,21 @@ def margins(rows: list[dict], payload_kg: float) -> list[float]:
 
 def stopping(rows: list[dict], y_cmd: float) -> dict:
     """From the first sample past y_cmd (the STOP is said there): the speed then, the distance the
-    chair goes on and the time until it stands (STILL_MPS for 0.5 s). The distance is along y."""
+    chair goes on and the time until it stands (STILL_MPS for 0.5 s). The distance is along y.
+    The run keeps asking to drive on after the STOP, so the chair stands only if the core stopped
+    it: a run whose drive request never says stop within STOP_SAID_S of the line is no stop."""
     i = next((k for k, r in enumerate(rows) if r["y"] >= y_cmd), None)
     if i is None:
         return {"stopped": False, "why": "never reached the line"}
     r0 = rows[i]
+    said = next((r for r in rows[i:] if r["stop"]), None)
+    if said is None or said["t"] - r0["t"] > STOP_SAID_S:
+        return {"stopped": False, "v0": r0["v"], "why": "the core did not ask to stop"}
     for k in range(i, len(rows)):
         w = [r for r in rows[k:] if r["t"] <= rows[k]["t"] + 0.5]
         if rows[k]["t"] + 0.5 <= rows[-1]["t"] and all(abs(r["v"]) <= STILL_MPS for r in w):
             return {"stopped": True, "v0": r0["v"], "dist_m": rows[k]["y"] - r0["y"],
-                    "time_s": rows[k]["t"] - r0["t"]}  # fmt: skip
+                    "time_s": rows[k]["t"] - r0["t"], "said_s": said["t"] - r0["t"]}  # fmt: skip
     return {"stopped": False, "v0": r0["v"], "why": "still moving at the end"}
 
 
@@ -202,7 +208,12 @@ def table(runs: list[dict]) -> str:
              "min margin deg | tip slow/stop samples | mishap |", "|" + "---|" * 11]  # fmt: skip
     for r in runs:
         s, st = r["slip"], r.get("stop", {})
-        d = f"{st['dist_m']:.2f}" if st.get("stopped") else ("-" if not st else "no stop")
+        if not st:
+            d = "-"
+        elif st["stopped"]:
+            d = f"{st['dist_m']:.2f} (said in {st['said_s']:.2f} s)"
+        else:
+            d = f"no stop: {st['why']}"
         mm = "-" if r["min_margin_deg"] is None else f"{r['min_margin_deg']:.1f}"
         lines.append(
             f"| {r['case']} | {r['payload_kg']:g} | {r.get('run', '')} | {r['outcome']} | "
@@ -328,13 +339,13 @@ def run_case(case: str, out: Path, speed: float, ros_args: list[str]) -> int:
                     return self.finish(
                         "tip_stop", f"core stopped for tipping at y {y:.2f}, t {self.tip_at:.0f}"
                     )
-            elif self.stopped_at is not None:
-                self.cmd.publish(Twist())
-                if now - self.stopped_at > 12.0:
-                    return self.finish("stopped", f"STOP said at y {y_stop}")
+            elif self.stopped_at is not None and now - self.stopped_at > 12.0:
+                return self.finish("stopped", f"STOP said at y {y_stop}")
+            elif self.stopped_at is None and math.dist((x, y), goal) < 0.4:
+                return self.finish("reached", f"at {now - self.t0:.0f} s")
             else:
-                if math.dist((x, y), goal) < 0.4:
-                    return self.finish("reached", f"at {now - self.t0:.0f} s")
+                # after the STOP the run still asks to drive on: only the core can stop the chair,
+                # so a brake run measures MANA's stop, not the run letting go of the controls
                 fwd, turn = steer((x, y, yaw), goal, top_speed=speed)
                 self.cmd.publish(Twist(linear=Vector3(x=fwd), angular=Vector3(z=turn)))
             bad = abs(roll) > TIPPED_ROLL or abs(pitch) > TIPPED_PITCH

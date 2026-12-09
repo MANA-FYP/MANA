@@ -403,7 +403,7 @@ def _usable(validity):
 INV_DOWN_SLOW = "stairs down, not stopped => tracks and not faster than slow"
 INV_NO_GROUND = "no fresh trusted ground report => not faster than slow"
 INV_NO_DEPTH = "no fresh trusted 3D-camera ground report (chair) => not faster than slow"
-INV_BLIND = "no 3D-camera ground report and none measured before (chair), off a flight => stop"
+INV_BLIND = "no 3D-camera ground ever measured (chair), off a flight, no yes => stop"
 INV_SOUND = "a siren heard changes nothing but to slow down: same stop, never faster (#47)"
 
 
@@ -522,7 +522,8 @@ def check(spec, mount, run_result):
         # I11 D20: a fresh core has measured no ground with its 3D camera (the spec's reports have
         # no seen_to_m; only a trusted ramp's distance measures it, even a stale one), so without
         # a usable one now it does not drive forward, unless on tracks and maybe on a flight
-        # (tilted, or the tilt unknown), where a stop is the worse (D16)
+        # (tilted, or the tilt unknown), where a stop is the worse (D16), or after a yes to stairs
+        # down: "going down" sits above "blind" (D20; review of #414)
         tracks = spec.control == "manual_tracks" or (spec.control == "auto" and spec.mode == 1)
         flight = tracks and spec.motion in ("tilted", "none")
         measured = any(
@@ -530,7 +531,7 @@ def check(spec, mount, run_result):
             for s, k, dist, _, v in spec.grounds
         )
         blind = getattr(mount, "depth_required", False) and not depth_grounds
-        if blind and not flight and not measured and not dec.stop:
+        if blind and not flight and not measured and not yes_said and not dec.stop:
             bad(INV_BLIND, f"{fired}: {dec.reason!r}")
     return found
 

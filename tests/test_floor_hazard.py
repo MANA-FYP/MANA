@@ -282,3 +282,45 @@ def test_no_way_round_is_said_only_when_every_way_round_was_seen_blocked():
     walls = [(0.3, 4.0, 1.1, 1.3, 0.0, 1.5), (0.3, 4.0, -1.3, -1.1, 0.0, 1.5)]
     spanning, w = see([(1.1, 1.13, -1.1, 1.1, 0.0, 0.02), *walls])
     assert spanning and not w.round_unseen and fh.label(spanning, w) == fh.ACROSS
+
+
+CABLE = (0.9, 0.92, -W, W, 0.0, 0.02)
+ONCE = (2.0, 2.1, 0.3, 0.45, 0.0, 0.07)  # 7 cm at 2 m, left: in one frame only
+
+
+def test_a_thing_seen_in_one_frame_only_is_not_in_the_held_hits():
+    """Review of #369: the cloud for the costmap was every hit of the frame once the nearest had
+    been seen in 3 of 5, so a thing seen once went into a costmap that never clears it."""
+    keep = fh.PersistHits()
+    for k, boxes in enumerate(([CABLE], [CABLE], [CABLE, ONCE])):
+        a, y, b = fh.hits(render(boxes), CAM, S, across_m=1.2)
+        if k == 2:
+            assert ((a > 1.9) & (y > 0.2)).sum() > 0  # the frame has it
+        ha, hy, hb = keep.see(a, y, b)
+    assert ha.size and np.all(np.abs(ha - 0.9) < 0.1)  # the cable, held
+    assert not ((ha > 1.9) & (hy > 0.2)).any()
+
+
+def test_held_hits_follow_a_thing_the_chair_drives_towards_and_bridge_a_missed_frame():
+    """At 1 m/s and 10 frames a second a thing comes 0.1 m nearer each frame; a frame with nothing
+    (noise, a missing reading) does not reset it: 3 of the last 5."""
+    keep = fh.PersistHits()
+    out = []
+    for k in range(5):
+        near = 1.1 - 0.1 * k
+        boxes = [] if k == 1 else [(near, near + 0.02, -W, W, 0.0, 0.03)]
+        image = render(boxes) if boxes else syn.render(syn.flat, CAM, rows=240, cols=320)
+        out.append(keep.see(*fh.hits(image, CAM, S))[0].size)
+    assert out[:3] == [0, 0, 0] and out[3] > 0 and out[4] > 0
+
+
+def test_held_hits_keep_a_cable_the_chair_closes_on_fast():
+    """0.2 m nearer each frame (2 m/s at 10 Hz, or 1 m/s with frames read at 5 Hz): Persist holds
+    the nearest from the third frame, and the cable's own points are held with it."""
+    keep, nearest = fh.PersistHits(), fh.Persist()
+    for k in range(3):
+        near = 1.4 - 0.2 * k
+        a, y, b = fh.hits(render([(near, near + 0.02, -W, W, 0.0, 0.03)]), CAM, S)
+        held = nearest.see(fh.nearest(a, y, b, S))
+        ha = keep.see(a, y, b)[0]
+    assert held is not None and ha.size

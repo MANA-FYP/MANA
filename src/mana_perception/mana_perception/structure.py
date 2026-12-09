@@ -302,12 +302,15 @@ def lanes(
             a, y = low
             on = (np.abs(y - offset) <= width / 2.0) & (a >= near) & (a < reach)
             d = min(d, float(a[on].min())) if on.any() else d
+        lane = (np.abs(left - offset) <= width / 2.0) & (ahead >= near) & (ahead < reach)
+        # the floor drops away in this corridor nearer than anything standing in it: a stairwell
+        # or platform edge with a wall or post beyond it is the drop, not the wall (review of
+        # #359: the side was kept open towards the drop while something stood further on)
+        below = lane & (height < -st.drop_m) & (ahead < d)
+        if below.sum() >= st.min_points * cells:
+            return float(np.percentile(ahead[below], 5))
         if d < math.inf:  # blocked: what stands there hides the floor behind it
             return d
-        lane = (np.abs(left - offset) <= width / 2.0) & (ahead >= near) & (ahead < reach)
-        below = lane & (height < -st.drop_m)
-        if below.sum() >= st.min_points * cells:  # the floor drops away in this corridor
-            return float(np.percentile(ahead[below], 5))
         lane &= np.abs(height) <= st.riser_max_m  # floor at about the device's own level
         row = np.minimum(np.floor((ahead[lane] - near) / st.bin_m).astype(int), bins - 1)
         col = np.clip(np.floor((left[lane] - offset + width / 2.0) / st.cell_m), 0, cells - 1)
