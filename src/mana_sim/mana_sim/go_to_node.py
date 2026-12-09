@@ -152,6 +152,8 @@ class GoToNode(Node, Robot):
         # things between the floor finder's height and the lidar's plane (a box, a bag) that
         # neither shows Nav2, so that it plans round them instead of standing behind MANA's stop
         self.cloud = self.create_publisher(PointCloud2, "mana_cloud", 10)
+        # and the 3D camera's free corridor before its nearest thing, only to clear (mana_clear)
+        self.clear = self.create_publisher(PointCloud2, "mana_clear", 10)
         self.create_subscription(ObstacleReport, "obstacle", self.on_obstacle, 20)
         # each source's distances are from its own sensor (sahara_mounts.yaml: the 3D camera and
         # the detector's camera 0.45 m ahead of base_link, the all-round view's from the lidar)
@@ -216,8 +218,10 @@ class GoToNode(Node, Robot):
         depth = m.source == ObstacleReport.DEPTH_CAMERA
         scan = self._points() if depth and m.label.lower() == "wall" else None
         marks = None
+        half = self.go.profile.half_width_m
+        if depth and math.isfinite(d) and d <= DEPTH_SEES_M:
+            self._send(self.clear, [(x, y, 0.3) for x, y in scan_checks.clear_band(d, at, half)])
         if math.isfinite(d) and d <= CLOUD_REACH_M:
-            half = self.go.profile.half_width_m
             marks = scan_checks.mana_marks(
                 depth, m.label, d, m.bearing_rad, at, half, None if scan is None else scan[1]
             )
@@ -233,6 +237,11 @@ class GoToNode(Node, Robot):
             pts = [(r * math.cos(b), r * math.sin(b), 0.3) for b in (-0.4, -0.2, 0.0, 0.2, 0.4)]
         else:
             return
+        self._send(self.cloud, pts)
+
+    def _send(self, pub, pts: list) -> None:
+        if not pts:
+            return
         out = PointCloud2(height=1, width=len(pts), is_bigendian=False, is_dense=True)
         out.header.stamp = self.get_clock().now().to_msg()
         out.header.frame_id = self.base_frame
@@ -242,7 +251,7 @@ class GoToNode(Node, Robot):
         ]
         out.point_step, out.row_step = 12, 12 * len(pts)
         out.data = struct.pack(f"<{3 * len(pts)}f", *(v for p in pts for v in p))
-        self.cloud.publish(out)
+        pub.publish(out)
 
     def on_plan(self, m: NavPath) -> None:
         if self._nav == "active" and m.header.frame_id in ("", self.map_frame):

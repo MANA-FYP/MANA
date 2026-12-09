@@ -208,3 +208,21 @@ def mana_marks(
         return None
     ks = np.linspace(-line_m, line_m, 4)
     return [(x - k * s, y + k * c) for k in ks]
+
+
+def clear_band(
+    distance_m: float, origin_m: float, half_m: float, short_m: float = 0.2, n: int = 5
+) -> list[tuple[float, float]]:
+    """Points in the chair's frame (x ahead, y left, from base_link) whose rays from the chair
+    clear Nav2's costmap where MANA's 3D camera reads nothing: its nearest thing in the way is
+    distance_m ahead of the sensor (origin_m ahead of base_link), so the corridor it reads, the
+    chair's half width half_m and 0.1 m a side, is free up to short_m before it. Sent on a
+    source that only clears (mana_clear): what the camera marked and has gone (someone walking
+    past) does not stay. A camera reading nothing (fan past its reach, go_to_node) clears only in
+    open ground: in a lobby the counter or a wall is always within its reach, and the marks a
+    walker left there stayed lethal until Nav2 had no way (Gazebo, 9 Dec). Empty: nothing
+    before the thing to clear."""
+    if not (math.isfinite(distance_m) and distance_m > short_m):
+        return []
+    x, w = origin_m + distance_m - short_m, half_m + 0.1
+    return [(x, float(y)) for y in np.linspace(-w, w, n)]

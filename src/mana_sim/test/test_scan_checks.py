@@ -305,3 +305,35 @@ def test_the_detector_marks_what_is_ahead_but_not_its_walls_or_people():
     assert scan_checks.mana_marks(False, "suitcase", 2.0, 0.6, 0.45, HALF) is None
     assert scan_checks.mana_marks(False, "person", 2.0, 0.0, 0.45, HALF) is None
     assert scan_checks.mana_marks(True, "obstacle", math.inf, 0.0, 0.45, HALF) is None
+
+
+# ---- what go_to_node clears in Nav2's costmap from the 3D camera's reading (clear_band)
+
+
+def test_the_3d_cameras_corridor_is_cleared_up_to_short_of_its_nearest_thing():
+    band = scan_checks.clear_band(1.5, 0.45, HALF)
+    marks = scan_checks.mana_marks(True, "obstacle", 1.5, 0.0, 0.45, HALF)
+    assert all(abs(x - 1.75) < 1e-9 for x, _y in band)
+    assert min(x for x, _y in marks) - max(x for x, _y in band) == pytest.approx(0.2)
+    # as wide as the corridor the reader checks, no wider
+    assert max(abs(y) for _x, y in band) == pytest.approx(HALF + 0.1)
+
+
+def test_a_walkers_old_mark_in_the_corridor_is_under_the_rays_and_a_box_beyond_is_not():
+    """The lobby (Gazebo, 9 Dec): the walker's marks 1 m ahead stayed after it walked on; the
+    camera now reads the counter 2.5 m ahead. The rays from the chair's middle to the band pass
+    over the walker's old place, never over the counter's (or a box's) own mark."""
+    band = scan_checks.clear_band(2.5, 0.45, HALF)
+    old, far = (1.45, 0.1), (2.95, 0.0)
+
+    def under(p):
+        return any(
+            0.0 < p[0] < x and abs(p[1] - y * p[0] / x) < 0.05 for x, y in band
+        )  # within a cell of a ray
+
+    assert under(old) and not under(far)
+
+
+def test_nothing_is_cleared_when_the_thing_is_against_the_camera():
+    assert scan_checks.clear_band(0.15, 0.45, HALF) == []
+    assert scan_checks.clear_band(math.inf, 0.45, HALF) == []
