@@ -315,3 +315,24 @@ def test_a_ramp_the_chair_is_on_is_not_something_on_the_floor(slope):
     for image in [clean] + [stereo_noise(clean, rng) for _ in range(5)]:
         for st in (S, replace(S, noise_per_m2=0.0)):
             assert fh.find(image, CAM, st, chair_pitch_rad=pitch) is None, (slope, st)
+
+
+@pytest.mark.parametrize("start", [0.0, 0.6])
+@pytest.mark.parametrize("cable_m", [0.015, 0.02])
+def test_a_thin_cable_on_a_ramp_is_found_at_its_height_by_a_noise_free_camera(start, cable_m):
+    """Gazebo's depth has no noise. On level floor a 1.5 or 2 cm cable 1.4 m ahead is found; on a
+    1:12 ramp, under the chair or starting 0.6 m ahead, it must be too, near its own height."""
+    pitch = -math.atan(1 / 12) if start == 0.0 else 0.0
+    cam = dp.tilted(CAM, pitch) if pitch else CAM
+    image = syn.render(on_ramp(1 / 12, cable_m, start=start), cam, rows=240, cols=320)
+    h = fh.find(image, CAM, replace(S, noise_per_m2=0.0), chair_pitch_rad=pitch)
+    assert h is not None
+    assert h.distance_m == pytest.approx(1.4, abs=0.05)
+    assert h.height_m == pytest.approx(cable_m, abs=0.004)
+
+
+@pytest.mark.parametrize("at", [0.6, 0.8, 1.2])
+def test_stairs_down_near_are_not_taken_for_a_ramp(at):
+    clean = syn.render(syn.stairs(at, -0.17), CAM, rows=240, cols=320)
+    for st in (S, replace(S, noise_per_m2=0.0)):
+        assert fh.find(clean, CAM, st) is None, st
