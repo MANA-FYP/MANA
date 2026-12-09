@@ -2495,16 +2495,12 @@ class CloseApproach:
             return
         seen = self.seen.setdefault(r.source, [])
         odo = self.odometer(r.stamp)
-        if r.source == Source.ULTRASONIC and r.bearing_rad != 0.0 and math.isfinite(front_m):
-            # a side cone's echo nearer than the face (proximity.broken_by): something stepped in
-            # beside it, under the 3D camera's view. Not a scan missed: the credit goes at once,
-            # and the face must be seen wide from afar again (review of #480)
-            seen.clear()
-            return
         if odo is None or not math.isfinite(front_m):
-            # the ring's scan with no face is a scan missed, not the face gone: its track lapses
+            # the ring's scan with no echo is a scan missed, not the face gone: its track lapses
             # only when no report comes for max_age_s (in Gazebo one scan in a few lost the east
-            # wall, and every loss began the track again near, never wide from afar; D21)
+            # wall, and every loss began the track again near, never wide from afar; D21). A side
+            # echo nearer than the face (proximity.broken_by) is reported at its own range: a
+            # new track below, which must be wide from afar again (review of #480)
             if odo is None or r.source != Source.ULTRASONIC:
                 seen.clear()
             return

@@ -214,6 +214,10 @@ def back_up(
     ring_moves=None,  # t -> how far the ring's face has come (the 3D camera's stays put)
     camera_face=None,  # gap -> the face length the 3D camera measures (default: face)
     ring_width=math.inf,  # the most the ring's face ever measures wide
+    ring_wide=False,  # the ring's face always measures at least 0.7 m wide
+    ring_silent=None,  # (gap): from this gap in the ring says nothing for 0.6 s
+    ring_jitter=0.0,  # the ring's face reads this much nearer every other scan
+    surround_sees_low=True,  # the all-round view reports the low thing
 ):
     """Backs the chair at BACK_MPS towards the face, start behind its back; the gaps and what
     the monitor (the chair's last check) let through, each tick."""
@@ -229,7 +233,7 @@ def back_up(
     if tracks:
         core.on_command(Command.TRACKS, 1.0)
     gap, v, sent, gaps, out = start, 0.0, [], [], []
-    t, person, cliff_gone, low_at = 100.0, None, False, None
+    t, person, cliff_gone, low_at, silent_until = 100.0, None, False, None, None
     for k in range(int(seconds / DT)):
         t += DT
         here = gap - (moves(t) if moves else 0.0)  # the face behind the back on wheels
@@ -277,19 +281,25 @@ def back_up(
             # nearer than the 3D camera; on the east wall its bearing read 0.23 to 0.27 rad
             # (Gazebo, 9 Dec), and a face it must match there was held to 0.3 m across
             bearing = 0.27 if half_wide > 1.0 and spans is None else 0.0
-            near_thing = min(here, thing) if low is not None else here
+            near_thing = min(here, thing) if low is not None and surround_sees_low else here
             if surround:
                 at = near_thing - 0.04
                 who.on_obstacle(
                     ObstacleReport(t, 0.9, Source.SURROUND, at, "", 0.0, bearing), behind=True
                 )
-            if ring and here < ring_from:
+            if ring_silent is not None and here < ring_silent and silent_until is None:
+                silent_until = t + 0.6
+            quiet = silent_until is not None and t < silent_until
+            if ring and here < ring_from and not quiet:
                 missed = ring_miss and k % ring_miss == 0
                 ring_here = here - (ring_moves(t) if ring_moves else 0.0)
+                ring_here -= ring_jitter if k % 2 else 0.0
                 rr = ring_report(t, math.inf if missed else ring_here, half_wide, spans, low, thing)
                 if ring_face_after is not None and here < ring_face_after:
                     rr = replace(rr, surface_m=0.0)
                 rr = replace(rr, surface_m=min(rr.surface_m, ring_width))
+                if ring_wide and math.isfinite(rr.distance_m):
+                    rr = replace(rr, surface_m=max(rr.surface_m, 0.7))
                 who.on_obstacle(rr, behind=True)
         d = core.tick(t)
         verdict = monitor.check(t, d.stop, d.speed_limit)
@@ -541,16 +551,17 @@ def test_guard_the_ring_face_in_the_window():
 
 
 def test_guard_the_ring_from_afar():
-    """The ring first reports at 0.75 m, inside obstacle_stop_m, but already wide: a face
-    reported wide this near was not followed from afar (the camera's was)."""
-    gaps, _ = back_up(ring_from=0.75, camera_face=lambda g: 3.0)
-    assert min(gaps) >= 0.6  # the full margin's stop, from where the ring came in
+    """Crawling in, at 0.7 m the ring says nothing for 0.6 s: its track lapses and the chair
+    stops. It comes back near, measured wide (0.7 m): a track begun this near was not
+    followed from afar, and the chair stays stopped."""
+    gaps, _ = back_up(ring_wide=True, ring_silent=0.7)
+    assert min(gaps) >= 0.5
 
 
 def test_guard_the_ring_steady():
-    """The ring's face comes at the chair at 0.2 m/s while the 3D camera's stands still."""
-    gaps, _ = back_up(ring_moves=lambda t: 0.2 * max(0.0, t - 103.0))
-    assert min(gaps) >= FULL - 0.4
+    """The ring's face reads 0.24 m nearer every other scan: never still."""
+    gaps, _ = back_up(ring_jitter=0.24)
+    assert min(gaps) >= FULL
 
 
 def test_the_monitor_alone_needs_level_motion():
@@ -596,3 +607,11 @@ def test_a_drop_at_the_foot_of_the_agreed_wall_still_stops_the_chair(drop_m):
     the cliff line reads it before the chair's back gets there, D20 and the drop stop it."""
     gaps, _ = back_up(drop_m=drop_m)
     assert min(gaps) > 0.0
+
+
+def test_a_low_thing_the_all_round_view_misses_still_breaks_the_face():
+    """The low thing in a side cone, and the all-round view not reporting it: the ring's side
+    echo, nearer than the face, is reported at its own range (proximity.broken_by), a new
+    track that is not wide from afar: the credit goes and the chair stops short of it."""
+    gaps, _ = back_up(low=(0.6, 0.30, -0.35, -0.15), surround_sees_low=False)
+    assert min(gaps) > 0.05, min(gaps)
