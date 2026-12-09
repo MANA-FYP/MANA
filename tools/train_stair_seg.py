@@ -259,6 +259,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--workers", type=int, default=8, help="data loader processes for training")
     ap.add_argument(
+        "--init",
+        type=Path,
+        help="start from these weights (same --arch) instead of fresh ones: a fine-tune",
+    )
+    ap.add_argument("--lr", type=float, default=1e-3, help="Adam's learning rate")
+    ap.add_argument("--gpu-gb", type=float, default=10.0, help="most GPU memory to take, GB")
+    ap.add_argument("--batch", type=int, default=16, help="training frames per step")
+    ap.add_argument("--amp", action="store_true", help="mixed precision on the GPU (less memory)")
+    ap.add_argument(
         "--only-with",
         metavar="FOLDER",
         help="use only frames that have depth in FOLDER (so an RGB run and a depth run are on "
@@ -318,9 +327,9 @@ def main(argv: list[str] | None = None) -> int:
     np.random.seed(a.seed)
     torch.set_num_threads(4)  # the model runs on the GPU: a shared PC's other cores stay free
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    if dev == "cuda":  # a shared GPU: stay under 10 GB
+    if dev == "cuda":  # a shared GPU: stay under --gpu-gb
         total = torch.cuda.get_device_properties(0).total_memory / 2**30
-        torch.cuda.set_per_process_memory_fraction(min(1.0, 10 / total))
+        torch.cuda.set_per_process_memory_fraction(min(1.0, a.gpu_gb / total))
 
     split = a.split if a.eval else "train"
     allp = list_pairs(a.root, split)
@@ -363,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
         model = Pretrained(pretrained=not a.eval, in_ch=4 if a.depth else 3).to(dev)
     else:
         model = UNet(4 if a.depth else 3).to(dev)
+    if a.init and not a.eval:
+        model.load_state_dict(torch.load(a.init, map_location=dev))
     if a.eval:
         model.load_state_dict(torch.load(a.eval, map_location=dev))
         for name, dl in (("plain", vl), ("dark", dark)):
@@ -370,8 +381,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{a.eval.name} {name}: precision {p:.3f} recall {r:.3f} IoU {i:.3f}")
         return 0
     train = StairSeg(tr, low_light=a.low_light, depth=a.depth, aug=a.augment, target_ids=ids)
-    tl = DataLoader(train, batch_size=16, shuffle=True, num_workers=a.workers, drop_last=True)
-    opt = torch.optim.Adam(model.parameters(), 1e-3)
+    tl = DataLoader(train, batch_size=a.batch, shuffle=True, num_workers=a.workers, drop_last=True)
+    amp = a.amp and dev == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=amp)
+    opt = torch.optim.Adam(model.parameters(), a.lr)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     best = (-1.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
     for ep in range(a.epochs):
@@ -379,9 +392,11 @@ def main(argv: list[str] | None = None) -> int:
         loss = torch.tensor(0.0)
         for x, y in tl:
             opt.zero_grad()
-            loss = F.binary_cross_entropy_with_logits(model(x.to(dev)), y.to(dev))
-            loss.backward()
-            opt.step()
+            with torch.autocast("cuda", enabled=amp):
+                loss = F.binary_cross_entropy_with_logits(model(x.to(dev)), y.to(dev))
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
         p, r, i = score(model, vl, dev)
         dp, dr, di = score(model, dark, dev)
         keep = (i + di) / 2 if a.low_light else i  # what the saved model is chosen on
