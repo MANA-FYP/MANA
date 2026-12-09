@@ -119,8 +119,8 @@ def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarra
     zebra's curb cut: 0.07 m at the footrest, "something in the path" at 0 m; Gazebo, 9 Dec, both
     held the chair for good). The floor in each bin (a low percentile across the path) is taken
     for a slope only where every bin's lies within RAMP_FIT_M of one straight rise of
-    RAMP_MIN_SLOPE to climb_per_m from the wheels, on to RAMP_PAST_M past the front (a cut that
-    begins a little past the wheels too); then each bin is lowered by its own floor,
+    RAMP_MIN_SLOPE to climb_per_m, level before a hinge between the wheels and the front, on to
+    RAMP_PAST_M past the front; then each bin is lowered by its own floor,
     none past the bins read. A board across the path, or a board and a box behind it, does not
     rise on along one slope, and is left as it was (review of #415)."""
     if not len(pts) or fp.front_m - WHEELS_M > 0.6:  # stair mode's footprint: as it was
@@ -137,13 +137,25 @@ def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarra
     past = [b for b in bins if b[0] >= fp.front_m]
     if len(bins) < RAMP_MIN_BINS or len(past) < 3 or past[-1][0] < fp.front_m + RAMP_PAST_M - 0.2:
         return pts
-    xs = np.array([b + FLOOR_BIN_M / 2 - WHEELS_M for b, _f in bins])
+    xs = np.array([b + FLOOR_BIN_M / 2 for b, _f in bins])
     fs = np.array([f for _b, f in bins])
-    slope = float(np.dot(xs, fs) / np.dot(xs, xs))  # one straight rise from the wheels
-    if not RAMP_MIN_SLOPE <= slope <= st.climb_per_m:
+    if np.any(np.diff(fs) < -0.01):  # a floor that falls back is no slope up
         return pts
-    if np.max(np.abs(fs - slope * xs)) > RAMP_FIT_M or np.any(np.diff(fs) < -0.01):
+    # one straight rise from a hinge x0 between the wheels and the front (level before it): the
+    # chassis at a slope's foot, or a ramp up that begins at or a little past the wheels
+    best = None
+    for x0 in np.arange(WHEELS_M - 0.3, fp.front_m + 0.051, 0.05):
+        d = np.maximum(xs - x0, 0.0)
+        if np.dot(d, d) < 1e-9:
+            continue
+        slope = float(np.dot(d, fs) / np.dot(d, d))
+        miss = float(np.max(np.abs(fs - slope * d)))
+        if best is None or miss < best[0]:
+            best = (miss, slope, x0)
+    if best is None or best[0] > RAMP_FIT_M or not RAMP_MIN_SLOPE <= best[1] <= st.climb_per_m:
         return pts
+    _miss, slope, x0 = best
+    xs = np.maximum(xs - x0, 0.0)
     out = np.array(pts, dtype=float, copy=True)
     for (b, f), d in zip(bins, xs, strict=True):
         here = (x >= b) & (x < b + FLOOR_BIN_M)

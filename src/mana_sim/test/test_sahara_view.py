@@ -224,10 +224,11 @@ def board_on_level_floor(height, x0=0.80, x1=0.90):
 def test_a_low_board_across_the_path_on_level_floor_still_stands_up():
     """Review of #415: the levelling took a board as wide as the path for floor."""
     for h in (0.05, 0.06, 0.07, 0.08):
-        pts = board_on_level_floor(h)
-        main = sr.solid(pts, FP, ST)
-        xy = sv.solid(pts, FP, ST, STEPS, None)
-        assert len(xy) == len(main) > 0, h
+        for x1 in (0.9, 1.0, 1.2, 1.4, 1.6):
+            pts = board_on_level_floor(h, 0.80, x1)
+            main = sr.solid(pts, FP, ST)
+            xy = sv.solid(pts, FP, ST, STEPS, None)
+            assert len(xy) == len(main) > 0, (h, x1)
 
 
 def test_a_board_and_a_box_behind_it_both_stand_up():
@@ -260,3 +261,10 @@ def test_a_curb_cut_up_a_little_past_the_wheels_with_depth_noise_is_floor():
     )
     assert len(sr.solid(pts, FP, ST))  # as it was
     assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0
+
+
+def test_level_floor_seen_from_a_slopes_foot_with_the_rise_past_the_wheels_is_floor():
+    for start in (0.2, 0.4, 0.6, 0.8):
+        pts = floor_ahead(1 / 12, x0=start, x1=2.5)
+        pts = np.concatenate([pts, floor_ahead(0.0, x0=0.0, x1=start)])
+        assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0, start
