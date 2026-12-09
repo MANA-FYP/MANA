@@ -287,3 +287,24 @@ def test_every_drop_beside_a_ramp_or_curb_cut_is_an_obstacle(site):
     assert cell(27.8, 3.58) == 0  # the entrance ramp's open south side
     assert cell(-13.0, 2.0) == 0 and cell(-13.0, 4.5) == 0  # the car park ramp's sides
     assert cell(-13.0, 3.25) == 254
+
+
+def test_each_landing_has_a_sill_over_the_lifts_running_clearance(world):
+    """Gazebo, 9 Dec: the all-round cameras saw down the shaft through the 2 cm slit between the
+    floor's edge and the cabin, and the gate held the chair in the doorway as at an edge. A sill
+    the cameras see covers it on every landing; it has no collision (the cabin passes it)."""
+    from mana_sim.campus_world import CABIN, LIFT
+
+    lift = world.find("model[@name='elevator']")
+    cy = (CABIN[2] + CABIN[3]) / 2
+    for i in range(LEVELS + 1):
+        link = lift.find(f"link[@name='floor_{i}']")
+        sill = link.find("visual[@name='sill_v']")
+        assert sill is not None and link.find("collision[@name='sill_c']") is None
+        _x, y, z = map(float, sill.find("pose").text.split()[:3])
+        sx, sy, sz = map(float, sill.find("geometry/box/size").text.split())
+        assert y - sy / 2 <= CABIN[2] - 0.02 - cy + 1e-6  # the slit, from the floor's edge
+        assert y + sy / 2 >= CABIN[2] - cy - 1e-6  # to the cabin's
+        assert z + sz / 2 == pytest.approx(0.0)  # level with the floor
+        assert sx >= CABIN[1] - CABIN[0]  # across the cabin's width at least
+        assert LIFT[0] < LIFT[1]
