@@ -691,17 +691,6 @@ class GoTo:
                 turns += 1
                 yield from self._face_the_way(here, via, xy)
                 continue
-            if self._stopped_ahead() and unstuck < self.unsticks and here is not None:
-                # Nav2 gave its goal up (no way from where it stands, MANA's thing marked close
-                # before it) while MANA holds the chair: away from the thing, then again, before
-                # any waiting (Gazebo, 9 Dec: "no valid path found" a box's length off)
-                unstuck += 1
-                self._note(f"Held: {r.mana().reason}. Backing off to find a way round")
-                self._place(*here)
-                yield from self._back_off(here[2])
-                self._frame = None
-                r.clear_near(2.0)
-                continue
             tries += 1
             gone = tries > self.nav_retries
             if not gone and self._stopped_ahead():
