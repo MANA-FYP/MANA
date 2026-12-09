@@ -651,7 +651,8 @@ class Game(Node):
             self.navi.cancel("Cancelled")
         elif kind == "goto" and self.pose:
             target = v["place"] if "place" in v else (v["level"], v["x"], v["y"])
-            self.note(self.navi.set_goal(self.here()[:3], target, v["auto"]))
+            if why := self.navi.set_goal(self.here()[:3], target, v["auto"], v.get("via")):
+                self.note(why)
         elif kind == "auto":
             self.navi.set_auto(v, "Stopped")
         elif kind == "answer":

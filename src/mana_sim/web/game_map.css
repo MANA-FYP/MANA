@@ -9,12 +9,12 @@
   font: 700 13px system-ui, sans-serif; color: #e2e8f0; background: rgba(15,23,42,.92); border: 1px solid #475569;
   border-radius: 999px; padding: 4px 10px; cursor: pointer; }
 #mm-btn:hover { background: #1e293b; }
-#mm-floor { position: fixed; right: calc(16px + var(--mm) * .06); top: calc(100vh - 16px - var(--mm) + var(--mm) * .03);
+#mm-floor { position: fixed; left: calc(100vw - 16px - var(--mm) + var(--mm) * .02); bottom: calc(16px + var(--mm) * .02);
   font: 800 13px system-ui, sans-serif; color: #e2e8f0; background: rgba(15,23,42,.92); border: 1px solid #475569;
   border-radius: 999px; padding: 3px 9px; pointer-events: none; }
 
 /* the next-turn banner, over the minimap */
-#nav-banner { position: fixed; right: 16px; bottom: calc(16px + var(--mm) + 12px); width: max(var(--mm), 330px);
+#nav-banner { position: fixed; right: 16px; bottom: calc(16px + var(--mm) + 12px); width: max(var(--mm), 360px);
   display: none; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px;
   background: rgba(15,23,42,.86); border: 1px solid rgba(192,132,252,.55); box-shadow: 0 4px 18px rgba(0,0,0,.45); }
 #nav-banner.on { display: flex; }
@@ -25,7 +25,7 @@
 #nav-banner .small { font-size: 14px; opacity: .85; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #nav-banner.arrived { border-color: rgba(34,197,94,.7); } #nav-banner.arrived .ico { background: #16a34a; }
 #nav-banner.failed { border-color: rgba(239,68,68,.7); } #nav-banner.failed .ico { background: #b91c1c; }
-#nav-banner .auto { display: inline-block; font-size: 12px; font-weight: 800; padding: 1px 7px; border-radius: 999px; background: #22c55e; color: #052e16; margin-left: 6px; vertical-align: 2px; }
+#nav-banner .auto { display: inline-block; font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: 999px; background: #22c55e; color: #052e16; margin-right: 6px; vertical-align: 1px; }
 
 /* the full-screen map */
 #bigmap { position: fixed; inset: 0; z-index: 50; display: none; background: #070b15; }
@@ -88,10 +88,15 @@
 #bm-card button.go { background: #22c55e; color: #052e16; } #bm-card button.go:hover { background: #4ade80; }
 #bm-card button.stop { background: #f59e0b; color: #1c1917; }
 #bm-card button.cancel { background: #334155; color: #f8fafc; flex: 0 0 120px; } #bm-card button.cancel:hover { background: #475569; }
+#bm-card .via { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 14px; font-weight: 700; opacity: .9; }
+#bm-card .via button { flex: none; padding: 5px 12px; font-size: 14px; border-radius: 999px; background: #1e293b; color: #cbd5e1; border: 1px solid #475569; }
+#bm-card .via button.on { background: #7c3aed; color: #fff; border-color: #a78bfa; }
+#bm-card .ask { font-size: 17px; font-weight: 800; color: #fde68a; margin: 0 0 10px; }
 #bm-toast { left: 50%; top: 86px; transform: translateX(-50%); padding: 8px 14px; font-size: 16px; display: none; }
 #bm-toast.on { display: block; }
 #bm-keys { left: 50%; top: 22px; transform: translateX(-50%); padding: 6px 12px; font-size: 13px; opacity: .8; white-space: nowrap; }
 #play .srch input { width: 100%; padding: 6px 8px 6px 30px; font-size: 15px; }
+#play .sugg { right: auto; width: 380px; }
 #play .srch::before { left: 9px; } #play .srch::after { left: 20px; }
 @media (max-width: 1500px) { #bm-legend { display: none; } #bm-keys { display: none; } }
 @media (max-height: 820px) { #side { width: 220px !important; } }

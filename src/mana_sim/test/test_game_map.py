@@ -182,7 +182,7 @@ def wait_for(cond, s=5.0):
 def test_navigator_plans_drives_and_arrives():
     notes = []
     nav = gm.Navigator(GRAPH, straight, PLACES, LEVELS, note=notes.append)
-    assert nav.set_goal((2, 8.0, 16.5), "room 305", auto=True).startswith("Planning")
+    assert nav.set_goal((2, 8.0, 16.5), "room 305", auto=True) == ""
     assert wait_for(lambda: nav.state == "driving")
     s = nav.update(2, 8.0, 16.5, 0.0)
     assert s["goal"] == "Room 305" and s["auto"] and s["dist_m"] > 25
@@ -258,3 +258,16 @@ def test_the_plaza_to_room_305_on_the_real_maps():
     assert 25 < last["dist_m"] < 40
     s = gm.nav_status(route, 2, 10.0, 16.1, 0.0)
     assert s["leg_i"] == 2 and ("turn right" in s["next"] or "Room 305" in s["next"])
+
+
+def test_the_page_may_ask_for_the_stairs_and_mana_climbs_them():
+    m = {"t": "goto", "goto": {"place": "room_305", "via": "stairs"}}
+    assert gm.page_message(m) == ("goto", {"place": "room_305", "auto": False, "via": "stairs"})
+    assert "via" not in gm.page_message({"goto": {"place": "lobby", "via": "rope"}})[1]
+    nav = gm.Navigator(GRAPH, straight, PLACES, LEVELS)
+    nav.set_goal((0, 6.0, 16.5), "room_305", via="stairs")
+    assert wait_for(lambda: nav.state == "driving")
+    assert [leg["kind"] for leg in nav.route] == ["drive", "stairs", "stairs", "drive"]
+    s = nav.update(0, 2.0, 13.9, -math.pi / 2)
+    assert s["state"] == "stairs" and s["via"] == "stairs"
+    assert s["next"] == "Stairs up to floor 2: MANA will climb backwards"

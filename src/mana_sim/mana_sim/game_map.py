@@ -442,6 +442,7 @@ class Navigator:
         self.state = "idle"
         self.auto = False
         self.answer: str | None = None  # the user's last yes or no (go_to asks before stairs down)
+        self.via: str | None = None  # the user's choice of the lift or the stairs (None: quickest)
         self.gen = 0
         self.planned_at = 0.0
         self.done_at = 0.0
@@ -450,8 +451,9 @@ class Navigator:
         self.last: dict = {}
 
     # ---- from the page
-    def set_goal(self, here: tuple, target, auto: bool = False) -> str:
-        """target: a place's name or typed text, or (level, x, y). Returns the note to show."""
+    def set_goal(self, here: tuple, target, auto: bool = False, via: str | None = None) -> str:
+        """target: a place's name or typed text, or (level, x, y); via: "lift" or "stairs" only
+        (None: the quickest). Returns why it cannot be ("" if it is being planned)."""
         level = here[0]
         if isinstance(target, str):
             name = resolve(target, self.places, level, self.graph)
@@ -480,8 +482,9 @@ class Navigator:
             self.gen += 1
             self.goal, self.route, self.state, self.auto = goal, [], "planning", auto
             self.path, self.path_leg = [], -1
+            self.via = via if via in ("lift", "stairs") else None
         self._submit(here)
-        return f"Planning the way to {goal['label']}"
+        return ""  # the page shows "planning"; the route's note follows
 
     def _submit(self, here: tuple) -> None:
         with self.lock:
@@ -492,7 +495,8 @@ class Navigator:
 
     def _plan(self, gen: int, here: tuple, target) -> None:
         try:
-            route = plan_route(self.graph, self.plan, here[0], here[1], here[2], target,
+            use = (self.via,) if self.via else None
+            route = plan_route(self.graph, self.plan, here[0], here[1], here[2], target, use,
                                levels=self.levels)  # fmt: skip
         except (NoRoute, KeyError) as e:
             with self.lock:
@@ -542,6 +546,7 @@ class Navigator:
         with self.lock:
             goal, route, state = self.goal, self.route, self.state
         nav = {"goal": goal["label"] if goal else None, "goal_name": goal["name"] if goal else None,
+               "via": self.via,
                "goal_at": [goal["level"], goal["x"], goal["y"]] if goal else None, "state": state,
                "auto": self.auto, "leg": "", "leg_i": -1, "eta_s": None, "dist_m": None,
                "next": "", "turn": ""}  # fmt: skip
@@ -604,7 +609,8 @@ def page_message(m: dict):
     """The page's map messages, in either form: {"t": "goto", "goto": {...}} or the plan's bare
     {"goto": {...}}; the same for "auto" and "answer". Returns (kind, value) or None:
     ("goto", "cancel"), ("goto", {"place": ...}), ("goto", {"level", "x", "y"}), ("auto", bool),
-    ("answer", "yes" | "no"); the old {"t": "goto", "name": text} is a place with the autopilot."""
+    ("answer", "yes" | "no"); the old {"t": "goto", "name": text} is a place with the autopilot.
+    A goto may say "via": "lift" or "stairs" (kept in the value only when it is one of them)."""
     t = m.get("t")
     for kind in ("goto", "auto", "answer"):
         if t not in (None, kind) or kind not in m and not (kind == "goto" and t == "goto"):
@@ -616,14 +622,15 @@ def page_message(m: dict):
             if v == "cancel":
                 return "goto", "cancel"
             if isinstance(v, dict):
+                via = {"via": v["via"]} if v.get("via") in ("lift", "stairs") else {}
                 if isinstance(v.get("place"), str):
-                    return "goto", {"place": v["place"], "auto": bool(v.get("auto"))}
+                    return "goto", {"place": v["place"], "auto": bool(v.get("auto")), **via}
                 try:
                     lv, x, y = int(v["level"]), float(v["x"]), float(v["y"])
                 except (KeyError, TypeError, ValueError):
                     return None
                 if math.isfinite(x) and math.isfinite(y):
-                    return "goto", {"level": lv, "x": x, "y": y, "auto": bool(v.get("auto"))}
+                    return "goto", {"level": lv, "x": x, "y": y, "auto": bool(v.get("auto")), **via}
             return None
         if kind == "auto" and isinstance(v, bool):
             return "auto", v

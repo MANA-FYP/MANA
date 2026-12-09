@@ -8,7 +8,7 @@
 "use strict";
 const MapUI = (() => {
   const C = {
-    floor: [30, 41, 59], wall: [148, 163, 184], solid: [17, 24, 39],
+    floor: [37, 51, 74], wall: [160, 176, 199], solid: [12, 17, 30],
     route: "#c084fc", routeDim: "rgba(192,132,252,.35)", casing: "#2e1065",
     pin: "#facc15", me: "#22c55e", meOff: "#ef4444", people: "#f472b6", drop: "#fb923c",
   };
@@ -37,26 +37,38 @@ const MapUI = (() => {
       const c = document.createElement("canvas"); c.width = w; c.height = h;
       const g = c.getContext("2d", { willReadFrequently: true });
       g.drawImage(img, 0, 0);
-      const d = g.getImageData(0, 0, w, h).data, occ = new Uint8Array(n);
+      const d = g.getImageData(0, 0, w, h).data, occ = new Uint8Array(n), cls = new Uint8Array(n);
       for (let j = 0, i = 0; j < n; j++, i += 4) occ[j] = d[i] > 230 ? 0 : d[i] < 100 ? 1 : 2;
-      const out = g.createImageData(w, h), o = out.data;
-      for (let j = 0; j < n; j++) {
-        const v = occ[j], i = j * 4;
-        if (v === 2) continue;
-        let col = C.floor;
-        if (v === 1) {
-          const x = j % w, y = (j / w) | 0;
-          let edge = false;
-          for (let dy = -1; dy <= 1 && !edge; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const xx = x + dx, yy = y + dy;
-            if (xx >= 0 && yy >= 0 && xx < w && yy < h && occ[yy * w + xx] === 0) { edge = true; break; }
-          }
-          col = edge ? C.wall : C.solid;
+      for (let j = 0; j < n; j++) {  // 0 none, 1 floor, 2 wall, 3 solid
+        const v = occ[j];
+        if (v !== 1) { cls[j] = v === 0 ? 1 : 0; continue; }
+        const x = j % w, y = (j / w) | 0;
+        let edge = false;
+        for (let dy = -1; dy <= 1 && !edge; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < w && yy < h && occ[yy * w + xx] === 0) { edge = true; break; }
         }
-        o[i] = col[0]; o[i + 1] = col[1]; o[i + 2] = col[2]; o[i + 3] = 255;
+        cls[j] = edge ? 2 : 3;
       }
-      g.putImageData(out, 0, 0);
-      Object.assign(a, { canvas: c, occ, w, h, ready: true });
+      const COL = [null, C.floor, C.wall, C.solid];
+      const paint = (cv, cw, ch, at) => {
+        const gg = cv.getContext("2d"), out = gg.createImageData(cw, ch), o = out.data;
+        for (let j = 0; j < cw * ch; j++) { const col = COL[at(j % cw, (j / cw) | 0)]; if (col) { o[j * 4] = col[0]; o[j * 4 + 1] = col[1]; o[j * 4 + 2] = col[2]; o[j * 4 + 3] = 255; } }
+        gg.putImageData(out, 0, 0);
+      };
+      paint(c, w, h, (x, y) => cls[y * w + x]);
+      // half size, a wall kept wherever one of the four had one: walls stay visible zoomed out
+      const mw = Math.ceil(w / 2), mh = Math.ceil(h / 2), mini = document.createElement("canvas"); mini.width = mw; mini.height = mh;
+      const RANK = [0, 2, 3, 1];  // wall over floor over solid
+      paint(mini, mw, mh, (x, y) => {
+        let best = 0;
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+          const xx = 2 * x + dx, yy = 2 * y + dy;
+          if (xx < w && yy < h) { const c2 = cls[yy * w + xx]; if (RANK[c2] > RANK[best]) best = c2; }
+        }
+        return best;
+      });
+      Object.assign(a, { canvas: c, mini, occ, w, h, ready: true });
       drawMini(); big.dirty = true;
     };
     img.src = `map/${k}.png`;
@@ -85,9 +97,10 @@ const MapUI = (() => {
     g.save();
     g.globalAlpha = alpha;
     g.translate(v.cx, v.cy); g.scale(v.s, -v.s); g.rotate(v.rot); g.translate(-v.x0, -v.y0);
-    g.translate(L.origin[0], L.origin[1] + L.h * L.res); g.scale(L.res, -L.res);
-    g.imageSmoothingEnabled = v.s * L.res < 1.5;
-    g.drawImage(a.canvas, 0, 0);
+    const small = v.s * L.res < 0.8, res = small ? L.res * 2 : L.res;
+    g.translate(L.origin[0], L.origin[1] + L.h * L.res); g.scale(res, -res);
+    g.imageSmoothingEnabled = v.s * res < 1.5;
+    g.drawImage(small ? a.mini : a.canvas, 0, 0);
     g.restore();
   }
 
@@ -160,10 +173,16 @@ const MapUI = (() => {
     g.restore();
     return [w, h];
   }
-  function text(g, s, x, y, size, col, weight) {
+  function text(g, s, x, y, size, col, weight, boxes) {  // boxes: skip the text if it would overlap one
     g.save(); g.font = `${weight || 700} ${size}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+    if (boxes) {
+      const w = g.measureText(s).width + 6, b = [x - w / 2, y - size * 0.7, w, size * 1.4];
+      if (boxes.some((o) => b[0] < o[0] + o[2] && o[0] < b[0] + b[2] && b[1] < o[1] + o[3] && o[1] < b[1] + b[3])) { g.restore(); return false; }
+      boxes.push(b);
+    }
     g.lineWidth = 4; g.strokeStyle = "rgba(2,6,23,.9)"; g.lineJoin = "round"; g.strokeText(s, x, y);
     g.fillStyle = col || "#f8fafc"; g.fillText(s, x, y); g.restore();
+    return true;
   }
   function polyline(g, v, pts, width, col, dash) {
     if (pts.length < 2) return;
@@ -197,7 +216,15 @@ const MapUI = (() => {
   }
   const route = () => (st && st.route) || [];
   const nav = () => (st && st.nav) || {};
-  const chair = () => { const p = (st && st.pose) || [0, 0, 0, 0]; return { k: st ? st.level : 0, x: p[0], y: p[1], h: p[3] }; };
+  // the chair between two states (they come 10 times a second): moved on smoothly, frame by frame
+  const glide = { a: null, b: null, t: 0 };
+  function chair() {
+    const b = glide.b || { k: 0, x: 0, y: 0, h: 0 }, a = glide.a;
+    if (!a || a.k !== b.k) return b;
+    const f = Math.min(1, (performance.now() - glide.t) / 100), dh = Math.atan2(Math.sin(b.h - a.h), Math.cos(b.h - a.h));
+    if (Math.hypot(b.x - a.x, b.y - a.y) > 3) return b;  // a jump (a new start): no glide
+    return { k: b.k, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, h: a.h + dh * f };
+  }
   function drawRoute(g, v, k, opts) {  // this level's legs bright (the part behind the chair dim), the others dashed
     const R = route(), n = nav(), me = chair(), w = opts.width;
     R.forEach((leg, i) => {
@@ -213,15 +240,17 @@ const MapUI = (() => {
     });
     R.forEach((leg) => {  // the lift or stairs on the way: a badge with where it goes
       if (leg.kind === "drive" || (leg.level !== k && leg.to_level !== k)) return;
-      const [x, y] = v.pt(...leg.pts[0]);
+      const [sx, sy] = leg.pts[0];  // on the lift's or stairs' own icon when the map has one there
+      const at = M.places.find((p) => p.level === k && p.kind === leg.kind && Math.hypot(p.x - sx, p.y - sy) < 2.5) || { x: sx, y: sy };
+      const [x, y] = v.pt(at.x, at.y);
       g.save(); g.strokeStyle = C.route; g.lineWidth = 3; g.beginPath(); g.arc(x, y, opts.badge + 5, 0, 7); g.stroke(); g.restore();
       badge(g, x, y, leg.kind, opts.badge);
-      if (opts.labels && leg.level === k) text(g, `${leg.kind === "lift" ? "Lift" : "Stairs"} to ${leg.to}`, x, y - opts.badge - 14, 14, "#e9d5ff", 800);
+      if (opts.labels && leg.level === k) text(g, `${leg.kind === "lift" ? "Lift" : "Stairs"} to ${leg.to}`, x, y - opts.badge - 16, 14, "#e9d5ff", 800, opts.boxes);
     });
   }
 
   // ---- the minimap
-  const MM_SPAN = 34;  // m across
+  const MM_SPAN = 28;  // m across
   function drawMini() {
     const cv = $("mm");
     if (!cv || !M || !st) return;
@@ -255,7 +284,8 @@ const MapUI = (() => {
     const ring = g.createRadialGradient(R, R, R * 0.78, R, R, R);  // a vignette at the edge
     ring.addColorStop(0, "rgba(10,15,28,0)"); ring.addColorStop(1, "rgba(10,15,28,.75)");
     g.fillStyle = ring; g.fillRect(0, 0, css, css);
-    $("mm-floor").textContent = cap(floorName(me.k));
+    const fl = cap(floorName(me.k)), el = $("mm-floor");
+    if (el.textContent !== fl) el.textContent = fl;
   }
   function dot(g, x, y, r, col) { g.fillStyle = col; g.strokeStyle = "#1f0a14"; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke(); }
   function sq(g, x, y, s, col) { g.fillStyle = col; g.strokeStyle = "#1c0d02"; g.lineWidth = 1.5; g.fillRect(x - s / 2, y - s / 2, s, s); g.strokeRect(x - s / 2, y - s / 2, s, s); }
@@ -281,12 +311,13 @@ const MapUI = (() => {
     const on = !!n.goal;
     let big = n.next || "", icon = n.turn || "straight", cls = "";
     if (n.state === "planning") { big = "Planning the route"; icon = "straight"; }
+    if (n.state === "asking") { big = `${n.question || "MANA asks: go on?"} (Y / N)`; icon = "stairs_down"; }
     if (n.state === "failed") { big = `No way to ${n.goal}`; icon = "fail"; cls = "failed"; }
     if (n.state === "arrived") { big = `Arrived at ${n.goal}`; icon = "arrive"; cls = "arrived"; }
-    const small = n.state === "arrived" || n.state === "failed" ? "" :
+    const small = n.state === "arrived" || n.state === "failed" || n.state === "planning" ? "" :
       `${fmtDist(n.dist_m)}${n.eta_s != null ? " · " + fmtEta(n.eta_s) : ""} to ${n.goal}`;
-    const html = `<div class="ico">${svg(icon)}</div><div class="txt"><div class="big">${esc(big)}${n.auto ? '<span class="auto">AUTO</span>' : ""}</div>` +
-      `<div class="small">${esc(small)}</div></div>`;
+    const html = `<div class="ico">${svg(icon)}</div><div class="txt"><div class="big">${esc(big)}</div>` +
+      `<div class="small">${n.auto ? '<span class="auto">AUTO</span>' : ""}${esc(small)}</div></div>`;
     el.className = (on ? "on " : "") + cls;
     if (html !== lastBanner) { el.innerHTML = html; lastBanner = html; }
   }
@@ -295,7 +326,7 @@ const MapUI = (() => {
   const big = { open: false, k: 0, x: 0, y: 0, s: 20, follow: true, dirty: true, hover: null, drag: null, pointers: new Map(), pending: null, t0: 0 };
   function fitScale(k) {
     const L = M.levels[k], cv = $("bm");
-    return Math.min(cv.clientWidth / (L.w * L.res), cv.clientHeight / (L.h * L.res)) * 0.92;
+    return Math.min((cv.clientWidth - INSET.l - INSET.r) / (L.w * L.res), (cv.clientHeight - INSET.t - INSET.b) / (L.h * L.res));
   }
   function open(on) {
     big.open = on === undefined ? !big.open : on;
@@ -307,6 +338,15 @@ const MapUI = (() => {
       big.dirty = true; floors(); requestAnimationFrame(frame);
     } else { $("bm-q").blur(); sugg.hide(); }
   }
+  const INSET = { l: 20, r: 110, t: 96, b: 250 };  // the panels round the map: the card is below
+  function fit() {  // the whole floor in sight, between the panels
+    const L = M.levels[big.k], cv = $("bm"), W = cv.clientWidth, H = cv.clientHeight;
+    big.follow = false; big.s = fitScale(big.k);
+    const sx = (INSET.l + W - INSET.r) / 2, sy = (INSET.t + H - INSET.b) / 2;
+    big.x = L.origin[0] + (L.w * L.res) / 2 + (W / 2 - sx) / big.s;
+    big.y = L.origin[1] + (L.h * L.res) / 2 - (H / 2 - sy) / big.s;
+    big.dirty = true;
+  }
   function bigView() {
     const cv = $("bm");
     return View(cv.clientWidth / 2, cv.clientHeight / 2, big.s, 0, big.x, big.y);
@@ -315,7 +355,9 @@ const MapUI = (() => {
     if (!(k in M.levels)) return;
     big.k = +k; big.follow = !!keepFollow && big.k === chair().k;
     const L = M.levels[k], x0 = L.origin[0], y0 = L.origin[1], x1 = x0 + L.w * L.res, y1 = y0 + L.h * L.res;
-    if (big.x < x0 || big.x > x1 || big.y < y0 || big.y > y1) { big.x = (x0 + x1) / 2; big.y = (y0 + y1) / 2; big.s = fitScale(k); }
+    const follow = big.follow;
+    if (big.x < x0 || big.x > x1 || big.y < y0 || big.y > y1) { fit(); big.follow = follow; }
+    if (big.follow) { const me = chair(); big.x = me.x; big.y = me.y; }
     big.dirty = true; floors();
   }
   let lastLevel = null;
@@ -351,21 +393,31 @@ const MapUI = (() => {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = "#070b15"; g.fillRect(0, 0, W, H);
     grid(g, v, W, H);
-    if (k > 0 && k !== 5) drawPlan(g, v, 0, 0.18);  // the ground floor under an upper one, faint
+    if (k > 0 && k !== 5) drawPlan(g, v, 0, 0.12);  // the ground floor under an upper one, faint
     drawPlan(g, v, k, 1);
-    drawRoute(g, v, k, { width: Math.max(5, Math.min(9, big.s * 0.28)), badge: 13, others: true, trail: true, labels: true, chev: 46 });
+    const boxes = [], named = [];  // labels drawn so far: one that would overlap is left out
+    drawRoute(g, v, k, { width: Math.max(5, Math.min(9, big.s * 0.28)), badge: 13, others: true, trail: true, labels: true, chev: 46, boxes });
     // places: rooms as number tags, the rest as badges; labels once there is room for them
     const sc = Math.max(0.85, Math.min(1.25, big.s / 26)), labels = big.s > 9;
-    for (const p of M.places) {
-      if (p.level !== k || !ICON[p.kind]) continue;
+    const shown = M.places.filter((p) => {
+      if (p.level !== k || !ICON[p.kind]) return false;
+      const [x, y] = v.pt(p.x, p.y);
+      return x > -40 && y > -40 && x < W + 40 && y < H + 40;
+    }).sort((a, b) => (b === big.hover) - (a === big.hover));
+    for (const p of shown) {
       const [x, y] = v.pt(p.x, p.y), hl = big.hover === p;
-      if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
       if (p.kind === "room" || p.kind === "lab" || p.kind === "staff") {
-        roomTag(g, x, y, p, sc, hl);
-        if (big.s > 22 && p.kind !== "room") text(g, p.kind === "lab" ? "Lab" : "Staff room", x, y + 17 * sc, 12, "#cbd5e1", 600);
+        const [w, h] = roomTag(g, x, y, p, sc, hl);
+        boxes.push([x - w / 2, y - h / 2, w, h]);
+        if (big.s > 22 && p.kind !== "room") text(g, p.kind === "lab" ? "Lab" : "Staff room", x, y + 17 * sc, 12, "#cbd5e1", 600, boxes);
       } else {
         badge(g, x, y, p.kind, 11 * sc, hl);
-        if (labels && (big.s > 18 || !["lift", "stairs", "toilets"].includes(p.kind) || hl)) text(g, p.label, x, y + 22 * sc, 13, "#e2e8f0", 700);
+        boxes.push([x - 11 * sc, y - 11 * sc, 22 * sc, 22 * sc]);
+        const name = p.kind === "toilets" && !hl ? "Toilets" : p.label;  // the pair: one "Toilets"
+        const twin = named.some((o) => o[0] === name && Math.hypot(o[1] - x, o[2] - y) < 140);
+        if (labels && !twin && (big.s > 18 || !["lift", "stairs", "toilets"].includes(p.kind) || hl)) {
+          if (text(g, name, x, y + 22 * sc, 13, "#e2e8f0", 700, boxes)) named.push([name, x, y]);
+        }
       }
     }
     for (const [lv, x, y] of st.map_people || []) if (lv === k) { const [a, b] = v.pt(x, y); dot(g, a, b, Math.max(4, big.s * 0.18), C.people); }
@@ -407,7 +459,7 @@ const MapUI = (() => {
     g.stroke(); g.restore();
   }
   function scaleBar(g, W, H) {
-    const m = [1, 2, 5, 10, 20, 50, 100].find((d) => d * big.s > 70) || 100, w = m * big.s, x = W - 110 - w, y = H - 34;
+    const m = [1, 2, 5, 10, 20, 50, 100].find((d) => d * big.s > 70) || 100, w = m * big.s, x = W - 24 - w, y = H - 82;
     g.save(); g.strokeStyle = "#e2e8f0"; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x, y); g.lineTo(x + w, y); g.lineTo(x + w, y - 6); g.stroke();
     g.restore(); text(g, `${m} m`, x + w / 2, y - 12, 13, "#e2e8f0", 700);
   }
@@ -427,16 +479,23 @@ const MapUI = (() => {
     const sub = place ? place.sub : at ? floorName(at[0]) : "";
     const state = n.state;
     const chip = { planning: ["plan", "Planning"], driving: n.auto ? ["go", "MANA driving"] : ["", "Follow the route"], lift: ["", "At the lift"],
-      stairs: ["", "Stairs"], arrived: ["done", "Arrived"], failed: ["bad", "No route"], idle: ["", ""] }[state] || ["", state];
-    const via = R.filter((l) => l.kind !== "drive").map((l) => l.kind);
+      stairs: ["", "Stairs"], asking: ["plan", "MANA asks"], arrived: ["done", "Arrived"], failed: ["bad", "No route"], idle: ["", ""] }[state] || ["", state];
+    const via = [...new Set(R.filter((l) => l.kind !== "drive").map((l) => l.kind))];
     const facts = state === "planning" ? "Finding the way..." : state === "failed" ? "MANA found no way there from here" :
       state === "arrived" ? "You are there" :
-      `${fmtDist(n.dist_m)} <span>·</span> ${fmtEta(n.eta_s)}${via.length ? ` <span>· via the ${[...new Set(via)].join(" and ")}</span>` : ""}`;
-    const steps = R.length > 1 || (R.length && state !== "arrived") ? `<ol>${R.map((l, i) => `<li class="${i === n.leg_i ? "now" : ""}">${esc(stepWords(l))}</li>`).join("")}</ol>` : "";
-    const go = ["driving", "lift", "stairs"].includes(state)
-      ? (n.auto ? '<button class="stop" data-a="stop">Stop autopilot</button>' : '<button class="go" data-a="go">Go: MANA drives (Enter)</button>') : "";
+      `${fmtDist(n.dist_m)} <span>·</span> ${fmtEta(n.eta_s)}${via.length ? ` <span>· via the ${via.join(" and ")}</span>` : ""}`;
+    const steps = R.length && !["arrived", "failed"].includes(state) ? `<ol>${R.map((l, i) => `<li class="${i === n.leg_i ? "now" : ""}">${esc(stepWords(l))}</li>`).join("")}</ol>` : "";
+    // another floor: the lift (the quickest) or the stairs (SAHARA climbs them), the user's pick
+    const other = at && chair().k !== at[0] && ["driving", "failed", "planning"].includes(state) && n.leg_i <= 0;
+    const pick = n.via || (via.length === 1 ? via[0] : "");
+    const viaRow = other && !p ? `<div class="via">Via <button data-a="via-lift" class="${pick === "lift" ? "on" : ""}">Lift</button>` +
+      `<button data-a="via-stairs" class="${pick === "stairs" ? "on" : ""}">Stairs (SAHARA climbs)</button></div>` : "";
+    const ask = state === "asking" ? `<div class="ask">${esc(n.question || "MANA asks: go on?")}</div>` : "";
+    const go = state === "asking" ? '<button class="go" data-a="yes">Yes (Y)</button><button class="stop" data-a="no">No (N)</button>'
+      : ["driving", "lift", "stairs"].includes(state)
+        ? (n.auto ? '<button class="stop" data-a="stop">Stop autopilot</button>' : '<button class="go" data-a="go">Go: MANA drives (Enter)</button>') : "";
     const html = `<div class="row1"><div><div class="name">${esc(cap(name))}</div><div class="sub">${esc(sub)}</div></div>` +
-      `${chip[1] ? `<div class="chip ${chip[0]}">${esc(chip[1])}</div>` : ""}</div><div class="facts">${facts}</div>${steps}` +
+      `${chip[1] ? `<div class="chip ${chip[0]}">${esc(chip[1])}</div>` : ""}</div><div class="facts">${facts}</div>${steps}${viaRow}${ask}` +
       `<div class="btns">${go}<button class="cancel" data-a="cancel">Cancel</button></div>`;
     el.classList.add("on");
     if (html !== lastCard) { el.innerHTML = html; lastCard = html; }
@@ -448,8 +507,10 @@ const MapUI = (() => {
   function choosePlace(p, auto) {
     big.pending = { label: p.label, at: [p.level, p.x, p.y], t: Date.now(), prev: nav().goal };
     goto({ place: p.name }, auto);
-    if (big.open && p.level !== big.k) setLevel(p.level);
-    if (big.open) { big.follow = false; big.x = p.x; big.y = p.y; big.dirty = true; }
+    if (!big.open) return;
+    if (p.level !== big.k) { setLevel(p.level); fit(); return; }  // another floor: the whole of it
+    const v = bigView(), [x, y] = v.pt(p.x, p.y), cv = $("bm");  // this floor: in sight
+    if (x < 80 || y < 80 || x > cv.clientWidth - 120 || y > cv.clientHeight - 260) { big.follow = false; big.x = p.x; big.y = p.y; }
   }
   function toast(s) { const el = $("bm-toast"); el.textContent = s; el.classList.add("on"); clearTimeout(el.t); el.t = setTimeout(() => el.classList.remove("on"), 2500); }
 
@@ -461,7 +522,7 @@ const MapUI = (() => {
       const hay = `${p.label} ${p.sub} ${p.name.replace(/_/g, " ")} f${floorShort(p.level)}`.toLowerCase().replace(/'s/g, "");
       return words.every((w) => hay.includes(w));
     }).map((p) => [p, (p.label.toLowerCase().startsWith(words[0]) ? 0 : 1) * 10 + Math.abs(p.level - me.k)])
-      .sort((a, b) => a[1] - b[1] || a[0].label.localeCompare(b[0].label, undefined, { numeric: true })).slice(0, 8).map((a) => a[0]);
+      .sort((a, b) => a[1] - b[1] || a[0].level - b[0].level || a[0].label.localeCompare(b[0].label, undefined, { numeric: true })).slice(0, 8).map((a) => a[0]);
   }
   function suggest(input, list, onPick) {
     let items = [], sel = -1;
@@ -549,13 +610,19 @@ const MapUI = (() => {
       if (a.dataset.a === "in") zoomAt(cvw, cvh, 1.4);
       if (a.dataset.a === "out") zoomAt(cvw, cvh, 1 / 1.4);
       if (a.dataset.a === "me") { const me = chair(); setLevel(me.k, true); big.follow = true; big.x = me.x; big.y = me.y; }
-      if (a.dataset.a === "fit") { const L = M.levels[big.k]; big.follow = false; big.s = fitScale(big.k); big.x = L.origin[0] + (L.w * L.res) / 2; big.y = L.origin[1] + (L.h * L.res) / 2; }
+      if (a.dataset.a === "fit") fit();
     });
     $("bm-card").addEventListener("click", (e) => {
       const a = e.target.closest("[data-a]"); if (!a) return;
       if (a.dataset.a === "go") send({ t: "auto", auto: true });
       if (a.dataset.a === "stop") send({ t: "auto", auto: false });
       if (a.dataset.a === "cancel") { big.pending = null; send({ t: "goto", goto: "cancel" }); }
+      if (a.dataset.a === "yes" || a.dataset.a === "no") send({ t: "answer", answer: a.dataset.a });
+      if (a.dataset.a.startsWith("via-")) {  // the same destination, by the lift or the stairs
+        const n = nav(), via = a.dataset.a.slice(4);
+        const target = n.goal_name ? { place: n.goal_name } : n.goal_at ? { level: n.goal_at[0], x: n.goal_at[1], y: n.goal_at[2] } : null;
+        if (target && n.via !== via) send({ t: "goto", goto: { ...target, via, ...(n.auto ? { auto: true } : {}) } });
+      }
       a.blur();
     });
     $("mm-wrap").onclick = () => open(true);
@@ -573,6 +640,7 @@ const MapUI = (() => {
     document.addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT") return;
       if ((e.code === "Tab" || e.code === "KeyG") && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) { open(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if ((e.code === "KeyY" || e.code === "KeyN") && nav().state === "asking") { send({ t: "answer", answer: e.code === "KeyY" ? "yes" : "no" }); e.preventDefault(); return; }
       if (!big.open) return;
       const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
       const ks = Object.keys(M.levels).map(Number).sort((a, b) => a - b);
@@ -624,17 +692,22 @@ const MapUI = (() => {
       M.places = M.places || [];
       build(); wire(); legend();
       for (const k of Object.keys(M.levels)) levelArt(Number(k));
+      const loop = () => { drawMini(); requestAnimationFrame(loop); };  // the minimap glides
+      requestAnimationFrame(loop);
     },
     update(m) {
       st = m;
       if (!M) return;
+      const pose = m.pose || [0, 0, 0, 0];
+      glide.a = glide.b ? chair() : null; glide.b = { k: m.level, x: pose[0], y: pose[1], h: pose[3] }; glide.t = performance.now();
       if (lastLevel !== null && m.level !== lastLevel && big.open) setLevel(m.level, true);  // the floor follows the chair
       lastLevel = m.level;
       const p = big.pending, n = m.nav || {}, age = p ? Date.now() - p.t : 0;
       if (p && ((n.goal && n.goal !== p.prev) || (n.goal === p.label && n.state !== "planning" && age > 600) || age > 6000)) big.pending = null;
-      drawMini(); drawBanner();
+      drawBanner();
       if (big.open) { floors(); drawCard(); }
     },
     open, isOpen: () => big.open,
+    screenOf: (x, y) => bigView().pt(x, y),  // where a world point is on the full map (tests)
   };
 })();
