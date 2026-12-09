@@ -2310,3 +2310,48 @@ odometry where there is one.
 The run logs, scores and tracks are in `runs/g5_blind_kerb/` (`BUILDS.txt` says which core each
 ran). Run again with the final core (the strip check added after review, D20): the same, stopped
 0.59 m short of the edge after 2.06 m (`after_r1`).
+
+## Flight B from the half landing: the stairs weights (9 December 2026)
+
+In the game's stairs climb on campus5 the chair climbs flight A backwards, crosses the half landing
+and stands nose to flight B. There the front 3D camera read STAIRS_UP, but the front RGB stairs
+classifier (`stairs_plain.pt`) read level ground the whole time, so with one sensor the core
+stopped for "Step ahead" and never asked to turn the chair round. Frames from that spot show why:
+the stairwell lamp hangs over flight B's foot and the chair's own headlights light its first
+risers, so the risers are as bright as the treads, and the small U-Net, which finds stairs by
+that banding, marks well under 2 % of the picture. No preprocessing fixed it for that model: on
+the live front frame at flight B, a global contrast stretch, CLAHE, unsharp masking, high-pass,
+illumination flattening, gamma, grey and input sizes of 192 and 384 all stayed at or under 0.01 %,
+and six crops of the frame under 1.5 %.
+
+`rgb_mend_s1.pt` (#296: LR-ASPP, SANPO and Mendeley's RGB-D stairs, colour only; provenance in
+`src/mana_sim/docs/sahara_mana.md`, "Stairs weights") reads it as stairs, with the same rule
+(stairs when at least 2 % of the picture is). Counts with `tools/eval_stairs_sets.py`; Gazebo
+frames from the g3 probe (front camera 1.25 m up, 0.3 rad down; the rear mount is the probe raised
+0.35 m); "flat" means the 3D camera's true depth reads flat or a ramp there:
+
+| Set | `stairs_plain.pt` | `rgb_mend_s1.pt` |
+|---|---|---|
+| False stairs, g3 day frames, flat (366) | 113 (31 %) | 15 (4 %) |
+| False stairs, g3 night frames, flat (81) | 4 (5 %) | 8 (10 %) |
+| False stairs, rear mount, flat (375) | 101 (27 %) | 10 (3 %) |
+| False stairs, front with the headlights, flat (167 of the 366; render stopped part way) | 69 (41 %) | 16 (10 %): 3 views at the top of a down flight, 6 at the lifts |
+| Flight A from its foot, front, 0.6-1.5 m (36) | 26 (72 %) | 36 (100 %) |
+| Flight B from the half landing, front, 0.6-1.2 m (30) | 0 | 29 (97 %) |
+| Flight A, rear mount, 0.6-1.5 m (36) | 20 (56 %) | 33 (92 %) |
+| Flight B, rear mount, 0.6-1.5 m (36) | 4 (11 %) | 35 (97 %) |
+| Live game frames, headlights on: flight A front / flight B front / rear at the landing wall | stairs (6.4 %) / level (0.0 %) / level | stairs (34.9 %) / stairs (48.8 %) / level |
+| SANPO test, the lab's small set (185 frames, 7 with stairs): found / false | 0 of 7 / 6 of 178 | 0 of 7 / 1 of 178 |
+| SANPO held-out test walks, stair pixels (#296's run, 1,324 frames) | IoU 0.334 on the test walks of the earlier fetch (not the same frames) | IoU 0.423, precision 0.944, recall 0.434 |
+
+The one set where it is worse is night: 8 of 81 dark flat frames against 4. The headlight set is
+the 167 flat frames rendered before the render was stopped for the Gazebo runs.
+
+Gazebo (campus5, the game, both classifiers on the weights; keys held from the half landing nose
+to flight B, `landing_b` a lab-only start):
+
+| Build | Case | Runs | What happened |
+|---|---|---|---|
+| affbdf4 (#480), `stairs_plain.pt` | flight B, keys, 300 s | 2 | Both: "Step ahead, stopping" all 300 s, phases drive only; front classifier FLAT in 285 of 285 reports each |
+| affbdf4 (#480), `stairs_plain.pt` | stairs up, autopilot | 2 | Both climbed flight A (back to deploy 14.3 s and 9.8 s); neither reached flight B (held on the landing by "Obstacle behind", 1156 s and 879 s) |
+| main + #518 (3d1d8e1), `rgb_mend_s1.pt` | flight B, keys, 300 s | 1 | "Stairs ahead. Turn the chair round"; turn, back, "Stairs behind, changing to tracks", deploy, climb: z 5.85 to 6.32 on flight B when the 300 s ran out |
