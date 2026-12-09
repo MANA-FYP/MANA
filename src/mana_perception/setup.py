@@ -24,6 +24,7 @@ setup(
             "mono_depth_node = mana_perception.mono_depth_node:main",
             "detector_node = mana_perception.detector_node:main",
             "classifier_node = mana_perception.classifier_node:main",
+            "proximity_node = mana_perception.proximity_node:main",
         ]
     },
 )

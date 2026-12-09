@@ -1409,3 +1409,23 @@ def test_every_floor_by_the_stairs(floor, gate):
     go, sim = trip(f"room {floor}01", use=("stairs",), gate=gate)
     assert run(go, sim, seconds=6000) == "arrived" and at(sim, f"room_{floor}01") and safe(sim)
     assert go.level == floor - 1
+
+
+def test_a_nav2_goal_mana_holds_for_wait_s_ends_and_another_way_is_taken():
+    # a box Nav2 does not see (under the lidar's plane): Nav2 drives on into MANA's stop for good
+    go, sim = trip("room 105", wait_s=10.0)
+    sim.stops = [(5.0, math.inf, "Obstacle ahead, stopping")]
+    cancels = []
+    real = sim.nav_cancel
+    sim.nav_cancel = lambda: (cancels.append(sim.t), real())[1]
+    run(go, sim, seconds=200.0)
+    assert cancels and cancels[0] < 5.0 + 10.0 + 1.0  # not Nav2's own 60 s progress check
+    assert go.state == "failed" or go.reroutes >= 1
+
+
+def test_a_long_stop_for_people_in_the_way_does_not_end_the_trip():
+    # MANA holds the chair for 75 s (people passing) with wait_s 10: other ways, then on
+    go, sim = trip("room 105", wait_s=10.0)
+    sim.stops = [(5.0, 80.0, "Obstacle ahead, stopping")]
+    assert run(go, sim) == "arrived" and at(sim, "room_105")
+    assert any("blocked" in t for t in sim.said)

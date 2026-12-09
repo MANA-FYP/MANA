@@ -18,9 +18,11 @@ Nav2, a map server and AMCL):
   says goes out as mana_msgs/UserMessage on user_message, beside MANA's own lines.
 
 Topics: go_to (std_msgs/String in: a place, "cancel", "yes", "no"; "<place> by stairs" or
-"by lift" to choose), go_to/status (std_msgs/String out, JSON, latched), and the page's
-/api/status, /api/places, /api/go on web_port (0: no page; 127.0.0.1 only; /api/go takes JSON
-from the page's own origin only, go_to.post_allowed).
+"by lift" to choose; "point <level> <x> <y>": a point on that level's map; "here <level> <x> <y>
+<yaw>": the chair was moved there, as a game's start point does), go_to/status
+(std_msgs/String out, JSON, latched), and the page's /api/status, /api/places, /api/go on
+web_port (0: no page; 127.0.0.1 only; /api/go takes JSON from the page's own origin only,
+go_to.post_allowed).
 
 Parameters: graph_dir (destinations.yaml, floor_graph.yaml and the level maps), level, x, y, yaw
 (where the chair starts), use ("lift,stairs"), auto_yes, the topics
@@ -31,6 +33,7 @@ go_to does a flight up itself, asking MANA for the tracks; true: MANA's gate tak
 
 import json
 import math
+import struct
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,11 +50,11 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
-from sensor_msgs.msg import Imu, LaserScan
+from sensor_msgs.msg import Imu, LaserScan, PointCloud2, PointField
 from std_msgs.msg import Int32, String
 from tf2_ros import Buffer, TransformListener
 
-from mana_msgs.msg import DriveRequest, UserCommand, UserMessage
+from mana_msgs.msg import DriveRequest, ObstacleReport, UserCommand, UserMessage
 from mana_sim import scan_checks
 from mana_sim.floor_graph import FloorGraph
 from mana_sim.go_to import TICK_S, GoTo, Mana, Profile, Robot, post_allowed
@@ -66,6 +69,8 @@ COMMANDS = {
     "faster": UserCommand.SPEED_UP,
 }
 FRESH_S = 1.0  # a scan, a drive request or an odometry older than this is not used
+CLOUD_REACH_M = 4.0  # MANA's obstacles nearer than this go to Nav2 (mana_cloud)
+CLOUD_SOURCES = (ObstacleReport.DEPTH_CAMERA, ObstacleReport.SURROUND, ObstacleReport.DETECTOR)
 MAX_BODY = 1024
 
 
@@ -105,6 +110,7 @@ class GoToNode(Node, Robot):
             profile=profile,
             use=use,
             auto_yes=p("auto_yes", False).value,
+            wait_s=p("wait_s", 90.0).value,
         )
         self.use = use
         self.start = (p("x", math.nan).value, p("y", math.nan).value, p("yaw", 0.0).value)
@@ -136,6 +142,11 @@ class GoToNode(Node, Robot):
             String, p("flight_topic", "/sahara/flight").value, self.on_flight, 10
         )
         self.create_subscription(String, "go_to", lambda m: self.ask(m.data), 10)
+        # what MANA's 3D sensors find in the way, as points for Nav2's costmaps (mana_cloud):
+        # things between the floor finder's height and the lidar's plane (a box, a bag) that
+        # neither shows Nav2, so that it plans round them instead of standing behind MANA's stop
+        self.cloud = self.create_publisher(PointCloud2, "mana_cloud", 10)
+        self.create_subscription(ObstacleReport, "obstacle", self.on_obstacle, 20)
         self.lift_cmd = {}
         for name, c in self.graph.connectors.items():
             if c["kind"] == "lift":
@@ -173,6 +184,37 @@ class GoToNode(Node, Robot):
 
     def on_scan(self, m: LaserScan) -> None:
         self._scan = (self.now(), m)
+
+    def on_obstacle(self, m: ObstacleReport) -> None:
+        """A front report of MANA's 3D sensors (or the detector) as points for Nav2: a thing
+        within CLOUD_REACH_M is a short line across the way at its place, which marks the
+        costmap; nothing there is a fan of points past that reach, whose rays only clear it, so
+        that what has gone (a car past the crossing, a box taken away) does not stay marked."""
+        d = float(m.distance_m)
+        if m.behind or m.source not in CLOUD_SOURCES or m.trust < 0.3:
+            return
+        if any(w in m.label.lower() for w in ("person", "walk", "cycl", "rider")):
+            return  # people move: MANA waits for them, and go_to takes another way after a while
+        front = self.go.profile.front_m
+        if math.isfinite(d) and 0.0 <= d <= CLOUD_REACH_M and math.isfinite(m.bearing_rad):
+            r = front + d
+            c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
+            pts = [(r * c - k * s, r * s + k * c, 0.3) for k in (-0.2, -0.1, 0.0, 0.1, 0.2)]
+        elif not math.isfinite(d) or d > CLOUD_REACH_M:
+            r = front + CLOUD_REACH_M + 0.5
+            pts = [(r * math.cos(b), r * math.sin(b), 0.3) for b in (-0.4, -0.2, 0.0, 0.2, 0.4)]
+        else:
+            return
+        out = PointCloud2(height=1, width=len(pts), is_bigendian=False, is_dense=True)
+        out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = self.base_frame
+        out.fields = [
+            PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
+            for i, n in enumerate("xyz")
+        ]
+        out.point_step, out.row_step = 12, 12 * len(pts)
+        out.data = struct.pack(f"<{3 * len(pts)}f", *(v for p in pts for v in p))
+        self.cloud.publish(out)
 
     def on_request(self, m: DriveRequest) -> None:
         self._request = (self.now(), m)
@@ -218,8 +260,29 @@ class GoToNode(Node, Robot):
             for word, only in (("stairs", ("stairs",)), ("lift", ("lift",))):
                 if low.endswith(f" by {word}"):
                     text, use = text[: -len(f" by {word}")], only
+            if text.lower().split()[:1] in (["point"], ["here"]):
+                self.on_place(text.lower().split(), use)
+                return
             self.go.use = use
             self.go.start(text)
+
+    def on_place(self, words: list[str], use: tuple = ()) -> None:
+        """'point <level> <x> <y>': go there; 'here <level> <x> <y> <yaw>': the chair is there
+        now (moved by hand): any trip ends and the level's map and localisation are set."""
+        try:
+            level, *xy = int(words[1]), *(float(w) for w in words[2:])
+        except (IndexError, ValueError):
+            return
+        if level not in self.graph.levels or len(xy) < 2 or not all(map(math.isfinite, xy)):
+            return
+        if words[0] == "point":
+            self.graph.set_point("map_point", level, xy[0], xy[1])
+            self.go.use = use or self.use
+            self.go.start("map_point")
+        elif len(xy) == 3:
+            self.go.cancel()
+            self.go.level = level
+            self.set_level(level, *xy)
 
     def publish_status(self) -> None:
         s = self.go.status()
@@ -338,6 +401,11 @@ class GoToNode(Node, Robot):
 
         self.load_map.call_async(req).add_done_callback(loaded)
         self.get_logger().info(f"level {level}: map {name}, chair at {x:.2f}, {y:.2f}")
+
+    def clear_costmaps(self) -> None:
+        for client in self.clear:
+            if client.service_is_ready():
+                client.call_async(ClearEntireCostmap.Request())
 
     def relocalise(self, x: float, y: float, yaw: float) -> None:
         self._place = [(x, y, yaw), self.odom(), [self.now()]]

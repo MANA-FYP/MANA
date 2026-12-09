@@ -11,17 +11,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import phys_check as pc  # noqa: E402
 
 
-def row(t, y, v, wheels=None, slip=0, pitch=0.0, roll=0.0, reason="Level ground"):
+def row(t, y, v, wheels=None, slip=0, pitch=0.0, roll=0.0, reason="Level ground", stop=0):
     wheels = abs(v) if wheels is None else wheels
     return dict(zip(pc.FIELDS, (t, -30.5, y, 0.335, roll, pitch, math.pi / 2, v, wheels, slip,
-                                0, 0, 1.0, reason), strict=True))  # fmt: skip
+                                0, stop, 1.0, reason), strict=True))  # fmt: skip
 
 
-def braking(decel, v0=1.0, y0=0.0, line=2.0):
-    """A chair at v0 that brakes at `decel` from y = line, sampled at 20 Hz."""
-    rows, t, y, v = [], 0.0, y0, v0
+def braking(decel, v0=1.0, y0=0.0, line=2.0, said_after=0.0):
+    """A chair at v0 that brakes at `decel` from y = line, sampled at 20 Hz. The core's drive
+    request says stop from `said_after` s past the line on (None: never)."""
+    rows, t, y, v, at = [], 0.0, y0, v0, None
     while t < 12.0:
-        rows.append(row(t, y, v))
+        at = t if at is None and y >= line else at
+        stop = said_after is not None and at is not None and t - at >= said_after - 1e-9
+        rows.append(row(t, y, v, stop=int(stop)))
         v = v if y < line else max(0.0, v - decel * 0.05)
         y += v * 0.05
         t += 0.05
@@ -39,6 +42,20 @@ def test_stopping_distance_is_how_far_it_goes_after_the_line_and_grows_on_low_fr
 def test_a_chair_that_never_stands_or_never_reaches_the_line_is_not_given_a_distance():
     assert not pc.stopping(braking(0.0), 2.0)["stopped"]
     assert not pc.stopping(braking(3.0, line=99.0)[:50], 2.0)["stopped"]
+
+
+def test_a_chair_that_stands_without_the_core_asking_to_stop_is_no_stop():
+    # the host lets the chair drive on unless the core stops it: a run that stood while the
+    # drive request never said stop, or said it long after the line, shows nothing about MANA
+    never = pc.stopping(braking(3.0, said_after=None), 2.0)
+    late = pc.stopping(braking(3.0, said_after=2.0), 2.0)
+    assert not never["stopped"] and not late["stopped"]
+    assert never["why"] == late["why"] == "the core did not ask to stop"
+
+
+def test_the_time_the_core_took_to_ask_to_stop_is_reported():
+    st = pc.stopping(braking(3.0, said_after=0.2), 2.0)
+    assert st["stopped"] and st["said_s"] == pytest.approx(0.2, abs=0.06)
 
 
 def test_slip_is_counted_only_while_moving_and_the_gap_is_the_wheels_against_the_ground():
@@ -84,3 +101,16 @@ def test_a_tipping_stop_is_reported_with_where_it_stopped_and_whether_backing_of
     assert out["backed_m"] == pytest.approx(0.4, abs=0.01) and out["released"]
     assert out["held_s"] == pytest.approx(7.0, abs=0.01)
     assert "tip_stop" not in pc.summarise("slope", 0, {**trace, "samples": []})
+
+
+def test_the_table_says_why_a_brake_run_is_no_stop_and_how_soon_the_core_said_stop():
+    def summary(rows):
+        samples = [[r[f] for f in pc.FIELDS] for r in rows]
+        trace = {"outcome": "stopped", "why": "", "samples": samples, "messages": []}
+        return pc.summarise("brake_plain", 0.0, trace)
+
+    line = pc.CASES["brake_plain"][2]
+    said = pc.table([summary(braking(3.0, y0=line - 2.0, line=line, said_after=0.1))])
+    never = pc.table([summary(braking(3.0, y0=line - 2.0, line=line, said_after=None))])
+    assert "(said in 0.10 s)" in said
+    assert "no stop: the core did not ask to stop" in never

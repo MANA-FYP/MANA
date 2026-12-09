@@ -190,6 +190,36 @@ def core_mount(config: dict) -> dict:
         "rear.camera_m": along("rear_camera_link"),
         "rear.depth_camera_m": along("rear_depth_link"),
         "rear.lidar_m": 0.0,  # no lidar looks back
+        **extras_mount(config),
+    }
+
+
+def extras_mount(config: dict) -> dict:
+    """core_node's places for the cliff sensors and the ultrasonic ring (sahara_mounts.yaml
+    extras), when the mounts have them: their reports are from their own sensor."""
+    e = config.get("extras")
+    if not e:
+        return {}
+    return {
+        "cliff_m": abs(e["cliff_front_link"]["xyz"][0]),
+        "ultrasonic_m": abs(e["ring_front_link"]["xyz"][0]),
+        "rear.cliff_m": abs(e["cliff_rear_link"]["xyz"][0]),
+        "rear.ultrasonic_m": abs(e["ring_rear_link"]["xyz"][0]),
+    }
+
+
+def proximity_settings(config: dict) -> dict:
+    """mana_perception proximity_node's parameters for the cliff lines and the ring as mounted:
+    the cliff line's height and tilt, half the chair's width, and the front lidar's place in the
+    front ring's frame (both look straight ahead)."""
+    e, s = config["extras"], config["sensors"]
+    cliff, ring = e["cliff_front_link"], e["ring_front_link"]
+    lidar = s["lidar_link"]["xyz"]
+    return {
+        "cliff_height_m": float(cliff["xyz"][2]),
+        "cliff_pitch_rad": float(cliff["pitch"]),
+        "ring_half_width_m": float(config["chair"]["width_m"]) / 2 + 0.03,
+        "lidar_offset_xy": [lidar[0] - ring["xyz"][0], lidar[1] - ring["xyz"][1]],
     }
 
 

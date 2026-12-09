@@ -219,10 +219,12 @@ def test_levels_missions_and_names():
     m = g.MISSIONS["room305"]
     assert g.mission_done(m, 2, 37.0, 13.6) and not g.mission_done(m, 1, 37.0, 13.6)
     assert all(m.start in g.STARTS for m in g.MISSIONS.values())
-    st = g.MISSIONS["stairs"]
-    assert not g.mission_done(st, 1, 3.0, 13.6)  # at the top, but not stopped there
-    assert not g.mission_done(st, 1, 3.0, 13.6, "Drop ahead, stopping")  # not driving on
-    assert g.mission_done(st, 1, 3.0, 13.6, "Stairs down ahead, stopping", pushing=True)
+    st = g.MISSIONS["stairs"]  # down to floor 1's landing: SAHARA goes down after the yes
+    assert not g.mission_done(st, 1, 2.0, 13.6) and g.mission_done(st, 0, 2.0, 13.6)
+    held = g.Mission("Stop at the top", "stairwell", (1, 3.04, 13.3), 1.2, "", ("stairs", "drop"))
+    assert not g.mission_done(held, 1, 3.0, 13.6)  # at the top, but not stopped there
+    assert not g.mission_done(held, 1, 3.0, 13.6, "Drop ahead, stopping")  # not driving on
+    assert g.mission_done(held, 1, 3.0, 13.6, "Stairs down ahead, stopping", pushing=True)
     names = {"room_305": 1, "room_306": 1, "lobby": 1, "lift_3": 1}
     assert g.destination_key("Room 305", names) == "room_305"
     assert g.destination_key("305", names) == "room_305"

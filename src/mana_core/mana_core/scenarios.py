@@ -107,13 +107,20 @@ def wheels_after(x_m: float) -> Mark:
     return Mark("Back on wheels once the ground is level", test)
 
 
-def tracks_from(x_m: float) -> Mark:
+def tracks_from(x_m: float, text: str = "Stays on tracks while the tilt cannot be checked") -> Mark:
+    """On tracks at every sample from x_m on. text says why it must: the tilt not known, or the
+    next edge already in reach."""
+
     def test(tr):
         after = [s for s in tr.samples if s.x_m >= x_m]
-        ok = bool(after) and all(s.mode == Mode.TRACKS for s in after)
-        return ok, "stayed on tracks" if ok else "went back to wheels"
+        if not after:
+            return False, f"never reached {x_m:.2f} m"
+        wheels = next((s for s in after if s.mode != Mode.TRACKS), None)
+        if wheels is None:
+            return True, "stayed on tracks"
+        return False, f"went back to wheels at {wheels.x_m:.2f} m"
 
-    return Mark("Stays on tracks while the tilt cannot be checked", test)
+    return Mark(text, test)
 
 
 def slower_on(start_m: float, end_m: float, what: str) -> Mark:

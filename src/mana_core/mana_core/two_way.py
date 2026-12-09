@@ -111,6 +111,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "_latch",
         "_obstacle_seen_at",  # the all-round view's obstacle latch (Mount.surround), with _latch
         "_edge",
+        "_seen_to",  # where the ground its 3D camera last measured ends (D20)
         "_seen_at",
         "_depth_step",
         "_slow_last",
@@ -126,6 +127,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "down_start_m",
         "down_flight_m",
         "down_yes_m",
+        "down_yes_odo",
     )
     SHARED = (
         "limits",
@@ -204,7 +206,8 @@ class TwoWayCore(_TwoWay, DecisionCore):
             self._other["down_ok"] = False
         decision = super().tick(now)
         m = self.motion if self._ok(self.motion) else None
-        if m is not None and -m.pitch_rad > self.limits.level_rad:  # mirrored: the way not driven
+        # mirrored: the way not driven, pitched as steep as its flight (a ramp keeps nothing, #354)
+        if m is not None and -m.pitch_rad >= self.limits.flight_pitch_rad:
             self._kept_at = now
         # a landing or the bottom, or off that flight for down_forget_s: asked again (#388)
         if self._level_held() or not now - self._kept_at <= self.limits.down_forget_s:
@@ -226,6 +229,8 @@ class TwoWayCore(_TwoWay, DecisionCore):
         # a held edge stays as far off as it was when left: the device has only gone away from it
         gone = self.travelled_m - left
         self._edge = {name: at + gone for name, at in self._edge.items()}
+        # and the end of the ground its 3D camera last measured (D20); by odometry it stays put
+        self._seen_to = (self._seen_to[0] + gone, *self._seen_to[1:])
         self.tracks.clear()  # an obstacle's approach is told from reports made while looking at it
         if self.proprio is not None:
             self.proprio = ProprioDetector()
@@ -243,6 +248,7 @@ class TwoWayMonitor(_TwoWay, Monitor):
         "foot_ok",
         "stairs_seen",
         "yes_seen",
+        "yes_odo",
         "asking",
         "asked_at",
     )
@@ -280,8 +286,8 @@ class TwoWayMonitor(_TwoWay, Monitor):
 
     def check(self, now: float, stop: bool, speed_limit: float, asking: bool = False):
         m = self.motion
-        if m is not None and self._fresh(m, now) and -m.pitch_rad > self.lim.level_rad:
-            self._kept_at = now
+        if m is not None and self._fresh(m, now) and -m.pitch_rad >= self.lim.flight_pitch_rad:
+            self._kept_at = now  # as the core's: only as steep as the flight (#354)
         # the clock went back, or the way not driven is off its flight (and so at a landing)
         if now < self.now or not now - self._kept_at <= self.lim.down_forget_s:
             self._other.update(said_yes=False, foot_ok=False)
@@ -295,7 +301,7 @@ class TwoWayMonitor(_TwoWay, Monitor):
             self.said_yes
             and m is not None
             and self._fresh(m, self.now)
-            and m.pitch_rad > self.lim.level_rad
+            and self._down_pitched(m.pitch_rad, self.now)
         )
         if not on_flight:
             self.said_yes = self.foot_ok = False

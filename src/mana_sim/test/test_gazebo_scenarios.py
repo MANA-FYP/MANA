@@ -46,7 +46,17 @@ def test_the_marks_can_be_met_on_this_geometry_by_the_scripted_core(name):
     scenario = gs.RUNS[name].scenario()
     trace = play_scripted(scenario)
     failed = [m.text for m, ok, said in sc.check(scenario, trace) if not ok]
-    assert failed == [], (name, failed)
+    assert [m for m in failed if (name, m) not in TRACKS_LENGTH_ONLY] == [], (name, failed)
+
+
+# The scripted world tilts the chair only over the step itself, not while its 2.2 m tracks are
+# still on it, so it is level about 2 m sooner than in Gazebo and the next edge is not yet in
+# reach: it goes back to wheels there. test_no_back_on_wheels_mark_where_the_next_edge_is_in_reach
+# checks that geometry for Gazebo; the mark is tested on traces below
+TRACKS_LENGTH_ONLY = {
+    ("stairs", "Stays on tracks with the next edge in reach"),
+    ("stairs_down", "Stays on tracks with the next edge in reach"),
+}
 
 
 def test_a_run_ends_before_the_stairs_down_and_the_drop_it_does_not_cross():
@@ -72,6 +82,32 @@ def test_no_back_on_wheels_mark_where_the_next_edge_is_in_reach_once_level(name)
     texts = [m.text for m in gs.RUNS[name].marks]
     assert "Back on wheels once the ground is level" not in texts
     assert 'Shows "On tracks until the ground is level"' in texts
+
+
+def _trace(*modes):
+    """Samples every 0.5 m from 0 m, in these modes."""
+    return sc.Trace(
+        samples=[sc.Sample(i * 0.5, i * 0.5, m, False, 0.3, "") for i, m in enumerate(modes)]
+    )
+
+
+@pytest.mark.parametrize("name", AFTER_THE_STEP)
+def test_a_run_back_on_wheels_after_the_step_fails_the_next_edge_mark(name):
+    """Review of #356: the hold was shown once and the chair went back to wheels at 5 m, with the
+    next edge in reach. LEVEL_HOLD alone passed that run; the next-edge mark fails it."""
+    marks = {m.text: m for m in gs.RUNS[name].marks}
+    hold = marks["Stays on tracks with the next edge in reach"]
+    back = _trace(*[Mode.TRACKS] * 10, *[Mode.WHEELS] * 4)  # back on wheels from 5.0 m
+    back.messages.append(sc.Message(3.0, "On tracks until the ground is level", False))
+    assert marks['Shows "On tracks until the ground is level"'].test(back)[0]
+    ok, said = hold.test(back)
+    assert not ok and said == "went back to wheels at 5.00 m"
+    assert hold.test(_trace(*[Mode.TRACKS] * 14)) == (True, "stayed on tracks")
+
+
+def test_the_next_edge_mark_fails_a_run_that_never_got_past_the_step():
+    hold = gs.next_edge_hold(4.5)
+    assert hold.test(_trace(*[Mode.TRACKS] * 5)) == (False, "never reached 4.50 m")
 
 
 def test_the_world_of_a_run_has_the_chair_at_the_start_and_the_boxes():
