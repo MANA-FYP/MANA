@@ -73,6 +73,7 @@ COMMANDS = {
 }
 FRESH_S = 1.0  # a scan, a drive request or an odometry older than this is not used
 CLOUD_REACH_M = 4.0  # MANA's obstacles nearer than this go to Nav2 (mana_cloud)
+DEPTH_SEES_M = 3.0  # the 3D camera's reach (structure max_range_m): its nothing clears to there
 CLOUD_SOURCES = (ObstacleReport.DEPTH_CAMERA, ObstacleReport.SURROUND, ObstacleReport.DETECTOR)
 MAX_BODY = 1024
 
@@ -217,7 +218,12 @@ class GoToNode(Node, Robot):
             r = at + d
             c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
             pts = [(r * c - k * s, r * s + k * c, 0.3) for k in (-0.2, -0.1, 0.0, 0.1, 0.2)]
-        elif not math.isfinite(d) or d > CLOUD_REACH_M:
+        elif m.source == ObstacleReport.DEPTH_CAMERA and (not math.isfinite(d) or d > DEPTH_SEES_M):
+            # only the 3D camera's "nothing ahead" clears (the all-round view reports nothing
+            # past 2 m on: its rays took MANA's box off the costmap as fast as the 3D camera put
+            # it there, and Nav2 planned straight at it; Gazebo, 9 Dec). The points lie past the
+            # layer's obstacle_max_range (never marked); its raytrace_max_range, 3.5 m, keeps the
+            # clearing within what the camera reads (nav2_multifloor.yaml)
             r = at + CLOUD_REACH_M + 0.5
             pts = [(r * math.cos(b), r * math.sin(b), 0.3) for b in (-0.4, -0.2, 0.0, 0.2, 0.4)]
         else:
