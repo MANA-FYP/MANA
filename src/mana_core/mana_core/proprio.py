@@ -88,6 +88,10 @@ class ProprioDetector:
         while self._raw[0][0] < report.stamp - p.smooth_s:
             self._raw.popleft()
         smooth = sum(u for _, u in self._raw) / len(self._raw)
+        if speed_mps < p.min_mps:
+            # a nose that came up while the chair stood (tilted back by a helper, the seat or the
+            # tracks moving) is not a riser met: only what it does once driven counts (#495)
+            self._hist.clear()
         self._hist.append((report.stamp, smooth, self._travel, report.trust))
         while self._hist[0][0] < report.stamp - p.window_s:
             self._hist.popleft()
