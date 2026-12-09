@@ -202,7 +202,13 @@ class CoreNode(Node):
     def on_reset(self, _msg: Empty) -> None:
         """allow_reset: the simulation put the device somewhere else (the game's new start). An
         edge seen on the way down a flight held "Drop ahead, stopping" at the next start on level
-        floor (Gazebo, 9 Dec, g7): the gate was reset there, the core was not."""
+        floor (Gazebo, 9 Dec, g7): the gate was reset there, the core was not.
+
+        A reset also forgets the user's own choices: STOP, SLOW_DOWN (the speed), MANUAL and
+        TRACKS. The game does not send them again: a new start is a new drive, the chair put down
+        on its wheels with go_to's trip cancelled (its own choices with it), and the game's own
+        commands (TRACKS or AUTOMATIC on its keys, yes and no) are for the moment they are
+        pressed (review of #518)."""
         self.fresh()
         self.get_logger().info("reset: the core as at startup (a new start in the simulation)")
 
