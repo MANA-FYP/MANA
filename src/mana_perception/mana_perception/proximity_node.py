@@ -43,8 +43,8 @@ def _stamp_s(m) -> float:
 
 
 class ProximityNode(Node):
-    def __init__(self):
-        super().__init__("mana_proximity")
+    def __init__(self, **node_args):  # for example parameter_overrides, in tests
+        super().__init__("mana_proximity", **node_args)
         p = self.declare_parameter
         self.cliff = px.CliffSettings(
             height_m=p("cliff_height_m", 0.25).value,
