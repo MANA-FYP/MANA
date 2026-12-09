@@ -113,7 +113,10 @@ def row(name: str, got: tuple[list[int], list[bool]]) -> str:
     runs, said = got
     n = len(runs)
     cells = " | ".join(f"{sum(r >= k for r in runs)}/{n}" for k in COUNTS)
-    return f"| {name} | {cells} |" + (f" {sum(said)}/{n} |" if said else "")
+    if not said:
+        return f"| {name} | {cells} |"
+    both = sum(r >= sl.MIN_LINES and s for r, s in zip(runs, said, strict=True))
+    return f"| {name} | {cells} | {sum(said)}/{n} | {both}/{n} |"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -153,9 +156,9 @@ def main(argv: list[str] | None = None) -> int:
         return runs, said
 
     print(f"{a.weights} edge_p {a.edge_p}{' no depth' if a.no_depth else ''}")
-    tail = f" {Path(a.baseline).name} |" if a.baseline else ""
+    tail = f" {Path(a.baseline).name} | both (>= {sl.MIN_LINES} and it) |" if a.baseline else ""
     print("| set | " + " | ".join(f">= {k} edges" for k in COUNTS) + " |" + tail)
-    print("|---|" + "---|" * (len(COUNTS) + bool(a.baseline)))
+    print("|---|" + "---|" * (len(COUNTS) + 2 * bool(a.baseline)))
     for spec in a.flat:
         folder, raise_m = split_spec(spec)
         print(row(f"flat {folder.name} (false)", run(gazebo(folder, raise_m, is_flat))), flush=True)

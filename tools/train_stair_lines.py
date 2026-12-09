@@ -80,15 +80,16 @@ def sanpo(root: Path, out: Path, cap: int) -> int:
     n = 0
     for i in rng.permutation(len(frames)):
         f, m = frames[i]
-        if (np.asarray(Image.open(m).convert("RGB"))[..., 0] == 15).any():
-            continue  # stairs: they have no edge labels
         cam = f.parent.parent
-        d = cam / "depth_npy" / (f.stem + ".npy")
-        d = d if d.exists() else cam / "depth_dav2" / (f.stem + ".npy")
-        depth = np.load(d).astype(np.float32) if d.exists() else None
-        rgb = np.asarray(Image.open(f).convert("RGB"))
-        name = f"sanpo_{cam.parent.name[:8]}_{f.stem}.npz"
-        save(out / name, rgb, depth, np.zeros((S, S), np.uint8))
+        name = out / f"sanpo_{cam.parent.name[:8]}_{f.stem}.npz"
+        if not name.exists():  # a larger cap adds to an earlier run's frames
+            if (np.asarray(Image.open(m).convert("RGB"))[..., 0] == 15).any():
+                continue  # stairs: they have no edge labels
+            d = cam / "depth_npy" / (f.stem + ".npy")
+            d = d if d.exists() else cam / "depth_dav2" / (f.stem + ".npy")
+            depth = np.load(d).astype(np.float32) if d.exists() else None
+            rgb = np.asarray(Image.open(f).convert("RGB"))
+            save(name, rgb, depth, np.zeros((S, S), np.uint8))
         n += 1
         if n >= cap:
             break
