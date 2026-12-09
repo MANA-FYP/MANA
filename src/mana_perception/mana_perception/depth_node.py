@@ -158,7 +158,7 @@ class DepthNode(Node):
                 self.height_m = float(prm.value)
             elif prm.name == "camera_pitch_rad":
                 self.pitch_rad = float(prm.value)
-            elif prm.name == "body_m":
+            elif prm.name == "body_m" and hasattr(self, "floor"):  # (declared: set up below)
                 self.structure = replace(self.structure, body_m=float(prm.value))
                 self.floor = replace(self.floor, body_m=float(prm.value))
         return SetParametersResult(successful=True)

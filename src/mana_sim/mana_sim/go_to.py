@@ -116,6 +116,9 @@ class Robot:
     def nav_cancel(self) -> None:
         raise NotImplementedError
 
+    def clear_costmaps(self) -> None:  # forget what the planner's sensors marked (a person
+        pass  # gone by): before the same ways are tried again
+
     def relocalise(self, x: float, y: float, yaw: float) -> None:  # the chair is here, on
         pass  # this level's map: for a localisation that is told (AMCL's initial pose)
 
@@ -330,6 +333,7 @@ class GoTo:
                 self._note(f"No other way{why}. Trying again in {self.retry_s:.0f} seconds")
                 yield from self._until(lambda: False, self.retry_s)
                 self.blocked, self.cuts = set(), {}
+                self.robot.clear_costmaps()
                 continue
             self._note(self._plan_words(goal))
             try:

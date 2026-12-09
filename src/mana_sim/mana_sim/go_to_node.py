@@ -402,6 +402,11 @@ class GoToNode(Node, Robot):
         self.load_map.call_async(req).add_done_callback(loaded)
         self.get_logger().info(f"level {level}: map {name}, chair at {x:.2f}, {y:.2f}")
 
+    def clear_costmaps(self) -> None:
+        for client in self.clear:
+            if client.service_is_ready():
+                client.call_async(ClearEntireCostmap.Request())
+
     def relocalise(self, x: float, y: float, yaw: float) -> None:
         self._place = [(x, y, yaw), self.odom(), [self.now()]]
 
