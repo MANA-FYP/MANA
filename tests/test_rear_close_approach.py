@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from mana_core.decision import (
+    WALKER,
     Command,
     Ground,
     GroundReport,
@@ -100,9 +101,9 @@ def ring_report(t, gap, half_wide, bearing=0.0):
     return ObstacleReport(t, 0.8, Source.ULTRASONIC, d, "", surface, bearing if b else 0.0)
 
 
-def depth_report(t, gap, label, face):
+def depth_report(t, gap, label, face, bearing=0.0):
     return ObstacleReport(
-        t, 0.9, Source.DEPTH_CAMERA, gap + END - REAR.depth_camera_m, label, face, 0.0
+        t, 0.9, Source.DEPTH_CAMERA, gap + END - REAR.depth_camera_m, label, face, bearing
     )
 
 
@@ -121,6 +122,7 @@ def back_up(
     moves=None,  # t -> how far the face has come towards the chair
     pitch=0.0,
     tracks=False,
+    near=None,  # (label, bearing) the 3D camera gives the face within 1.2 m instead
 ):
     """Backs the chair at BACK_MPS towards the face, start behind its back; the gaps and what
     the monitor (the chair's last check) let through, each tick."""
@@ -139,7 +141,8 @@ def back_up(
             who.on_motion(MotionReport(t, 1.0, pitch, 0.0, False))
             who.on_ground(ground(t), behind=True)
             if camera:
-                who.on_obstacle(depth_report(t, here, label, face), behind=True)
+                lab, bearing = near if near and here < 1.2 else (label, 0.0)
+                who.on_obstacle(depth_report(t, here, lab, face, bearing), behind=True)
             if ring:
                 who.on_obstacle(ring_report(t, here, half_wide), behind=True)
         d = core.tick(t)
@@ -266,3 +269,13 @@ def test_ring_face_holds_on_the_logged_east_wall():
     for echoes in ([1.359, 1.312, 1.389], [1.367, 1.305, 1.388], [1.354, 1.31, 1.393]):
         face = px.ring_face(echoes, FACE)
         assert face is not None and face.width_m >= LIMITS.static_surface_m, echoes
+
+
+def test_the_east_wall_called_an_obstacle_near_by_the_3d_camera_is_still_the_wall():
+    """Gazebo, campus5 half landing, 9 Dec: SAHARA's rear reader called the east wall "wall" at
+    1.35 m and "obstacle" from 1.2 m in, a face 1.6 m long at -0.34 rad; with structure required
+    the chair was held 1.1 m off it. Its face's length tells it from a person."""
+    gaps, _ = back_up(face=1.6, near=("obstacle", -0.34))
+    assert min(gaps) <= LINE_M
+    gaps, _ = back_up(face=1.6, near=(WALKER, -0.34))  # never a walker
+    assert min(gaps) >= 0.75

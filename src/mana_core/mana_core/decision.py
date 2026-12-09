@@ -240,6 +240,11 @@ AGREE_M, AGREE_SIDE_M = 0.15, 0.3
 # agreed this recently, the 3D camera alone carries on inside the lidar's blind zone (lidar_min_m)
 # and this far past it
 HANDOVER_S, BLIND_MARGIN_M = 1.0, 0.1
+# behind with the ring (D21): the 3D camera's plain label for a face, which its length then
+# tells from a person; and how far either side the ring's cones reach (proximity_node's rear
+# face cones, 0.55 rad either side of straight behind, 0.3 rad wide)
+RING_OBSTACLE = "obstacle"
+RING_SPAN_RAD = 0.85
 TURN_RAD = 0.5  # turned this far since, a face held for is no longer ahead (CloseApproach.watch)
 # a face held for that neither sensor sees is gone once the 3D camera sees ground this far past it
 BLIND_CLEAR_M = 0.5
@@ -2526,20 +2531,24 @@ class CloseApproach:
         )
 
     def _agree_ring(self, d: _Seen, ring: _Seen) -> bool:
-        """The 3D camera and the ultrasonic ring on one face (D21): the 3D camera's structure, a
-        straight face at least static_surface_m long, as ahead; the ring's three cones on one
-        straight face now (its surface_m above 0), and at least static_surface_m wide since its
-        track began (from afar: a person's width fills the side cones only within 1.2 m); at the
-        same place along the way and across it."""
+        """The 3D camera and the ultrasonic ring on one face (D21): the 3D camera's straight face
+        at least static_surface_m long, reaching structure.FACE_TOP_M up (not a person, a lying
+        one, a bed or a cabinet), labelled structure or a plain obstacle: SAHARA's rear reader
+        calls the campus5 east wall "obstacle" from 1.2 m in (Gazebo, 9 Dec), never a walker or
+        anything beside; the ring's three cones on one straight face now (its surface_m above 0),
+        and at least static_surface_m wide since its track began (from afar: a person's width
+        fills the side cones only within 1.2 m); at the same place along the way, and across it
+        the 3D camera's point within the ring's cones (RING_SPAN_RAD: an echo has no bearing).
+        The east wall 1.1 m behind was a face 1.6 m long at -0.34 rad to the 3D camera."""
         lim = self.lim
         return (
-            d.label in WALL_LABELS
+            d.label in (*WALL_LABELS, RING_OBSTACLE)
             and ring.label == ""
             and d.surface_m >= lim.static_surface_m
             and ring.surface_m > 0
             and self.wide.get(Source.ULTRASONIC, False)
             and abs(d.place_m - ring.place_m) <= AGREE_M
-            and abs(d.side_m - ring.side_m) <= AGREE_SIDE_M  # False for NaN
+            and abs(d.side_m) <= d.front_m * math.tan(RING_SPAN_RAD)  # False for NaN
         )
 
     def _handover(self, d: _Seen, now: float) -> bool:
@@ -2584,7 +2593,11 @@ class CloseApproach:
                 credited = {Source.DEPTH_CAMERA}
                 place = min(d.place_m, self.watch[0]) if self.watch else d.place_m
             if credited:
-                self.agreed = (now, d.place_m, d.side_m)
+                # behind with the ring, the face is square behind (its middle cone), which the
+                # all-round view's report is then held to (surround_is_face), not the 3D camera's
+                # point on it
+                side = 0.0 if pair == Source.ULTRASONIC else d.side_m
+                self.agreed = (now, d.place_m, side)
                 self.watch = (place, self.heading)
         self._update_blind(now, credited, ground)
         self.credited = credited
