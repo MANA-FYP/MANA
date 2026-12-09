@@ -253,6 +253,31 @@ class Persist:
         return h if run >= self.need else None
 
 
+class PersistHits:
+    """The hits (hits()) seen where low things were seen in `need` of the last `frames` frames:
+    a hit is kept when its block (block_m square, ahead and across), or one within gap_m of it,
+    held hits in that many frames, this one included. Persist holds back the nearest hazard
+    alone; a planner's costmap that never clears what the camera marks needs each point held
+    back, or a thing seen in one frame stays in it for good (review of #369)."""
+
+    def __init__(self, need: int = 3, frames: int = 5, gap_m: float = 0.3, block_m: float = 0.1):
+        self.need, self.block_m = need, block_m
+        self.reach = round(gap_m / block_m)
+        self.seen: deque[set[tuple[int, int]]] = deque(maxlen=frames)
+
+    def see(self, a: np.ndarray, y: np.ndarray, b: np.ndarray):
+        cells = np.column_stack((np.floor(a / self.block_m), np.floor(y / self.block_m))).astype(
+            int
+        )
+        self.seen.append({(int(i), int(j)) for i, j in cells})
+        if not a.size:
+            return a, y, b
+        k = range(-self.reach, self.reach + 1)
+        near = [{(i + di, j + dj) for i, j in frame for di in k for dj in k} for frame in self.seen]
+        held = np.array([sum((int(i), int(j)) in f for f in near) >= self.need for i, j in cells])
+        return a[held], y[held], b[held]
+
+
 def side(h: Hazard) -> float:
     """How far to the left of the line straight ahead a hazard is (negative: to the right)."""
     return h.distance_m * math.sin(h.bearing_rad)
