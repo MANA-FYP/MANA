@@ -66,6 +66,7 @@ connectors:
     cabin_m: 2.7
     back_m: 4.39
     width_m: 1.4
+    open_s: 20.0                  # its door's open time (campus_world LIFT_OPEN_S)
     cmd: /model/elevator/cmd      # std_msgs/Int32, the level to go to (gz topic, bridged)
     state: /model/elevator/state  # std_msgs/Int32, the level the cabin is at
   stairs:

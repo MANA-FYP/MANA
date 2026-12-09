@@ -62,6 +62,7 @@ LANDING_Y = 12.4  # floor landings are north of this, flights south of it
 LIFT = (8.0, 12.0, 18.0, 21.0)  # shaft (outer), opening onto the corridor's north wall
 CABIN = (9.0, 11.0, 18.15, 20.55)
 LIFT_DOOR = (9.3, 10.7)
+LIFT_OPEN_S = 20.0  # how long the lift's door stays open (elevator())
 ENTRANCE_X = (19.0, 22.0)  # main doors in the lobby's glass front
 EAST_DOOR_Y = (15.6, 17.4)  # a closed glass door at the corridor's east end, level 0
 
@@ -1533,9 +1534,13 @@ def elevator() -> str:
       <joint name="floor_{i}_joint" type="fixed"><parent>structure</parent><child>floor_{i}</child>
         </joint>"""
         )
+    # the door stays open LIFT_OPEN_S: a lift for wheelchair users holds its door long enough
+    # for one (EN 81-70 lets the dwell be set to 20 s). With 12 s the SAHARA chair, slowed by
+    # MANA in the 1.4 m doorway, never got in in time and the autopilot called it again and
+    # again (Gazebo, 9 Dec)
     parts.append(
-        """<plugin filename="gz-sim-elevator-system" name="gz::sim::systems::Elevator">
-        <open_door_wait_duration>12</open_door_wait_duration></plugin>"""
+        f"""<plugin filename="gz-sim-elevator-system" name="gz::sim::systems::Elevator">
+        <open_door_wait_duration>{LIFT_OPEN_S:g}</open_door_wait_duration></plugin>"""
     )
     body = "\n      ".join(parts)
     return f"""

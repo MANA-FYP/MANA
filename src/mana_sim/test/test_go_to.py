@@ -17,7 +17,7 @@ LIFT, STAIRS = GRAPH.connectors["lift"], GRAPH.connectors["stairs"]
 LOBBY = (22.5, 9.0, math.pi / 2)
 DOOR_Y = LIFT["stop"]["y"] + LIFT["door_m"]  # the lift door's line
 BACK_Y = LIFT["stop"]["y"] + LIFT["back_m"]  # the cabin's back wall
-OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = 12.0, 4.0, 1.5, 3.0
+OPEN_S, MOVE_S, SLIDE_S, SWITCH_S = LIFT["open_s"], 4.0, 1.5, 3.0
 WALLS = (15.0, 18.0)  # the corridor's two walls: a room or the stairwell is behind a door in one
 DOORS = {n.x for n in GRAPH.nodes.values() if n.kind == "door"} | {STAIRS["stop"]["x"]}
 UPSTAIRS = (GRAPH.nodes["room_205"].x, GRAPH.nodes["room_205"].y, -math.pi / 2)

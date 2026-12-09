@@ -215,3 +215,9 @@ def test_the_entrance_ramp_is_driven_straight_along_its_middle_not_by_nav2():
     assert names[i - 1] == "ramp_foot@0" and leg.hops[i] == "door"
     foot, top = leg.nodes[i - 1], leg.nodes[i]
     assert foot.y == top.y == 4.5  # the ramp's middle (y 3.6 to 5.4), its open side 0.9 m off
+
+
+def test_the_lifts_door_time_is_the_worlds():
+    graph = FloorGraph.load(CONFIG)
+    assert graph.connectors["lift"]["open_s"] == campus_world.LIFT_OPEN_S >= 20.0
+    assert f"<open_door_wait_duration>{campus_world.LIFT_OPEN_S:g}<" in campus_world.elevator()
