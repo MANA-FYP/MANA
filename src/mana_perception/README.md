@@ -8,6 +8,9 @@ Perception for MANA (M1 Vision). It holds:
   classifier: the camera's half of the two-sensor rule for stairs.
 - **`depth_node`**: the ground ahead from the 3D camera (flat, ramp, curb, stairs up, stairs down
   or a drop), the second ground source the decision core's two-sensor rule needs.
+- **`mono_depth_node`**: camera-only mode: a depth image in metres from a colour camera, by a
+  monocular depth model (Depth Anything 3 Metric Large by default), for `depth_node` to read in
+  the 3D camera's place.
 - **`stub_node`**: scripted ground and obstacle reports on the real message interface, so the
   decision core can be run and tested before the other models exist.
 
@@ -246,6 +249,28 @@ Known limits:
   for a drop; only its message differs.
 - **Stairs up that start in the blind zone** are told from a wall only by risers climbing behind
   the first one in view; a single tall rise right in front is left to the obstacle sensors.
+
+## Camera-only mode: depth from a colour camera
+
+```bash
+ros2 run mana_perception mono_depth_node --ros-args -r image:=/mono/image \
+  -r camera_info:=/mono/camera_info -p weights:=~/models/DA3METRIC-LARGE
+```
+
+`mono_depth_node` publishes `depth/image` (32FC1, metres, 320 wide) and `depth/camera_info`, the
+topics `depth_node` reads, so MANA runs with a colour camera where its 3D camera was, as the phone
+demo does. It needs torch and the model's package (`depth_anything_3` for the default; the
+`dav2-*` models only need transformers); `model` picks one of `mono_depth.MODELS`. Each frame is
+held to the floor (`scale:=held`, the camera's `camera_height_m` and `camera_pitch_rad`): its own
+floor scale within 15 % of a held one, else the held one, so a drop under the camera still reads
+as a drop. In the SAHARA campus world: `ros2 launch mana_sim sahara_campus.launch.py
+depth:=mono depth_path:=<the model's packages>`.
+
+What it is good for, measured against Gazebo's true depth (`docs/depth_models.md`): obstacles
+(with the default model, found in 101 of the 114 frames where the true depth has one, 0.12 m
+median error), not the ground. A monocular model smooths a step into a slope, so it reads most
+kerbs and stairs down as a ramp or level, and level floor as a step in about one frame in six.
+Keep the 3D camera for the ground.
 
 ## The stub
 

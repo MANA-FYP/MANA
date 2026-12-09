@@ -295,6 +295,8 @@ def mana_scores(rows, key):
     flat = [r for r in rows if r["truth"]["ground"] in (dp.FLAT, dp.RAMP)]
     false = [r for r in flat if r[key]["ground"] in STEP]
     unknown = [r for r in rows if r[key]["ground"] == dp.UNKNOWN]
+    curbs = [r for r in rows if r["truth"]["ground"] == dp.CURB]
+    curb_seen = [r for r in curbs if r[key]["ground"] in STEP]
     same = [r for r in rows if r[key]["ground"] == r["truth"]["ground"]]
     obst = [r for r in rows if r["truth"]["obst"] is not None]
     both = [r for r in obst if r[key]["obst"] is not None]
@@ -305,13 +307,37 @@ def mana_scores(rows, key):
         "frames": len(rows), "same_ground": len(same) / max(1, len(rows)),
         "edges": len(edges), "edge_seen": len(seen), "edge_in_time": len(in_time),
         "flat": len(flat), "false_steps": len(false), "unknown": len(unknown),
+        "curbs": len(curbs), "curb_seen": len(curb_seen),
         "obst": len(obst), "obst_found": len(both),
         "obst_err_med": float(np.median(err)) if err else None,
         "obst_ghost": len(ghost), "clear": len(clear),
     }  # fmt: skip
 
 
+def md_row(res: dict, rows: list, key: str) -> str:
+    """One model's line of the docs table (docs/depth_models.md)."""
+    ms = [r["ms"] for r in rows if r["ms"] is not None]
+    px = [pooled(rows, f"px_{key}", b) for b in ("0.1-2", "2-5", "0.1-10")]
+    s = mana_scores(rows, key)
+    pct = f"{s['false_steps']}/{s['flat']} ({100 * s['false_steps'] / max(1, s['flat']):.0f} %)"
+    err = "-" if s["obst_err_med"] is None else f"{s['obst_err_med']:.2f} m"
+    cells = [
+        res["model"], f"{np.median(ms):.0f}" if ms else "-", str(res["peak_mb"] or "-"),
+        f"{px[0][0]:.3f}", f"{px[1][0]:.3f}", f"{px[2][1]:.2f}", pct,
+        f"{s['edge_in_time']}/{s['edges']}", f"{s['curb_seen']}/{s['curbs']}",
+        f"{s['obst_found']}/{s['obst']}", err, f"{s['obst_ghost']}/{s['clear']}",
+    ]  # fmt: skip
+    return "| " + " | ".join(cells) + " |"
+
+
 def table(a) -> int:
+    if a.md:
+        for path in a.results:
+            res = json.loads(Path(path).read_text())
+            rows = [r for r in res["frames"] if r["mount"] == a.mount and r["split"] == a.split]
+            if rows:
+                print(md_row(res, rows, a.md))
+        return 0
     for path in a.results:
         res = json.loads(Path(path).read_text())
         for mount in MOUNTS:
@@ -365,6 +391,8 @@ def main(argv=None) -> int:
     t = sub.add_parser("table")
     t.add_argument("results", nargs="+")
     t.add_argument("--split", default="test")
+    t.add_argument("--md", default="", help="one markdown row per model, for this scaling")
+    t.add_argument("--mount", default="dep")
     a = ap.parse_args(argv)
     if a.cmd == "score":
         a.settings_text, a.settings = a.settings, settings_from(a.settings)
