@@ -139,6 +139,23 @@ def test_a_riser_met_going_gently_downhill_is_still_a_vote(speed):
     assert got and CONTACT_S <= got[0].stamp <= CONTACT_S + 0.15 / speed
 
 
+def test_a_nose_tilted_up_while_standing_still_is_no_vote_once_driven_off():
+    """The nose came up 0.12 rad while the chair stood (a helper tilting it back), then it was
+    driven off at 0.1 m/s on that pitch: the first report that moved gave a "travel" vote, since
+    no travel was counted while it stood (#495)."""
+    det = ProprioDetector()
+    out = []
+    for i in range(400):
+        t = i / 100
+        pitch = -0.12 * min(1.0, max(0.0, (t - 1.0) / 0.5))  # nose up from 1.0 s to 1.5 s, held
+        out.append(det.add(MotionReport(t, 0.9, pitch_rad=pitch), 0.0 if t < 2.0 else 0.1))
+    assert not any(out)
+    # and a riser met once it is moving is a vote again
+    for r, speed in trace(lambda s: -0.12 + riser_pitch(s), 0.1, seconds=3.0):
+        out.append(det.add(MotionReport(r.stamp + 4.0, 0.9, pitch_rad=r.pitch_rad), speed))
+    assert any(out)
+
+
 def test_a_lip_of_two_centimetres_is_no_vote():
     assert votes(trace(lambda s: riser_pitch(s, 0.02), 0.36)) == []
 
