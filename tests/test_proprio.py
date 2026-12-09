@@ -218,6 +218,81 @@ def test_the_floor_level_is_learnt_only_while_driven():
     assert det.level == pytest.approx(-0.08)
 
 
+def test_the_floor_level_is_not_learnt_creeping_below_the_least_speed():
+    """At 0.04 m/s (below min_mps) the chair is not driven as far as the vote goes, and it learns
+    nothing of the floor either: 100 s of that is 4 m, and no level."""
+    det = ProprioDetector()
+    for r, speed in trace(lambda s: 0.08, 0.04, seconds=100.0):
+        det.add(r, speed)
+    assert det.level is None
+
+
+def test_without_odometry_the_floor_level_is_not_learnt():
+    """The level is learnt from the travel measured: without fresh odometry (an infinite speed
+    measured) there is none, and a rise counts from pitch 0 as before (#499)."""
+    det = ProprioDetector()
+    for r, speed in trace(lambda s: 0.08, 0.36, seconds=20.0):
+        det.add(r, speed, measured_mps=math.inf)
+    assert det.level is None
+
+
+def halfway_down_a_curb(allowed, moving, pause_s, at_m=0.3, noise=0.01, seed=1, hz=100):
+    """Reports and speeds of a chair driven FLOOR_M on the floor, then down a curb, standing still
+    for pause_s with its front wheels at_m past the edge, then on until the rear wheels are down:
+    (report, the speed allowed, the speed measured)."""
+    rng = random.Random(seed)
+    s, paused = -FLOOR_M, 0.0
+    for i in range(int((FLOOR_M + L + 1.0) / moving * hz + pause_s * hz)):
+        pitch = curb_down_pitch(max(s, 0.0)) + rng.gauss(0.0, noise)
+        stands = s >= at_m and paused < pause_s
+        yield MotionReport(i / hz, 0.9, pitch_rad=pitch), allowed, 0.0 if stands else moving
+        if stands:
+            paused += 1.0 / hz
+        else:
+            s += moving / hz
+
+
+@pytest.mark.parametrize(("allowed", "pause_s"), [(1.2, 1.0), (1.2, 4.0), (0.36, 8.0)])
+def test_a_pause_halfway_down_a_curb_is_no_vote(allowed, pause_s):
+    """The core gives the speed it allows, also while the chair stands with the joystick let go.
+    Counted as travel, a 1 s stop mid-curb at 1.2 m/s allowed put 1.2 m of nose down in the
+    level, and the rear wheels landing were a jump from there (#520). The level is learnt from
+    the speed measured."""
+    det = ProprioDetector()
+    got = [
+        v
+        for r, speed, measured in halfway_down_a_curb(allowed, 0.36, pause_s)
+        if (v := det.add(r, speed, measured_mps=measured)) is not None
+    ]
+    assert got == []
+    assert det.level == pytest.approx(0.0, abs=0.02)  # the level was learnt, and is the floor's
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.36, 1.2])
+def test_a_detector_started_halfway_down_a_curb_is_no_vote(speed):
+    """Started with the front wheels already 0.3 m down a curb (after the clock went back, or a
+    change of way), the nose down there is not the floor's level: there is none until level_m
+    was driven, and the rear wheels landing are no vote."""
+    started = lambda s: curb_down_pitch(s + speed * CONTACT_S + 0.3)  # noqa: E731
+    assert votes(trace(started, speed, seconds=0.34 / speed + 1.0, noise=0.01)) == []
+
+
+@pytest.mark.parametrize("speed", [0.36, 1.2])
+def test_the_clock_going_back_forgets_the_floor_level(speed):
+    """The level learnt 6 m down a 1:12 slope (0.083 rad nose down) is from another run once the
+    clock went back: kept, the rear wheels coming down a curb on level floor rose that much above
+    it and voted."""
+    det = ProprioDetector()
+    slope = math.radians(SLOPE_1_12)
+    for r, v in trace(lambda s: slope, speed, seconds=6.0 / speed):
+        det.add(r, v)
+    assert det.level == pytest.approx(-slope, abs=0.01)
+    down = lambda s: curb_down_pitch(s - 0.2)  # noqa: E731
+    seconds = CONTACT_S + (0.2 + L + 0.5) / speed
+    got = [v for r, sp in trace(down, speed, seconds=seconds) if (v := det.add(r, sp)) is not None]
+    assert got == [] and det.level is None
+
+
 def test_a_nose_tilted_up_while_standing_still_is_no_vote_once_driven_off():
     """The nose came up 0.12 rad while the chair stood (a helper tilting it back), then it was
     driven off at 0.1 m/s on that pitch: the first report that moved gave a "travel" vote, since
