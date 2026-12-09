@@ -1,0 +1,261 @@
+{
+ "frames": 27,
+ "imgsz": 416,
+ "iou": 0.5,
+ "min_px": 18,
+ "truths": 43,
+ "models": {
+  "YOLO26n (COCO, zero-shot)": {
+   "weights": "yolo26n.pt",
+   "classes": [
+    "backpack",
+    "bag",
+    "bench",
+    "bottle",
+    "box",
+    "chair",
+    "person",
+    "table"
+   ],
+   "at": {
+    "0.3": {
+     "pole": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 13
+     },
+     "bench": {
+      "tp": 0,
+      "fp": 9,
+      "truths": 3
+     },
+     "person": {
+      "tp": 15,
+      "fp": 0,
+      "truths": 18
+     },
+     "chair": {
+      "tp": 0,
+      "fp": 8,
+      "truths": 0
+     },
+     "table": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 5
+     },
+     "box": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     },
+     "bag": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 1
+     }
+    },
+    "0.5": {
+     "pole": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 13
+     },
+     "person": {
+      "tp": 13,
+      "fp": 0,
+      "truths": 18
+     },
+     "chair": {
+      "tp": 0,
+      "fp": 4,
+      "truths": 0
+     },
+     "table": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 5
+     },
+     "bench": {
+      "tp": 0,
+      "fp": 4,
+      "truths": 3
+     },
+     "box": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     },
+     "bag": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 1
+     }
+    }
+   }
+  },
+  "YOLO26n fine-tuned on SANPO": {
+   "weights": "yolo26n_best.pt",
+   "classes": [
+    "person",
+    "pole"
+   ],
+   "at": {
+    "0.3": {
+     "pole": {
+      "tp": 0,
+      "fp": 2,
+      "truths": 13
+     },
+     "person": {
+      "tp": 15,
+      "fp": 5,
+      "truths": 18
+     },
+     "table": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 5
+     },
+     "box": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     },
+     "bag": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 1
+     },
+     "bench": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     }
+    },
+    "0.5": {
+     "pole": {
+      "tp": 0,
+      "fp": 1,
+      "truths": 13
+     },
+     "person": {
+      "tp": 15,
+      "fp": 2,
+      "truths": 18
+     },
+     "table": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 5
+     },
+     "box": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     },
+     "bag": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 1
+     },
+     "bench": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     }
+    }
+   }
+  },
+  "YOLOE-26n with the demo's names": {
+   "weights": "yoloe-26n-mana.pt",
+   "classes": [
+    "backpack",
+    "bag",
+    "bench",
+    "bottle",
+    "box",
+    "chair",
+    "person",
+    "pole",
+    "table"
+   ],
+   "at": {
+    "0.3": {
+     "pole": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 13
+     },
+     "bench": {
+      "tp": 0,
+      "fp": 4,
+      "truths": 3
+     },
+     "person": {
+      "tp": 9,
+      "fp": 0,
+      "truths": 18
+     },
+     "chair": {
+      "tp": 0,
+      "fp": 14,
+      "truths": 0
+     },
+     "table": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 5
+     },
+     "box": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     },
+     "bag": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 1
+     }
+    },
+    "0.5": {
+     "pole": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 13
+     },
+     "bench": {
+      "tp": 0,
+      "fp": 4,
+      "truths": 3
+     },
+     "person": {
+      "tp": 2,
+      "fp": 0,
+      "truths": 18
+     },
+     "chair": {
+      "tp": 0,
+      "fp": 6,
+      "truths": 0
+     },
+     "table": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 5
+     },
+     "box": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 3
+     },
+     "bag": {
+      "tp": 0,
+      "fp": 0,
+      "truths": 1
+     }
+    }
+   }
+  }
+ }
+}

@@ -154,6 +154,12 @@ def launch_setup(context):
                 **sahara.depth_settings(config, "depth_link"),
                 "floor_noise_per_m2": 0.0,
                 "switch_s": 4.0,
+                # the low things on the floor as floor_cloud for a planner's costmap (the floor
+                # layer of config/nav2_sahara.yaml, #382), as the simulated chair's depth_node in
+                # world.launch.py; published only while something subscribes
+                "cloud_frame": "base_link",
+                "cloud_x_m": float(config["sensors"]["depth_link"]["xyz"][0]),
+                "cloud_z_m": float(config["sensors"]["depth_link"]["xyz"][2]),
                 **sim,
             }
         ],
