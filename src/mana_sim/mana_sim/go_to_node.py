@@ -28,7 +28,8 @@ Parameters: graph_dir (destinations.yaml, floor_graph.yaml and the level maps), 
 (where the chair starts), use ("lift,stairs"), auto_yes, the topics
 (cmd_topic, odom_topic, scan_topic, imu_topic, status_topic, flight_topic, plan_topic: Nav2's
 plan, for the turn round what MANA holds the chair before), the frames
-(map_frame, base_frame), the chair's sizes (front_m, rear_m, pivot_m) and gate_flights (false:
+(map_frame, base_frame), the chair's sizes (front_m, rear_m, pivot_m), where MANA's obstacles are
+measured from along it (depth_x_m, camera_x_m, lidar_x_m) and gate_flights (false:
 go_to does a flight up itself, asking MANA for the tracks; true: MANA's gate takes it).
 """
 
@@ -150,6 +151,13 @@ class GoToNode(Node, Robot):
         # neither shows Nav2, so that it plans round them instead of standing behind MANA's stop
         self.cloud = self.create_publisher(PointCloud2, "mana_cloud", 10)
         self.create_subscription(ObstacleReport, "obstacle", self.on_obstacle, 20)
+        # each source's distances are from its own sensor (sahara_mounts.yaml: the 3D camera and
+        # the detector's camera 0.45 m ahead of base_link, the all-round view's from the lidar)
+        self.origin = {
+            ObstacleReport.DEPTH_CAMERA: p("depth_x_m", 0.45).value,
+            ObstacleReport.DETECTOR: p("camera_x_m", 0.45).value,
+            ObstacleReport.SURROUND: p("lidar_x_m", 0.80).value,
+        }
         # Nav2's plan (map frame), for go_to's turn the way it goes round what MANA stops for
         self.create_subscription(NavPath, p("plan_topic", "/plan").value, self.on_plan, 10)
         self.lift_cmd = {}
@@ -200,13 +208,13 @@ class GoToNode(Node, Robot):
             return
         if any(w in m.label.lower() for w in ("person", "walk", "cycl", "rider")):
             return  # people move: MANA waits for them, and go_to takes another way after a while
-        front = self.go.profile.front_m
+        at = self.origin.get(m.source, self.go.profile.front_m)
         if math.isfinite(d) and 0.0 <= d <= CLOUD_REACH_M and math.isfinite(m.bearing_rad):
-            r = front + d
+            r = at + d
             c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
             pts = [(r * c - k * s, r * s + k * c, 0.3) for k in (-0.2, -0.1, 0.0, 0.1, 0.2)]
         elif not math.isfinite(d) or d > CLOUD_REACH_M:
-            r = front + CLOUD_REACH_M + 0.5
+            r = at + CLOUD_REACH_M + 0.5
             pts = [(r * math.cos(b), r * math.sin(b), 0.3) for b in (-0.4, -0.2, 0.0, 0.2, 0.4)]
         else:
             return
