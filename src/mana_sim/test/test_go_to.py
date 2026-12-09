@@ -1147,6 +1147,36 @@ def test_on_manas_own_core_the_users_speed_and_mode_are_put_back_as_they_were(be
     assert robot.sent.count("slower") == robot.sent.count("faster") == 2 * steps
 
 
+def test_a_speed_the_user_chooses_between_two_holds_is_the_one_put_back():
+    """#513: the user's choices were read at a trip's first hold only, so a speed chosen
+    between two stairwells of the trip was undone at the next release (the steps of the old
+    speed given back): 0.5 chosen, 1.0 after the stairwell."""
+    robot = Wired(Command.MANUAL)  # manual, full speed
+    go = GoTo(GRAPH, robot)
+    go._hold()
+    go._release()
+    robot.core.on_command(SLOWER, 1.0)
+    robot.core.on_command(SLOWER, 1.0)  # the user: 0.5
+    go._hold()
+    assert robot.user() == (False, 0.25, Mode.WHEELS)
+    go._release()
+    assert robot.user() == (False, 0.5, Mode.WHEELS)
+
+
+def test_after_a_flight_lent_to_manas_gate_the_users_manual_mode_and_new_speed_come_back():
+    """#513: the mode lent to MANA's gate for a flight (AUTOMATIC) is not the user's and is not
+    read as theirs at the next hold; the speed is, as the user has it then."""
+    robot = Wired(Command.TRACKS)  # manual on tracks, full speed
+    go = GoTo(GRAPH, robot)
+    go._hold()
+    go._release(automatic=True)  # a flight for MANA's gate
+    assert robot.core.automatic
+    robot.core.on_command(SLOWER, 1.0)  # the user: 0.75
+    go._hold()
+    go._release()
+    assert robot.user() == (False, 0.75, Mode.TRACKS)
+
+
 @pytest.mark.parametrize("gate", [False, True])
 @pytest.mark.parametrize("goal,level", [("room 205", 0), ("lobby", 1)])
 def test_on_a_landing_the_chair_goes_across_rear_first(goal, level, gate):
