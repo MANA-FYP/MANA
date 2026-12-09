@@ -1058,3 +1058,34 @@ def test_switching_how_the_phone_is_carried_forgets_the_edges():
     assert not m._edges
     m.set_on_foot(True, now=2.0)
     assert not m._edges
+
+
+@pytest.mark.parametrize("source", [Source.DETECTOR, Source.CAMERA])
+def test_on_foot_an_edge_is_kept_when_its_source_goes_quiet_and_another_sees_level_ground(source):
+    """#468: the edge was sent only when its own source reported again. The stairs box left the
+    frame (or the depth gave UNKNOWN, never sent), its last report aged out of the core, and the
+    classifier's FLAT made it say "Level ground" with the stairs 0.5 m ahead."""
+    m = Middleware(on_foot=True)
+    m.nav.track.on_heading(90.0)
+    see(m, source, Ground.STAIRS_DOWN, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)
+    t = 0.1
+    while t < 5.0:
+        m.on_ground(Source.CLASSIFIER, Ground.FLAT, 0.9, now=t)
+        d = m.tick(t)["decision"]
+        assert d["stop"], (t, d["reason"])
+        t += 0.1
+
+
+def test_on_foot_a_quiet_sources_edge_is_sent_at_the_distance_left_and_still_cleared_by_walking():
+    """The edge sent again for a quiet source is the distance left, not where it was seen, and is
+    forgotten when the person walks past it as before (#468)."""
+    m = Middleware(on_foot=True)
+    see(m, Source.DETECTOR, Ground.STAIRS_DOWN, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)
+    m.tick(1.0)
+    sent = m.core.ground[Source.DETECTOR]
+    assert sent.stamp == 1.0 and sent.distance_m == pytest.approx(0.5)
+    walk(m, 2.0, 1.5)  # 1.5 m past the edge
+    m.tick(2.0)
+    assert not m._edges
