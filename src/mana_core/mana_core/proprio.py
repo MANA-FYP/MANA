@@ -47,6 +47,18 @@ class ProprioParams:
     # rise is enough, since two proprioceptive cues agree
     current_rise_rad: float = 0.04
     hold_s: float = 1.5  # a vote counts this long: a jump is over in a fraction of a second
+    # the floor's level (#500): the 80th percentile of the nose up over the last level_m of driving,
+    # one sample every level_step_m. An upper percentile, not the median, as a level too high only
+    # loses a vote (the core slows for a possible step) and one too low makes a false one (#494):
+    # - it holds the floor through a nose down of up to 2.4 m (80% of 3 m): going down a curb the
+    #   nose is down for a wheelbase, 0.64 m, or 1.9 m if the travel counted is three times long;
+    # - it learns a floor reading more nose down (a slope going down, an IMU mounted nose down)
+    #   after 2.4 m: 6.7 s at 0.36 m/s, 24 s at 0.1 m/s;
+    # - it comes back up within 0.6 m when that floor ends, before a curb there could be gone down.
+    # There is no level until level_m was driven (8.3 s at 0.36 m/s), nor while the chair stands.
+    level_m: float = 3.0
+    level_step_m: float = 0.02
+    level_q: float = 0.8
     nose_up_sign: float = -1.0  # nose up = this times the pitch
 
 
@@ -69,6 +81,10 @@ class ProprioDetector:
         self._hist: deque[tuple[float, float, float, float]] = deque()  # stamp, up, travel, trust
         self._travel = 0.0
         self._last: float | None = None
+        n = max(1, round(self.params.level_m / self.params.level_step_m))
+        self._floor: deque[float] = deque(maxlen=n)  # nose up, one every level_step_m of travel
+        self._next_floor = 0.0  # the travel of the next sample
+        self.level: float | None = None  # the floor's level (nose up), once level_m was driven
 
     def add(self, report, speed_mps: float = 0.0, motor_current_rise: bool = False):
         """One more MotionReport, with the speed the chair is driven at (as the core allowed it),
@@ -92,6 +108,13 @@ class ProprioDetector:
             # a nose that came up while the chair stood (tilted back by a helper, the seat or the
             # tracks moving) is not a riser met: only what it does once driven counts (#495)
             self._hist.clear()
+        elif self._travel >= self._next_floor:
+            # only while driven: a chair standing still learns nothing of the floor it is on
+            self._next_floor = self._travel + p.level_step_m
+            self._floor.append(smooth)
+            if len(self._floor) == self._floor.maxlen:
+                ups = sorted(self._floor)
+                self.level = ups[round(p.level_q * (len(ups) - 1))]
         self._hist.append((report.stamp, smooth, self._travel, report.trust))
         while self._hist[0][0] < report.stamp - p.window_s:
             self._hist.popleft()
@@ -120,10 +143,17 @@ class ProprioDetector:
         (nose down), and 0.64 m later the rear wheels drop and the nose comes back up to level in
         a jerk of up to 0.19 rad: no riser, the chair went down (#494). The look back cannot be
         a wheelbase of travel: the travel here is from the speed the core allows, not the speed
-        the chair goes, and may be three times too long. A riser met nose down (on a slope going
-        down) counts only its part above level, so it may give no vote: the core then does what
-        it does without one."""
+        the chair goes, and may be three times too long.
+
+        Level is the floor's own (self.level) when the floor reads nose down: an IMU mounted a few
+        degrees nose down, or a slope going down, and from pitch 0 a riser met there lost that much
+        of its rise (an 8 cm curb gave no vote with 0.03 rad, a 10 cm one with 0.08) (#500). A floor
+        reading nose up does not raise level above 0: at the top of a ramp the level is still the
+        ramp's for 2.4 m, and a riser on the landing would lose its rise. Until the floor's level is
+        known, level is 0, and in the first 2.4 m down a slope it is still the floor's before it: a
+        riser met nose down then counts only its part above that, so it may give no vote, and the
+        core does what it does without one."""
         picked = [h for h in self._hist if within(h)]
         low = min(range(len(picked)), key=lambda i: picked[i][1])
-        base = max(picked[low][1], 0.0)
+        base = max(picked[low][1], 0.0 if self.level is None else min(self.level, 0.0))
         return picked[-1][1] - base, min(h[3] for h in picked[low:])
