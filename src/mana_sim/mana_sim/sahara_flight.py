@@ -338,6 +338,10 @@ class Flight:
 
         if p in (TURN, FACE):
             if not on:
+                # the driver let go: the turn stands, so no headway and no hold to count while
+                # it does (else on going on the turn flipped side at once, and two pauses backed
+                # the chair away, #509)
+                self.turn_at = self.held_since = None
                 away = p == TURN and fwd < -0.03
                 if not away:
                     self.other_since = None
@@ -347,6 +351,9 @@ class Flight:
                     self._go(DRIVE, s)  # the driver backs away, and keeps to it: not this flight
                     return Plan(fwd, turn, "drive", False, DRIVE)
                 return Plan(0.0, 0.0, "drive", False, p)
+            # going on: the driver backing away has to keep to it for flip_s from here, not
+            # from a single tick back long before (#509)
+            self.other_since = None
             if s.now < self.backoff_until:  # held both ways round: back away from it
                 return Plan(-st.back_mps, 0.0, "drive", False, p)
             done, w = self._turned(s)
