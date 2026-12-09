@@ -318,6 +318,28 @@ def test_a_drop_beside_the_path_is_not_hidden_by_something_standing_beyond_it(fa
         assert ahead == pytest.approx(1.8, abs=0.1)
 
 
+def test_the_side_told_is_not_kept_towards_a_drop_with_something_beyond_it():
+    """Review of #359, end to end: left is told while it is open; then the left corridor's floor
+    drops away with a post standing 2.9 m out in the lower floor. The guide must stop telling left
+    (main kept LEFT, "move left a little", towards the drop)."""
+    from mana_core.steer import LEFT, SteerGuide
+
+    def front(x):
+        return x - CHAIR.body_m if math.isfinite(x) else x
+
+    guide, t = SteerGuide(), 0.0
+    for _ in range(3):  # the left corridor open, the right blocked: left is told
+        guide.on_frame(math.inf, 1.2, 0.5, t)
+        t += 0.1
+    assert guide.side == LEFT
+    boxes = [(1.8, 2.0, -0.3, 0.3, 0.0, 0.9), (2.9, 3.2, 0.6, 1.2, -1.0, 1.0)]
+    w = st.lanes(drop_with(boxes), syn.CAMERA, CHAIR)
+    for _ in range(5):
+        guide.on_frame(front(w.left_m), front(w.ahead_m), 0.5, t, shifts=(w.left_shift_m, 0.0))
+        t += 0.1
+    assert guide.side != LEFT
+
+
 def test_something_standing_before_a_drop_is_still_the_corridor_s_end():
     """A box nearer than the drop hides the floor behind it, as before: its distance stands. The
     floor drops 1 m away from 2.2 m on, across the path; a box stands in the left corridor at
