@@ -144,6 +144,7 @@ class GoToNode(Node, Robot):
         self.create_subscription(Odometry, p("odom_topic", "/sahara/odom").value, self.on_odom, 10)
         self.create_subscription(LaserScan, p("scan_topic", "/scan").value, self.on_scan, 10)
         self.create_subscription(Imu, p("imu_topic", "/sahara/imu").value, self.on_imu, 10)
+        self.create_subscription(PoseWithCovarianceStamped, "amcl_pose", self.on_amcl, 10)
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         self.create_subscription(
             String, p("status_topic", "/sahara/status").value, self.on_status, latched
@@ -357,6 +358,13 @@ class GoToNode(Node, Robot):
 
     def odom(self):
         return self._odom[1:] if self._odom is not None else (0.0, 0.0, 0.0)
+
+    def on_amcl(self, m: PoseWithCovarianceStamped) -> None:
+        c = m.pose.covariance
+        self._spread = math.sqrt(max(0.0, c[0]) + max(0.0, c[7]))
+
+    def pose_spread(self) -> float:
+        return getattr(self, "_spread", 0.0)
 
     def pitch(self) -> float:
         return getattr(self, "_pitch", 0.0)

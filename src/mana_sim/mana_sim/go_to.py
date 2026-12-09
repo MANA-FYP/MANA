@@ -92,6 +92,10 @@ class Robot:
     def odom(self) -> tuple[float, float, float]:  # drifts, never jumps: for short moves
         raise NotImplementedError
 
+    def pose_spread(self) -> float:
+        """m: how unsure the localisation is of its pose (its spread); 0: sure."""
+        return 0.0
+
     def pitch(self) -> float:  # rad, the chassis
         raise NotImplementedError
 
@@ -213,6 +217,9 @@ class GoTo:
     # Nav2 standing this near its goal for near_s (MANA holding it before a wall, the controller
     # not turning on the spot): go_to takes the last step itself
     near_m: float = 0.45
+    # the localisation's own pose is told back to it after go_to's turns only while it is this
+    # sure of it (pose_spread)
+    sure_m: float = 0.3
     near_s: float = 3.0
     held_s: float = 6.0  # held by MANA this long without a break, a step short of a door hop's end
     stuck_s: float = (
@@ -570,14 +577,22 @@ class GoTo:
             if way is not None and yaw is not None:
                 gx += pivot * (math.cos(yaw) - math.cos(way))
                 gy += pivot * (math.sin(yaw) - math.sin(way))
-            here = self._here() or r.pose()
+            placed = self._here()
+            here = placed or r.pose()
             near = here and math.hypot(here[0] - node.x, here[1] - node.y) < self.near_m
             if here and not near and self._off_the_way(here, nodes[i:j], (gx, gy), 0.6):
                 # nor at the start: a chair facing away from its way it swings round forwards,
                 # nose to the corridor's wall, where MANA stops it (Gazebo, t14). Round on the
                 # spot first, where the chair stands
                 self._place(*here)
+                unsure = placed is None and r.pose_spread() > self.sure_m
                 yield from self._turn(self._way_on(here, nodes[i:j], (gx, gy)))
+                if unsure:
+                    # the place was the localisation's own while it was unsure (spread 1 m: it
+                    # had jumped 2.3 m off the chair in the corridor by the lift). Told back to
+                    # it, sure, that place stayed: every Nav2 plan then started 2.4 m off, in
+                    # the counter's inflation (Gazebo, 9 Dec). It finds the chair again itself
+                    self._frame = None
             if self._frame is not None:
                 # after go_to's own moves the localisation is told where they left the chair
                 # (where it had the chair before them, and the odometry since): it lags turns

@@ -214,8 +214,32 @@ def test_a_drop_met_at_the_foot_of_a_ramp_is_a_drop():
     assert px.RAMP in got[:56] and got[56:] == [px.DROP, px.DROP, px.FLAT]
 
 
+@pytest.mark.parametrize("step", [0.05, 0.06, 0.08, 0.10])
+@pytest.mark.parametrize("every", [0.025, 0.1])
+@pytest.mark.parametrize("short", [0.0, 0.01])
+def test_a_step_down_at_a_ramps_crest_is_a_drop(step, every, short):
+    """Issue #463 (the 3D camera's case, checked on the cliff line): up a ramp the chair is
+    pitched nose up, so the level floor past the crest reads as a fall of tan(pitch) a metre, a
+    5-10 cm step there falls at once on top of it. Read 1 cm short (the read's noise), readings
+    2.5 cm or 10 cm apart: a drop from the step on, never the ramp."""
+    crest, fall = 0.5, math.tan(math.radians(10))
+    at = [k * every for k in range(int(1.0 / every) + 1)]
+    depth = [0.0 if x < crest else step - short + fall * (x - crest) for x in at]
+    got = watch_along(list(zip(at, depth, strict=True)))
+    after = [(g, d) for g, d, x in zip(got, depth, at, strict=True) if x >= crest]
+    # under the line's drop_min_m (6 cm) the crest itself reads level, as without RampWatch
+    assert all(g == px.DROP for g, d in after if d >= CLIFF.drop_min_m), got
+    assert px.RAMP not in got, got
+
+
+def test_readings_too_far_apart_tell_no_ramp():
+    # 0.15 m between readings (past gap_m): even a gentle fall is not taken for a ramp
+    got = watch_along([(k * 0.15, 0.0 if k < 2 else 0.01 * (k - 1)) for k in range(6)])
+    assert px.RAMP not in got
+
+
 def test_a_fall_deeper_than_any_ramp_seen_from_level_is_a_drop_however_slowly_it_came():
-    got = watch_along([(k * 0.1, 0.01 * k) for k in range(20)])
+    got = watch_along([(k * 0.05, 0.005 * k) for k in range(40)])
     assert got[-1] == px.DROP and px.RAMP in got
 
 

@@ -55,6 +55,7 @@ class Sim(Robot):
         self.loc_lost = False  # after the chair's own turns the localisation has it elsewhere,
         self.loc_lag_s = 2.0  # until told its place, which it takes this long to take
         self.loc_told_at = None
+        self.loc_spread = 0.0  # how unsure the localisation says it is (m)
         self.nav_from_lost = False  # a Nav2 goal given while it had the chair elsewhere
         self.asked_v = 0.0  # the driver's last forward speed (MANA looks the way it asks)
         self.held_s = 0.0  # in all, the chair's own drive asked to go and MANA held it
@@ -581,6 +582,9 @@ class Sim(Robot):
         if self.nav == "active":
             self.nav = "failed"
 
+    def pose_spread(self):
+        return self.loc_spread
+
     def relocalise(self, x, y, yaw):
         self.loc_told_at = self.t
         self.relocalised.append((round(self.t, 1), x, y, yaw, self.x, self.y, self.yaw))
@@ -698,6 +702,23 @@ def test_leaving_a_room_the_chair_turns_round_itself():
     (told,) = sim.relocalised
     assert math.hypot(told[1] - told[4], told[2] - told[5]) < 0.05 and abs(told[3] - told[6]) < 0.05
     assert WALLS[0] < told[2] < WALLS[1]
+
+
+def test_an_unsure_localisations_own_place_is_not_told_back_to_it_after_a_turn():
+    """Gazebo, 9 Dec: by the lift the localisation jumped 2.3 m off the chair, unsure (spread
+    1 m); go_to took its place for a turn on the spot and told it back, sure: the wrong place
+    stayed and Nav2 planned from it until the way was given up. Unsure, it is not told."""
+    go, sim = trip("lift 1", pose=(24.65, 16.4, 0.1))  # facing east, the lift west
+    sim.loc_spread = 1.0
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45) and safe(sim)
+    assert sim.relocalised == [] and sim.turned > 2.5  # turned round itself, not told
+
+
+def test_a_sure_localisation_is_told_the_place_after_go_tos_turn():
+    go, sim = trip("lift 1", pose=(24.65, 16.4, 0.1))
+    sim.loc_spread = 0.1
+    assert run(go, sim, seconds=600) == "arrived" and at(sim, "lift_1", 0.45)
+    assert len(sim.relocalised) == 1
 
 
 def test_with_no_room_to_turn_round_in_a_room_the_chair_goes_out_rear_first():

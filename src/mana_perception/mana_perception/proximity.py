@@ -115,8 +115,11 @@ class RampSettings:
     # came (a kerb is 0.15 m, a riser 0.18 m)
     max_m: float = 0.10
     # the spot moved further than this between two readings (a jump of the odometry, a start
-    # put somewhere else): what was read before says nothing about the floor now
-    gap_m: float = 0.3
+    # put somewhere else, or readings too far apart): what was read before says too little about
+    # the floor now. The line reads at 20 Hz, 2.5 cm apart at Nav2's 0.5 m/s; at 0.3 m the
+    # allowance (grade x 0.3 + noise, 0.0475 m) let a 5 cm step at a ramp's crest, read 1 cm
+    # short, pass for the ramp (issue #463); at 0.1 m it is 0.0225 m
+    gap_m: float = 0.1
 
 
 class RampWatch:
@@ -143,18 +146,32 @@ class RampWatch:
         ):
             self.last = (r.depth_m, spot)
         if r.ground == FLAT:
-            self.sloping = spot is not None
+            # level is a reading within noise_m of level floor. A fall too small for a drop
+            # keeps a ramp going only if it came as gently: a 5 cm step at a ramp's crest reads
+            # FLAT here, and the level floor past it, read from the chair pitched up the ramp,
+            # fell gently from there and was taken for the ramp (issue #463)
+            if spot is None or not r.depth_m <= self.s.noise_m:
+                self.sloping = self.sloping and self._gentle(r, spot, last)
+            else:
+                self.sloping = True
             self.last = (r.depth_m, spot)
             return r
         if r.ground != DROP or not self.sloping or last is None or spot is None or last[1] is None:
             self.sloping = False
             return r
-        moved = math.dist(spot, last[1])
-        gentle = r.depth_m - last[0] <= self.s.grade * moved + self.s.noise_m  # inf: never
-        if moved <= self.s.gap_m and gentle and r.depth_m <= self.s.max_m:
+        if self._gentle(r, spot, last) and r.depth_m <= self.s.max_m:
             return CliffReading(RAMP, r.distance_m, r.step_height_m, r.beams, r.depth_m)
         self.sloping = False  # a drop, until the floor reads level again
         return r
+
+    def _gentle(self, r: CliffReading, spot, last) -> bool:
+        """The floor read fell from the last reading no faster than a ramp's slope, the spot
+        moved no further than gap_m (inf, nan: never)."""
+        if spot is None or last is None or last[1] is None:
+            return False
+        moved = math.dist(spot, last[1])
+        fell = r.depth_m - last[0]
+        return moved <= self.s.gap_m and fell <= self.s.grade * moved + self.s.noise_m
 
 
 @dataclass(frozen=True)
