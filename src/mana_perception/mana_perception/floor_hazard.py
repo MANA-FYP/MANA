@@ -67,6 +67,7 @@ class Settings:
     # the steepest the floor ahead is taken to rise from the floor under the camera, when telling
     # what is too tall: 1:6, steeper than any ramp a wheelchair route has (ADA 405.2 allows 1:12)
     floor_rise: float = 1 / 6
+    straight_m: float = 0.005  # the floor line this near a straight line over far_m is a ramp
     block_m: float = 0.1  # the cells counted for a hit
     min_points: int = 3
 
@@ -113,13 +114,38 @@ def _sides(top: np.ndarray, st: Settings, along: bool) -> np.ndarray:
     return np.maximum(out[0], out[1])  # NaN when either side is NaN
 
 
-def _floor_line(i, j, height, rows: int, cols: int, st: Settings) -> np.ndarray:
+def _ramp_slope(line: np.ndarray, st: Settings) -> np.ndarray:
+    """The floor's slope at each row where the floor line is straight (a ramp): each row from
+    far_m / 2 before it to far_m / 2 after it lies within straight_m of halfway between the rows
+    far_m either side of it, and of halfway between those far_m / 2 either side. Else 0 (a step,
+    a curb, stairs, or not seen). At most floor_rise either way."""
+    n = round(st.far_m / st.cell_m)
+    g = np.zeros(line.size)
+    if line.size <= 2 * n:
+        return g
+    before, here, after = line[: -2 * n], line[n:-n], line[2 * n :]
+    h = n // 2
+    near_before, near_after = line[n - h : -n - h], line[n + h : len(line) - n + h]
+    with np.errstate(invalid="ignore"):
+        straight = (np.abs(here - (before + after) / 2.0) <= st.straight_m) & (
+            np.abs(here - (near_before + near_after) / 2.0) <= st.straight_m
+        )
+    # and so are the rows far_m / 2 either side: a step's own row is halfway between its ends,
+    # and a row of stairs may line up by chance, while a ramp's rows all are
+    run = np.convolve(straight.astype(float), np.ones(2 * h + 1), mode="same")
+    straight = run >= 2 * h + 1
+    with np.errstate(invalid="ignore"):
+        g[n:-n] = np.where(straight, (after - before) / (2 * n * st.cell_m), 0.0)
+    return np.clip(np.nan_to_num(g), -st.floor_rise, st.floor_rise)
+
+
+def _floor_line(i, j, height, rows: int, cols: int, st: Settings):
     """The floor's height at each row of cells along the path, to tell what is too tall to be a
     low thing: in each row the low quarter of its cells' highest points, the median of that over
     far_m before and after the row, then the lowest of the medians over far_m before it, at most
     a floor_rise ramp from the floor under the camera. A ramp keeps its shape in a median; a cable
     or a bottle lying across the path fills a few rows of the window only, so it is not taken for
-    the floor. 0 where no row near is seen."""
+    the floor. 0 where no row near is seen. Also the medians themselves (NaN where not seen)."""
     top = np.full((rows, cols), -np.inf)
     np.maximum.at(top, (i, j), height)
     top[np.isinf(top)] = np.nan
@@ -143,7 +169,7 @@ def _floor_line(i, j, height, rows: int, cols: int, st: Settings) -> np.ndarray:
     # and never above a floor_rise ramp from the floor under the camera: rows filled by a riser
     # or a wall from the first row on have no floor before them to fall back to
     ahead = st.min_range_m + (np.arange(rows) + 0.5) * st.cell_m
-    return np.minimum(out, st.floor_rise * ahead)
+    return np.minimum(out, st.floor_rise * ahead), line
 
 
 def find(
@@ -233,7 +259,9 @@ def hits(
     j = np.clip(((left + wide) / st.cell_m).astype(int), 0, cols - 1)
     # tall is measured from the floor of the path, not from the level of the floor under the
     # camera: on a ramp up the floor ahead is higher, and a low thing there would read tall
-    above = height - _floor_line(i, j, height, rows, cols, st)[i]
+    floor, line = _floor_line(i, j, height, rows, cols, st)
+    above = height - floor[i]
+    slope = _ramp_slope(line, st)
     tall = np.zeros((rows, cols), bool)
     tall[i[above > st.max_height_m], j[above > st.max_height_m]] = True
     low = above <= st.max_height_m
@@ -243,7 +271,11 @@ def hits(
     top = np.full((rows, cols), -np.inf)
     np.maximum.at(top, (i, j), height)
     top[np.isinf(top)] = np.nan
+    # the higher side along the path is the uphill one on a ramp, higher than the floor under the
+    # point by the slope over the distance to that side: take it off, or every bump on a ramp
+    # reads low (1.3 to 1.5 cm on 1:12) and a cable there is lost
     floor_along = _sides(top, st, along=True)[i, j]
+    floor_along = floor_along - np.abs(slope[i]) * (st.near_m + st.far_m) / 2.0
     floor_across = _sides(top, st, along=False)[i, j]
     bump = np.fmax(height - floor_along, height - floor_across)  # NaN only when neither is known
     rng2 = ahead**2 + (cam.height_m - height) ** 2  # range from the camera, squared
