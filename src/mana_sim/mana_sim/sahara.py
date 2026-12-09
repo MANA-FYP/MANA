@@ -41,6 +41,11 @@ EDGE_AWAY_M = 0.3
 # from it and a skid-steered turn drifted 0.4 m (Gazebo, stairs.sdf, 5 Dec), with 0.25 m to spare;
 # the body's front corners (0.88 m) stay clear of it too
 TURN_CLEAR_M = 1.2
+# after the yes, on the wheels, the chair goes on to where its tracks come down (the gate's
+# approach) no faster than APPROACH_MPS and only with the edge read APPROACH_STOP_M or more from its
+# middle: the front wheels 0.49 m short of it
+APPROACH_MPS = 0.1
+APPROACH_STOP_M = 0.9
 EDGE_KEEP_S = 30.0  # an edge read this long ago still counts where it was read (odometry)
 REAR_ARM_STAIR_RAD = math.radians(87)  # the rear arms in full Stair mode (sahara_bringup)
 ARMS_AT_END = 0.02  # a share of Stair mode this near 0 or 1: the arms are not on the way
@@ -364,9 +369,11 @@ class SaharaHost(Host):
       with no stop again.
     - On the tracks it turns only on level ground: never on a flight, after a stop either, nor
       while the slope is not known.
-    - At the stairs-down edge after the question, on its wheels, it does not go on, and it turns
-      on the spot only with the edge read TURN_CLEAR_M or more from its middle (edge_m): a
-      skid-steered SAHARA sweeps its corners over an edge it is near (#394 review). The question
+    - At the stairs-down edge after the question, on its wheels, it does not go on (after the
+      yes only to where the tracks come down: APPROACH_MPS, the edge APPROACH_STOP_M or more from
+      its middle), and it turns on the spot only with the edge read TURN_CLEAR_M or more from
+      its middle (edge_m): a skid-steered SAHARA sweeps its corners over an edge it is near (#394
+      review). The question
       comes as soon as the 3D camera has the flight in the path, which a turn on a landing may
       bring into view 2 m off (Gazebo, campus5, 9 Dec): held there, the chair could not line up
       with the flight, and stood.
@@ -448,8 +455,12 @@ class SaharaHost(Host):
         self.last = now
         if self.down and on != Mode.TRACKS:
             self.edge, self.backed = True, 0.0
-            # at the edge on wheels: no turn near it either, its corners sweep over it
-            return 0.0, turn if edge_m >= TURN_CLEAR_M else 0.0
+            # at the edge on wheels: no turn near it either, its corners sweep over it; after the
+            # yes, on slowly to where the tracks come down, never nearer than APPROACH_STOP_M
+            go = 0.0
+            if reason == DOWN_REASON and not stop and not behind and edge_m >= APPROACH_STOP_M:
+                go = min(max(forward, 0.0), APPROACH_MPS)
+            return go, turn if edge_m >= TURN_CLEAR_M else 0.0
         if on == Mode.TRACKS and abs(slope) < LEVEL_RAD and math.isfinite(speed):
             self.level_m += abs(speed) * dt
         else:

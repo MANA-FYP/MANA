@@ -117,6 +117,7 @@ class SaharaGate(RobotGate):
         )
         self.step = None  # (time, x, y in odometry) where a step up was read to begin
         self.down_at = -math.inf  # when the front 3D camera last read stairs down or a drop ahead
+        self.down_m = math.nan  # and how far from the chair's middle that edge was
         self.status = ""
         self.arm = 0.0  # 0 on the wheels, 1 with the tracks down
         self.reason = ""
@@ -200,6 +201,7 @@ class SaharaGate(RobotGate):
             return
         if not behind and m.ground in (GroundReport.STAIRS_DOWN, GroundReport.DROP):
             self.down_at = now
+            self.down_m = self.camera_x("front") + m.distance_m
         yaw = self.yaw + (math.pi if self.reversed else 0.0)
         cx = self.camera_x(self.facing())
         at = sv.step_ahead(m.ground, m.distance_m, m.step_height_m, cx)
@@ -487,6 +489,7 @@ class SaharaGate(RobotGate):
                 room=self.room(now),
                 edge_side=self.edge_side(now),
                 down_ahead=0.0 <= now - self.down_at <= DOWN_FRESH_S,
+                edge_ahead_m=self.down_m if 0.0 <= now - self.down_at <= DOWN_FRESH_S else math.nan,
             )
         )
         self.reversed = plan.reversed

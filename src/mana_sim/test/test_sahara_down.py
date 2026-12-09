@@ -44,7 +44,9 @@ def test_the_logged_question_leaves_the_turn_free_far_from_the_edge():
         assert host_drive(host, r, (0.0, 0.6), math.nan) == (0.0, 0.0)  # before: all held
         host = sahara.SaharaHost()
         assert host_drive(host, r, (0.0, 0.6), far) == (0.0, 0.6)  # it may line up
-        assert host_drive(host, r, (0.3, 0.6), far) == (0.0, 0.6)  # not go on, on wheels
+        # not go on, on wheels, before the yes; after it slowly, to where the tracks come down
+        go = sahara.APPROACH_MPS if r is YES else 0.0
+        assert host_drive(host, r, (0.3, 0.6), far) == (go, 0.6)
 
 
 def test_near_the_edge_the_turn_is_still_held():
@@ -69,7 +71,7 @@ def test_a_wheel_cannot_reach_the_edge_on_a_turn_let_through():
     assert sahara.TURN_CLEAR_M > math.hypot(0.80, 0.371)  # the body's front corner, no drift
 
 
-def sensed(t, turn, down_ahead, fwd=0.3):
+def sensed(t, turn, down_ahead, fwd=0.3, edge=math.nan):
     return fl.Sensed(
         now=t,
         driver=(fwd, turn),
@@ -80,6 +82,7 @@ def sensed(t, turn, down_ahead, fwd=0.3):
         xy=ASKED_XY,
         speed=0.0,
         down_ahead=down_ahead,
+        edge_ahead_m=edge,
     )
 
 
@@ -95,3 +98,40 @@ def test_after_the_yes_the_way_down_waits_until_the_chair_faces_the_flight():
     assert p.phase == fl.DRIVE
     p = f.step(sensed(0.3, 0.02, True))  # facing it, straight at it
     assert (p.phase, p.mode, p.turn) == (fl.DEPLOY_DOWN, "stair", 0.0)
+
+
+def test_after_the_yes_the_chair_goes_on_to_where_its_tracks_have_room_to_come_down():
+    """g4's stairs_down from the landing (Gazebo, 9 Dec, chair at y 14.16, the flight's top edge at
+    y 12.4, the landing's wall behind at y 14.925): asked with the edge 1.35 m from the camera, the
+    tracks came down where it stood. Leaning back, the backrest (1.34 m behind the middle in stair
+    mode) met the wall 0.77 m behind: the chassis stopped at -0.306 rad, not the -0.80 of stair
+    mode on level ground, the front 3D camera read the landing as a drop at 0 m, and "Drop ahead,
+    stopping" held the chair for good."""
+    f = fl.Flight()
+    asked = CAMERA_X + 1.35  # 1.80 m from the middle
+    p = f.step(sensed(0.0, 0.0, True, edge=asked))
+    assert (p.phase, p.mode, p.forward) == (fl.APPROACH, "drive", ST_APPROACH)
+    for k, edge in enumerate((1.6, 1.3, 1.05)):
+        p = f.step(sensed(0.1 * (k + 1), 0.0, True, edge=edge))
+        assert p.phase == fl.APPROACH and p.forward == ST_APPROACH
+    p = f.step(sensed(0.5, 0.0, True, edge=0.98))
+    assert (p.phase, p.mode, p.forward) == (fl.DEPLOY_DOWN, "stair", 0.0)
+    wall_behind = 14.925 - (12.4 + 0.98)  # the room left behind the middle there
+    assert wall_behind > 1.34
+    # the edge out of the camera's sight on the way: the tracks come down where it is
+    f = fl.Flight()
+    f.step(sensed(0.0, 0.0, True, edge=asked))
+    assert f.step(sensed(0.1, 0.0, False)).phase == fl.DEPLOY_DOWN
+
+
+def test_the_host_lets_the_approach_on_slowly_and_never_near_the_edge():
+    on = (0.3, 0.0)
+    assert host_drive(sahara.SaharaHost(), YES, on, 1.8) == (sahara.APPROACH_MPS, 0.0)
+    assert host_drive(sahara.SaharaHost(), YES, on, sahara.APPROACH_STOP_M - 0.01) == (0.0, 0.0)
+    assert host_drive(sahara.SaharaHost(), YES, on, math.nan) == (0.0, 0.0)  # edge not known
+    assert host_drive(sahara.SaharaHost(), ASK, on, 1.8) == (0.0, 0.0)  # no yes: not on
+    # the front wheels (0.408 m on from the middle) stay 0.49 m short of the edge
+    assert sahara.APPROACH_STOP_M - 0.408 > 0.45
+
+
+ST_APPROACH = fl.FlightSettings().approach_mps
