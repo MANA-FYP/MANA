@@ -95,7 +95,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("frames", type=Path, nargs="+")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--height", type=float, default=1.25, help="the colour camera above the floor")
+    ap.add_argument(
+        "--height",
+        type=float,
+        default=1.25,
+        help="the colour camera above the frame's own z (meta z: a probe raised for the rear "
+        "mount already has the raise in its z, so it is 1.25 there too)",
+    )
     ap.add_argument("--pitch", type=float, default=0.3, help="its tilt down, rad")
     ap.add_argument("--skip", nargs="*", default=["sw_steps", "sw_kerb", "sw_cut"])
     a = ap.parse_args(argv)
