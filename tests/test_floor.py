@@ -185,3 +185,21 @@ def test_wrong_floor_height_never_confidently_wrong():
             assert online[-1].unsure or online[-1].floor == 5
     finally:
         FH = old
+
+
+def _lift_ride(est, t0):
+    """A lift ride up 4 m in 20 s with no steps, every 0.5 s: how many readings looked like one."""
+    seen = 0
+    for i in range(41):
+        seen += est.update(t0 + i * 0.5, to_hpa(min(4.0, i * 0.1)), stepping=False).lift_like
+    return seen
+
+
+def test_a_clock_going_back_does_not_stop_a_lift_being_seen():
+    """The history kept from before the clock went back was never trimmed (t - its first time
+    stayed negative) and the rate stayed 0: no lift was seen until the clock passed the old time."""
+    est = FloorEstimator()
+    for i in range(20):
+        est.update(1000.0 + i, P0)
+    assert _lift_ride(est, 0.0) >= _lift_ride(FloorEstimator(), 0.0) > 10
+    assert len(est._hist) < 20
