@@ -186,19 +186,25 @@ class GoToNode(Node, Robot):
         self._scan = (self.now(), m)
 
     def on_obstacle(self, m: ObstacleReport) -> None:
-        """A front obstacle of MANA's 3D sensors (or the detector) within CLOUD_REACH_M as a short
-        line of points across the way at its place, in base_footprint."""
+        """A front report of MANA's 3D sensors (or the detector) as points for Nav2: a thing
+        within CLOUD_REACH_M is a short line across the way at its place, which marks the
+        costmap; nothing there is a fan of points past that reach, whose rays only clear it, so
+        that what has gone (a car past the crossing, a box taken away) does not stay marked."""
         d = float(m.distance_m)
-        if m.behind or m.source not in CLOUD_SOURCES or not 0.0 <= d <= CLOUD_REACH_M:
-            return
-        if m.trust < 0.3 or not math.isfinite(m.bearing_rad):
+        if m.behind or m.source not in CLOUD_SOURCES or m.trust < 0.3:
             return
         if any(w in m.label.lower() for w in ("person", "walk", "cycl", "rider")):
             return  # people move: MANA waits for them, and go_to takes another way after a while
-        r = self.go.profile.front_m + d
-        c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
-        x, y = r * c, r * s
-        pts = [(x - k * s, y + k * c, 0.3) for k in (-0.2, -0.1, 0.0, 0.1, 0.2)]
+        front = self.go.profile.front_m
+        if math.isfinite(d) and 0.0 <= d <= CLOUD_REACH_M and math.isfinite(m.bearing_rad):
+            r = front + d
+            c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
+            pts = [(r * c - k * s, r * s + k * c, 0.3) for k in (-0.2, -0.1, 0.0, 0.1, 0.2)]
+        elif not math.isfinite(d) or d > CLOUD_REACH_M:
+            r = front + CLOUD_REACH_M + 0.5
+            pts = [(r * math.cos(b), r * math.sin(b), 0.3) for b in (-0.4, -0.2, 0.0, 0.2, 0.4)]
+        else:
+            return
         out = PointCloud2(height=1, width=len(pts), is_bigendian=False, is_dense=True)
         out.header.stamp = self.get_clock().now().to_msg()
         out.header.frame_id = self.base_frame
