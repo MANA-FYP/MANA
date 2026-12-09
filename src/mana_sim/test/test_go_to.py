@@ -1513,3 +1513,21 @@ def test_the_way_round_is_taken_from_nav2s_plan_a_look_ahead_on():
     assert way > 0.3  # left, round the box's north side
     sim.nav = "failed"
     assert go._plan_way((8.0, 16.5, 0.0)) is None  # no goal driven: no plan
+
+
+def test_up_the_entrance_ramp_from_the_plaza_straight_with_no_doorway_looked_for():
+    """The ramp (and a zebra crossing) is go_to's own straight hop: onto its line at the foot,
+    up along it; out of doors there is no doorway for the lidar to find (a gap between two
+    things would move the chair off the ramp's middle)."""
+    go, sim = trip("room 101", pose=(40.0, 1.5, math.pi))
+    looked = []
+    real = sim.door_ahead
+    sim.door_ahead = lambda near, far: (
+        looked.append((round(sim.x, 1), round(sim.y, 1))),
+        real(near, far),
+    )[1]
+    ys = []
+    assert run(go, sim, each=lambda: ys.append(sim.y) if 26.0 < sim.x < 29.6 else None) == "arrived"
+    assert at(sim, "room_101") and safe(sim)
+    assert ys and max(abs(y - 4.5) for y in ys) < 0.1  # along the ramp's middle
+    assert not any(y < 6.0 for _x, y in looked)  # no doorway looked for outside

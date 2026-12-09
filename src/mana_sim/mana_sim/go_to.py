@@ -817,8 +817,11 @@ class GoTo:
             self._hold()  # into the stairwell: MANA sees the stairs from its door
         yaw = math.atan2(b.y - a.y, b.x - a.x)
         head, v = yaw, self.profile.drive_mps * 0.6
+        # out of doors (a crossing, a ramp: junction to junction) there is no doorway to find
+        outside = a.kind == "junction" and b.kind == "junction"
         if (yield from self._onto(a, yaw)):
-            yield from self._at_door(a, yaw)
+            if not outside:
+                yield from self._at_door(a, yaw)
         else:
             # no room to turn round here (a door's leaf or furniture beside the chair: MANA's
             # gate holds the turn both ways). Out as it came in, its back to the door

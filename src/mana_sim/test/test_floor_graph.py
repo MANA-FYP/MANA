@@ -202,3 +202,16 @@ def test_the_road_is_crossed_on_a_zebra_straight_across_never_straight_over_else
     assert any(n.startswith("zebra") for n in names)
     graph.set_point("map_point", 0, 30.0, 0.0)  # the same side: straight there
     assert len(graph.route(0, 40.0, 1.5, "map_point")[0].nodes) == 1
+
+
+def test_the_entrance_ramp_is_driven_straight_along_its_middle_not_by_nav2():
+    # Gazebo, 9 Dec: Nav2's lidar, level at the ramp's foot, met its slope and the platform's
+    # floor as a wall across it, and had no plan from the foot to the entrance
+    graph = FloorGraph.load(CONFIG)
+    legs = graph.route(0, 40.0, 1.5, "room_305")
+    leg = legs[0]
+    names = [n.name for n in leg.nodes]
+    i = names.index("entrance@0")
+    assert names[i - 1] == "ramp_foot@0" and leg.hops[i] == "door"
+    foot, top = leg.nodes[i - 1], leg.nodes[i]
+    assert foot.y == top.y == 4.5  # the ramp's middle (y 3.6 to 5.4), its open side 0.9 m off
