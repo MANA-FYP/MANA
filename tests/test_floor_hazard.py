@@ -282,3 +282,36 @@ def test_no_way_round_is_said_only_when_every_way_round_was_seen_blocked():
     walls = [(0.3, 4.0, 1.1, 1.3, 0.0, 1.5), (0.3, 4.0, -1.3, -1.1, 0.0, 1.5)]
     spanning, w = see([(1.1, 1.13, -1.1, 1.1, 0.0, 0.02), *walls])
     assert spanning and not w.round_unseen and fh.label(spanning, w) == fh.ACROSS
+
+
+def on_ramp(slope, thing_m=0.0, at=1.4, start=0.0):
+    """A floor rising at `slope` from `start` ahead of the camera (from under the chair when 0),
+    with a thing thing_m deep lying across the path from `at`, 2 cm along it."""
+
+    def ground(x):
+        rise = np.where(x < start, 0.0, (x - start) * slope)
+        return rise + np.where((x >= at) & (x < at + 0.02), thing_m, 0.0)
+
+    return ground
+
+
+@pytest.mark.parametrize("thing_m", [0.05, 0.07])
+def test_a_low_thing_on_a_ramp_the_chair_is_on_is_found(thing_m):
+    """With the chair on a 1:12 ramp the floor 1.4 m ahead is 11.7 cm above the floor under the
+    camera; a 5 or 7 cm thing there is low on its floor, not tall."""
+    pitch = -math.atan(1 / 12)  # nose up, REP 103
+    image = syn.render(on_ramp(1 / 12, thing_m), dp.tilted(CAM, pitch), rows=240, cols=320)
+    for st in (S, replace(S, noise_per_m2=0.0)):
+        h = fh.find(image, CAM, st, chair_pitch_rad=pitch)
+        assert h is not None, st
+        assert h.distance_m == pytest.approx(1.4, abs=0.05)
+
+
+@pytest.mark.parametrize("slope", [1 / 12, -1 / 12, 1 / 6])
+def test_a_ramp_the_chair_is_on_is_not_something_on_the_floor(slope):
+    pitch = -math.atan(slope)
+    clean = syn.render(on_ramp(slope), dp.tilted(CAM, pitch), rows=240, cols=320)
+    rng = np.random.default_rng(3)
+    for image in [clean] + [stereo_noise(clean, rng) for _ in range(5)]:
+        for st in (S, replace(S, noise_per_m2=0.0)):
+            assert fh.find(image, CAM, st, chair_pitch_rad=pitch) is None, (slope, st)
