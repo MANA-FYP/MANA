@@ -10,15 +10,16 @@ Subscribes (LaserScan, each sensor standing in for its hardware; empty topic nam
                                       sent only in active_phases (SAHARA: "drive", on its wheels;
                                       on a flight the cliff beams look at the steps it is on)
 Publishes:
-  ground    mana_msgs/GroundReport, source CLIFF: FLAT, CURB (a step down no deeper than
-            curb_max_m) or DROP, distance from the cliff sensor; behind for the rear one
+  ground    mana_msgs/GroundReport, source CLIFF: FLAT or DROP (the floor lower than
+            level, with its depth), distance from the cliff sensor; behind for the rear one
   obstacle  mana_msgs/ObstacleReport, source ULTRASONIC: the nearest echo in the path, distance
             from the ring; inf when none; behind for the rear one
 
 Parameters: cliff_height_m, cliff_pitch_rad (the line's mount: the same at both ends),
-cliff_drop_min_m, cliff_curb_max_m, cliff_trust; ring_front_centres_rad, ring_rear_centres_rad,
+cliff_drop_min_m, cliff_trust; ring_front_centres_rad, ring_rear_centres_rad,
 ring_half_rad (the cones), ring_half_width_m (half the device's width), ring_front_report_m,
-ring_rear_report_m, ring_explain_m (ahead only: no lidar looks behind), ring_trust;
+ring_rear_report_m, ring_front_min_m, ring_rear_min_m, ring_explain_m (ahead only: no lidar
+looks behind), ring_trust;
 lidar_offset_xy (the lidar in the front ring's frame), lidar_max_age_s; gate topic phases.
 """
 
@@ -50,21 +51,24 @@ class ProximityNode(Node):
             height_m=p("cliff_height_m", 0.25).value,
             pitch_rad=p("cliff_pitch_rad", 0.6).value,
             drop_min_m=p("cliff_drop_min_m", 0.06).value,
-            curb_max_m=p("cliff_curb_max_m", 0.2).value,
         )
         half = p("ring_half_rad", 0.3).value
         width = p("ring_half_width_m", 0.4).value
-        # ahead: three cones with the lidar to explain the walls; behind, where no lidar looks,
-        # the middle one only and not as far, or a wall beside the chair was "in the path" of a
-        # side cone while it reversed
+        # ahead: three cones, with the lidar to explain the walls, and none nearer than the
+        # lidar's blind range; behind, where no lidar looks, the middle one only and not as far,
+        # or a wall beside the chair was "in the path" of a side cone while it reversed
         self.rings = {
             end: px.RingSettings(
                 cones=tuple(px.Cone(c, half) for c in p(f"ring_{end}_centres_rad", cones).value),
                 half_width_m=width,
                 report_m=p(f"ring_{end}_report_m", far).value,
+                min_m=p(f"ring_{end}_min_m", near).value,
                 explain_m=p("ring_explain_m", 0.25).value if end == "front" else 0.0,
             )
-            for end, cones, far in (("front", [-0.55, 0.0, 0.55], 2.5), ("rear", [0.0], 1.0))
+            for end, cones, far, near in (
+                ("front", [-0.55, 0.0, 0.55], 2.5, 0.35),
+                ("rear", [0.0], 1.0, 0.0),
+            )
         }
         self.cliff_trust = p("cliff_trust", 0.9).value
         self.ring_trust = p("ring_trust", 0.8).value

@@ -3,9 +3,16 @@
 Cliff sensor (as a robot vacuum's): a line of time-of-flight beams at the device's end, tilted
 down at the floor just ahead. Each beam has a range at which it meets level floor; a longer one is
 floor that is lower (a step down, a kerb, the top of a flight), no echo at all is a drop deeper
-than the sensor reaches. It reports the ground going down only: a shorter range is something on
-the floor or a step up, which it cannot tell apart, so it says nothing of those (the 3D camera
-does). Its distance is where its beams meet the floor, from the sensor: the edge is no further.
+than the sensor reaches. It reports the ground going down only, as a drop with its depth: a
+shorter range is something on the floor or a step up, which it cannot tell apart, so it says
+nothing of those (the 3D camera does). Its distance is where its beams meet the floor, from the
+sensor: the edge is no further.
+
+A step down is a drop, not a curb: the core takes a curb two sensors see for a step up to climb
+(Limits.climb_reverse asks to turn the chair round for one), and a wheelchair's front wheels go
+over a kerb's edge as over any drop. At the top of a flight, after the yes, the core takes a drop
+no deeper than down_drop_m that another sensor sees as stairs down for those stairs (decision
+_grounds), so the cliff line's first riser goes along with the 3D camera's flight.
 
 Ultrasonic ring: transducers round the device's end, each giving the nearest echo in its cone (a
 range, not a bearing). Sound echoes off glass, which the 3D camera and the lidar see through. Its
@@ -22,7 +29,7 @@ import math
 from dataclasses import dataclass
 
 # GroundReport codes (as mana_msgs)
-FLAT, CURB, DROP = 0, 4, 5
+FLAT, DROP = 0, 5
 
 
 @dataclass(frozen=True)
@@ -32,16 +39,13 @@ class CliffSettings:
     # a floor lower than expected by less than this is level: the tilt of a 1:12 ramp's start
     # seen 0.45 m ahead is 0.04 m, and range noise of 0.01 m is under 0.01 m of depth
     drop_min_m: float = 0.06
-    # a step down no deeper than this is a curb, as mana_perception.depth reads a single step
-    # (depth.Settings.curb_max_m); deeper, or no echo, is a drop
-    curb_max_m: float = 0.2
     # beams this near level meet the floor too far off to be told from no echo: not used
     min_dip: float = 0.05
 
 
 @dataclass(frozen=True)
 class CliffReading:
-    ground: int  # FLAT, CURB or DROP
+    ground: int  # FLAT or DROP
     distance_m: float  # where the beams meet level floor, ahead of the sensor
     step_height_m: float  # how much lower the floor is; NaN when no echo came back
     beams: int  # beams that were read
@@ -86,8 +90,6 @@ def cliff_read(
     ahead = floor_ahead_m(s)
     if deepest < s.drop_min_m:
         return CliffReading(FLAT, math.nan, math.nan, read)
-    if deepest <= s.curb_max_m:
-        return CliffReading(CURB, ahead, deepest, read)
     return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read)
 
 
@@ -102,6 +104,10 @@ class RingSettings:
     cones: tuple[Cone, ...]
     half_width_m: float  # half the device's width: an echo that may be within it is in the path
     report_m: float = 2.5  # echoes further than this are not reported
+    # nor nearer than this: ahead, under the lidar's minimum range from the ring, where the core's
+    # close approach to a wall hands over to the 3D camera (Mount.lidar_min_m), an echo of the wall
+    # the chair is closing on would stop it short of where that approach stops it
+    min_m: float = 0.0
     # an echo with the lidar's nearest return in the same cone no further than this past it is
     # the lidar's obstacle (0: every echo is reported, as behind a device with no lidar there)
     explain_m: float = 0.0
@@ -137,7 +143,7 @@ def ring_read(
     is not there (then every echo is reported)."""
     best = RingReading(math.inf, 0.0, -1)
     for i, (r, c) in enumerate(zip(echoes, s.cones, strict=True)):
-        if not (math.isfinite(r) and r <= s.report_m and in_path(r, c, s.half_width_m)):
+        if not (math.isfinite(r) and s.min_m <= r <= s.report_m and in_path(r, c, s.half_width_m)):
             continue
         if lidar is not None and explained(r, c, lidar, s.explain_m):
             continue

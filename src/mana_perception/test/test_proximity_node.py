@@ -66,10 +66,10 @@ def run(scans: dict, phase: str | None = None, gate: str = "", seconds: float = 
     return grounds, obstacles
 
 
-def test_a_kerb_under_the_cliff_line_is_a_curb_from_the_cliff_sensor(ros):
+def test_a_kerb_under_the_cliff_line_is_a_drop_from_the_cliff_sensor(ros):
     grounds, _ = run({"cliff/front/scan": cliff_scan(0.15)})
     r = grounds[0]
-    assert r.source == GroundReport.CLIFF and r.ground == GroundReport.CURB
+    assert r.source == GroundReport.CLIFF and r.ground == GroundReport.DROP
     assert r.step_height_m == pytest.approx(0.15, abs=0.01)
     assert r.distance_m == pytest.approx(HEIGHT / math.tan(PITCH), abs=0.01)
     assert not r.behind and r.trust == pytest.approx(0.9)

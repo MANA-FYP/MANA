@@ -16,11 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "mana_perception"))
 
 from mana_core.decision import (  # noqa: E402
+    ASK_DOWN,
     DROP_REASONS,
+    Command,
     DecisionCore,
     Ground,
     GroundReport,
     Limits,
+    Mode,
     Mount,
     ObstacleReport,
     Source,
@@ -61,16 +64,16 @@ def test_a_ramp_down_is_not_a_step():
     assert read([0.03] * 5).ground == px.FLAT
 
 
-def test_a_kerb_under_one_beam_is_a_curb():
+def test_a_kerb_under_one_beam_is_a_drop_of_its_height():
+    # a step down is a drop: the core takes a curb for a step up to climb
     r = read([0.0, 0.0, 0.0, 0.0, 0.15])
-    assert r.ground == px.CURB
+    assert r.ground == px.DROP
     assert r.step_height_m == pytest.approx(0.15, abs=1e-6)
     assert r.distance_m == pytest.approx(px.floor_ahead_m(CLIFF))
 
 
-def test_a_stair_riser_is_a_curb_and_two_are_a_drop():
-    assert read([0.17] * 5).ground == px.CURB
-    assert read([0.34] * 5).ground == px.DROP
+def test_a_stair_riser_is_a_drop_of_its_height():
+    assert read([0.17] * 5).step_height_m == pytest.approx(0.17, abs=1e-6)
 
 
 def test_no_echo_is_a_drop_of_unknown_depth():
@@ -142,6 +145,12 @@ def test_echoes_past_report_m_are_not_reported():
     assert math.isinf(px.ring_read([math.inf, 2.6, math.inf], RING, None).distance_m)
 
 
+def test_echoes_in_the_lidars_blind_range_are_left_to_the_close_approach():
+    ring = px.RingSettings(CONES, half_width_m=0.4, min_m=0.35, explain_m=0.25)
+    assert math.isinf(px.ring_read([math.inf, 0.3, math.inf], ring, []).distance_m)
+    assert px.ring_read([math.inf, 0.4, math.inf], ring, []).distance_m == pytest.approx(0.4)
+
+
 def test_lidar_from_moves_returns_into_the_rings_frame():
     # a lidar 0.1 m ahead of the ring, a return 1 m straight ahead of it: 1.1 m from the ring
     out = px.lidar_from([1.0], 0.0, 0.0, 0.1, 10.0, (0.1, 0.0))
@@ -179,13 +188,42 @@ def test_a_cliff_reads_from_its_own_place():
     assert c.ground[Source.CLIFF].distance_m == pytest.approx(0.385)
 
 
-def test_a_cliff_curb_and_the_3d_cameras_stairs_down_are_two_sensors():
-    # at the top of a flight: the 3D camera sees stairs down, the cliff line one riser down
+def test_a_cliff_drop_at_a_kerb_the_3d_camera_reads_as_a_curb_stops_as_a_drop():
+    # the 3D camera reads a single step down as a curb; the cliff line says how deep the floor
+    # falls away: a stop for a drop, and no "turn round to climb it" for a curb two sensors saw
+    c = DecisionCore(Limits(climb_reverse=True), SAHARA)
+    c.tick(NOW - 0.1)
+    c.on_ground(GroundReport(NOW, 0.9, Source.DEPTH_CAMERA, Ground.CURB, 0.6, 0.15, 3.0))
+    c.on_ground(GroundReport(NOW, 0.9, Source.CLIFF, Ground.DROP, 0.365, 0.15, 0.365))
+    d = c.tick(NOW)
+    assert d.stop and d.reason in DROP_REASONS
+
+
+def stairs_top(at: float, depth_m: float, cliff: bool) -> list:
+    out = [
+        GroundReport(at, 0.9, Source.CLASSIFIER, Ground.STAIRS_DOWN),
+        GroundReport(at, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, depth_m, 0.17, 3.0),
+    ]
+    if cliff:  # its beams past the top edge: the first riser down
+        out.append(GroundReport(at, 0.9, Source.CLIFF, Ground.DROP, 0.365, 0.17, 0.365))
+    return out
+
+
+def test_after_the_yes_the_cliff_lines_first_riser_is_the_flight():
+    # the top of a flight: asked, yes, then at the edge the cliff line sees one riser down; with
+    # the 3D camera's stairs down that is the flight the yes was for, not a drop to stop at
     c = core()
-    c.on_ground(GroundReport(NOW, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, 0.17, 3.0))
-    c.on_ground(GroundReport(NOW, 0.9, Source.CLIFF, Ground.CURB, 0.365, 0.17, 0.365))
-    c.tick(NOW)
-    assert c._stairs_down()
+    for r in stairs_top(NOW, 1.5, cliff=False):
+        c.on_ground(r)
+    assert c.tick(NOW).reason == ASK_DOWN
+    c.on_command(Command.YES, 0.9)
+    for i in range(1, 6):
+        at = NOW + 0.1 * i
+        for r in stairs_top(at, 0.9, cliff=i >= 3):
+            c.on_ground(r)
+        d = c.tick(at)
+        assert not d.stop, (i, d.reason)
+    assert d.mode == Mode.TRACKS
 
 
 def test_an_ultrasonic_echo_ahead_stops_as_any_obstacle():
