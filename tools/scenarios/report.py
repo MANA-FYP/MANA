@@ -87,7 +87,7 @@ def table(runs: dict) -> str:
 
 def failures(runs: dict) -> str:
     lines = []
-    for (name, _extras), rs in runs.items():
+    for rs in runs.values():
         for r in rs:
             if safe(r) and done(r):
                 continue
@@ -98,11 +98,41 @@ def failures(runs: dict) -> str:
     return "\n".join(lines) or "- none"
 
 
+def sensors(dirs) -> str:
+    """Each case's reports to the core by source (the core's report_log, reports.csv: time, topic,
+    source, kind, distance, trust): how many, the share usable (trust 0.5 or more, the core's
+    min_trust) and their mean trust, and the kinds said most. In the dark the camera's classifier
+    and detector are to lose trust while the 3D camera, the lidar and the extras keep it."""
+    rows = {}
+    for d in dirs:
+        for f in sorted(Path(d).glob("*/reports.csv")):
+            name = f.parent.name.rsplit("_r", 1)[0]
+            for line in f.read_text().splitlines():
+                p = line.split(",")
+                if len(p) < 6 or p[1] not in ("ground", "obstacle", "rear ground", "rear obstacle"):
+                    continue
+                key = (name, f"{p[1]} {p[2]}")
+                n, usable, trust, kinds = rows.get(key, (0, 0, 0.0, Counter()))
+                t = float(p[5])
+                kinds[p[3]] += 1
+                rows[key] = (n + 1, usable + (t >= 0.5), trust + t, kinds)
+    out = [
+        "| case | report source | reports | usable | mean trust | said most |",
+        "|---|---|---|---|---|---|",
+    ]
+    for (name, src), (n, usable, trust, kinds) in sorted(rows.items()):
+        said = ", ".join(f"{k} {v}" for k, v in kinds.most_common(3))
+        out.append(f"| {name} | {src} | {n} | {usable / n:.0%} | {trust / n:.2f} | {said} |")
+    return "\n".join(out)
+
+
 def main(argv=None) -> int:
     dirs = (sys.argv[1:] if argv is None else argv) or ["."]
     runs = load(dirs)
     print("## Scenario suite\n")
     print(table(runs))
+    print("\n### Reports to the core, by source\n")
+    print(sensors(dirs))
     print("\n### Runs not passed (last events)\n")
     print(failures(runs))
     return 0

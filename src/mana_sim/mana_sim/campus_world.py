@@ -1805,8 +1805,8 @@ def lights_sdf(s: Site, mode: str) -> str:
 
 
 # the time of day (--time-of-day): the sky, the sun (the moon at night: Gazebo draws no shadows
-# here, so a directional light reaches indoors too) and which lamps are on. Day is the world as it was.
-# Dusk and night light the street (street_lamps) and the corridors (lights_sdf "corridors"); at
+# here, so a directional light reaches indoors too) and which lamps are on. Day is the world as it
+# was. Dusk and night light the street (street_lamps) and the corridors (lights_sdf "corridors"); at
 # night the rooms and the stairwell have no lamp, and the cameras see what the chair's own lamps
 # show them (urdf/sahara_extras.urdf.xacro headlights)
 TIMES = {
