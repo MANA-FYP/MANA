@@ -235,6 +235,10 @@ class GoTo:
     unsticks: int = 3
     back_off_m: float = 0.8
     look_m: float = 1.5  # how far on along Nav2's plan the chair is turned towards
+    # out of a climb facing the flight's top edge: backed until the point it turns about is the
+    # reach of its front corners and this much more from the edge, before any turn
+    edge_margin_m: float = 0.3
+    off_top_max_m: float = 2.0  # a point this near is backed to; never further (landing 2.5 m)
 
     state: str = "idle"  # idle, running, asking, arrived, failed, cancelled
     trips: int = 0  # how many were asked for
@@ -256,6 +260,8 @@ class GoTo:
     _down_yes: bool = False  # the user has said yes to the stairs down being taken (_ask_down)
     _go_on: bool = False  # lined up before a flight: MANA's question to turn round is answered
     _retries: int = 0  # times every way was blocked and tried again
+    # (top, foot) of the last flight a stairs-up leg climbed, until the next drive starts by it
+    _climbed: tuple | None = None
 
     # ---- the user's side
     def start(self, text: str) -> bool:
@@ -270,7 +276,7 @@ class GoTo:
         self.goal, self.state, self.reroutes, self.blocked = name, "running", 0, set()
         self.stepwise, self.cuts, self._retries = set(), {}, 0
         self.legs, self.leg, self._answer = [], 0, None
-        self._user, self._down_yes = None, False
+        self._user, self._down_yes, self._climbed = None, False, None
         # a placement left by a trip that was cancelled or failed is not where the chair is now
         # (it may have been driven since): the localisation is in charge until the next (#514)
         self._frame = None
@@ -569,6 +575,8 @@ class GoTo:
         r, pivot = self.robot, self.profile.pivot_m
         steps = leg.level in self.stepwise
         nodes, hops = leg.nodes, leg.hops
+        if self._climbed is not None and nodes:
+            yield from self._off_the_top(nodes[0])
         i, passed = 0, None  # passed: a junction Nav2 had no way to, left out for the next
         while i < len(nodes):
             if hops[i] == "door":
@@ -1222,6 +1230,43 @@ class GoTo:
         return (yield from self._turn(yaw))
 
     # ---- the stairs
+    def _off_the_top(self, node):
+        """The first drive after a climb. The gate may leave the chair facing the top edge of
+        the flight it came up (Gazebo, 9 Dec: out at (2.14, 12.81), the point 0.8 m behind; the
+        turn round towards it was held by MANA, rightly, and the trip ended "no way"). Facing
+        that edge, the chair backs straight: to the point's line when it lies behind, and at
+        least until a turn on the spot no longer swings a front corner over the edge
+        (edge_margin_m past their reach from the point it turns about). No turn is asked first;
+        MANA looks behind a backing chair and may stop it short."""
+        (tx, ty), (fx, fy) = self._climbed
+        self._climbed = None
+        p, r = self.profile, self.robot
+        here = self._here() or r.pose()
+        if here is None:
+            return
+        hx, hy, hyaw = here
+        c, s = math.cos(hyaw), math.sin(hyaw)
+        n = math.hypot(tx - fx, ty - fy) or 1.0
+        ux, uy = (tx - fx) / n, (ty - fy) / n  # up the flight, across its top edge
+        facing = -(c * ux + s * uy)  # 1.0: straight back down the flight
+        if facing < 0.5:
+            return  # turned round on the landing already
+        past = (hx + c * p.pivot_m - tx) * ux + (hy + s * p.pivot_m - ty) * uy
+        reach = math.hypot(p.front_m - p.pivot_m, p.half_width_m) + self.edge_margin_m
+        behind = -((node.x - hx) * c + (node.y - hy) * s)
+        # a point on the landing is backed to; one further (through the stairwell's door) is
+        # turned to once the edge is clear
+        to_point = behind if math.hypot(node.x - hx, node.y - hy) <= self.off_top_max_m else 0.0
+        need = min(max((reach - past) / facing, to_point, 0.0), self.off_top_max_m)
+        if need < 0.05:
+            return
+        self._place(*here)
+        to = (hx - need * c, hy - need * s)
+        yield from self._line(
+            *to, hyaw, -p.back_mps, need / p.back_mps + 4.0, self._stood(self.near_s)
+        )
+        r.drive(0.0, 0.0)
+
     def _stairs_yaw(self, leg: Leg) -> float:
         """The heading to arrive with on the landing before a stairs leg."""
         c = self.graph.connectors[leg.connector]
@@ -1254,6 +1299,9 @@ class GoTo:
         yield from self._fix(c)
         r.set_level(self.level, *self._here())
         self._note(f"{self.graph.levels[self.level]['name'].capitalize()}. On wheels again")
+        if up:  # the next drive starts by its top edge (_off_the_top)
+            f = flights[-1]
+            self._climbed = (tuple(f["top"]), tuple(f["foot"]))
 
     def _ask_down(self, leg: Leg):
         """Nothing goes down a flight before the user has said yes. MANA asks again itself
