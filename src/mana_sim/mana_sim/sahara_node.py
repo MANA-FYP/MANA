@@ -147,6 +147,7 @@ class SaharaNode(Node):
     def on_reset(self, m: String) -> None:
         if self.host is not None:
             self.host.new_start()
+            self.edges = []  # the front 3D camera's edges were read where the chair was
             self.get_logger().info(f"host reset: {m.data}")
 
     def on_mode(self, m: String) -> None:

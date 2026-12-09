@@ -36,6 +36,9 @@ LEVEL_RAD = 0.1  # a slope under this is level ground (ModeMap, SaharaHost's tur
 # backed this far from a stairs-down edge, the chair's corners (0.83 m from its middle, the front
 # 0.74 m) clear the edge on a turn on the spot
 EDGE_AWAY_M = 0.3
+# after the game's new start, the core's question about stairs down is taken for the old place's
+# until it says something else, or for this long (s; Gazebo, 9 Dec: 0.5 s)
+STALE_S = 2.0
 # after the question about stairs down, on the wheels, a turn on the spot is let through only with
 # the edge at least this far from the chair's middle (the pivot; edge_clear_m): a wheel's corner
 # is 0.55 m from it and a skid-steered turn drifted 0.4 m (Gazebo, stairs.sdf, 5 Dec), with 0.25 m
@@ -452,17 +455,24 @@ class SaharaHost(Host):
         self.climbing = False  # backing on to, or up, a step the core asked for tracks for
         self.there: str | None = DRIVE  # the mode the arms last arrived in, None on the way
         self.told = DRIVE  # the mode SAHARA was last told
+        self.fresh, self.fresh_at = False, None  # since a new start (new_start), and its time
 
     def new_start(self) -> None:
         """The chair was put somewhere else (the game's new start, reset_flight): what it kept
         about an edge or a step where it was is not about where it is now. Kept, the stairs-down
         edge's turn hold stayed on after a start at the edge and the chair turned on the spot
         nowhere until it had backed 0.3 m (Gazebo, 9 Dec: auto305 after the edge run, 95 s in the
-        lobby). A start at an edge holds the turn again as soon as the core asks about it. The
-        arms and the mode are the chair's own and stay as they are."""
+        lobby). The arms and the mode are the chair's own and stay as they are.
+
+        The core's question about stairs down can outlive the start by a few requests (Gazebo,
+        9 Dec, edge_turn: still asked 0.5 s after the start on floor 3), and taken for a new one
+        it held the turn there again. So until the core says something else, or for STALE_S, its
+        question is not taken for an edge here; a start at an edge holds the turn once the core
+        asks there (after STALE_S at the latest)."""
         self.down = self.edge = self.descended = self.climbing = False
         self.backed = self.level_m = 0.0
         self.said = ""
+        self.fresh, self.fresh_at = True, None
 
     def drive(
         self,
@@ -490,11 +500,18 @@ class SaharaHost(Host):
         if self.there != chair and arms_there(chair, share):
             self.there = chair
         mode, stop, limit, behind, reason = request or (on, True, 0.0, False, "")
+        if self.fresh:  # since a new start (new_start): the core's question may be the old one's
+            self.fresh_at = now if self.fresh_at is None else self.fresh_at
+            later = request is not None and reason not in DOWN_REASONS
+            self.fresh = not (later or now - self.fresh_at >= STALE_S)
+        old = self.fresh and reason in DOWN_REASONS
         if reason in DOWN_ASKS and self.said not in DOWN_ASKS:
             self.descended = False  # asked again: a new edge, after a landing
         if request is not None:
             self.said = reason
-        if reason in DOWN_REASONS:
+        if old:
+            pass  # not an edge here: the question from before the start
+        elif reason in DOWN_REASONS:
             self.down, self.climbing = True, False
         elif reason in UP_REASONS:
             self.climbing = True
