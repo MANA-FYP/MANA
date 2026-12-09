@@ -154,6 +154,134 @@ def test_a_stair_mode_rear_distance_reaches_the_core_as_the_gap_from_its_end():
     assert sv.stair_rear_gap(0.05, (-0.42, 1.23), 0.80, -0.206, 1.34) == 0.0  # touching
 
 
+# SAHARA's all-round cameras (sahara_mana.yaml: x, y, z, yaw, pitch; 160 x 120, 1.75 rad), with
+# the chair's ground 0.15 m below the base origin
+CAMS = [
+    (0.0, 0.35, 0.85, 1.5708, 0.75),
+    (0.0, -0.35, 0.85, -1.5708, 0.75),
+    (0.40, 0.34, 0.85, 0.7854, 0.75),
+    (0.40, -0.34, 0.85, -0.7854, 0.75),
+    (-0.42, 0.33, 1.0, 2.3562, 0.75),
+    (-0.42, -0.33, 1.0, -2.3562, 0.75),
+    (0.765, 0.0, 0.30, 0.0, 0.9),
+    (-0.40, 0.0, 0.95, 3.1416, 0.9),
+]
+H0 = 0.15
+
+
+def hit(o, d, hole=None, stairs=None):
+    """How far along each ray (o + s d) the ground is hit. Level floor at z 0 except a hole
+    (x0, x1, y0, y1, depth: open box, walls straight down) or a flight down from x0
+    (rise, run)."""
+    s = np.where(d[:, 2] < 0.0, -o[2] / np.minimum(d[:, 2], -1e-9), np.inf)
+    f = o + s[:, None] * d
+    if hole is not None:
+        x0, x1, y0, y1, depth = hole
+        inside = (f[:, 0] > x0) & (f[:, 0] < x1) & (f[:, 1] > y0) & (f[:, 1] < y1)
+        with np.errstate(divide="ignore"):
+            out = np.minimum.reduce([
+                (-depth - o[2]) / d[:, 2],
+                np.where(d[:, 0] > 0, (x1 - o[0]) / d[:, 0], (x0 - o[0]) / d[:, 0]),
+                np.where(d[:, 1] > 0, (y1 - o[1]) / d[:, 1], (y0 - o[1]) / d[:, 1]),
+            ])  # fmt: skip
+        s = np.where(inside, out, s)
+    if stairs is not None:
+        x0, rise, run = stairs
+        past = f[:, 0] > x0
+        down = np.full(len(d), np.inf)
+        for k in range(10, 0, -1):  # the tread k steps down: the nearest one the ray reaches
+            sk = (-k * rise - o[2]) / np.minimum(d[:, 2], -1e-9)
+            xk = o[0] + sk * d[:, 0]
+            down = np.where((xk >= x0 + (k - 1) * run) & (xk <= x0 + k * run), sk, down)
+        s = np.where(past, down, s)
+    return s
+
+
+def view(**scene):
+    """Every all-round camera's points of the scene in the ground frame, as the gate reads them
+    (surround.points, every 2nd pixel), and each point's camera."""
+    pts, origins = [], []
+    for pose in CAMS:
+        m = sr.Mount(*pose)
+        f = 80.0 / math.tan(1.75 / 2.0)
+        v, u = np.mgrid[0:120, 0:160]
+        cam = np.stack([np.ones(u.size), -(u.ravel() - 79.5) / f, -(v.ravel() - 59.5) / f], 1)
+        o = np.array([m.x, m.y, m.z + H0])
+        depth = hit(o, cam @ sr._rotation(m).T, **scene).reshape(120, 160)
+        p = sr.points(np.where(np.isfinite(depth), depth, 0.0), f, f, 79.5, 59.5, m)
+        pts.append(p + [0.0, 0.0, H0])
+        origins.append(np.tile(o, (len(p), 1)))
+    return np.concatenate(pts), np.concatenate(origins)
+
+
+FPC = sv.contact(0.0, False)
+
+
+def approach(hole_from, width, depth=3.0, across=2.0, start=1.0, end=0.42, step=0.02):
+    """The chair driving straight at a hole across the way (hole_from: where it begins along the
+    way, from the start), the gate's kept floor carried along by odometry: at each stop on the
+    way, (where the hole begins ahead of the chair's middle, drops without the rule, with it)."""
+    out, floor, then = [], np.zeros((0, 2)), None
+    for x in np.arange(0.0, start - end + 1e-9, step):
+        pose, ahead = (float(x), 0.0, 0.0), hole_from - x
+        pts, origins = view(hole=(ahead, ahead + width, -across, across, depth))
+        floor, then = sv.kept_floor(floor, then, pose, pts), pose
+        out.append((round(ahead, 2), len(sv.drops(pts, FPC)), len(edges(pts, origins, floor))))
+    return out
+
+
+def edges(pts, origins, floor=None) -> np.ndarray:
+    return sv.drops(pts[~sv.slit(pts, origins, floor)], FPC)
+
+
+def test_a_lifts_running_clearance_is_no_drop():
+    """g7, 9 Dec: the lift's 2 cm running clearance across the door, seen down the shaft, was a
+    drop to the all-round view, and the gate held the chair in the lift's door (the clearance
+    0.5 to 0.7 m ahead of its middle). Driving up to it, it is a drop without the rule and never
+    one with it, 1.0 to 0.42 m ahead; 3 cm too."""
+    for width in (0.02, 0.03):
+        seen = approach(1.0, width)
+        assert sum(1 for _, before, _ in seen if before) >= 10, seen
+        assert all(after == 0 for _, _, after in seen), (width, seen)
+
+
+def test_just_before_the_slit_the_floor_seen_on_the_way_is_kept():
+    """0.72 to 0.74 m ahead of the middle no camera sees the floor before the slit (the front
+    low camera is over it): without the floor kept from the way there it is a drop again."""
+    pts, origins = view(hole=(0.73, 0.75, -2.0, 2.0, 3.0))
+    assert len(edges(pts, origins))
+    assert approach(1.0, 0.02, end=0.73)[-1][2] == 0
+
+
+def test_a_10cm_gap_a_kerb_a_stair_edge_and_a_slot_along_the_way_still_drop():
+    for width in (0.06, 0.1):  # driving up to it, the floor kept
+        seen = approach(1.0, width)
+        assert all(after for _, before, after in seen if before), (width, seen)
+    scenes = {
+        "a kerb": {"hole": (0.6, 9.0, -9.0, 9.0, 0.2)},
+        "a stair edge": {"stairs": (0.9, 0.175, 0.28)},
+        "a 3 cm slot along the way": {"hole": (0.5, 1.6, -0.015, 0.015, 0.2)},
+    }
+    for name, scene in scenes.items():  # every point of them stays a drop
+        pts, origins = view(**scene)
+        floor = sv.kept_floor(np.zeros((0, 2)), None, None, pts)
+        assert len(edges(pts, origins, floor)) == len(sv.drops(pts, FPC)) > 0, name
+
+
+def test_level_floor_alone_has_no_slit():
+    pts, origins = view()
+    assert not sv.slit(pts, origins).any()
+    assert not sv.slit(np.zeros((0, 3)), np.zeros((0, 3))).any()
+
+
+def test_the_kept_floor_moves_with_the_chair():
+    floor = np.array([[1.0, 0.0, 0.0], [0.5, 0.5, 0.0], [0.5, 0.5, -0.3]])
+    kept = sv.kept_floor(np.zeros((0, 2)), None, None, floor)
+    assert len(kept) == 2  # level floor only, one point per cell
+    moved = sv.kept_floor(kept, (0.0, 0.0, 0.0), (0.5, 0.0, math.pi / 2), np.zeros((0, 3)))
+    assert np.allclose(np.sort(moved, axis=0), [[-0.005, -0.495], [0.505, 0.005]], atol=0.011)
+
+
 def floor_ahead(rise_per_m, x0=sv.WHEELS_M, x1=2.0, n=12):
     """Level floor seen by a chassis pitched nose down at a slope's foot: rising from x0."""
     return np.array(
@@ -278,3 +406,11 @@ def test_a_curb_read_ahead_does_not_keep_the_rising_floor_before_it_in_the_path(
     assert step_x == 1.4
     assert len(sv.solid(pts, FP, ST, STEPS, step_x)) == 0
     assert len(sv.solid(flight(), FP, ST, STEPS, sv.step_ahead(2, 1.05, 0.175, 0.50))) == 0
+
+
+def test_a_point_that_is_not_a_number_is_no_slit_and_raises_nothing():
+    pts, origins = view()
+    for bad in ((np.nan, 0.0, -0.3), (0.5, np.nan, -0.3), (np.inf, 0.0, -0.3), (0.5, 0.0, np.nan)):
+        p = np.vstack([pts, bad])
+        o = np.vstack([origins, origins[:1]])
+        assert not sv.slit(p, o)[-1], bad

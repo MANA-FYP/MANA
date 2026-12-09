@@ -138,6 +138,7 @@ class SaharaGate(RobotGate):
         self.turn_walker = -math.inf  # when a turn asked last swung the chair into a walker's way
         self.seen3d: dict[str, tuple[float, float, str]] = {}  # 3D reports: (time, m, label)
         self.drops = (-math.inf, np.zeros((0, 2)), False)  # the same for edges (sahara_view.drops)
+        self.floor = (None, np.zeros((0, 2)))  # (odometry pose, level floor seen: kept_floor)
         self.move_held = (0.0, 0.0)  # (forward, turn) ways held last: sahara_view.gate_hold
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
@@ -179,6 +180,7 @@ class SaharaGate(RobotGate):
         it stood with "Drop behind, stopping")."""
         self.flight = fl.Flight(self.flight.st)
         self.step = None
+        self.floor = (None, np.zeros((0, 2)))
         self.move_held = (0.0, 0.0)
         self.get_logger().info(f"flight reset: {msg.data}")
 
@@ -402,10 +404,17 @@ class SaharaGate(RobotGate):
         now = self.now()
         # every fresh cloud, with readings or not (RobotGate.view() wants each camera's: not yet
         # measured in the stair posture, where the front ones lean back 0.8 rad)
-        fresh = [c[1] for c in self.clouds.values() if 0.0 <= now - c[0] <= self.max_age_s]
+        fresh = [(n, c[1]) for n, c in self.clouds.items() if 0.0 <= now - c[0] <= self.max_age_s]
         if not fresh:
             return
-        pts = sv.posture(np.concatenate(fresh), *self.lean())
+        # each point's camera (the lidar's points are its own), for the holes the wheels cross
+        mount = lambda n: self.cams.get(n, {}).get("mount", self.lidar_mount)  # noqa: E731
+        origins = [np.tile([mount(n).x, mount(n).y, mount(n).z], (len(c), 1)) for n, c in fresh]
+        pts = sv.posture(np.concatenate([c for _, c in fresh]), *self.lean())
+        pose = self.pose_at(now)
+        self.floor = (pose, sv.kept_floor(self.floor[1], self.floor[0], pose, pts))
+        cams = sv.posture(np.concatenate(origins), *self.lean())
+        pts = pts[~sv.slit(pts, cams, self.floor[1])]  # a lift's running clearance: no drop
         # the floor falling away within EDGE_SIDE_M (the chair's own frame): which side it is on
         low = pts[(pts[:, 2] < -EDGE_LOW_M) & (np.abs(pts[:, 0]) < EDGE_SIDE_M)]
         low = low[np.abs(low[:, 1]) < EDGE_SIDE_M]
