@@ -698,7 +698,14 @@ class GoTo:
                 gone = not (yield from self._until(lambda: not self._stopped_ahead(), self.wait_s))
             if gone:
                 raise Blocked(self._piece(leg, step), self._blocked_words(leg))
-            r.clear_near(2.0)  # Nav2 failed: nothing it marked under the chair holds it again
+            if tries == self.nav_retries:
+                # the last try: all that the planner's sensors marked is forgotten first (people
+                # who walked through the lobby left marks across the way to the corridor: Nav2
+                # had "no valid path" and the lift was given up; Gazebo, 9 Dec). MANA's things
+                # come back as soon as its 3D camera sees them again
+                r.clear_costmaps()
+            else:
+                r.clear_near(2.0)  # Nav2 failed: nothing marked under the chair holds it again
             yield from self._until(lambda: False, 2.0)  # the costmaps catch up
 
     def _stopped_ahead(self) -> bool:

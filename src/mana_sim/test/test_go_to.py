@@ -1559,6 +1559,7 @@ def test_after_nav2_finds_no_way_what_it_marked_under_the_chair_is_cleared_first
     go, sim = trip("room 305", level=2, pose=FLOOR3)
     cleared, fails = [], {"n": 0}
     sim.clear_near = lambda size: cleared.append((round(sim.t, 1), size))
+    sim.clear_costmaps = lambda: cleared.append((round(sim.t, 1), math.inf))  # the last try's
     real = sim.nav_state
 
     def nav_state():
@@ -1580,3 +1581,21 @@ def test_a_box_ahead_whose_stop_reads_behind_is_still_gone_round():
     sim.box_reason = "Obstacle behind, stopping"
     assert run(go, sim) == "arrived" and at(sim, "room_305") and safe(sim)
     assert any("Finding a way round" in t for t in sim.said) and go.reroutes == 0
+
+
+def test_before_a_way_is_given_up_the_costmaps_are_cleared_once():
+    """Nav2 finds no way again and again (walkers' marks across the lobby): the last try comes
+    after all the costmaps are cleared, then the way is given up as before."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    whole = []
+    sim.clear_costmaps = lambda: whole.append(round(sim.t, 1))
+    real = sim.nav_state
+
+    def nav_state():
+        if sim.nav == "active" and sim.t < 30.0:
+            sim.nav = "failed"
+        return real()
+
+    sim.nav_state = nav_state
+    assert run(go, sim) == "arrived"
+    assert whole and whole[0] < 30.0
