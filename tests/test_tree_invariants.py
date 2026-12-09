@@ -100,3 +100,20 @@ def test_the_checker_sees_a_chair_that_drives_on_without_its_3d_camera(monkeypat
     assert not [i for i, *_ in vt.check(spec, chair, vt.run(spec, chair)) if i == vt.INV_BLIND]
     monkeypatch.setattr(DecisionCore, "_blind", lambda self: False)
     assert vt.INV_BLIND in [i for i, *_ in vt.check(spec, chair, vt.run(spec, chair))]
+
+
+def test_the_blind_invariant_leaves_out_the_way_down_after_a_yes():
+    """Review of #414: stairs down that the camera and a lidar ground report confirm, and a yes:
+    "going down" sits above "blind", so the chair goes down on tracks without the 3D camera. No
+    node sends lidar ground reports today, so on the chair this needs the 3D camera (D20)."""
+    spec = vt.Spec(
+        grounds=(
+            (Source.CAMERA, Ground.STAIRS_DOWN, 1.0, 0.17, vt.GOOD),
+            (Source.LIDAR, Ground.STAIRS_DOWN, 1.0, 0.17, vt.GOOD),
+        ),
+        yes=True,
+    )
+    chair = vt.make_mount("chair")
+    core, ticks = vt.run(spec, chair)
+    assert ticks[1][1] == ["going down"]
+    assert vt.INV_BLIND not in [i for i, *_ in vt.check(spec, chair, (core, ticks))]

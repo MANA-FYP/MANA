@@ -130,9 +130,6 @@ NO_GROUND = "Ground sensors not available, slowing down"
 NO_DEPTH = "Cannot see the ground ahead, slowing down"
 # and once the ground it last saw is used up (D20): forward would be onto ground no sensor has seen
 BLIND_STOP = "Cannot see the ground ahead, stopping"
-# turned this much since that report (odometry), the ground it measured is no longer taken for the
-# ground ahead: half of the 3D camera's half-view (1.2 rad wide on the simulated chairs)
-BLIND_TURN_RAD = 0.3
 WAITING = "Waiting for the ground sensors"  # then which are up, as _waiting_reason says
 SENSOR_NAMES = {
     Source.CAMERA: "the camera",
@@ -537,6 +534,10 @@ class Mount:
     # in manual mode too, rather than drive on the camera's level ground alone (readiness review,
     # 25 November). False: no such wait, as in the scripted world and on the phone.
     depth_required: bool = False
+    # the half-angle of the strip down the middle of the 3D camera's image whose ground it measures
+    # (depth.ground_points: the middle 0.3 of the width of a 1.2 rad lens, atan(0.3 tan 0.6)):
+    # with the camera gone, the device goes on only inside it (D20; review of #414)
+    depth_strip_rad: float = 0.2
     # a drop, or stairs down that one sensor sees, with no distance stops as if at the edge: a
     # person walking with the phone has nothing else to tell how near it is (the stairs box needs
     # the phone's tilt), and may already be there. False: it only slows, as on the chair, whose
@@ -718,9 +719,9 @@ class DecisionCore:
         self._latch: dict[str, set] = {}  # held stop: the sensors that saw its hazard
         self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
         # where the ground the 3D camera last measured ends, from the device's own point (_blind,
-        # D20): in travelled_m (NaN: none measured); by odometry (None: none then), with the
-        # heading and the odometry's gaps (CloseApproach) at that report
-        self._seen_to: tuple[float, float | None, float, int] = (math.nan, None, 0.0, 0)
+        # D20): in travelled_m (NaN: none measured); by odometry, the pose then and how far ahead
+        # of the camera (None: no odometry then); and the odometry's gaps then (CloseApproach)
+        self._seen_to: tuple = (math.nan, None, 0)
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self._obstacle_seen_at = -math.inf  # _update_obstacle_latch
@@ -788,9 +789,9 @@ class DecisionCore:
         ):  # how far it measured ground, at the place the device was when it did (_blind)
             reach = self.mount.sensor_m(report.source) + _reach(report)
             at = self.travelled_m + self._own_mps() * (report.stamp - self.now)
-            odo = self.close.odometer(report.stamp)
-            odo = None if odo is None else odo + reach
-            self._seen_to = (at + reach, odo, self.close.heading, self.close.gaps)
+            pose = self.close.pose(report.stamp)
+            seen = None if pose is None else (*pose, _reach(report))
+            self._seen_to = (at + reach, seen, self.close.gaps)
         r = self._from_front(report)
         if (
             r.source == Source.DEPTH_CAMERA
@@ -1754,23 +1755,30 @@ class DecisionCore:
         d = self.decision
         held = d.stop and (d.reason == BLIND_STOP or d.reason.startswith(WAITING))
         stop_m = self.drop_stop_m() + (self.limits.release_m if held else 0.0)
-        return not self._seen_left_m() > stop_m  # NaN: nothing measured
+        return not self._on_seen_ground(stop_m)
 
-    def _seen_left_m(self) -> float:
-        """How far the front is short of where the ground the 3D camera last measured ends (D20):
-        by odometry when it ran on unbroken since that report, and NaN once the device has turned
-        more than BLIND_TURN_RAD since (that ground is no longer ahead); else from the speeds the
-        core allowed (an upper bound on the way gone, also while the device stood still)."""
-        place, odo_place, heading, gaps = self._seen_to
+    def _on_seen_ground(self, stop_m: float) -> bool:
+        """Whether the point stop_m ahead of the front is on the ground the 3D camera last
+        measured (D20). By odometry, when it ran on unbroken since that report: the point, where
+        the device now heads, before the end of that ground and inside the strip it was measured
+        in (Mount.depth_strip_rad either side of the camera's heading then), so a turn and a drive
+        on leave it as soon as the point does (review of #414). Else from the speeds the core
+        allowed, straight on (an upper bound on the way gone, also while the device stood still).
+        False when nothing was measured or the way gone cannot be told."""
+        place, seen, gaps = self._seen_to
         front = self.mount.front_m(self.mode, self._switching())
-        odo = self.close.odometer(self.now)
-        if odo_place is not None and odo is not None and self.close.gaps == gaps:
-            if abs(self.close.heading - heading) > BLIND_TURN_RAD:
-                return math.nan
-            return odo_place - odo - front
+        pose = self.close.pose(self.now)
+        if seen is not None and pose is not None and self.close.gaps == gaps:
+            (x0, y0, h0, reach), (x, y, h), sign = seen, pose, self.close.sign
+            ahead = sign * (front + stop_m)  # the way looked at, in odometry's forward
+            px, py = x - x0 + ahead * math.cos(h), y - y0 + ahead * math.sin(h)
+            along = sign * (px * math.cos(h0) + py * math.sin(h0))
+            along -= self.mount.sensor_m(Source.DEPTH_CAMERA)  # from the camera's place then
+            side = -px * math.sin(h0) + py * math.cos(h0)
+            return along < reach and abs(side) <= along * math.tan(self.mount.depth_strip_rad)
         if self.mount.top_mps <= 0:
-            return math.nan
-        return place - self.travelled_m - front
+            return False
+        return place - self.travelled_m - front > stop_m  # NaN never is
 
     def _blind_reason(self) -> str:
         return self._waiting_reason("stopping") if self._waiting_for_ground() else BLIND_STOP
@@ -2315,6 +2323,10 @@ class CloseApproach:
         self.odo: tuple[float, float, float] | None = None  # stamp, odometer, speed
         self.heading = 0.0  # from odometry's turn rate
         self.gaps = 0  # breaks in the odometer: a gap or the clock gone back (DecisionCore._blind)
+        self.xy = (
+            0.0,
+            0.0,
+        )  # where the device is, from odometry, in its frame (DecisionCore._blind)
         self.seen: dict[Source, list[_Seen]] = {}  # each 3D sensor's last APPROACH_WINDOW_S
         self.start: dict[Source, float] = {}  # where each sensor's track began, from the front
         self.detector_at = -math.inf
@@ -2349,9 +2361,25 @@ class CloseApproach:
             self.odo = (stamp, old[1], speed_mps)  # a gap: how far it went is not known, none
             self.gaps += 1
         else:
-            self.odo = (stamp, old[1] + old[2] * (stamp - old[0]), speed_mps)
-            self.heading += self._turn * (stamp - old[0])
+            dt = stamp - old[0]
+            self.odo = (stamp, old[1] + old[2] * dt, speed_mps)
+            mid = self.heading + self._turn * dt / 2.0
+            self.xy = (
+                self.xy[0] + old[2] * dt * math.cos(mid),
+                self.xy[1] + old[2] * dt * math.sin(mid),
+            )
+            self.heading += self._turn * dt
         self._turn = turn_rad_s
+
+    def pose(self, stamp: float) -> tuple[float, float, float] | None:
+        """Where the device is and its heading at stamp, from odometry (x, y, heading in its
+        frame); None without fresh odometry."""
+        if self.odometer(stamp) is None:
+            return None
+        dt, v = stamp - self.odo[0], self.odo[2]
+        h = self.heading + self._turn * dt
+        mid = self.heading + self._turn * dt / 2.0
+        return self.xy[0] + v * dt * math.cos(mid), self.xy[1] + v * dt * math.sin(mid), h
 
     def odometer(self, stamp: float) -> float | None:
         """How far the device has gone along the way looked at, at stamp; None without fresh

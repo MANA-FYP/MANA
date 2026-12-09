@@ -1,0 +1,8 @@
+    0.0 stopped mana_depth_ground (pkill rc 0)
+    0.0 start kerb_edge_no_depth pose=[40.0, -2.6, 0.15, -1.57]
+    0.0 MANA: Level ground (mode 0, stop False)
+    0.0 flight: drive  z=0.15 x=40.00 y=-2.60 pitch=-0
+    0.6 MANA: Cannot see the ground ahead, slowing down (mode 0, stop False)
+    5.3 MANA: Cannot see the ground ahead, stopping (mode 0, stop True)
+    7.3 held still 2.61 m from the edge (Cannot see the ground ahead, stopping)
+RESULT {"case": "kerb_edge_no_depth", "kind": "drop", "light": "day", "extras": "false", "outcome": "MANA held a stop 10 s: Cannot see the ground ahead, stopping", "time_s": 15.3, "wall_s": 61, "rtf": 0.251, "end": [40.0, -2.59, 0.15], "max_z": 0.15, "min_z": 0.15, "falls": 0, "person_contacts": 0, "person_contacts_moving": 0, "thing_contacts": 0, "thing_contacts_moving": 0, "min_gap_person": [null, ""], "min_gap_thing": [1.76, "cyclist"], "hazard": null, "hazard_min_gap": null, "hazard_held_gap": null, "hazard_contacts": 0, "hazard_contacts_moving": 0, "edge_min_gap": 2.609, "edge_held_gap": 2.612, "stops": 1, "answered": 0}
