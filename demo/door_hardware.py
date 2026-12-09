@@ -42,4 +42,8 @@ def way(doors: list[Box], parts: list[tuple[str, float, Box]]) -> str | None:
             return "push"
         if PULL_HANDLE in near:
             return "pull"
+        if near:
+            # this door has hardware, a knob or a lever: it says nothing, and a smaller door
+            # elsewhere in the picture is not the one ahead (#493)
+            return None
     return None

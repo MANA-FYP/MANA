@@ -48,6 +48,17 @@ def test_part_on_the_edge_counts_and_the_largest_door_is_tried_first():
     assert dh.way([small, DOOR], parts) == "push"
 
 
+def test_a_knob_or_lever_on_the_largest_door_is_not_outvoted_by_a_smaller_door():
+    """The largest door that has any hardware gives the answer. With only a lever on it, the
+    loop went on to a smaller door off to the side and said its pull handle (#493)."""
+    small = (400.0, 100.0, 440.0, 160.0)
+    parts = [("knob_or_lever", 0.9, ON_DOOR), ("pull_handle", 0.7, (410.0, 120.0, 430.0, 140.0))]
+    assert dh.way([DOOR, small], parts) is None
+    # a weak lever is no hardware: the smaller door still speaks
+    weak = [("knob_or_lever", 0.2, ON_DOOR), parts[1]]
+    assert dh.way([DOOR, small], weak) == "pull"
+
+
 def test_wording_is_hedged_and_a_read_sign_always_wins():
     mw = Middleware()
     mw.on_door_hardware("push", 1.0)
