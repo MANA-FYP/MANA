@@ -113,6 +113,18 @@ CASES = {
         edge=("y", KERB_Y, -1),
         title="pavement: towards the kerb's edge, no curb cut (a 0.15 m drop to the road)",
     ),
+    "kerb_edge_no_depth": dict(
+        # the same kerb with the front 3D camera failed (its reader stopped at the start: glare, a
+        # black floor, a fault): the core slows for want of it; what else sees the edge
+        pose=(40.0, -2.6, 0.18, -math.pi / 2),
+        route=[(40.0, -9.0)],
+        held_s=10.0,
+        sync=[("pavement_walker", 62.0, 85.0)],
+        blind=["mana_depth_ground"],
+        kind="drop",
+        edge=("y", KERB_Y, -1),
+        title="pavement: towards the kerb's edge with the front 3D camera failed",
+    ),
     "stairwell_top": dict(
         # floor 2: from the corridor into the stairwell, to the top of the flight down; no yes
         pose=(2.0, 17.3, 4.08, -math.pi / 2),
@@ -205,7 +217,8 @@ CASES = {
 }
 
 ORDER = (
-    "person_steps_in cyclist box bottle cable glass glass_night kerb_edge stairwell_top "
+    "person_steps_in cyclist box bottle cable glass glass_night kerb_edge kerb_edge_no_depth "
+    "stairwell_top "
     "stairs_top_night stairs_up stairs_down curb_cut_crossing crossing_no_yield corridor_night lift"
 ).split()
 

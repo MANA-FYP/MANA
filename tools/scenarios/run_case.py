@@ -195,6 +195,11 @@ class Run(Node):
         self.floor_z = self.sc["pose"][2] - 0.03
         self.gaps = {}  # this tick's gap to each vehicle and each of the case's things
         self.start_gz()
+        for name in self.sc.get("blind", []):  # a sensor's reader failed: stopped in this container
+            import subprocess
+
+            rc = subprocess.run(["pkill", "-f", f"__node:={name}( |$)"], check=False).returncode
+            self.event(0.0, f"stopped {name} (pkill rc {rc})")
         self.create_timer(0.1, self.tick)
 
     # ---- Gazebo: the case's things, the walker, the traffic's poses, the lift
