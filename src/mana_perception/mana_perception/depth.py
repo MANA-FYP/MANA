@@ -174,6 +174,21 @@ def ground_points(depth: np.ndarray, cam: Camera, strip: float = 0.3, row_share:
     return ahead, cam.height_m - below
 
 
+def beyond_range(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> int:
+    """Pixels of the middle strip with no return (+inf, REP 118's "too far") on rays that point
+    below the horizon: the ground there is further than the camera reaches. A drop deeper than the
+    far clip in front of the chair gives only these, and was read UNKNOWN (no reading) while a
+    shallower one read DROP. Sky and anything above the horizon are not counted."""
+    depth = np.asarray(depth, dtype=np.float64)
+    rows, cols = depth.shape
+    half = max(1, int(round(cols * settings.strip / 2.0)))
+    mid = cols // 2
+    z = depth[:, max(0, mid - half) : mid + half]
+    yn = (np.arange(rows, dtype=np.float64) - cam.cy) / cam.fy
+    down = yn * math.cos(cam.pitch_rad) + math.sin(cam.pitch_rad) > 0
+    return int(np.count_nonzero(np.isposinf(z) & down[:, None]))
+
+
 def visible_until(cam: Camera, rows: int, max_range_m: float) -> float:
     """How far ahead the top row of the image still meets flat ground."""
     top = math.atan((0 - cam.cy) / cam.fy)  # negative: above the optical axis
@@ -211,7 +226,7 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
         heights,
         visible_until(cam, rows, settings.max_range_m),
         nearest_ground(cam, rows),
-        int(np.count_nonzero(ahead >= settings.max_range_m)),
+        int(np.count_nonzero(ahead >= settings.max_range_m)) + beyond_range(depth, cam, settings),
         math.tan(max(cam.pitch_rad + math.atan(-cam.cy / cam.fy), 1e-6)),
         cam.height_m,
     )
