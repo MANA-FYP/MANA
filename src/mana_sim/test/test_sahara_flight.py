@@ -413,6 +413,31 @@ def test_a_paused_turn_round_goes_on_the_same_way_and_does_not_back_away():
     assert f.flips == 0 and f.backoffs == 0
 
 
+def test_a_turn_round_held_by_the_gate_and_paused_goes_on_the_same_way():
+    """#509, the hold clock: the gate held the turn, the driver let go for longer than held_s
+    with the hold still on; on going on the turn flipped side at once."""
+    f = fl.Flight()
+    up = (fl.TRACKS, False, UP)
+    t, yaw = 0.0, 0.0
+
+    def step(driver, held):
+        return f.step(fl.Sensed(t, driver, up, "DRIVE", 0.0, yaw, (0.0, 0.0), 0.0, held=held))
+
+    p = step((0.3, 0.0), False)
+    first = math.copysign(1.0, p.turn)
+    for _ in range(5):  # turning, then held by the gate
+        yaw += p.turn * 0.1
+        t += 0.1
+        p = step((0.3, 0.0), True)
+    for _ in range(int(ST.held_s / 0.1) + 5):  # let go, still held, longer than held_s
+        t += 0.1
+        step((0.0, 0.0), True)
+    t += 0.1
+    p = step((0.3, 0.0), True)
+    assert p.phase == fl.TURN and math.copysign(1.0, p.turn) == first
+    assert f.flips == 0
+
+
 def test_one_backward_tick_long_after_another_does_not_end_the_turn():
     """#509: a single backward tick started the backing away clock, and going on never cleared
     it, so one more backward tick much later ended the turn at once, whatever flip_s said."""
