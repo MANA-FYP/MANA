@@ -284,12 +284,22 @@ def where_on(route: list[dict], level: int, x: float, y: float) -> tuple[int, li
     return -1, [], math.inf
 
 
-def connector_words(leg: dict) -> str:
+def connector_words(leg: dict, first_down: bool = True) -> str:
+    """first_down: the trip's first flight down (go_to asks the user once a trip, before it)."""
     if leg["kind"] == "lift":
         return f"take the lift to {leg['to']}"
     if leg["to_level"] > leg["level"]:
         return f"stairs up to {leg['to']}: MANA will climb backwards"
-    return f"stairs down to {leg['to']}: MANA will ask you first"
+    return f"stairs down to {leg['to']}" + (": MANA will ask you first" if first_down else "")
+
+
+def _words(route: list[dict], i: int) -> str:
+    down = [
+        j
+        for j, leg in enumerate(route)
+        if leg["kind"] == "stairs" and leg["to_level"] < leg["level"]
+    ]
+    return connector_words(route[i], not down or i <= down[0])
 
 
 def _metres(d: float) -> str:
@@ -304,7 +314,7 @@ def next_hint(route: list[dict], i: int, rest: list, heading: float | None = Non
         return "", ""
     leg = route[i]
     if leg["kind"] != "drive":
-        w = connector_words(leg)
+        w = _words(route, i)
         icon = "lift" if leg["kind"] == "lift" else (
             "stairs_up" if leg["to_level"] > leg["level"] else "stairs_down")  # fmt: skip
         return w[0].upper() + w[1:], icon
@@ -346,7 +356,7 @@ def nav_status(route: list[dict], level: int, x: float, y: float, heading: float
     dist += sum(leg.get("dist_m", 0.0) for leg in later)
     eta = dist / DRIVE_MPS + sum(leg.get("cost_s", 0.0) for leg in route[i:])
     leg = route[i]
-    words = f"drive to {leg['to']}" if leg["kind"] == "drive" else connector_words(leg)
+    words = f"drive to {leg['to']}" if leg["kind"] == "drive" else _words(route, i)
     text, icon = next_hint(route, i, rest, heading)
     return {"leg_i": i, "leg": words, "dist_m": round(dist, 1), "eta_s": round(eta), "next": text,
             "turn": icon, "off_m": round(off, 2) if math.isfinite(off) else None}  # fmt: skip

@@ -91,6 +91,9 @@ def test_the_stairs_up_say_mana_climbs_backwards_and_down_asks_first():
     assert gm.connector_words(up[1]) == "stairs up to floor 2: MANA will climb backwards"
     down = gm.plan_route(GRAPH, straight, 1, 6.0, 16.5, "room_101", use=("stairs",))
     assert "MANA will ask you first" in gm.connector_words(down[1])
+    two = gm.plan_route(GRAPH, straight, 2, 6.0, 16.5, "room_101", use=("stairs",), levels=LEVELS)
+    assert "ask you first" in gm.nav_status(two, 2, 2.0, 13.9)["next"]
+    assert gm.nav_status(two, 1, 2.0, 13.9)["next"] == "Stairs down to floor 1"  # asked once
     # between the flights (on floor 2, which this route only climbs past): the next flight
     s = gm.nav_status(up, 1, 2.0, 13.9)
     assert s["leg_i"] == 2 and s["turn"] == "stairs_up"

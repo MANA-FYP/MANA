@@ -430,7 +430,7 @@ class Game(Node):
         gate = self.fresh_gate()
         return {
             "keys": self.key_text,
-            "goto": bool(self.path),
+            "goto": bool(self.path) or self.navi.auto,  # g2 map: the autopilot too
             "asked": [round(v, 2) for v in self.drv],
             "gate": [round(v, 2) for v in gate] if gate else None,
             "sent": [round(v, 2) for v in self.sent],
@@ -459,7 +459,8 @@ class Game(Node):
         if self.mission and self.mission[2] is None:
             m = g.MISSIONS[self.mission[0]]
             why = req[2] if req and req[0] and self.mana_on else ""
-            if g.mission_done(m, lvl, x, y, why, self.keys[0] > 0 or bool(self.path)):
+            pushing = self.keys[0] > 0 or bool(self.path) or self.navi.auto  # g2 map: autopilot
+            if g.mission_done(m, lvl, x, y, why, pushing):
                 self.mission = (self.mission[0], self.mission[1], time.time())
                 self.note(f"Mission done: {m.title} in {time.time() - self.mission[1]:.0f} s")
 

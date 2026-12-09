@@ -355,9 +355,8 @@ const MapUI = (() => {
     if (!(k in M.levels)) return;
     big.k = +k; big.follow = !!keepFollow && big.k === chair().k;
     const L = M.levels[k], x0 = L.origin[0], y0 = L.origin[1], x1 = x0 + L.w * L.res, y1 = y0 + L.h * L.res;
-    const follow = big.follow;
-    if (big.x < x0 || big.x > x1 || big.y < y0 || big.y > y1) { fit(); big.follow = follow; }
-    if (big.follow) { const me = chair(); big.x = me.x; big.y = me.y; }
+    if (big.x < x0 || big.x > x1 || big.y < y0 || big.y > y1) fit();  // the whole floor
+    else if (big.follow) { const me = chair(); big.x = me.x; big.y = me.y; }
     big.dirty = true; floors();
   }
   let lastLevel = null;
@@ -382,6 +381,7 @@ const MapUI = (() => {
   }
   function frame(t) {
     if (!big.open) return;
+    if (!st) { requestAnimationFrame(frame); return; }
     if (big.follow) { const me = chair(); if (me.k === big.k && (Math.abs(me.x - big.x) > 1e-3 || Math.abs(me.y - big.y) > 1e-3)) { big.x = me.x; big.y = me.y; big.dirty = true; } }
     drawBig(t);
     requestAnimationFrame(frame);
@@ -465,10 +465,12 @@ const MapUI = (() => {
   }
 
   // ---- the destination card
-  function stepWords(leg) {
+  function stepWords(leg, i, R) {
     if (leg.kind === "drive") return `Drive ${fmtDist(leg.dist_m)} to ${leg.to}`;
     if (leg.kind === "lift") return `Lift to ${leg.to}`;
-    return leg.to_level > leg.level ? `Stairs up to ${leg.to} (MANA climbs backwards)` : `Stairs down to ${leg.to} (MANA asks you first)`;
+    if (leg.to_level > leg.level) return `Stairs up to ${leg.to} (MANA climbs backwards)`;
+    const first = !R.slice(0, i).some((l) => l.kind === "stairs" && l.to_level < l.level);  // asked once a trip
+    return `Stairs down to ${leg.to}${first ? " (MANA asks you first)" : ""}`;
   }
   let lastCard = "";
   function drawCard() {
@@ -484,7 +486,7 @@ const MapUI = (() => {
     const facts = state === "planning" ? "Finding the way..." : state === "failed" ? "MANA found no way there from here" :
       state === "arrived" ? "You are there" :
       `${fmtDist(n.dist_m)} <span>·</span> ${fmtEta(n.eta_s)}${via.length ? ` <span>· via the ${via.join(" and ")}</span>` : ""}`;
-    const steps = R.length && !["arrived", "failed"].includes(state) ? `<ol>${R.map((l, i) => `<li class="${i === n.leg_i ? "now" : ""}">${esc(stepWords(l))}</li>`).join("")}</ol>` : "";
+    const steps = R.length && !["arrived", "failed"].includes(state) ? `<ol>${R.map((l, i) => `<li class="${i === n.leg_i ? "now" : ""}">${esc(stepWords(l, i, R))}</li>`).join("")}</ol>` : "";
     // another floor: the lift (the quickest) or the stairs (SAHARA climbs them), the user's pick
     const other = at && chair().k !== at[0] && ["driving", "failed", "planning"].includes(state) && n.leg_i <= 0;
     const pick = n.via || (via.length === 1 ? via[0] : "");
