@@ -141,3 +141,22 @@ def test_a_clock_going_back_does_not_turn_the_time_into_a_multipath_bias():
     # a real jump after the reset still counts
     r = gt.update(6.0, 3.0, pos_m=(60.0, 0.0))
     assert r.trust < 0.5
+
+
+def test_a_stamp_a_little_out_of_order_keeps_a_multipath_bias():
+    """An 80 m jump is multipath; a fix stamped 0.05 s before the last must not clear it."""
+    gt = GpsTrust()
+    for t in range(10):
+        gt.update(float(t), 3.0, pos_m=(0.0, 0.0))
+    assert gt.update(10.0, 3.0, pos_m=(80.0, 0.0)).trust == 0.0
+    for t in (9.95, 11.0, 15.0):
+        r = gt.update(t, 3.0, pos_m=(80.0, 0.0))
+        assert r.trust == 0.0 and r.bound_m > 50.0, (t, r)
+
+
+def test_with_no_fix_after_the_clock_goes_back_the_bound_is_unknown():
+    gt = GpsTrust()
+    for t in range(100, 111):
+        gt.update(float(t), 3.0, pos_m=(0.0, 0.0))
+    for t in (0.0, 50.0, 300.0):
+        assert gt.update(t, None).bound_m == float("inf")
