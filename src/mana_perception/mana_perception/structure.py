@@ -291,6 +291,14 @@ def lanes(
     pts = tuple(p[order] for p in pts)
     ahead, left, height = pts[0], pts[1], pts[2]
 
+    def edge_before(level, at: float, cells: int) -> float | None:
+        """Where the level floor seen nearer than at ends, or None when too little of it is seen
+        to tell (fewer points than one row of the corridor's cells)."""
+        seen = level & (ahead < at)
+        return (
+            float(np.percentile(ahead[seen], 95)) if seen.sum() >= st.min_points * cells else None
+        )
+
     def lane(offset: float, s: Settings = st) -> float:
         width = s.device_width_m + 2.0 * s.margin_m
         cells = max(1, math.ceil(width / s.cell_m - 1e-9))
@@ -305,11 +313,28 @@ def lanes(
         lane = (np.abs(left - offset) <= width / 2.0) & (ahead >= near) & (ahead < reach)
         # the floor drops away in this corridor nearer than anything standing in it: a stairwell
         # or platform edge with a wall or post beyond it is the drop, not the wall (review of
-        # #359: the side was kept open towards the drop while something stood further on)
+        # #359: the side was kept open towards the drop while something stood further on). Where
+        # the level floor seen before it ends short of it, the edge hid the lower floor just past
+        # it: the corridor ends at the edge (#441). Not a drop running beside the path, whose
+        # level floor goes on beside the lower one.
+        level = lane & (np.abs(height) <= st.drop_m)
         below = lane & (height < -st.drop_m) & (ahead < d)
         if below.sum() >= st.min_points * cells:
-            return float(np.percentile(ahead[below], 5))
+            seen = float(np.percentile(ahead[below], 5))
+            last = edge_before(level, seen, cells)
+            return last if last is not None and seen - last >= 2.0 * st.bin_m else seen
         if d < math.inf:  # blocked: what stands there hides the floor behind it
+            # unless it stands on lower ground past an edge: its face goes on below the floor, the
+            # floor before it ends short of it and the ground between is hidden (#441)
+            last = edge_before(level, d - st.bin_m, cells)
+            deep = st.min_height_m + st.noise_per_m2 * d * d
+            face = lane & (height < -deep) & (np.abs(ahead - d) <= 2.0 * st.bin_m)
+            if (
+                last is not None
+                and d - last >= 2.0 * st.bin_m
+                and face.sum() >= st.min_points * cells
+            ):
+                return last
             return d
         lane &= np.abs(height) <= st.riser_max_m  # floor at about the device's own level
         row = np.minimum(np.floor((ahead[lane] - near) / st.bin_m).astype(int), bins - 1)
