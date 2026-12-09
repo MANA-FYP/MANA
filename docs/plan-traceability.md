@@ -92,7 +92,7 @@ All of it is the mechanical team's: configuration study, parametric SolidWorks m
 | IV.12 | Validation: stair climbing, descending | partly | as I.5 | in simulation, 3-step flight and 12-riser descent with an oracle | the controller under test is Gazebo's tracked-vehicle plugin |
 | IV.13 | Validation: 15 degree slope | in review (#283) | #283 `slope` leg | | as I.6 |
 | IV.14 | Validation: obstacle avoidance | partly | as III.8 | Gazebo `dark`: 0.91 m before the person; no mishap in 200 noisy runs of each scripted scenario | |
-| IV.15 | Validation: payload variation | merged (#282), run in Gazebo 1 Dec | #282: a payload option for the simulated chair | | as I.7: 100 and 150 kg run in Gazebo, 3 runs each (1 Dec) |
+| IV.15 | Validation: payload variation | partly (in simulation) | #282: a payload option for the simulated chair | | as I.7: 100 and 150 kg run in Gazebo, 3 runs each (1 Dec) |
 | IV.16 | Validation: controlled stopping | done, in simulation | `decision.py` (D5, D6), `mana_sim/host.py` | Gazebo: stopped 0.60 m before a drop, 0.91 m before a person; end-to-end reaction 116 ms median, 184 ms most, on the laptop (results.md, #84) | the real chair's deceleration |
 | IV.17 | Validation: recovery from interrupted movement | partly | stop release and hold (D5); fail-safe (#85); the `recovery` state (#269) | Gazebo `stop`: moving again 0.20 s after go; `test_failsafe.py`; Gazebo, 1 Dec: a drive fault on a flight stops the chair and, climbing, it moves again 3.6 s after the fault (2.9 s going down in 1 of 3 runs; in the other 2 the yes was asked again and the chair waited) | no disturbance other than a fault (a push, a slip on a stair) is tested |
 | IV.18 | Validation: sensor uncertainty and selected actuator faults | partly | `mana_sim/faults.py`, `fault_node.py`, `fault_scenarios.py`, `tools/sim_faults.py`; `mana_core/repeat.py` | in simulation: sensor noise, dropout, darkness, Wi-Fi fade, wheel slip; GPS to lidar map within 2 s in 12 of 13 runs (results.md, #42); 6,800 noisy runs without a mishap | no actuator fault (a stuck track, a lost motor); `feat/core-health` has a simulated one |
@@ -188,28 +188,28 @@ The plan tests the physical prototype. None of that has been done, so these rows
 
 ## Summary by phase
 
-Rule: done counts 1, partly counts 0.5, in review and not started count 0, "not ours" rows are left out. The percentage is points over the rows that are ours. "In simulation" does not lower a score here, but every percentage is a share of the plan's items that exist in simulation or on recorded data, not on hardware.
+Rule: done counts 1, partly counts 0.5, in review and not started count 0, "not ours" rows are left out. The percentage is points over the rows that are ours, rounded half up. `tests/test_plan_traceability.py` counts the table from the rows, so a changed status needs the table changed with it. "In simulation" does not lower a score here, but every percentage is a share of the plan's items that exist in simulation or on recorded data, not on hardware.
 
 | Phase | Rows that are ours | Done | Partly | In review | Not started | Score |
 |---|---|---|---|---|---|---|
-| I. Requirements (software) | 11 | 1 | 6 | 2 | 2 | 36% |
+| I. Requirements (software) | 11 | 1 | 8 | 1 | 1 | 45% |
 | II. Mechanical design and CAD | 0 | | | | | not ours |
-| III. URDF/Xacro, Gazebo, ROS 2 | 17 | 3 | 9 | 1 | 4 | 44% |
-| IV. Control design | 19 | 1 | 12 | 6 | 0 | 37% |
+| III. URDF/Xacro, Gazebo, ROS 2 | 17 | 3 | 10 | 1 | 3 | 47% |
+| IV. Control design | 19 | 4 | 12 | 3 | 0 | 53% |
 | V. Sensors and navigation | 17 | 5 | 10 | 2 | 0 | 59% |
-| VI. Safety (software side) | 10 | 2 | 3 | 2 | 3 | 35% |
+| VI. Safety (software side) | 10 | 4 | 3 | 0 | 3 | 55% |
 | VII. Integration and deployment | 5 | 1 | 0 | 1 | 3 | 20% |
 | VIII. Testing and evaluation | 14 | 0 | 1 | 0 | 13 | 4% |
 | Final deliverables | 7 | 0 | 5 | 0 | 2 | 36% |
-| **All** | **100** | **13** | **46** | **14** | **27** | **36%** |
+| **All** | **100** | **18** | **49** | **8** | **25** | **43%** |
 
 Why each score is what it is:
 
-- **I (36%):** obstacle and hazard stops and the e-stop work in simulation; the slope (#283, #291), the stability margin (#282) and the health monitor (#271) are in review, the 150 kg payload is not run, and real-world detection is poor.
-- **III (35%):** the simulation world, bridge and frames are done; everything that needs CAD (conversion, masses, inertia) is not started, and the Xacro with ros2_control runs in Gazebo (one lab session, 1 Dec), so III.3, III.12 and III.14 count as partly.
-- **IV (32%):** the supervisory logic and the stopping tests are strong; the ros2_control PID and diff drive now run in Gazebo (IV.1, IV.5 count as partly); the state machine, the MPC design and the PID-against-MPC comparison are still in review (#281, #269, #273) and count 0.
+- **I (45%):** obstacle and hazard stops and the e-stop work in simulation; the slope (#283, #291), the stability margin (#282) and the health monitor (#271) are in review, the 150 kg payload is not run, and real-world detection is poor.
+- **III (47%):** the simulation world, bridge and frames are done; everything that needs CAD (conversion, masses, inertia) is not started, and the Xacro with ros2_control runs in Gazebo (one lab session, 1 Dec), so III.3, III.12 and III.14 count as partly.
+- **IV (53%):** the supervisory logic and the stopping tests are strong; the ros2_control PID and diff drive now run in Gazebo (IV.1, IV.5 count as partly); the state machine, the MPC design and the PID-against-MPC comparison are still in review (#281, #269, #273) and count 0.
 - **V (59%):** localisation, SLAM, Nav2 and the command path are done in simulation; stair geometry, voice questions and the 3D lidar are in review, and the real-frame stair results are weak.
-- **VI (35%):** the software e-stop, manual override and fail-safe are done in simulation; battery, thermal and drive health are in review; drivers and sensor acquisition need hardware.
+- **VI (55%):** the software e-stop, manual override and fail-safe are done in simulation; battery, thermal and drive health are in review; drivers and sensor acquisition need hardware.
 - **VII (20%):** the supervisory safety control is the only item done, and in simulation; transfer to the robot needs hardware, and the hardware-in-the-loop plan (#287) and its PC-side bridge (#288) are in review.
 - **VIII (4%):** the plan's tests are of the physical prototype, and none has run. Counted as "partly" on their simulation equivalents (13 of the 14 rows count 0.5, every row with a simulation or dataset result in its Evidence column; VIII.9 has none; 6.5 of 14 points), the phase would read 46%, which is not a measure of the prototype.
 - **Final (36%):** the repository holds the simulation, the packages and the results; the CAD, the drawings, the evaluation report and the publications do not exist yet.
