@@ -39,10 +39,16 @@ def _quantile(scores: Sequence[float], alpha: float) -> float:
 
 def conformal_margin(errors: Sequence[float], alpha: float) -> float:
     """The margin in metres to take off a reported distance, from errors = reported - true.
-    Never negative. +inf when there are too few errors for this alpha (n < 1/alpha - 1)."""
+    Never negative. +inf when there are too few errors for this alpha (n < 1/alpha - 1).
+    An error that is not finite is no measurement and is left out, as update() leaves it out:
+    sorted() does not order NaN, and one NaN could give a NaN quantile and a margin of 0 (#497)."""
     if not 0.0 < alpha < 1.0:
         raise ValueError("alpha must be between 0 and 1")
-    return max(0.0, _quantile(errors, alpha))
+    return max(0.0, _quantile(_measured(errors), alpha))
+
+
+def _measured(errors: Sequence[float]) -> list[float]:
+    return [e for e in errors if math.isfinite(e)]
 
 
 class AdaptiveMargin:
@@ -60,6 +66,7 @@ class AdaptiveMargin:
         gamma: float = 0.02,
         window: int = 200,
     ):
+        errors = _measured(errors)  # as update() and conformal_margin, NaN and inf left out (#497)
         if not errors:
             raise ValueError("needs calibration errors")
         if math.isinf(conformal_margin([0.0] * window, alpha)):  # the margin would stay +inf
@@ -156,7 +163,7 @@ class TrustCalibrator:
         if not self._x:
             raise RuntimeError("fit() first")
         x, y = self._x, self._y
-        if trust <= x[0]:
+        if math.isnan(trust) or trust <= x[0]:  # an unknown trust is the lowest (#497)
             return y[0]
         if trust >= x[-1]:
             return y[-1]

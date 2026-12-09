@@ -48,6 +48,37 @@ def test_a_person_on_a_rider_is_left_out_not_wrong():
     assert kept == []
 
 
+def test_a_car_and_a_truck_box_on_one_van_count_once():
+    """#506: car and truck both map to vehicle, and the model's NMS keeps a box of each on one
+    van, so the second was scored a false positive (precision 0.5 at 0.3 for one van)."""
+    to = ev.mapping(["person", "car", "truck", "bus"], ["pedestrian", "vehicle", "rider"])
+    preds = [
+        Box(to["car"], 102, 101, 298, 251, 0.62),
+        Box(to["truck"], 99, 98, 301, 249, 0.41),
+    ]
+    t = ev.Tally()
+    t.add("s1", preds, [Box("vehicle", 100, 100, 300, 250)], set(to.values()), 0.3)
+    vehicle = next(r for r in t.rows(set(to.values()), [0.3]) if r["class"] == "vehicle")
+    assert vehicle["precision"] == 1.0 and vehicle["recall"] == 1.0
+
+
+def test_merge_keeps_boxes_of_other_classes_and_boxes_apart():
+    car = Box("vehicle", 0, 0, 100, 100, 0.9)
+    kept = ev.merge(
+        [
+            Box("vehicle", 1, 1, 100, 100, 0.5),  # on the car: merged
+            Box("vehicle", 50, 0, 150, 100, 0.8),  # half over it (IoU 1/3): another vehicle
+            Box("pedestrian", 0, 0, 100, 100, 0.7),  # another class: kept
+            car,
+        ]
+    )
+    assert [(b.cls, b.conf) for b in kept] == [
+        ("vehicle", 0.9),
+        ("vehicle", 0.8),
+        ("pedestrian", 0.7),
+    ]
+
+
 def test_average_precision_perfect_none_and_half():
     assert ev.average_precision([(0.9, True), (0.8, True)], 2) == pytest.approx(1.0)
     assert ev.average_precision([(0.9, False)], 2) == 0.0

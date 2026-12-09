@@ -40,7 +40,7 @@ from mana_core.proprio import BumpVote
 from mana_core.scenarios import SCENARIOS
 from mana_core.world import World
 
-from tests.test_proprio import riser_pitch
+from tests.test_proprio import curb_down_pitch, riser_pitch
 
 NOW = 100.0
 LIM = Limits()
@@ -2376,6 +2376,29 @@ def test_the_same_run_without_the_vote_never_leaves_the_wheels():
 def test_the_same_run_without_the_front_meeting_the_curb_never_leaves_the_wheels():
     got = drive_at_a_curb(CHAIR_TOP, DARK_CURB, hit=False)
     assert {d.mode for _, d in got} == {Mode.WHEELS}
+
+
+def test_going_down_a_curb_with_one_sensor_seeing_another_ahead_never_leaves_the_wheels():
+    """Down a curb, the 3D camera alone seeing a curb ahead (the far side of the street) with the
+    camera dark. The rear wheels coming down brought the nose up to level in a jerk; that was a
+    bump, the second sensor, and the chair changed to tracks on one sensor's word (#494)."""
+    c = DecisionCore(mount=CHAIR_TOP)
+    since, got = None, []
+    for i in range(500):
+        t = NOW + i / 100
+        if since is None and t >= NOW + 1.0:
+            since = 0.0
+        pitch = curb_down_pitch(since or 0.0)
+        if since is not None:
+            since += c._own_mps() * 0.01
+        c.on_motion(MotionReport(t, 0.9, pitch_rad=pitch))
+        if i % 5 == 0:
+            for source, kind, distance, trust in DARK_CURB:
+                c.on_ground(GroundReport(t, trust, source, kind, distance))
+            got.append(c.tick(t))
+    assert since > 1.0  # the rear wheels came down too
+    assert {d.mode for d in got} == {Mode.WHEELS}
+    assert c.proprio.vote is None
 
 
 # the scripted scenarios play the same with and without the vote

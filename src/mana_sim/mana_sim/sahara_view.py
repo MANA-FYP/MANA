@@ -84,6 +84,10 @@ def solid(
     (None: no step read ahead): there the floor may be on_steps.min_height_m higher, and
     on_steps.climb_per_m more for each metre past the step (the steps' nosings rise at the
     flight's slope from its first riser, not from the chair's front)."""
+    # the floor's own straight rise taken off first, with a step read ahead too: at the zebra's
+    # curb cut foot the 3D camera read the cut's sides as a curb, and before the step the rising
+    # road still stood up (Gazebo, 9 Dec); a riser is no straight rise, so stairs are not levelled
+    pts = level_front(pts, fp, st)
     if step_x is None or not len(pts):
         return sr.solid(pts, fp, st)
     near = pts[:, 0] < step_x - BEFORE_M
@@ -97,6 +101,71 @@ def solid(
     xy = far[keep, :2]
     xy = xy[sr.gap(xy, fp) > 0.0]
     return np.concatenate([sr.solid(pts[near], fp, st), xy])
+
+
+WHEELS_M = 0.40  # the wheels' contact ahead of the base origin, either way (Fronts.ground_wheels)
+FLOOR_BIN_M = 0.1  # level_front(): the floor across the path, bin by bin out from the wheels
+FLOOR_SHARE = 20.0  # the percentile of a bin's heights that is its floor
+FLOOR_MIN_POINTS = 6
+RAMP_PAST_M = 0.6  # a rise is taken for floor only if it goes on this far past the front
+RAMP_MIN_SLOPE = 0.04  # and rises at least this much a metre (less is level floor, as before)
+RAMP_FIT_M = 0.02  # with no bin's floor further than this from one straight slope (1 cm noise)
+RAMP_MIN_BINS = 6  # of bins seen
+
+
+def level_front(pts: np.ndarray, fp: sr.Footprint, st: sr.Settings) -> np.ndarray:
+    """Ground-frame points with the floor's own rise ahead of the wheels taken off where it is a
+    slope's, not a thing's: surround.solid() lets the floor rise only past the body's front, and
+    from the chassis's own ground there. On the wheels only.
+
+    The floor across the path rising along one straight slope from about the wheels is what the
+    chassis sees at a ramp up's foot (the entrance ramp: 0.03 m up at the front, "something in the
+    path" 0.2 m on) and at a slope down's foot, still pitched on it, the level floor ahead (the
+    zebra's curb cut: 0.07 m at the footrest, "something in the path" at 0 m; Gazebo, 9 Dec, both
+    held the chair for good). The floor in each bin (a low percentile across the path) is taken
+    for a slope only where every bin's lies within RAMP_FIT_M of one straight rise of
+    RAMP_MIN_SLOPE to climb_per_m, level before a hinge between the wheels and the front, on to
+    RAMP_PAST_M past the front; then each bin is lowered by its own floor,
+    none past the bins read. A board across the path, or a board and a box behind it, does not
+    rise on along one slope, and is left as it was (review of #415)."""
+    if not len(pts) or fp.front_m - WHEELS_M > 0.6:  # stair mode's footprint: as it was
+        return pts
+    x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+    band = np.abs(y) <= fp.half_m + st.side_m
+    bins = []  # (lo, the floor there)
+    lo = WHEELS_M
+    while lo < fp.front_m + RAMP_PAST_M - 1e-9:
+        sel = band & (x >= lo) & (x < lo + FLOOR_BIN_M)
+        if np.count_nonzero(sel) >= FLOOR_MIN_POINTS:
+            bins.append((lo, float(np.percentile(z[sel], FLOOR_SHARE))))
+        lo += FLOOR_BIN_M
+    past = [b for b in bins if b[0] >= fp.front_m]
+    if len(bins) < RAMP_MIN_BINS or len(past) < 3 or past[-1][0] < fp.front_m + RAMP_PAST_M - 0.2:
+        return pts
+    xs = np.array([b + FLOOR_BIN_M / 2 for b, _f in bins])
+    fs = np.array([f for _b, f in bins])
+    if np.any(np.diff(fs) < -0.01):  # a floor that falls back is no slope up
+        return pts
+    # one straight rise from a hinge x0 between the wheels and the front (level before it): the
+    # chassis at a slope's foot, or a ramp up that begins at or a little past the wheels
+    best = None
+    for x0 in np.arange(WHEELS_M - 0.3, fp.front_m + 0.051, 0.05):
+        d = np.maximum(xs - x0, 0.0)
+        if np.dot(d, d) < 1e-9:
+            continue
+        slope = float(np.dot(d, fs) / np.dot(d, d))
+        miss = float(np.max(np.abs(fs - slope * d)))
+        if best is None or miss < best[0]:
+            best = (miss, slope, x0)
+    if best is None or best[0] > RAMP_FIT_M or not RAMP_MIN_SLOPE <= best[1] <= st.climb_per_m:
+        return pts
+    _miss, slope, x0 = best
+    xs = np.maximum(xs - x0, 0.0)
+    out = np.array(pts, dtype=float, copy=True)
+    for (b, f), d in zip(bins, xs, strict=True):
+        here = (x >= b) & (x < b + FLOOR_BIN_M)
+        out[here, 2] -= max(0.0, min(f, slope * d))
+    return out
 
 
 DROP_M = 0.12  # the floor this much lower than the chair's own ground (and the slope below): a drop

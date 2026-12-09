@@ -280,3 +280,129 @@ def test_the_kept_floor_moves_with_the_chair():
     assert len(kept) == 2  # level floor only, one point per cell
     moved = sv.kept_floor(kept, (0.0, 0.0, 0.0), (0.5, 0.0, math.pi / 2), np.zeros((0, 3)))
     assert np.allclose(np.sort(moved, axis=0), [[-0.005, -0.495], [0.505, 0.005]], atol=0.011)
+
+
+def floor_ahead(rise_per_m, x0=sv.WHEELS_M, x1=2.0, n=12):
+    """Level floor seen by a chassis pitched nose down at a slope's foot: rising from x0."""
+    return np.array(
+        [
+            (x, y, rise_per_m * (x - x0))
+            for x in np.arange(x0, x1, 0.05)
+            for y in np.linspace(-0.6, 0.6, n)
+        ]
+    )
+
+
+def test_level_floor_at_a_curb_cuts_foot_is_not_in_the_path():
+    """Gazebo, 9 Dec: at the foot of the zebra's 1:12 curb cut the chassis, still pitched nose
+    down, saw the road ahead rise from its front wheels, and the all-round view reported
+    something in the path at 0 m: the chair stood there for good."""
+    pts = floor_ahead(1 / 12)
+    assert len(sr.solid(pts, FP, ST))  # as it was
+    assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0
+
+
+def test_litter_beside_the_front_corner_still_stands_up_at_a_curb_cuts_foot():
+    # 4 cm litter (Gazebo, mws2, 5 Dec) just past the front corner: on the road at the cut's foot
+    # it reads 0.04 m over the road's own rise there; on level floor 0.04 m
+    def litter(rise):
+        return np.array([(0.85, y, 0.04 + rise) for y in (-0.33, -0.3, -0.27)])
+
+    xy = sv.solid(np.concatenate([floor_ahead(1 / 12), litter(0.45 / 12)]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.85))
+    xy = sv.solid(np.concatenate([floor_ahead(0.0), litter(0.0)]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.85))
+
+
+def test_a_thing_as_wide_as_the_path_and_higher_than_a_slope_still_stands_up():
+    plank = np.array([(x, y, 0.1) for x in (0.7, 0.75) for y in np.linspace(-0.45, 0.45, 12)])
+    xy = sv.solid(np.concatenate([floor_ahead(0.0), plank]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.7))
+
+
+def test_in_stair_mode_the_front_is_not_levelled():
+    stair = sr.Footprint(1.34, 0.40, 0.371)  # reversed in stair mode: the backrest's top first
+    pts = floor_ahead(1 / 12)
+    assert len(sv.level_front(pts, stair, ST)) == len(pts)
+    assert np.array_equal(sv.level_front(pts, stair, ST), pts)
+
+
+def test_a_ramp_up_that_begins_at_the_wheels_is_not_in_the_path():
+    """Gazebo, 9 Dec: at the entrance ramp's foot (1:12 up, from the front wheels) the all-round
+    view had "something in the path" 0.2 m past the front: the floor there was already 0.03 m
+    up at the front, where solid() lets it begin to rise."""
+    pts = floor_ahead(1 / 12, x1=2.5)
+    assert len(sr.solid(pts, FP, ST))  # as it was
+    assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0
+    box = np.array([(1.2, y, z) for y in np.linspace(-0.3, 0.3, 6) for z in (0.25, 0.3)])
+    xy = sv.solid(np.concatenate([pts, box]), FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 1.2))  # a box on the ramp still stands up
+
+
+def board_on_level_floor(height, x0=0.80, x1=0.90):
+    """Level floor, and a board across the path from x0 to x1 that hides the floor under it."""
+    floor = floor_ahead(0.0, x1=2.5)
+    floor = floor[(floor[:, 0] < x0) | (floor[:, 0] >= x1)]
+    board = np.array(
+        [(x, y, height) for x in np.arange(x0, x1, 0.02) for y in np.linspace(-0.5, 0.5, 10)]
+    )
+    return np.concatenate([floor, board])
+
+
+def test_a_low_board_across_the_path_on_level_floor_still_stands_up():
+    """Review of #415: the levelling took a board as wide as the path for floor."""
+    for h in (0.05, 0.06, 0.07, 0.08):
+        for x1 in (0.9, 1.0, 1.2, 1.4, 1.6):
+            pts = board_on_level_floor(h, 0.80, x1)
+            main = sr.solid(pts, FP, ST)
+            xy = sv.solid(pts, FP, ST, STEPS, None)
+            assert len(xy) == len(main) > 0, (h, x1)
+
+
+def test_a_board_and_a_box_behind_it_both_stand_up():
+    box = np.array(
+        [(x, y, z) for x in (1.05, 1.1, 1.15) for y in (-0.1, 0.0, 0.1) for z in (0.04, 0.08)]
+    )
+    pts = np.concatenate([board_on_level_floor(0.05, 0.80, 1.00), box])
+    xy = sv.solid(pts, FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.80, atol=0.03)) and np.any(np.isclose(xy[:, 0], 1.1))
+    assert len(xy) == len(sr.solid(pts, FP, ST))
+
+
+def test_no_rise_is_carried_past_the_bins_read():
+    pts = floor_ahead(1 / 12, x1=3.0)
+    far = pts[pts[:, 0] > FP.front_m + sv.RAMP_PAST_M + 0.05]
+    out = sv.level_front(pts, FP, ST)
+    assert np.array_equal(out[pts[:, 0] > FP.front_m + sv.RAMP_PAST_M + 0.05], far)
+
+
+def test_a_curb_cut_up_a_little_past_the_wheels_with_depth_noise_is_floor():
+    """Gazebo, 9 Dec (the far kerb of the zebra): the 1:12 cut up began 0.07 m past the front
+    wheels, read with about 1 cm of noise; "something in the path" at 0 m held the chair."""
+    rng = np.random.default_rng(1)
+    pts = np.array(
+        [
+            (x, y, max(0.0, (x - 0.47) / 12) + rng.normal(0.0, 0.01))
+            for x in np.arange(0.5, 2.5, 0.05)
+            for y in np.linspace(-0.6, 0.6, 12)
+        ]
+    )
+    assert len(sr.solid(pts, FP, ST))  # as it was
+    assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0
+
+
+def test_level_floor_seen_from_a_slopes_foot_with_the_rise_past_the_wheels_is_floor():
+    for start in (0.2, 0.4, 0.6, 0.8):
+        pts = floor_ahead(1 / 12, x0=start, x1=2.5)
+        pts = np.concatenate([pts, floor_ahead(0.0, x0=0.0, x1=start)])
+        assert len(sv.solid(pts, FP, ST, STEPS, None)) == 0, start
+
+
+def test_a_curb_read_ahead_does_not_keep_the_rising_floor_before_it_in_the_path():
+    """Gazebo, 9 Dec: at the curb cut's foot the 3D camera read a curb 1.4 m on (the cut's sides)
+    and the floor rising before it still stood up: the step's path skipped the levelling."""
+    pts = np.concatenate([floor_ahead(1 / 18, x0=0.15, x1=2.5), floor_ahead(0.0, x0=-0.5, x1=0.15)])
+    step_x = sv.step_ahead(4, 0.95, 0.12, 0.45)  # a curb read 0.95 m past the 3D camera
+    assert step_x == 1.4
+    assert len(sv.solid(pts, FP, ST, STEPS, step_x)) == 0
+    assert len(sv.solid(flight(), FP, ST, STEPS, sv.step_ahead(2, 1.05, 0.175, 0.50))) == 0

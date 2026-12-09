@@ -241,6 +241,15 @@ AGREE_M, AGREE_SIDE_M = 0.15, 0.3
 # agreed this recently, the 3D camera alone carries on inside the lidar's blind zone (lidar_min_m)
 # and this far past it
 HANDOVER_S, BLIND_MARGIN_M = 1.0, 0.1
+# behind with the ring (D21): the 3D camera's plain label for a face, which its length then
+# tells from a person; and how far either side the ring's cones reach (proximity_node's rear
+# face cones, 0.55 rad either side of straight behind, 0.3 rad wide)
+RING_OBSTACLE = "obstacle"
+RING_SPAN_RAD = 0.85
+# behind with the ring, the 3D camera's track must have measured a face at least this long since
+# it began (from afar): two people shoulder to shoulder read 0.91 m and three 1.3 m to SAHARA's
+# rear camera, the half landing's east wall 1.6 to 2.6 m (review of #480; Gazebo, 9 Dec)
+RING_FACE_M = 1.6
 TURN_RAD = 0.5  # turned this far since, a face held for is no longer ahead (CloseApproach.watch)
 # a face held for that neither sensor sees is gone once the 3D camera sees ground this far past it
 BLIND_CLEAR_M = 0.5
@@ -511,6 +520,11 @@ class Mount:
     lidar_m: float = 0.0
     cliff_m: float = 0.0  # Source.CLIFF's sensor
     ultrasonic_m: float = 0.0  # Source.ULTRASONIC's sensor
+    # the close approach where this way has no lidar and no detector (SAHARA's rear, D21): a face
+    # its 3D camera and its ultrasonic ring both see as straight, wider than a person and standing
+    # still is stopped for this far from the end, on wheels and level only, instead of
+    # obstacle_stop_m (CloseApproach). 0: off, the full margin, as ahead (the lidar pairs there)
+    ring_clear_m: float = 0.0
     # the lidar's minimum range: nearer than this it gives no echo, and a close approach hands
     # over to the 3D camera (CloseApproach). 0: not known
     lidar_min_m: float = 0.0
@@ -824,7 +838,13 @@ class DecisionCore:
         return self.travelled_m + self.mount.sensor_m(source) + own
 
     def on_obstacle(self, report: ObstacleReport) -> None:
-        self.close.on_obstacle(report, self.from_front_m(report.source, report.distance_m))
+        # the ring's pair (D21) only on wheels: from the end on wheels, not from the furthest point
+        # the tracks would reach (0.46 m further back on SAHARA), which held the chair 1.3 m off
+        if self.close.pair == Source.ULTRASONIC:
+            front = self._from_front(report).distance_m
+        else:
+            front = self.from_front_m(report.source, report.distance_m)
+        self.close.on_obstacle(report, front)
         key = obstacle_key(report)
         if key == report.source and self._newer(self.obstacles.get(key), report):
             if self.mount.top_mps > 0:
@@ -958,10 +978,11 @@ class DecisionCore:
         before it stands, at the speed odometry measures, and at least at the crawl.
         obstacle_stop_m with the setting off."""
         lim, mount = self.limits, self.mount
-        if not (lim.static_clear_m > 0 and mount.top_mps > 0):
+        clear = self.close.clear_m()
+        if not (clear > 0 and mount.top_mps > 0):
             return self.obstacle_stop_m()
         speed = self.close.speed_mps(self.now) / mount.top_mps
-        return lim.static_clear_m + mount.travel_m(max(lim.crawl, speed))
+        return clear + mount.travel_m(max(lim.crawl, speed))
 
     def _obstacle_stop_seen(self, past_m: float) -> bool:
         """An obstacle within its stop distance, past_m further while the stop holds: static
@@ -969,7 +990,9 @@ class DecisionCore:
         that went out of sight of both sensors (CloseApproach.blind)."""
         g = self.ground.get(Source.DEPTH_CAMERA)
         level = self._ok(g) and g.ground in (Ground.FLAT, Ground.RAMP)
-        static = self.close.update(self.now, (g.stamp, g.seen_to_m, g.clear_m) if level else None)
+        static = self.close.update(
+            self.now, (g.stamp, g.seen_to_m, g.clear_m) if level else None, self._close_level()
+        )
         static = static | self._surround_static()
         with self._obstacles_only(set(self.obstacles) - static):
             if self._obstacle_within(self.obstacle_stop_m() + past_m, self.moving_speed):
@@ -977,6 +1000,18 @@ class DecisionCore:
         # only with static structure: with none, front_m is inf, and a stop distance may be too
         near = bool(static) and self.close.front_m(self.now) <= self.static_stop_m() + past_m
         return near or self.close.blind is not None
+
+    def _close_level(self) -> bool:
+        """On wheels, the undercarriage not changing, and level (a fresh motion report within
+        level_rad): the only place the ring's close approach behind is let (D21)."""
+        m = self.motion if self._ok(self.motion) else None
+        return (
+            self.mode == Mode.WHEELS
+            and not self._switching()
+            and m is not None
+            and abs(m.pitch_rad) <= self.limits.level_rad
+            and abs(m.roll_rad) <= self.limits.level_rad
+        )
 
     def _surround_static(self) -> set:
         """{Source.SURROUND} when the all-round view's report is the face the 3D sensors agreed on
@@ -1681,6 +1716,9 @@ class DecisionCore:
             and (
                 r.label in PASSING
                 or r.distance_m > self.obstacle_stop_m() + self.limits.release_m  # NaN never is
+                # behind with the ring (D21): the view reports the face the 3D camera and the ring
+                # agree on: the wall the chair backs up to, not something under the camera
+                or (self.close.pair == Source.ULTRASONIC and bool(self._surround_static()))
             )
         ):
             del self._latch["obstacle"]
@@ -1803,10 +1841,28 @@ class DecisionCore:
             return False
         if any(r.source == Source.DEPTH_CAMERA for r in self._grounds()):
             return False
+        if self._backing_to_wall():
+            return False
         d = self.decision
         held = d.stop and (d.reason == BLIND_STOP or d.reason.startswith(WAITING))
         stop_m = self.drop_stop_m() + (self.limits.release_m if held else 0.0)
         return not self._on_seen_ground(stop_m)
+
+    def _backing_to_wall(self) -> bool:
+        """D21 and D20: backing up to the face the 3D camera and the ultrasonic ring agree on, the
+        3D camera's view is that wall, not ground: it is alive (its fresh report is half of the
+        agreement) and its ground report is unknown. The cliff line reads the floor just behind
+        level then (a fresh, trusted CLIFF report of flat floor), the second ground sensor that
+        way, and the static stop distance holds. In Gazebo D20 stopped SAHARA 0.6 m off the east
+        wall with the cliff line reading flat floor 0.37 m behind (9 Dec)."""
+        c = self.ground.get(Source.CLIFF)
+        return (
+            self.close.pair == Source.ULTRASONIC
+            and Source.DEPTH_CAMERA in self.close.credited
+            and c is not None
+            and self._ok(c)
+            and c.ground == Ground.FLAT
+        )
 
     def _on_seen_ground(self, stop_m: float) -> bool:
         """Whether the point stop_m ahead of the front is on the ground the 3D camera last
@@ -2388,6 +2444,9 @@ class CloseApproach:
         )  # where the device is, from odometry, in its frame (DecisionCore._blind)
         self.seen: dict[Source, list[_Seen]] = {}  # each 3D sensor's last APPROACH_WINDOW_S
         self.start: dict[Source, float] = {}  # where each sensor's track began, from the front
+        # the ring's track saw a face at least static_surface_m wide since it began (D21)
+        self.wide: dict[Source, bool] = {}
+        self.level = True  # on wheels and level, as the caller last said (update, D21)
         self.detector_at = -math.inf
         self.veto_until = -math.inf
         self.agreed: tuple[float, float, float] | None = None  # when, where and which side
@@ -2478,7 +2537,7 @@ class CloseApproach:
         if r.source == Source.DETECTOR:
             self._veto(r, front_m)
             return
-        if r.source not in (Source.DEPTH_CAMERA, Source.LIDAR):
+        if r.source not in (Source.DEPTH_CAMERA, self.pair):
             return
         if r.label in STILL_LABELS + PASSING or (not math.isfinite(front_m) and r.label):
             # beside or behind the device (kept apart, obstacle_key), beside the way (a jamb a hand
@@ -2488,7 +2547,13 @@ class CloseApproach:
         seen = self.seen.setdefault(r.source, [])
         odo = self.odometer(r.stamp)
         if odo is None or not math.isfinite(front_m):
-            seen.clear()
+            # the ring's scan with no echo is a scan missed, not the face gone: its track lapses
+            # only when no report comes for max_age_s (in Gazebo one scan in a few lost the east
+            # wall, and every loss began the track again near, never wide from afar; D21). A side
+            # echo nearer than the face (proximity.broken_by) is reported at its own range: a
+            # new track below, which must be wide from afar again (review of #480)
+            if odo is None or r.source != Source.ULTRASONIC:
+                seen.clear()
             return
         place = odo + front_m
         if seen and (
@@ -2500,12 +2565,41 @@ class CloseApproach:
             seen.clear()  # late, a gap, or something else: a new track
         if not seen:
             self.start[r.source] = front_m
+            self.wide[r.source] = False
+        # behind with the ring the 3D camera's face must be as long as a wall's (RING_FACE_M)
+        ring = self.pair == Source.ULTRASONIC
+        need = RING_FACE_M if ring and r.source == Source.DEPTH_CAMERA else lim.static_surface_m
+        self.wide[r.source] = self.wide[r.source] or r.surface_m >= need
         side = r.distance_m * math.sin(r.bearing_rad)  # NaN for an unknown bearing
         seen.append(_Seen(r.stamp, r.trust, front_m, side, place, r.label, r.surface_m))
         seen[:] = [s for s in seen if s.stamp >= r.stamp - APPROACH_WINDOW_S]
 
+    @property
+    def pair(self) -> Source:
+        """The sensor that must agree with the 3D camera: the lidar, or behind a way with none the
+        ultrasonic ring (Mount.ring_clear_m, D21)."""
+        return Source.ULTRASONIC if self.mount.ring_clear_m > 0 else Source.LIDAR
+
+    def clear_m(self) -> float:
+        """How near static structure is stopped for, from the front (plus the travel while
+        stopping): the ring's own distance behind, else static_clear_m."""
+        ring = self.pair == Source.ULTRASONIC
+        return self.mount.ring_clear_m if ring else self.lim.static_clear_m
+
     def _ready(self, now: float) -> bool:
         lim = self.lim
+        if self.pair == Source.ULTRASONIC:
+            # no detector looks this way: on wheels and level only (never on a flight or with
+            # the arms moving), and the face must prove itself wider than a person (_agree_ring)
+            # and only with the all-round view (Mount.surround): something low that steps in behind
+            # is under the 3D camera's view and may be in a side cone of the ring only (review of
+            # #480)
+            return (
+                self.level
+                and self.mount.surround
+                and self.mount.top_mps > 0
+                and self.odometer(now) is not None
+            )
         return (
             lim.static_clear_m > 0
             and self.mount.top_mps > 0
@@ -2545,6 +2639,35 @@ class CloseApproach:
             and abs(d.side_m - li.side_m) <= AGREE_SIDE_M  # False for NaN
         )
 
+    def _agree_ring(self, d: _Seen, ring: _Seen) -> bool:
+        """The 3D camera and the ultrasonic ring on one face (D21): the 3D camera's straight face
+        at least static_surface_m long, reaching structure.FACE_TOP_M up (not a person, a lying
+        one, a bed or a cabinet), labelled structure or a plain obstacle: SAHARA's rear reader
+        calls the campus5 east wall "obstacle" from 1.2 m in (Gazebo, 9 Dec), never a walker or
+        anything beside; the ring's three cones on one straight face now (its surface_m above 0),
+        and at least static_surface_m wide since its track began (from afar: a person's width
+        fills the side cones only within 1.2 m); at the same place along the way, and across it
+        the 3D camera's point within the ring's cones (RING_SPAN_RAD: an echo has no bearing).
+        The east wall 1.1 m behind was a face 1.6 m long at -0.34 rad to the 3D camera."""
+        lim = self.lim
+        return (
+            d.label in (*WALL_LABELS, RING_OBSTACLE)
+            and ring.label == ""
+            and self._longest(Source.DEPTH_CAMERA) >= lim.static_surface_m
+            and self.wide.get(Source.DEPTH_CAMERA, False)
+            and self._longest(Source.ULTRASONIC) > 0
+            and self.wide.get(Source.ULTRASONIC, False)
+            and abs(d.place_m - ring.place_m) <= AGREE_M
+            and abs(d.side_m) <= d.front_m * math.tan(RING_SPAN_RAD)  # False for NaN
+        )
+
+    def _longest(self, source: Source) -> float:
+        """The longest face this sensor's track measured over APPROACH_WINDOW_S (D21): the rear
+        3D camera's face length on the east wall read 0.52 to 1.8 m frame by frame, and one short
+        frame dropped the credit and stopped the chair for good (Gazebo, 9 Dec). A person's is
+        short in every frame."""
+        return max((s.surface_m for s in self.seen.get(source, ())), default=0.0)
+
     def _handover(self, d: _Seen, now: float) -> bool:
         m, lim = self.mount, self.lim
         front = max(m.front_wheels_m, m.front_tracks_m)
@@ -2560,29 +2683,38 @@ class CloseApproach:
             and d.front_m <= blind_m + BLIND_MARGIN_M
         )
 
-    def update(self, now: float, ground: tuple[float, float, float] | None = None) -> set:
+    def update(
+        self, now: float, ground: tuple[float, float, float] | None = None, level: bool = True
+    ) -> set:
         """The sources whose report is static structure now (kept as `credited`), and the blind
         hold. ground: the 3D camera's fresh, level ground report, (stamp, how far past the
         front it measured the ground, how far past the front it saw the device's whole width
-        clear); None without one."""
-        d, li = self._last(Source.DEPTH_CAMERA, now), self._last(Source.LIDAR, now)
+        clear); None without one. level: on wheels, level, the undercarriage not changing (the
+        ring's pair only, D21)."""
+        pair, self.level = self.pair, level
+        d, li = self._last(Source.DEPTH_CAMERA, now), self._last(pair, now)
+        agree = self._agree_ring if pair == Source.ULTRASONIC else self._agree
         credited = set()
         if self._ready(now) and d is not None and self._from_afar(Source.DEPTH_CAMERA):
             steady = self._steady(Source.DEPTH_CAMERA, now)
             if (
                 li is not None
                 and steady
-                and self._agree(d, li)
-                and self._steady(Source.LIDAR, now)
-                and self._from_afar(Source.LIDAR)
+                and agree(d, li)
+                and self._steady(pair, now)
+                and self._from_afar(pair)
             ):
-                credited = {Source.DEPTH_CAMERA, Source.LIDAR}
+                credited = {Source.DEPTH_CAMERA, pair}
                 place = min(d.place_m, li.place_m)  # the nearer of the two
-            elif li is None and steady and self._handover(d, now):
+            elif pair == Source.LIDAR and li is None and steady and self._handover(d, now):
                 credited = {Source.DEPTH_CAMERA}
                 place = min(d.place_m, self.watch[0]) if self.watch else d.place_m
             if credited:
-                self.agreed = (now, d.place_m, d.side_m)
+                # behind with the ring, the face is square behind (its middle cone), which the
+                # all-round view's report is then held to (surround_is_face), not the 3D camera's
+                # point on it
+                side = 0.0 if pair == Source.ULTRASONIC else d.side_m
+                self.agreed = (now, d.place_m, side)
                 self.watch = (place, self.heading)
         self._update_blind(now, credited, ground)
         self.credited = credited
@@ -2616,10 +2748,14 @@ class CloseApproach:
         ):
             return False
         across = (front_m + self.mount.sensor_m(Source.SURROUND)) * math.tan(r.bearing_rad)
-        return (
-            abs(odo + front_m - self.watch[0]) <= AGREE_M  # False for NaN
-            and abs(across - self.agreed[2]) <= AGREE_SIDE_M
-        )
+        if self.pair == Source.ULTRASONIC:
+            # behind with the ring (D21): its point on the face anywhere in the ring's cones, as
+            # the 3D camera's is held to; the face is wide, and the view's nearest point on it
+            # wandered with the bearing (Gazebo, the east wall, 9 Dec)
+            side_ok = abs(across) <= front_m * math.tan(RING_SPAN_RAD)
+        else:
+            side_ok = abs(across - self.agreed[2]) <= AGREE_SIDE_M
+        return abs(odo + front_m - self.watch[0]) <= AGREE_M and side_ok  # False for NaN
 
     def front_m(self, now: float) -> float:
         """How far the static face is from the front now, by odometry: inf when there is none."""
@@ -2671,7 +2807,7 @@ class CloseApproach:
             and not credited
             and not any(
                 abs(s.place_m - self.watch[0]) <= lim.static_nearer_m
-                for s in (self._last(Source.DEPTH_CAMERA, now), self._last(Source.LIDAR, now))
+                for s in (self._last(Source.DEPTH_CAMERA, now), self._last(self.pair, now))
                 if s is not None
             )
         )

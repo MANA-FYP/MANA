@@ -1,0 +1,44 @@
+[go_to_node-9] [INFO] [1796786823.598126465] [go_to]: go_to: Going to the point on the map
+[go_to_node-9] [INFO] [1796786956.976766199] [go_to]: go_to: The way to the point on the map is blocked. Looking for another way
+[go_to_node-9] [INFO] [1796786956.978154510] [go_to]: go_to: Going to the point on the map
+[go_to_node-9] [INFO] [1796787124.404948141] [go_to]: go_to: Stopped. The trip is cancelled
+[go_to_node-9] [INFO] [1796787134.798092357] [go_to]: go_to: Going to room 305
+[planner_server-5] [WARN] [1796787233.419690698] [planner_server]: GridBased plugin failed to plan from (7.87, 16.45) to (37.01, 16.31): "no valid path found"
+[planner_server-5] [WARN] [1796787237.985898099] [planner_server]: GridBased plugin failed to plan from (7.88, 16.47) to (37.01, 16.31): "no valid path found"
+[go_to_node-9] [INFO] [1796787238.078796828] [go_to]: go_to: Waiting: Obstacle ahead, stopping
+[go_to_node-9] [INFO] [1796787331.751662267] [go_to]: go_to: The way to room 305 is blocked. Looking for another way
+[go_to_node-9] [INFO] [1796787331.753173582] [go_to]: go_to: Going to room 305
+[planner_server-5] [WARN] [1796787331.929072253] [planner_server]: GridBased plugin failed to plan from (7.87, 16.42) to (10.00, 16.49): "no valid path found"
+[go_to_node-9] [INFO] [1796787332.250044254] [go_to]: go_to: Waiting: Obstacle ahead, stopping
+[planner_server-5] [WARN] [1796787425.658439929] [planner_server]: GridBased plugin failed to plan from (7.85, 16.42) to (13.20, 16.50): "no valid path found"
+[go_to_node-9] [INFO] [1796787425.779204676] [go_to]: go_to: Waiting: Obstacle ahead, stopping
+[go_to_node-9] [INFO] [1796787519.851907436] [go_to]: go_to: The way to room 305 is blocked. Looking for another way
+[go_to_node-9] [INFO] [1796787519.853464262] [go_to]: go_to: Going to room 305 by the stairs up, then the lift to floor 3
+[go_to_node-9] [INFO] [1796787535.238743847] [go_to]: go_to: Stopped. The trip is cancelled
+[go_to_node-9] [INFO] [1796787543.840729249] [go_to]: go_to: Going to room 305 by the lift to floor 3
+[planner_server-5] [WARN] [1796787594.162881621] [planner_server]: GridBased plugin failed to plan from (34.68, 3.95) to (10.17, 16.21): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787603.325159163] [planner_server]: GridBased plugin failed to plan from (34.11, 3.99) to (10.17, 16.21): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787613.000158277] [planner_server]: GridBased plugin failed to plan from (34.11, 3.99) to (10.17, 16.21): "exceeded maximum iterations"
+[go_to_node-9] [INFO] [1796787613.249666703] [go_to]: go_to: The way to lift is blocked. Looking for another way
+[go_to_node-9] [INFO] [1796787613.250976265] [go_to]: go_to: Going to room 305 by the lift to floor 3
+[planner_server-5] [WARN] [1796787658.905671757] [planner_server]: GridBased plugin failed to plan from (30.40, 4.50) to (20.75, 4.68): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787668.350605075] [planner_server]: GridBased plugin failed to plan from (30.36, 4.52) to (20.75, 4.68): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787677.252036677] [planner_server]: GridBased plugin failed to plan from (30.36, 4.52) to (20.75, 4.68): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787680.332233794] [planner_server]: GridBased plugin failed to plan from (30.36, 4.52) to (21.92, 9.01): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787689.516404876] [planner_server]: GridBased plugin failed to plan from (30.37, 4.52) to (21.92, 9.01): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787698.857068084] [planner_server]: GridBased plugin failed to plan from (30.37, 4.52) to (21.92, 9.01): "exceeded maximum iterations"
+[go_to_node-9] [INFO] [1796787699.039932119] [go_to]: go_to: The way to lift is blocked. Looking for another way
+[go_to_node-9] [INFO] [1796787699.041688733] [go_to]: go_to: Going to room 305 by the lift to floor 3
+[planner_server-5] [WARN] [1796787702.320331875] [planner_server]: GridBased plugin failed to plan from (30.37, 4.52) to (22.15, 9.10): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787712.233473308] [planner_server]: GridBased plugin failed to plan from (30.37, 4.52) to (22.15, 9.10): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787722.224433449] [planner_server]: GridBased plugin failed to plan from (30.37, 4.52) to (22.15, 9.10): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787736.240936467] [planner_server]: GridBased plugin failed to plan from (30.32, 4.51) to (21.03, 16.31): "exceeded maximum iterations"
+[go_to_node-9] [INFO] [1796787736.429136776] [go_to]: go_to: Waiting: Obstacle ahead, stopping
+[go_to_node-9] [INFO] [1796787829.810373510] [go_to]: go_to: The way to lift is blocked. Looking for another way
+[go_to_node-9] [INFO] [1796787829.811946800] [go_to]: go_to: No other way (entrance@0-ramp_foot@0, here-lobby@0 blocked). Trying again in 15 seconds
+[go_to_node-9] [INFO] [1796787885.793926858] [go_to]: go_to: Going to room 305 by the lift to floor 3
+[planner_server-5] [WARN] [1796787890.053232853] [planner_server]: GridBased plugin failed to plan from (30.35, 4.39) to (22.15, 9.10): "exceeded maximum iterations"
+[planner_server-5] [WARN] [1796787897.523098322] [planner_server]: GridBased plugin failed to plan from (30.38, 4.45) to (22.15, 9.10): "exceeded maximum iterations"
+[go_to_node-9] [INFO] [1796787897.630026460] [go_to]: go_to: Waiting: Obstacle ahead, stopping
+[planner_server-5] [WARN] [1796787991.178214840] [planner_server]: GridBased plugin failed to plan from (30.41, 4.49) to (21.03, 16.31): "exceeded maximum iterations"
+[go_to_node-9] [INFO] [1796787991.423651583] [go_to]: go_to: Waiting: Obstacle ahead, stopping

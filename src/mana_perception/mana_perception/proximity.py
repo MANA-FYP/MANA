@@ -8,6 +8,14 @@ shorter range is something on the floor or a step up, which it cannot tell apart
 nothing of those (the 3D camera does). Its distance is where its beams meet the floor, from the
 sensor: the edge is no further.
 
+Going onto a ramp down (a curb cut) the beams meet its slope, lower than level by more and more
+as the device comes on, while it still stands level: 0.07 m on SAHARA at a 1:12 curb cut (Gazebo,
+9 Dec), past drop_min_m. A drop's edge is met all at once instead: the floor read falls by the
+drop's depth while the beams' spot moves a centimetre or two. With the device's odometry
+(RampWatch) a fall in the floor that only ever grew as fast as a ramp's slope, from level, and is
+no deeper than a ramp seen from level ground gives, is that ramp (RAMP); a fall that came at once,
+or is deeper, stays a drop until the floor read is level again.
+
 A step down is a drop, not a curb: the core takes a curb two sensors see for a step up to climb
 (Limits.climb_reverse asks to turn the chair round for one), and a wheelchair's front wheels go
 over a kerb's edge as over any drop. At the top of a flight, after the yes, the core takes a drop
@@ -38,7 +46,7 @@ import math
 from dataclasses import dataclass
 
 # GroundReport codes (as mana_msgs)
-FLAT, DROP = 0, 5
+FLAT, RAMP, DROP = 0, 1, 5
 
 
 @dataclass(frozen=True)
@@ -54,10 +62,11 @@ class CliffSettings:
 
 @dataclass(frozen=True)
 class CliffReading:
-    ground: int  # FLAT or DROP
+    ground: int  # FLAT or DROP (RAMP: from RampWatch)
     distance_m: float  # where the beams meet level floor, ahead of the sensor
     step_height_m: float  # how much lower the floor is; NaN when no echo came back
     beams: int  # beams that were read
+    depth_m: float = math.nan  # how much lower the deepest beam found the floor (inf: no echo)
 
 
 def floor_ahead_m(s: CliffSettings) -> float:
@@ -100,8 +109,87 @@ def cliff_read(
         return None
     ahead = floor_ahead_m(s)
     if deepest < s.drop_min_m:
-        return CliffReading(FLAT, math.nan, math.nan, read)
-    return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read)
+        return CliffReading(FLAT, math.nan, math.nan, read, deepest)
+    return CliffReading(DROP, ahead, deepest if math.isfinite(deepest) else math.nan, read, deepest)
+
+
+@dataclass(frozen=True)
+class RampSettings:
+    # the steepest ramp taken for one, rise per metre the beams' spot moves along it (1:8: steeper
+    # than a 1:12 curb cut, and the spot meets a slope ahead of the device a little further out)
+    grade: float = 0.125
+    noise_m: float = 0.01  # the floor read may change this much between two readings on its own
+    # no ramp reads deeper than this from level ground (SAHARA at 1:12: 0.07 m at most, its beams
+    # 0.85 m past its front wheels, which tilt it once on the slope); deeper is a drop however it
+    # came (a kerb is 0.15 m, a riser 0.18 m)
+    max_m: float = 0.10
+    # the spot moved further than this between two readings (a jump of the odometry, a start
+    # put somewhere else, or readings too far apart): what was read before says too little about
+    # the floor now. The line reads at 20 Hz, 2.5 cm apart at Nav2's 0.5 m/s; at 0.3 m the
+    # allowance (grade x 0.3 + noise, 0.0475 m) let a 5 cm step at a ramp's crest, read 1 cm
+    # short, pass for the ramp (issue #463); at 0.1 m it is 0.0225 m
+    gap_m: float = 0.1
+
+
+class RampWatch:
+    """Tells a ramp down from a drop for one cliff line, from how its floor read changed as the
+    beams' spot moved (the odometry): see the module's notes. Without the spot (no odometry) a
+    reading is passed on as it is.
+
+    A fall is a ramp's only if, from the last level reading (the anchor), it is no steeper than
+    `grade` over the whole way since, with the read's noise allowed once; and from one reading to
+    the next it fell no faster either (a step on a ramp). Review of #415: measured only step by
+    step, each step had its own 1 cm of noise, so a 45 degree fall read RAMP at 1 cm a reading
+    (0.2 m/s) and anything at 2-5 mm; slowing for the "ramp" made that worse."""
+
+    def __init__(self, s: RampSettings | None = None):
+        self.s = s or RampSettings()
+        # (depth_m, spot) the next reading is measured against: the last one taken where the spot
+        # had moved STEP_M or more, so that the noise allowance does not add up while it stands
+        self.last: tuple | None = None
+        self.anchor: tuple | None = None  # (depth_m, spot) of the last level reading
+        self.sloping = False  # the floor read has been level, or a ramp's, since it was level
+
+    STEP_M = 0.01
+
+    def read(self, r: CliffReading, spot: tuple[float, float] | None) -> CliffReading:
+        last = self.last
+        if (
+            last is None
+            or spot is None
+            or last[1] is None
+            or math.dist(spot, last[1]) >= self.STEP_M
+        ):
+            self.last = (r.depth_m, spot)
+        if r.ground == FLAT:
+            # level is a reading within noise_m of level floor. A fall too small for a drop
+            # keeps a ramp going only if it came as gently: a 5 cm step at a ramp's crest reads
+            # FLAT here, and the level floor past it, read from the chair pitched up the ramp,
+            # fell gently from there and was taken for the ramp (issue #463)
+            if spot is not None and r.depth_m <= self.s.noise_m:
+                self.sloping, self.anchor = True, (r.depth_m, spot)
+            else:
+                self.sloping = self.sloping and self._gentle(r, spot, last)
+            return r
+        if r.ground != DROP or not self.sloping:
+            self.sloping = False
+            return r
+        if self._gentle(r, spot, last) and r.depth_m <= self.s.max_m:
+            return CliffReading(RAMP, r.distance_m, r.step_height_m, r.beams, r.depth_m)
+        self.sloping = False  # a drop, until the floor reads level again
+        return r
+
+    def _gentle(self, r: CliffReading, spot, last) -> bool:
+        """The floor read fell no faster than a ramp's slope: since the anchor, the noise allowed
+        once; and since the last reading, the spot no further than gap_m from it (inf, nan:
+        never)."""
+        if spot is None or last is None or last[1] is None or self.anchor is None:
+            return False
+        moved = math.dist(spot, last[1])
+        step = r.depth_m - last[0] <= self.s.grade * moved + self.s.noise_m
+        a_depth, a_spot = self.anchor
+        whole = r.depth_m - a_depth <= self.s.grade * math.dist(spot, a_spot) + self.s.noise_m
+        return moved <= self.s.gap_m and step and whole
 
 
 @dataclass(frozen=True)
@@ -245,6 +333,93 @@ def ring_read(
     """One scan's reading with no history (Ring.read): every echo nearer than min_m is reported
     then, as none has been seen to come in as the lidar's."""
     return Ring(s).read(echoes, 0.0, lidar)
+
+
+# ring_face: the side cones' echoes may say the face's angle to the ring two ways no more apart
+# than this, and the face is taken only this near square to the ring (a chair backing square
+# onto a wall). Range noise of 0.01 m moves each about 0.03 rad at 1.3 m, and Gazebo's fan
+# samples every 0.05 rad, so a cone's nearest sample may miss its inner edge by one step: in
+# Gazebo the campus5 east wall 1.31 m behind read 1.36 and 1.39 m in the side cones, 0.1 rad
+# apart, and at 0.1 the ring lost the face every other scan (9 Dec)
+FACE_TOL_RAD = 0.2
+FACE_SQUARE_RAD = 0.2
+
+
+@dataclass(frozen=True)
+class RingFace:
+    distance_m: float  # the face from the sensor, square to it (the middle cone's echo)
+    width_m: float  # how wide it is at least: between the side cones' nearest echo points
+
+
+def ring_face(echoes: list[float], cones: tuple[Cone, ...]) -> RingFace | None:
+    """A straight face across the ring's three cones (left, middle, right, the middle one straight
+    behind), or None. A flat face d off, at angle phi to square, echoes first at d in the middle
+    cone and at d / cos(edge -+ phi) in each side cone, edge its inner edge's bearing: both side
+    echoes must give the same phi, within FACE_TOL_RAD, no more than FACE_SQUARE_RAD. Its width is
+    at least the span between the two side echoes' nearest points, (r_left + r_right) sin(edge):
+    ranges and no bearings, so a person centred within 1.2 m (0.6 m wide) fills the side cones
+    too, and only from afar (1.17 m for a wall) does the width tell a wall from them (CloseApproach,
+    D21)."""
+    if len(cones) != 3 or len(echoes) != 3 or not all(math.isfinite(r) for r in echoes):
+        return None
+    left, mid, right = sorted(zip(cones, echoes, strict=True), key=lambda ce: -ce[0].centre_rad)
+    d = mid[1]
+    phis, span = [], 0.0
+    for (c, r), sign in ((left, 1.0), (right, -1.0)):
+        edge = abs(c.centre_rad) - c.half_rad
+        if not (edge > 0 and r >= d):
+            return None
+        off = math.acos(min(1.0, d / r))  # how far from square the echo's bearing is
+        phis.append(sign * (edge - off))
+        span += r * math.sin(edge)
+    if abs(phis[0] - phis[1]) > FACE_TOL_RAD or max(abs(x) for x in phis) > FACE_SQUARE_RAD:
+        return None
+    return RingFace(d, span)
+
+
+def broken_by(
+    echoes: list[float], cones: tuple[Cone, ...], half_width_m: float, tol_m: float = 0.05
+) -> tuple[float, float] | None:
+    """Something nearer at the side of a face behind (D21): the middle cone echoes at d, and a
+    side cone echoes nearer than d by more than tol_m (a flat face never echoes nearer at its
+    side than straight on) at a range that may be within the chair's width (in_path). The
+    nearest such echo as (range, its cone's bearing), or None. A low thing stepping into a side
+    cone, under the 3D camera's view, broke the face only this way (review of #480)."""
+    if len(cones) != 3 or len(echoes) != 3:
+        return None
+    by_bearing = sorted(zip(cones, echoes, strict=True), key=lambda ce: ce[0].centre_rad)
+    d = by_bearing[1][1]
+    if not math.isfinite(d):
+        return None
+    near = [
+        (r, c.centre_rad)
+        for c, r in (by_bearing[0], by_bearing[2])
+        if math.isfinite(r) and r < d - tol_m and in_path(r, c, half_width_m)
+    ]
+    return min(near, default=None)
+
+
+def with_face(
+    path: RingReading,
+    face: RingFace | None,
+    face_m: float,
+    agree_m: float = 0.1,
+    broken: tuple[float, float] | None = None,
+) -> tuple[float, float, float]:
+    """The ring's report as (distance, bearing, surface_m) when its face is read too (behind,
+    D21): something nearer at the face's side (broken_by) first, as an obstacle (surface 0); the
+    path's echo with the face's width when the face is that echo (the middle cone, as near
+    within agree_m), 0 when not; past the path's reach, a face no further than face_m alone,
+    square behind (bearing 0), so the core's close approach can see it wide from afar; else the
+    path's echo as it is, or inf."""
+    if broken is not None and not broken[0] >= path.distance_m:
+        return broken[0], broken[1], 0.0
+    if math.isfinite(path.distance_m):
+        same = face is not None and abs(face.distance_m - path.distance_m) <= agree_m
+        return path.distance_m, path.bearing_rad, face.width_m if same else 0.0
+    if face is not None and face.distance_m <= face_m:
+        return face.distance_m, 0.0, face.width_m
+    return math.inf, path.bearing_rad, 0.0
 
 
 def cone_echoes(

@@ -135,8 +135,10 @@ class FloorGraph:
         for e in graph.get("edges", []):
             a, b = e["between"]
             # a crossing (a zebra over a road) is driven straight like a doorway, and no straight
-            # drive goes over the road it crosses (its gate: the line across it, span m each way)
-            kind = "door" if e.get("kind") == "crossing" else "drive"
+            # drive goes over the road it crosses (its gate: the line across it, span m each way).
+            # So is a ramp: Nav2's lidar, level at its foot, meets the slope and the top's floor
+            # as a wall across it (Gazebo, 9 Dec: no plan from the entrance ramp's foot)
+            kind = "door" if e.get("kind") in ("crossing", "ramp") else "drive"
             for level in levels(e.get("levels", "all")):
                 if f"{a}@{level}" in g.nodes and f"{b}@{level}" in g.nodes:
                     g.join(f"{a}@{level}", f"{b}@{level}", kind)
@@ -301,14 +303,25 @@ class FloorGraph:
             g.join("here", min(at, key=lambda n: math.hypot(n.x - x, n.y - y)).name)
         else:
             # onto the corridor at the two junctions the chair is between, or straight to this
-            # level's lift, or (no junctions: an open space) to anything on the level
+            # level's lift, or (no junctions: an open space) to anything on the level. Straight
+            # only to what is reached without a ramp or a crossing on the way: those are driven
+            # straight along them (a Nav2 goal past one is not planned: Gazebo, 9 Dec)
+            region = self.region(near[0].name) if near else None
             for n in on:
                 # straight to the lift's or the stairs' stop only where the level is driven
                 # straight (direct): driven junction by junction, a far stop is not one goal
                 stop = direct and n.kind in ("lift", "stairs") and n.name not in self.inner
+                stop = stop and (region is None or n.name in region)
                 if n in near or stop or self.nearest(level, x, y) is None:
                     g.join("here", n.name)
-            if direct and near and self.nodes[goal].level == level and goal not in self.inner:
+            same = region is None or goal in region
+            if (
+                direct
+                and near
+                and same
+                and self.nodes[goal].level == level
+                and goal not in self.inner
+            ):
                 # the same level: straight there is one Nav2 goal, unless a blocked piece is
                 # between; a room is entered through its door's point, never straight
                 goal_node = self.nodes[goal]
@@ -317,6 +330,19 @@ class FloorGraph:
                 ):
                     g.join("here", goal)
         return g._legs(g.path("here", goal, blocked, use))
+
+    def region(self, start: str) -> set[str]:
+        """What is reached on start's level without a lift, stairs, a ramp or a crossing (a
+        straight hop between two junctions): the open ground, the building, the far pavement."""
+        seen, todo = {start}, [start]
+        while todo:
+            for e in self.adj.get(todo.pop(), []):
+                a, b = self.nodes[e.a], self.nodes[e.b]
+                hop = e.kind == "door" and a.kind == b.kind == "junction"
+                if e.kind in ("drive", "door") and not hop and e.b not in seen:
+                    seen.add(e.b)
+                    todo.append(e.b)
+        return seen
 
     def within(self, stop: Node, x: float, y: float) -> bool:
         """(x, y) lies in the room of a connector's stop (the stairwell: on its landing), 0.8 m

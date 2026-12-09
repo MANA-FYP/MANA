@@ -38,6 +38,7 @@ from eval_detector import (  # noqa: E402
     Box,
     iou,
     mapping,
+    merge,
     read_labels,
     test_frames,
 )
@@ -76,7 +77,7 @@ def failures(preds: list[Box], truth: list[Box], cls: str, conf: float, min_px: 
     truth = [t for t in truth if t.cls == cls or t.cls in NEIGHBOURS.get(cls, ())]
     ignore = [t for t in truth if t.height < min_px]
     near = [t for t in truth if t.height >= min_px]
-    kept = [p for p in preds if p.cls == cls and p.conf >= conf]
+    kept = merge([p for p in preds if p.cls == cls and p.conf >= conf])  # as Tally.add does
     judged, found = judge(kept, near, ignore, min_px)
     missed = [t for t, f in zip(near, found, strict=True) if t.cls == cls and not f]
     return missed, [p for p, right in judged if not right]
