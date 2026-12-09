@@ -1490,7 +1490,7 @@ def test_held_whichever_way_it_turns_the_chair_backs_off_then_the_old_waiting():
     real = sim.drive
     sim.drive = lambda v, w: (backs.append(v) if v < 0 else None, real(v, w))[1]
     run(go, sim, seconds=400.0)
-    assert sum("Finding a way round" in t for t in sim.said) >= go.unsticks and backs
+    assert sum("Finding a way round" in t for t in sim.said) >= 2 and backs
     assert go.state == "failed" or go.reroutes >= 1
 
 
@@ -1531,3 +1531,16 @@ def test_up_the_entrance_ramp_from_the_plaza_straight_with_no_doorway_looked_for
     assert at(sim, "room_101") and safe(sim)
     assert ys and max(abs(y - 4.5) for y in ys) < 0.1  # along the ramp's middle
     assert not any(y < 6.0 for _x, y in looked)  # no doorway looked for outside
+
+
+def test_a_stop_for_what_is_behind_the_chair_is_not_waited_for_going_on():
+    """After a back-off MANA keeps its stop for the wall behind while the chair stands (the way
+    last asked); Nav2 asking to go forward lets it go. go_to does not wait for it to end."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.stops = [(2.0, 200.0, "Obstacle behind, stopping")]
+    real = sim._decision
+    sim._decision = lambda: (
+        Mana(False, "Level ground", sim.tracks) if sim.nav == "active" else real()
+    )
+    assert run(go, sim) == "arrived" and at(sim, "room_305")
+    assert not any(t.startswith("Waiting") for t in sim.said) and go.reroutes == 0
