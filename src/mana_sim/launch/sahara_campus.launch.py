@@ -17,6 +17,7 @@ Arguments:
               /mana_shadow/cmd_vel and /mana_shadow/mode, so that its decisions can be logged)
   headless    true (default): Gazebo's server only, rendering for the sensors
   traffic     campus5: the moving cars and the cyclist (mana_sim.campus_traffic)
+  stairs_roi_m  the RGB stairs classifiers' ground reach (default 5; 0: the whole picture)
   stairs_weights  stairs segmentation weights for the RGB cameras' ground classifier
               (mana_perception classifier_node, needs torch): the camera's half of the core's
               two-sensor rule for stairs. Without them the core has the 3D camera alone, stops
@@ -167,7 +168,7 @@ def setup(context):
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "models")
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
         + ("detector_weights", "glass_weights", "mounts", "report_log")
-        + ("chair_cmd", "chair_mode", "extras", "headlights", "light")
+        + ("chair_cmd", "chair_mode", "extras", "headlights", "light", "stairs_roi_m")
         + ("depth", "depth_model", "depth_weights", "depth_device", "depth_scale", "depth_path")
     }
     if a["depth"] not in ("camera", "mono"):
@@ -289,6 +290,7 @@ def setup(context):
             a["report_log"],
             extras,
             front,
+            float(a["stairs_roi_m"]),
         )
         if mono:
             out += mono_depth(a, config)
@@ -387,6 +389,7 @@ def mana_nodes(
     report_log: str = "",
     extras: bool = False,
     front: dict | None = None,
+    stairs_roi_m: float = 5.0,
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -413,7 +416,7 @@ def mana_nodes(
                     "camera_height_m": config["sensors"][frame]["xyz"][2],
                     "camera_pitch_rad": config["sensors"][frame]["pitch"],
                     "camera_hfov_rad": 1.2,  # sahara_sensors.urdf.xacro's cameras
-                    "ground_max_m": 5.0,
+                    "ground_max_m": stairs_roi_m,
                     **sim,
                 }
             ],
@@ -590,6 +593,11 @@ def generate_launch_description():
         "glass_weights": "",
         "mounts": "",
         "report_log": "",  # a file: the core writes every ground and obstacle report to it (CSV)
+        # the RGB stairs classifiers count stairs on the ground within this many metres only
+        # (mana_perception.stair_roi; 0: the whole picture). 5 m kept a corridor's far end from
+        # reading as stairs, but a flight going up lies above that ground (Gazebo, 9 Dec: the
+        # campus stairwell's flight read "level", so MANA never took it)
+        "stairs_roi_m": "5.0",
         "chair_cmd": "",
         "chair_mode": "",
         "extras": "true",

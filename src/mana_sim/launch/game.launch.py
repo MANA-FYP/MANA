@@ -81,6 +81,7 @@ def nodes(context):
             "extras": a["extras"],
             "headlights": a["headlights"],
             "light": a["light"],
+            "stairs_roi_m": a["stairs_roi_m"],
             **{k: a[k] for k in DEPTH_ARGS},
         }.items(),
     )
@@ -154,6 +155,11 @@ ARGS = {
     "depth_device": ("", "camera-only mode: cpu or cuda"),
     "depth_scale": ("", "camera-only mode: how its depth is scaled"),
     "depth_path": ("", "camera-only mode: folders of Python packages for the model"),
+    "stairs_roi_m": (
+        "0",
+        "the stairs classifiers' ground reach (0: the whole picture, so that "
+        "a flight going up counts; 5 keeps a corridor's far end out)",
+    ),
     "nav": ("true", "Nav2 and go_to: the autopilot"),
     "nav_delay_s": ("30.0", "start Nav2 this long after the simulation (a loaded machine)"),
     "wait_s": ("25.0", "the autopilot waits out a stop of MANA's this long, then another way"),

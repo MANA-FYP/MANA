@@ -313,7 +313,7 @@ STARTS = {
     "floor3": (2, 8.0, 16.5, 7.65, 0.0),
     "floor4": (3, 28.0, 16.5, 11.25, 0.0),  # floor 4's corridor (a dropped person stays there)
     "stairwell": (1, 3.0, 14.1, 4.05, -math.pi / 2),  # floor 2's landing, facing the down flight
-    "stairs_up": (1, 1.2, 14.1, 4.05, -math.pi / 2),  # the same landing, facing the up flight
+    "stairs_up": (1, 1.2, 13.9, 4.05, -math.pi / 2),  # the same landing, facing the up flight
     "crossing": (0, 12.0, -3.0, 0.15, -math.pi / 2),
     "kerb": (0, 16.0, -3.0, 0.15, -math.pi / 2),  # east of the zebra: the kerb has no cut here
     "glass": (0, 42.2, 16.5, 0.45, 0.0),  # floor 1's corridor, facing its closed glass door
