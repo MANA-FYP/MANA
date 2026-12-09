@@ -98,6 +98,13 @@ class SaharaNode(Node):
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.create_subscription(GroundReport, "rear/ground", self.on_rear_ground, 10)
         self.create_subscription(GroundReport, "ground", self.on_ground, 10)
+        # the front 3D camera reader's ground, when it comes here first: passed on to the core,
+        # the drop under it on a flight going down front first as unknown (sahara.descent_drop)
+        front_in = self.declare_parameter("front_ground_in", "").value
+        self.drop_came = False  # a drop read further off on this flight: drops stay drops
+        self.going_down = False  # going down a flight on the tracks (sahara.going_down)
+        if front_in:
+            self.create_subscription(GroundReport, front_in, self.on_front_ground, 10)
         self.create_subscription(
             Float32,
             "sahara/edge_near",
@@ -168,6 +175,29 @@ class SaharaNode(Node):
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)
+
+    def on_front_ground(self, m: GroundReport) -> None:
+        fresh = conv.fresh_tilt(self.tilt, self.now())[0] is not None
+        down = self.host is not None and self.host.down
+        slope = self.slope if fresh else math.nan
+        self.going_down = sahara.going_down(self.going_down, self.share, slope, down)
+        if not self.going_down:
+            self.drop_came = False
+        elif m.ground == GroundReport.DROP and m.distance_m != 0.0:
+            self.drop_came = True
+        # the arms on the way at the foot (the chair held still), the body tilting through 0.6
+        # rad: the reader, set for Drive mode's height and tilt, read the landing as a curb 0.19
+        # m high at 0 m, MANA asked to turn round to climb it, and the chair stood on the landing
+        # with its wheels down for good (Gazebo, campus5 flight B, 9 Dec), as rear_depth_reads
+        if sahara.arms_moving(self.share) or (
+            not self.drop_came
+            and sahara.descent_drop(
+                m.ground, m.distance_m, m.step_height_m, self.share, self.going_down
+            )
+        ):
+            m.ground, m.trust = GroundReport.UNKNOWN, 0.0
+            m.distance_m = m.step_height_m = math.nan
+        self.ground.publish(m)
 
     def view_edge_m(self, now: float) -> float:
         """The gate's all-round nearest edge, NaN when not fresh (FRESH_S)."""

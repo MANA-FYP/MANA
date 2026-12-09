@@ -36,6 +36,17 @@ def ramp(v, last, accel, decel, dt, cap=math.inf):
     return clamp(v, last - lim * dt, last + lim * dt) if lim > 0.0 else v
 
 
+def hold_speed(start, now, gain, cap):
+    """The belt speed that holds a chair standing on its tracks where it stopped: start and now are
+    (x, y, yaw) on the ground, the speed is along the chair's x then (m/s, capped). A real tracked
+    chair holds on its motors' brakes; the simulated belts at 0 m/s let it creep 3 to 4 mm/s down
+    a 33 degree flight (Gazebo, campus5 flight A, 9 Dec: 3.5 cm in 9 s held on the flight). It
+    only ever moves the chair back towards where it stopped, never past it."""
+    x0, y0, yaw = start
+    along = (now[0] - x0) * math.cos(yaw) + (now[1] - y0) * math.sin(yaw)
+    return clamp(-gain * along, -cap, cap)
+
+
 def equations(F, S):
     stand = clamp(F / 30.0, 0, 1) if F > 0 else 0.0
     recline = clamp(F / -30.0, 0, 1) if F < 0 else 0.0

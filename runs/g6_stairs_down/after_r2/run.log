@@ -1,0 +1,21 @@
+    0.0 start stairs_down pose=[3.0, 14.16, 4.05, -1.57]
+    0.0 MANA: Stairs down ahead, stopping (mode 0, stop True)
+    0.0 flight: drive  z=4.05 x=3.00 y=14.16 pitch=-0
+    0.1 MANA: Stairs down ahead. Say yes to go down on tracks (mode 0, stop True)
+    0.9 MANA: Stairs down ahead, stopping (mode 0, stop True)
+    1.6 MANA: Stairs down ahead. Say yes to go down on tracks (mode 0, stop True)
+    4.6 operator: yes
+    4.7 operator: yes
+    4.8 MANA: Going down the stairs on tracks (mode 1, stop False)
+    4.8 flight: approach  z=4.05 x=3.00 y=14.16 pitch=-0
+   11.6 flight: deploy down  z=4.05 x=3.00 y=13.49 pitch=-0
+   15.1 flight: descend  z=3.84 x=2.99 y=13.40 pitch=-46
+   43.7 MANA: Curb ahead, changing to tracks (mode 1, stop False)
+   46.1 MANA: On tracks until the ground is level (mode 1, stop False)
+   48.6 MANA: Cannot see the ground ahead, stopping (mode 1, stop True)
+   48.8 MANA: Drop ahead, stopping (mode 1, stop True)
+   50.3 flight: foot  z=2.05 x=2.70 y=8.93 pitch=-45
+   50.5 MANA: Drop ahead, stopping: ground sensors not available (mode 1, stop True)
+   52.8 driver: waypoint 1 of 1
+   52.8 flight: drive  z=2.18 x=2.72 y=9.06 pitch=-12
+RESULT {"case": "stairs_down", "kind": "descend", "light": "day", "extras": "true", "outcome": "down the flight", "time_s": 52.8, "wall_s": 235, "rtf": 0.225, "end": [2.72, 9.06, 2.18], "max_z": 4.05, "min_z": 2.04, "falls": 0, "person_contacts": 0, "person_contacts_moving": 0, "thing_contacts": 0, "thing_contacts_moving": 0, "min_gap_person": [null, ""], "min_gap_thing": [0.272, "building"], "hazard": null, "hazard_min_gap": null, "hazard_held_gap": null, "hazard_contacts": 0, "hazard_contacts_moving": 0, "edge_min_gap": null, "edge_held_gap": null, "stops": 2, "answered": 2}

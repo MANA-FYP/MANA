@@ -39,6 +39,7 @@ from cases import case  # noqa: E402
 FLIGHT = ("turn", "back", "deploy", "climb", "top", "face", "deploy down", "descend", "foot")
 STAIRWELL = (0.3, 3.925, 6.3, 12.4)  # campus5 flights and mid landings (x0, x1, y0, y1)
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
+DOWN = "Going down the stairs on tracks"  # the core after the yes
 WORLD = "campus5"
 FRONT_M = 0.74  # the footrest, ahead of base_link (sahara_mounts.yaml chair front_m)
 # the traffic's models as boxes from their origin: along back, along front, half across
@@ -315,6 +316,15 @@ class Run(Node):
         err = math.atan2(gy - y, gx - x) - yaw
         err = math.atan2(math.sin(err), math.cos(err))
         told = int(r.steer) if r is not None else 0
+        if r is not None and r.reason in (ASK_DOWN, DOWN):
+            # at the top of a flight after MANA's question: line up square with the route's leg
+            # (the flight's axis) on the spot, as a driver does, then go straight at it
+            (x0, y0), (x1, y1) = self.seg_from, self.route[self.wp]
+            e = math.atan2(y1 - y0, x1 - x0) - yaw
+            e = math.atan2(math.sin(e), math.cos(e))
+            if abs(e) > 0.03:
+                return 0.0, max(-0.6, min(0.6, 1.5 * e))
+            return self.speed, 0.0
         if told and r.stop and abs(err) < 1.2:
             return 0.0, 0.3 * told  # stopped, a side told: turn towards it
         if abs(err) > 0.5:

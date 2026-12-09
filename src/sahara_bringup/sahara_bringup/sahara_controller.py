@@ -25,11 +25,12 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import Twist, Vector3
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64, Float64MultiArray, String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from sahara_bringup.kinematics import MODES, clamp, equations, joint_targets, ramp
+from sahara_bringup.kinematics import MODES, clamp, equations, hold_speed, joint_targets, ramp
 from sahara_bringup.linkage_fit import FITS, WHEEL_RADIUS, WHEEL_SEPARATION, TRACK_SEPARATION, TRACK_RADIUS
 
 WHEELS = ["front_wheel_left_joint", "front_wheel_right_joint", "rear_wheel_left_joint", "rear_wheel_right_joint"]
@@ -66,6 +67,11 @@ class SaharaController(Node):
         self.accel = p("max_linear_accel", 0.0).value
         self.decel = p("max_linear_decel", 0.0).value
         self.v_out = 0.0
+        # standing on the tracks, held where it stopped (kinematics.hold_speed): the motors' brakes
+        self.hold_gain = p("stair_hold_gain", 1.0).value  # 1/s; 0: no hold
+        self.hold_max = p("stair_hold_max", 0.02).value  # m/s
+        self.pose = None  # (x, y, yaw) from odometry
+        self.hold_at = None  # where the chair stopped on its tracks
 
         self.F, self.S = 0.0, 0.0
         self.plan = None          # (t0, T, F0, S0, F1, S1)
@@ -82,6 +88,7 @@ class SaharaController(Node):
         self.create_subscription(String, "/sahara/mode", self.on_mode, 10)
         self.create_subscription(Twist, "/cmd_vel", self.on_cmd, 10)
         self.create_subscription(JointState, "/joint_states", self.on_js, 20)
+        self.create_subscription(Odometry, p("odom_topic", "/sahara/odom").value, self.on_odom, 10)
         self.create_timer(0.02, self.tick)
         self.create_timer(2.0, self.republish_target)  # re-send so a late-started controller gets the pose
         self.get_logger().info("SAHARA controller ready. Modes: " + ", ".join(MODES))
@@ -101,6 +108,11 @@ class SaharaController(Node):
 
     def on_cmd(self, msg):
         self.cmd = msg; self.cmd_stamp = self.get_clock().now()
+
+    def on_odom(self, msg):
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self.pose = (msg.pose.pose.position.x, msg.pose.pose.position.y, yaw)
 
     def on_js(self, msg):
         for n, x in zip(msg.name, msg.position):
@@ -175,6 +187,7 @@ class SaharaController(Node):
 
         wheels = [0.0] * 4
         tracks = {"left": 0.0, "right": 0.0}   # belt speeds [m/s]
+        held, self.hold_at = self.hold_at, None  # kept only while it stands on its tracks
         if settled and climb == 0.0:
             mode = "DRIVE" if max(stand, recline, fold) == 0 else ("STAND" if stand else "RECLINE" if recline else "FOLDED")
             scale = 1.0 - 0.6 * max(stand, recline, fold)
@@ -187,8 +200,12 @@ class SaharaController(Node):
         elif settled and climb > 0.0:
             # full stair mode, or partly deployed tracks (used to get the tracks onto the first nosings)
             mode = "STAIR" if climb >= 1.0 else "PARTIAL-STAIR"
+            standing = v == 0.0 and w == 0.0 and climb >= 1.0 and self.pose is not None
             v = self.ramp(v, 0.02, self.stair_lin)
             w = clamp(w, -self.stair_ang, self.stair_ang)
+            if standing and self.hold_gain > 0.0 and self.v_out == 0.0:
+                self.hold_at = held or self.pose
+                v = hold_speed(self.hold_at, self.pose, self.hold_gain, self.hold_max)
             half = 0.5 * TRACK_SEPARATION
             tracks["left"], tracks["right"] = v - w * half, v + w * half
             # wheels roll with the belts instead of braking (flush with the belt in full stair mode, still on the

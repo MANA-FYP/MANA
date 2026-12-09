@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "sahara_bringup"))
 
-from sahara_bringup.kinematics import ramp  # noqa: E402
+from sahara_bringup.kinematics import hold_speed, ramp  # noqa: E402
 
 DT, UP, DOWN, STAIR = 0.02, 1.0, 1.5, 0.15  # launch/sahara_campus.launch.py BRAKING; stair cap
 
@@ -47,3 +47,18 @@ def test_a_cap_below_the_last_speed_sent_holds_at_once():
     assert ramp(0.0, 1.0, UP, DOWN, DT, 0.1) == pytest.approx(0.07)
     assert ramp(-1.0, -1.0, UP, DOWN, DT, STAIR) == -STAIR
     assert all(v <= 0.1 for v in drive(1.0, 30, last=1.0, cap=0.1))
+
+
+def test_standing_on_the_tracks_the_chair_is_held_where_it_stopped():
+    """Held on flight A in Gazebo (9 Dec) the belts at 0 m/s let the chair creep back down 3.5 cm
+    in 9 s (y 11.455 -> 11.49, facing +y). The hold drives it back towards where it stopped, at
+    no more than the cap, and does nothing there."""
+    import math
+
+    start = (1.48, 11.455, math.pi / 2)  # facing +y, down the flight; its top behind it
+    v = hold_speed(start, (1.48, 11.49, math.pi / 2), 1.0, 0.02)
+    assert v == pytest.approx(-0.02)  # crept 3.5 cm down: back up again, capped
+    assert hold_speed(start, (1.48, 11.465, math.pi / 2), 1.0, 0.02) == pytest.approx(-0.01)
+    assert hold_speed(start, start, 1.0, 0.02) == 0.0
+    assert hold_speed(start, (1.48, 11.445, math.pi / 2), 1.0, 0.02) == pytest.approx(0.01)
+    assert hold_speed(start, (1.6, 11.455, math.pi / 2), 1.0, 0.02) == pytest.approx(0.0)  # aside
