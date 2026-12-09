@@ -231,14 +231,24 @@ def _steps(d, h, settings):
     """
     dh, dd = np.diff(h), np.diff(d)
     hidden = dd > 1.5 * settings.bin_m  # ground the camera could not see between two bins
-    edge = hidden & (np.abs(dh) >= settings.step_m)
+    # a rise is one riser at most: taller, the stretch hid a riser and its tread (stairs), or a
+    # wall's foot, and the steps seen past it are read as before
+    edge = hidden & (
+        (dh <= -settings.step_m) | ((dh >= settings.step_m) & (dh <= settings.riser_max_m))
+    )
     fast = ~hidden & (np.abs(dh) >= settings.step_m / 4) & (np.abs(dh) / dd >= settings.steep / 4)
     found = []
     i = 0
     while i < len(dh):
         if edge[i]:
-            a = b = i  # and the riser seen just past the stretch, going the same way, is its own
-            while b + 1 < len(dh) and fast[b + 1] and dh[b + 1] * dh[i] > 0:
+            a = b = i  # and the riser seen just past the stretch, going the same way, is its own,
+            # as far as one riser goes: past that it is the next step of a flight
+            while (
+                b + 1 < len(dh)
+                and fast[b + 1]
+                and dh[b + 1] * dh[i] > 0
+                and abs(h[b + 2] - h[a]) <= settings.riser_max_m
+            ):
                 b += 1
         elif fast[i]:
             a = b = i  # grow the run while the height keeps changing fast the same way
