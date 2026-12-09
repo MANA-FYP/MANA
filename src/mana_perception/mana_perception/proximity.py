@@ -335,6 +335,93 @@ def ring_read(
     return Ring(s).read(echoes, 0.0, lidar)
 
 
+# ring_face: the side cones' echoes may say the face's angle to the ring two ways no more apart
+# than this, and the face is taken only this near square to the ring (a chair backing square
+# onto a wall). Range noise of 0.01 m moves each about 0.03 rad at 1.3 m, and Gazebo's fan
+# samples every 0.05 rad, so a cone's nearest sample may miss its inner edge by one step: in
+# Gazebo the campus5 east wall 1.31 m behind read 1.36 and 1.39 m in the side cones, 0.1 rad
+# apart, and at 0.1 the ring lost the face every other scan (9 Dec)
+FACE_TOL_RAD = 0.2
+FACE_SQUARE_RAD = 0.2
+
+
+@dataclass(frozen=True)
+class RingFace:
+    distance_m: float  # the face from the sensor, square to it (the middle cone's echo)
+    width_m: float  # how wide it is at least: between the side cones' nearest echo points
+
+
+def ring_face(echoes: list[float], cones: tuple[Cone, ...]) -> RingFace | None:
+    """A straight face across the ring's three cones (left, middle, right, the middle one straight
+    behind), or None. A flat face d off, at angle phi to square, echoes first at d in the middle
+    cone and at d / cos(edge -+ phi) in each side cone, edge its inner edge's bearing: both side
+    echoes must give the same phi, within FACE_TOL_RAD, no more than FACE_SQUARE_RAD. Its width is
+    at least the span between the two side echoes' nearest points, (r_left + r_right) sin(edge):
+    ranges and no bearings, so a person centred within 1.2 m (0.6 m wide) fills the side cones
+    too, and only from afar (1.17 m for a wall) does the width tell a wall from them (CloseApproach,
+    D21)."""
+    if len(cones) != 3 or len(echoes) != 3 or not all(math.isfinite(r) for r in echoes):
+        return None
+    left, mid, right = sorted(zip(cones, echoes, strict=True), key=lambda ce: -ce[0].centre_rad)
+    d = mid[1]
+    phis, span = [], 0.0
+    for (c, r), sign in ((left, 1.0), (right, -1.0)):
+        edge = abs(c.centre_rad) - c.half_rad
+        if not (edge > 0 and r >= d):
+            return None
+        off = math.acos(min(1.0, d / r))  # how far from square the echo's bearing is
+        phis.append(sign * (edge - off))
+        span += r * math.sin(edge)
+    if abs(phis[0] - phis[1]) > FACE_TOL_RAD or max(abs(x) for x in phis) > FACE_SQUARE_RAD:
+        return None
+    return RingFace(d, span)
+
+
+def broken_by(
+    echoes: list[float], cones: tuple[Cone, ...], half_width_m: float, tol_m: float = 0.05
+) -> tuple[float, float] | None:
+    """Something nearer at the side of a face behind (D21): the middle cone echoes at d, and a
+    side cone echoes nearer than d by more than tol_m (a flat face never echoes nearer at its
+    side than straight on) at a range that may be within the chair's width (in_path). The
+    nearest such echo as (range, its cone's bearing), or None. A low thing stepping into a side
+    cone, under the 3D camera's view, broke the face only this way (review of #480)."""
+    if len(cones) != 3 or len(echoes) != 3:
+        return None
+    by_bearing = sorted(zip(cones, echoes, strict=True), key=lambda ce: ce[0].centre_rad)
+    d = by_bearing[1][1]
+    if not math.isfinite(d):
+        return None
+    near = [
+        (r, c.centre_rad)
+        for c, r in (by_bearing[0], by_bearing[2])
+        if math.isfinite(r) and r < d - tol_m and in_path(r, c, half_width_m)
+    ]
+    return min(near, default=None)
+
+
+def with_face(
+    path: RingReading,
+    face: RingFace | None,
+    face_m: float,
+    agree_m: float = 0.1,
+    broken: tuple[float, float] | None = None,
+) -> tuple[float, float, float]:
+    """The ring's report as (distance, bearing, surface_m) when its face is read too (behind,
+    D21): something nearer at the face's side (broken_by) first, as an obstacle (surface 0); the
+    path's echo with the face's width when the face is that echo (the middle cone, as near
+    within agree_m), 0 when not; past the path's reach, a face no further than face_m alone,
+    square behind (bearing 0), so the core's close approach can see it wide from afar; else the
+    path's echo as it is, or inf."""
+    if broken is not None and not broken[0] >= path.distance_m:
+        return broken[0], broken[1], 0.0
+    if math.isfinite(path.distance_m):
+        same = face is not None and abs(face.distance_m - path.distance_m) <= agree_m
+        return path.distance_m, path.bearing_rad, face.width_m if same else 0.0
+    if face is not None and face.distance_m <= face_m:
+        return face.distance_m, 0.0, face.width_m
+    return math.inf, path.bearing_rad, 0.0
+
+
 def cone_echoes(
     ranges: list[float],
     angle_min: float,

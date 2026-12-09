@@ -1296,12 +1296,19 @@ class GoTo:
         hx, hy, hyaw = self._here()
         # a flight is taken on the line the chair stands on, where its tracks are clear of
         # the side wall and the spine by 0.15 m; else across to the flight's middle
-        if abs(hx - x) > c.get("width_m", 2 * p.half_width_m + 0.3) / 2 - p.half_width_m - 0.15:
+        tol = c.get("width_m", 2 * p.half_width_m + 0.3) / 2 - p.half_width_m - 0.15
+        if abs(hx - x) > tol:
             away = math.pi if x > hx else 0.0  # the rear towards the line
             ok = ok and (yield from self._turn(away))
-            # the chair turns about a point ahead of base_link: on past the line by that much
+            # the chair turns about a point ahead of base_link: on past the line by that much.
+            # MANA may hold it short of that, at the wall behind (D21: 0.35 m off campus5's east
+            # wall, 0.11 m short, Gazebo, 9 Dec): near enough the line that the turn about the
+            # pivot still leaves it on the line is enough
             to = x - math.cos(away) * p.pivot_m
-            ok = ok and (yield from self._line(to, self._here()[1], away, -p.back_mps, 40.0))
+            on = lambda: abs(self._here()[0] - x) <= tol - p.pivot_m  # noqa: E731
+            held = lambda: self.robot.mana().stop and on()  # noqa: E731
+            done = yield from self._line(to, self._here()[1], away, -p.back_mps, 40.0, stop=held)
+            ok = ok and (done or held())
         ok = ok and (yield from self._turn(yaw))
         yield from self._fix(c, 5)
         return ok

@@ -68,6 +68,7 @@ class Sim(Robot):
         # MANA stops a backing chair 0.96 m before what is behind it (the core's rear stop at the
         # lowest speed, by its settings), on a landing as in the corridor
         self.two_way = False
+        self.rear_stop_m = REAR_STOP_M  # D21: 0.35 m off a wall the rear sensors agree on
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -241,7 +242,7 @@ class Sim(Robot):
                 w = 0.0
         if self.mana().stop and v > 0:
             v = 0.0
-        if v < 0 and self.two_way and self._wall_behind() < REAR_STOP_M:
+        if v < 0 and self.two_way and self._wall_behind() < self.rear_stop_m:
             v = 0.0  # MANA looks behind a backing chair too ("Obstacle behind, stopping")
         if asked and not v and self.phase == "drive":
             self.held_s += dt  # asked to go by its driver, held by MANA
@@ -480,7 +481,7 @@ class Sim(Robot):
                 return Mana(True, "Step ahead, stopping", self.tracks)
         if self.lone_step and not self.tracks and self.manual != "tracks" and self._riser_near():
             return Mana(True, "Step ahead, stopping", self.tracks)
-        if self.two_way and self.asked_v < 0 and self._wall_behind() < REAR_STOP_M:
+        if self.two_way and self.asked_v < 0 and self._wall_behind() < self.rear_stop_m:
             return Mana(True, "Obstacle behind, stopping", self.tracks)
         if self.gate and self.phase == "drive" and self._up_ahead() is not None:
             return Mana(True, ASK_TURN, False)  # the core's climb_reverse: a stop and a question
@@ -1209,6 +1210,19 @@ def test_held_behind_as_ahead_on_a_landing_the_stairs_are_given_up_and_said_so(g
     assert go.blocked == {"stairs"}
     assert "I could not get onto the stairs. Looking for another way" in sim.said
     assert sim.said[-1] == "There is no way to room 205 (stairs blocked)"
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_held_behind_at_the_d21_stop_on_a_landing_the_chair_takes_the_next_flight(gate):
+    """D21: MANA lets a backing chair crawl to 0.3 m off a wall its rear 3D camera and ring agree
+    on; in Gazebo it stood 0.35 m off campus5's east wall, 0.11 m short of go_to's place past
+    the line (9 Dec), and the trip gave the flight up. On the line within its tolerance, less
+    the turn about the pivot, it is on the line: the flight is taken."""
+    go, sim = trip("room 205", use=("stairs",), gate=gate)
+    sim.two_way = sim.landing_walls = True
+    sim.rear_stop_m = 0.35
+    assert run(go, sim) == "arrived" and safe(sim)
+    assert sim.level == 1 and go.blocked == set()
 
 
 def test_a_stop_of_manas_before_a_flight_is_not_overridden():

@@ -83,6 +83,7 @@ REAR_MOUNT = (
     "lidar_m",
     "cliff_m",
     "ultrasonic_m",
+    "ring_clear_m",
 )
 # rear_sensors: with nothing asked after this long, say so: a wrong remap leaves the rear unread
 NO_WAY_ASKED_S = 5.0
