@@ -251,15 +251,16 @@ def descent_drop(ground: int, distance_m: float, step_m: float, share: float, sl
     """Whether a front 3D camera's ground report is the flight the chair is going down front
     first, read as a drop: all in Stair mode (share), nose down on a slope steeper than RAMP_RAD
     (on the flight, not a ramp), a drop right under the camera (distance exactly 0: its blind
-    zone) with no depth measured. Leaning back 14 degrees on a 33 degree flight the camera looks
-    over the nosings at the landing below; the core takes a drop of unknown depth for a drop
-    after the yes too, and held the chair on campus5's flight B for good (Gazebo, 9 Dec). The
-    SAHARA node sends it as unknown (UNKNOWN, trust 0), as the rear reader does the landing
-    under it at the top of a climb (#401): a drop read further off, or with a depth, stays one."""
+    zone). Leaning back 14 degrees on a 33 degree flight the camera looks over the nosings at the
+    landing below: a drop there of no depth measured, or of the flight's height (1.57 m on
+    campus5's flight B), held the chair on the flight for good (Gazebo, 9 Dec); the core takes
+    either for a drop after the yes. The SAHARA node sends it as unknown (UNKNOWN, trust 0), as
+    the rear reader does the landing under it at the top of a climb (#401): a drop read further
+    off stays one, and so does every drop after it on that flight (the node's drop_came)."""
+    del step_m  # whatever depth: under the camera on the flight, it is the flight
     return (
         ground == Ground.DROP
         and distance_m == 0.0
-        and math.isnan(step_m)
         and share >= 1.0 - ARMS_AT_END
         and slope > RAMP_RAD
     )
