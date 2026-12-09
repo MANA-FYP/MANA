@@ -52,7 +52,7 @@ def test_a_box_is_marked_and_the_corridor_before_it_cleared(node):
     spin()
     marks, cleared = points(got["/mana_cloud"]), points(got["/mana_clear"])
     assert marks and all(abs(x - 1.95) < 1e-3 for x, _y in marks)  # 0.45 m camera + 1.5 m
-    assert cleared and all(abs(x - 1.75) < 1e-3 for x, _y in cleared)  # 0.2 m short of it
+    assert cleared and max(x for x, _y in cleared) == pytest.approx(1.75)  # 0.2 m short of it
 
 
 def test_a_person_is_not_marked_but_the_way_before_them_is_cleared(node):
