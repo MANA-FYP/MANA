@@ -314,6 +314,13 @@ class Flight:
         if p == MANUAL:
             # the user drives on the tracks: the way the driver asks (backwards up a flight as
             # the chair climbs), MANA looking that way; wheels again when the core says so
+            if s.request is None:
+                # no fresh request (the gate passes none once the core's is older than its
+                # watchdog): not the core saying wheels. Read as wheels, a late request on a
+                # flight asked for drive mode there and, back again, turned MANA's view
+                # forward (#508): stand, on the tracks, the way the chair was going
+                self.other_since = None
+                return Plan(0.0, 0.0, "stair", self.back, MANUAL)
             if mode != TRACKS:
                 self._go(DRIVE, s)
                 return Plan(fwd, turn, "drive", False, DRIVE)
