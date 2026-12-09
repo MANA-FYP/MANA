@@ -312,3 +312,15 @@ def test_held_hits_follow_a_thing_the_chair_drives_towards_and_bridge_a_missed_f
         image = render(boxes) if boxes else syn.render(syn.flat, CAM, rows=240, cols=320)
         out.append(keep.see(*fh.hits(image, CAM, S))[0].size)
     assert out[:3] == [0, 0, 0] and out[3] > 0 and out[4] > 0
+
+
+def test_held_hits_keep_a_cable_the_chair_closes_on_fast():
+    """0.2 m nearer each frame (2 m/s at 10 Hz, or 1 m/s with frames read at 5 Hz): Persist holds
+    the nearest from the third frame, and the cable's own points are held with it."""
+    keep, nearest = fh.PersistHits(), fh.Persist()
+    for k in range(3):
+        near = 1.4 - 0.2 * k
+        a, y, b = fh.hits(render([(near, near + 0.02, -W, W, 0.0, 0.03)]), CAM, S)
+        held = nearest.see(fh.nearest(a, y, b, S))
+        ha = keep.see(a, y, b)[0]
+    assert held is not None and ha.size
