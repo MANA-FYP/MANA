@@ -151,12 +151,16 @@ class DepthNode(Node):
         self.cloud.publish(m)
 
     def on_params(self, params) -> SetParametersResult:
-        """The camera's height and tilt, set while running: used from the next camera info."""
+        """The camera's height and tilt, set while running: used from the next camera info; and
+        body_m, the device's own front (a posture that brings it into view: SAHARA's stair mode)."""
         for prm in params:
             if prm.name == "camera_height_m":
                 self.height_m = float(prm.value)
             elif prm.name == "camera_pitch_rad":
                 self.pitch_rad = float(prm.value)
+            elif prm.name == "body_m":
+                self.structure = replace(self.structure, body_m=float(prm.value))
+                self.floor = replace(self.floor, body_m=float(prm.value))
         return SetParametersResult(successful=True)
 
     def on_info(self, m: CameraInfo) -> None:

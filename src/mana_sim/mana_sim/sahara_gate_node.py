@@ -81,6 +81,8 @@ class SaharaGate(RobotGate):
             )
         )
         self.stair_h0 = p("stair_origin_m", -0.206).value  # base origin above the ground
+        # the front 3D camera reader's body_m on the wheels and in stair mode (set_heights)
+        self.body_m = tuple(p("front_body_m", [0.29, 0.85]).value)
         self.arm_max = p("stair_arm_rad", math.radians(87.0)).value
         # the 3D cameras (config/sahara_mounts.yaml depth_link, rear_depth_link)
         self.rgbd = {
@@ -309,15 +311,22 @@ class SaharaGate(RobotGate):
 
     def set_heights(self) -> None:
         """The front 3D camera reader's camera_height_m for the posture (stair mode lowers it:
-        the chassis leans back)."""
+        the chassis leans back), and its body_m: in stair mode the chair's own raised front is
+        in the leaning camera's view (Gazebo, 9 Dec: a "wall" 0.7 m ahead stopped every descent
+        that began back from the top edge)."""
         phi, h0 = self.lean()
+        body = self.body_m[1] if self.arm > 0.5 else self.body_m[0]
         for n in self.readers:
             x, z = self.rgbd[n]
             h = round(float(sv.posture(np.array([[x, 0.0, z]]), phi, h0)[0, 2]), 2)
-            ready = self.readers[n].services_are_ready()
-            if ready and abs(h - self.heights.get(n, math.inf)) >= 0.02:
+            if not self.readers[n].services_are_ready():
+                continue
+            if abs(h - self.heights.get(n, math.inf)) >= 0.02:
                 self.readers[n].set_parameters([Parameter("camera_height_m", value=h)])
                 self.heights[n] = h
+            if body != self.heights.get(f"{n} body"):
+                self.readers[n].set_parameters([Parameter("body_m", value=body)])
+                self.heights[f"{n} body"] = body
 
     def on_imu(self, m: Imu) -> None:
         q = m.orientation
