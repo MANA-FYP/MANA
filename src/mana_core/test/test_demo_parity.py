@@ -97,7 +97,10 @@ def test_the_recorded_trace_decides_the_same_in_the_middleware_and_in_core_node(
     node = CoreNode(parameter_overrides=[rclpy.Parameter(k, value=v) for k, v in given.items()])
     limits = {k: v for k, v in given.items() if k in d.Limits.__dataclass_fields__}
     mount = {k: v for k, v in given.items() if k in d.Mount.__dataclass_fields__}
-    assert len(limits) + len(mount) == len(given)
+    # the steer guide's own setting (SteerGuide quiet_under_stop), not the decision's: the
+    # middleware's core decides the same without it
+    node_only = {k for k in given if k == "steer_quiet_under_stop"}
+    assert len(limits) + len(mount) + len(node_only) == len(given)
 
     def core():
         return d.DecisionCore(d.Limits(**limits), d.Mount(**mount))
