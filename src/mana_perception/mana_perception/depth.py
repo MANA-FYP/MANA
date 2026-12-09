@@ -128,6 +128,10 @@ class Profile:
     far_points: int = 0  # valid points beyond max_range_m: the image is not empty
     top_tan: float = NAN  # slope below level of the image's top row's ray
     cam_height_m: float = NAN  # the camera's height above the ground under it
+    # the 2nd percentile height of each bin seen just past bins not seen (NaN elsewhere): how low
+    # it reaches. A wall or post standing on lower ground past a drop's edge reaches below the
+    # floor it is seen from (_steps). Only there: it is all that is read, and it costs per bin.
+    low_m: np.ndarray | None = None
 
 
 def tilted(cam: Camera, chair_pitch_rad: float) -> Camera:
@@ -195,6 +199,7 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
     edges = np.arange(settings.min_range_m, settings.max_range_m + 1e-9, settings.bin_m)
     centres = (edges[:-1] + edges[1:]) / 2.0
     heights = np.full(centres.shape, np.nan)
+    lows = np.full(centres.shape, np.nan)
     index = np.digitize(ahead, edges) - 1
     keep = (index >= 0) & (index < len(centres))
     index, height = index[keep], height[keep]
@@ -202,9 +207,13 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
     index, height = index[order], height[order]
     starts = np.searchsorted(index, np.arange(len(centres)))
     ends = np.searchsorted(index, np.arange(len(centres)), side="right")
+    last = -1  # the last bin seen
     for i, (a, b) in enumerate(zip(starts, ends, strict=True)):
         if b - a >= settings.min_points:
             heights[i] = np.median(height[a:b])
+            if last >= 0 and i - last >= 2:  # as _steps' hidden: more than 1.5 bins on
+                lows[i] = np.percentile(height[a:b], 2)
+            last = i
     rows = depth.shape[0]
     return Profile(
         centres,
@@ -214,10 +223,11 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
         int(np.count_nonzero(ahead >= settings.max_range_m)),
         math.tan(max(cam.pitch_rad + math.atan(-cam.cy / cam.fy), 1e-6)),
         cam.height_m,
+        lows,
     )
 
 
-def _steps(d, h, settings):
+def _steps(d, h, settings, low=None):
     """Sharp height changes along the profile: (edge distance, change) pairs, nearest first.
 
     Two kinds of change are steps:
@@ -225,11 +235,19 @@ def _steps(d, h, settings):
       blurs a riser over a few bins, so the run is judged by its average slope; a ramp, even a
       steep one, climbs more slowly and for longer.
     - A lower level seen past a stretch the camera could not see: the ground hidden behind the
-      edge of a drop or of a stair tread.
+      edge of a drop or of a stair tread. low (Profile.low_m), when given: also a wall or post
+      past that stretch whose face reaches below the level before it, with no lower floor seen
+      (#441). How deep is not known (the edge hides the face's foot): its change is -inf.
     """
     dh, dd = np.diff(h), np.diff(d)
     hidden = dd > 1.5 * settings.bin_m  # ground the camera could not see between two bins
-    edge = hidden & (dh <= -settings.step_m)
+    fall = dh <= -settings.step_m
+    sunk = (
+        ~fall & hidden & (low[1:] - h[:-1] <= -settings.step_m)
+        if low is not None
+        else np.zeros_like(fall)
+    )
+    edge = hidden & (fall | sunk)
     fast = ~hidden & (np.abs(dh) >= settings.step_m / 4) & (np.abs(dh) / dd >= settings.steep / 4)
     found = []
     i = 0
@@ -252,6 +270,8 @@ def _steps(d, h, settings):
         before = h[(d <= d[a]) & (d >= d[a] - reach)]
         after = h[(d >= d[b + 1]) & (d <= d[b + 1] + reach)]
         total = float(np.median(after) - np.median(before))
+        if sunk[a]:  # standing on lower ground whose depth is not seen
+            total = -math.inf
         if abs(total) >= settings.step_m:
             found.append((d[a] + settings.bin_m / 2.0, total))
         i = b + 1
@@ -348,6 +368,7 @@ def classify(
     """
     have = ~np.isnan(prof.height_m)
     d, h = prof.distance_m[have], prof.height_m[have]
+    low = None if prof.low_m is None else prof.low_m[have]
     if not d.size:
         if prof.far_points >= settings.min_points:
             return Reading(DROP, 0.0)  # the camera sees only far below or beyond: a ledge
@@ -387,6 +408,7 @@ def classify(
     elif d[0] > settings.near_max_m:
         return Reading(UNKNOWN)  # level ground only far away: the near ground is missing data
     h = h - level  # heights from the nearest ground seen
+    low = None if low is None else low - level
     visible = prof.visible_until_m
 
     # a rise taller than any stair riser is a wall or an object: the ground ends there for us
@@ -394,6 +416,7 @@ def classify(
         if dh > settings.riser_max_m:
             keep = d < edge
             d, h, visible = d[keep], h[keep], edge
+            low = None if low is None else low[keep]
             break
 
     # ground the camera should see but does not. visible_until is for level ground; where the last
@@ -415,7 +438,7 @@ def classify(
     if hole is None and visible - seen_to >= settings.hole_m:
         hole = (seen_to + settings.bin_m / 2.0, len(d) - 1)
 
-    steps = _steps(d, h, settings)
+    steps = _steps(d, h, settings, low)
     if blind:  # the edge in the blind zone comes first; a hole past it is not the nearest change
         steps, hole = blind + steps, None
     if hole is not None and not any(edge < hole[0] for edge, _ in steps):
@@ -427,6 +450,8 @@ def classify(
         if lower <= -settings.step_m:  # otherwise the ground comes back level: just missing data
             later = [s for s in steps if s[0] > edge + 1e-9]  # the jump across the hole is this one
             steps = [(edge, lower - float(h[i]))] + later
+    if steps and steps[0][1] == -math.inf:  # a face rising from lower ground: as nothing seen
+        return Reading(DROP, steps[0][0])
     if steps:
         r = _read_steps(steps, settings)
         if r.ground == STAIRS_DOWN and after_climb and _steady_fall(*fall, settings):
