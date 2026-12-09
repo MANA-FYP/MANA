@@ -106,6 +106,9 @@ def test_detector_reports_pass_going_forwards_when_a_fresh_3d_report_bears_them_
     assert not sv.detector_passes(False, 10.3, "person", 0.5, {"surround": seen["surround"]})
     assert sv.detector_passes(False, 10.3, "glass", 1.0, {})
     assert not sv.detector_passes(True, 10.3, "glass", 1.0, {})
+    # leaning back in stair mode (the descent's top, Gazebo 9 Dec: "glass" 1.3 m off): dropped
+    assert not sv.detector_passes(False, 10.3, "glass", 1.3, {}, arm=1.0)
+    assert sv.detector_passes(False, 10.3, "glass", 1.3, {}, arm=0.0)
 
 
 def test_the_stair_rear_sensors_count_only_backing_up_a_flight_or_atop_it():

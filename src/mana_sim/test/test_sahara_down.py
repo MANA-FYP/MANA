@@ -47,7 +47,9 @@ def test_the_logged_question_leaves_the_turn_free_far_from_the_edge():
         assert host_drive(host, r, (0.0, 0.6), math.nan) == (0.0, 0.0)  # before: all held
         host = sahara.SaharaHost()
         assert host_drive(host, r, (0.0, 0.6), far) == (0.0, 0.6)  # it may line up
-        assert host_drive(host, r, (0.3, 0.6), far) == (0.0, 0.6)  # not go on, on wheels
+        # not go on, on wheels, before the yes; after it slowly, to where the tracks come down
+        go = sahara.APPROACH_MPS if r is YES else 0.0
+        assert host_drive(host, r, (0.3, 0.6), far) == (go, 0.6)
 
 
 def test_near_the_edge_the_turn_is_still_held():
@@ -72,7 +74,7 @@ def test_a_wheel_cannot_reach_the_edge_on_a_turn_let_through():
     assert sahara.TURN_CLEAR_M > math.hypot(0.80, 0.371)  # the body's front corner, no drift
 
 
-def sensed(t, turn, down_ahead, fwd=0.3):
+def sensed(t, turn, down_ahead, fwd=0.3, edge=math.nan):
     return fl.Sensed(
         now=t,
         driver=(fwd, turn),
@@ -83,6 +85,7 @@ def sensed(t, turn, down_ahead, fwd=0.3):
         xy=ASKED_XY,
         speed=0.0,
         down_ahead=down_ahead,
+        edge_ahead_m=edge,
     )
 
 
@@ -98,6 +101,43 @@ def test_after_the_yes_the_way_down_waits_until_the_chair_faces_the_flight():
     assert p.phase == fl.DRIVE
     p = f.step(sensed(0.3, 0.02, True))  # facing it, straight at it
     assert (p.phase, p.mode, p.turn) == (fl.DEPLOY_DOWN, "stair", 0.0)
+
+
+def test_after_the_yes_the_chair_goes_on_to_where_its_tracks_have_room_to_come_down():
+    """g4's stairs_down from the landing (Gazebo, 9 Dec, chair at y 14.16, the flight's top edge at
+    y 12.4, the landing's wall behind at y 14.925): asked with the edge 1.35 m from the camera, the
+    tracks came down where it stood. Leaning back, the backrest (1.34 m behind the middle in stair
+    mode) met the wall 0.77 m behind: the chassis stopped at -0.306 rad, not the -0.80 of stair
+    mode on level ground, the front 3D camera read the landing as a drop at 0 m, and "Drop ahead,
+    stopping" held the chair for good."""
+    f = fl.Flight()
+    asked = CAMERA_X + 1.35  # 1.80 m from the middle
+    p = f.step(sensed(0.0, 0.0, True, edge=asked))
+    assert (p.phase, p.mode, p.forward) == (fl.APPROACH, "drive", ST_APPROACH)
+    for k, edge in enumerate((1.6, 1.3, 1.05)):
+        p = f.step(sensed(0.1 * (k + 1), 0.0, True, edge=edge))
+        assert p.phase == fl.APPROACH and p.forward == ST_APPROACH
+    p = f.step(sensed(0.5, 0.0, True, edge=0.98))
+    assert (p.phase, p.mode, p.forward) == (fl.DEPLOY_DOWN, "stair", 0.0)
+    wall_behind = 14.925 - (12.4 + 0.98)  # the room left behind the middle there
+    assert wall_behind > 1.34
+    # the edge out of the camera's sight on the way: the tracks come down where it is
+    f = fl.Flight()
+    f.step(sensed(0.0, 0.0, True, edge=asked))
+    assert f.step(sensed(0.1, 0.0, False)).phase == fl.DEPLOY_DOWN
+
+
+def test_the_host_lets_the_approach_on_slowly_and_never_near_the_edge():
+    on = (0.3, 0.0)
+    assert host_drive(sahara.SaharaHost(), YES, on, 1.8) == (sahara.APPROACH_MPS, 0.0)
+    assert host_drive(sahara.SaharaHost(), YES, on, sahara.APPROACH_STOP_M - 0.01) == (0.0, 0.0)
+    assert host_drive(sahara.SaharaHost(), YES, on, math.nan) == (0.0, 0.0)  # edge not known
+    assert host_drive(sahara.SaharaHost(), ASK, on, 1.8) == (0.0, 0.0)  # no yes: not on
+    # the front wheels (0.408 m on from the middle) stay 0.49 m short of the edge
+    assert sahara.APPROACH_STOP_M - 0.408 > 0.45
+
+
+ST_APPROACH = fl.FlightSettings().approach_mps
 
 
 def test_an_edge_read_at_an_angle_is_measured_on_its_line_not_the_point_read():
@@ -133,3 +173,41 @@ def test_the_logged_question_s_turn_with_the_all_round_view():
     assert math.isnan(sahara.edge_clear_m(cam, math.nan))
     assert math.isnan(sahara.edge_clear_m(math.nan, 2.0))
     assert sv.nearest_m(np.zeros((0, 2))) == math.inf
+
+
+def test_going_down_front_first_the_drop_under_the_camera_is_the_flight():
+    """Gazebo, campus5 flight B, 9 Dec: on the flight (body -0.23 rad, slope 0.57 nose down,
+    tracks all down) the front 3D camera read "drop" at 0 m with no depth, and once 1.57 m deep,
+    and the core held the chair 0.2 m down the flight; at the foot, tilted 0.22 rad with its
+    front on the landing, another held it. Sent as unknown; a drop read further off, on level
+    ground, or before the tracks are all down stays one."""
+    from mana_core.decision import Ground
+
+    down = False
+    for slope in (0.0, 0.15, 0.57, 0.57, 0.33, 0.22):  # over the top, down, the foot
+        down = sahara.going_down(down, 1.0, slope, True)
+    assert down  # still tilted at the foot after the flight
+    assert not sahara.going_down(down, 1.0, 0.05, True)  # level on the landing: ended
+    assert not sahara.going_down(False, 1.0, 0.22, True)  # tilted 0.22 never after a flight
+    assert not sahara.going_down(True, 0.5, 0.57, True)  # the arms moving
+    # review of #417: nose up after the flight, the IMU quiet, or no stairs down from MANA
+    assert not sahara.going_down(True, 1.0, -0.20, True)  # nose up: not going down
+    assert not sahara.going_down(True, 1.0, math.nan, True)  # the slope not fresh
+    assert not sahara.going_down(False, 1.0, 0.57, False)  # nose down climbing rear first
+    nan = math.nan
+    assert sahara.descent_drop(Ground.DROP, 0.0, nan, 1.0, True)  # no depth measured
+    assert sahara.descent_drop(Ground.DROP, 0.0, 1.57, 1.0, True)  # the flight's height, logged
+    assert not sahara.descent_drop(Ground.DROP, 0.0, 4.0, 1.0, True)  # deeper than a flight
+    assert not sahara.descent_drop(Ground.DROP, 0.6, nan, 1.0, True)  # further off
+    assert not sahara.descent_drop(Ground.DROP, 0.0, nan, 1.0, False)  # not going down
+    assert not sahara.descent_drop(Ground.DROP, 0.0, nan, 0.5, True)
+    assert not sahara.descent_drop(Ground.FLAT, 0.0, nan, 1.0, True)
+
+
+def test_at_the_foot_the_front_camera_is_not_read_while_the_arms_move():
+    """Gazebo, campus5 flight B, 9 Dec: at the foot the arms rose over 3.5 s, the body tilting from
+    -0.78 to 0 rad, and the front reader read the landing as a curb 0.19 m high at 0 m; MANA asked
+    to turn round and climb it, and the chair stood there. The SAHARA node sends the front 3D
+    camera's ground as unknown while the arms move (the chair held still), as rear_depth_reads."""
+    assert all(sahara.arms_moving(share) for share in (0.1, 0.5, 0.9))
+    assert not sahara.arms_moving(1.0) and not sahara.arms_moving(0.0)

@@ -20,6 +20,9 @@ up    turn    stop and turn round on the wheels, so that the back faces the flig
       face    turn round again, the front the way the driver was going
 down  (line up: after the yes the chair stays on its wheels, the driver turning it, until the
       flight is in the front 3D camera's path and the driver goes straight at it)
+      approach on the wheels, slowly, until the edge is deploy_edge_m from the chair's middle:
+              in stair mode the backrest leans back 1.34 m behind it, which a wall behind the
+              place of the question did not leave room for
       deploy  stair mode, standing at the top
       descend down the flight, front first
       foot    level again and park_m further: stop, drive mode
@@ -58,6 +61,7 @@ DRIVE, TURN, BACK, DEPLOY_UP, CLIMB, TOP, FACE = (
     "face",
 )
 DEPLOY_DOWN, DESCEND, FOOT = "deploy down", "descend", "foot"
+APPROACH = "approach"  # after the yes, on the wheels, to where the tracks come down
 MANUAL = "manual tracks"  # the user chose the tracks (UserCommand TRACKS, the core's manual mode)
 REVERSED = (BACK, DEPLOY_UP, CLIMB, TOP)
 STAIR_PHASES = (DEPLOY_UP, CLIMB, DEPLOY_DOWN, DESCEND)  # the chair in stair mode
@@ -108,6 +112,11 @@ class FlightSettings:
     centre_m: float = 0.15  # turning round held: closer to the middle than this, it turns
     tries: int = 2  # turning round after a climb held both ways this many times: given up
     straight_rps: float = 0.1  # the driver's turn under this: going straight at the flight
+    # the tracks come down with the edge this far from the chair's middle: its front wheels 0.6 m
+    # short of it, and 1.5 m free behind on a 2.5 m landing for the backrest, which leans 1.34 m
+    # behind the middle in stair mode (sahara_view.Fronts body_tracks)
+    deploy_edge_m: float = 1.0
+    approach_mps: float = 0.1
 
 
 @dataclass(frozen=True)
@@ -136,6 +145,8 @@ class Sensed:
     # the front 3D camera reads stairs down (or a drop) in the path ahead now: the way down after
     # the yes begins only facing the flight
     down_ahead: bool = True
+    # how far that edge is from the chair's middle (the 3D camera's reading), NaN when not known
+    edge_ahead_m: float = math.nan
 
 
 @dataclass(frozen=True)
@@ -287,7 +298,8 @@ class Flight:
                     # facing the flight, going straight at it: not where the question came, which
                     # may be part way through a turn on the landing (Gazebo, campus5, 9 Dec: asked
                     # 20 degrees off the flight, the way down would have gone across its top)
-                    self._go(DEPLOY_DOWN, s)
+                    far = s.edge_ahead_m > st.deploy_edge_m  # NaN: not known, there
+                    self._go(APPROACH if far else DEPLOY_DOWN, s)
                 elif reason in UP_REASONS:
                     self._go(TURN, s)
             if on and reason in TURN_REASONS:  # a stop with it: the turn on the spot is let through
@@ -378,6 +390,15 @@ class Flight:
             else:
                 return Plan(st.creep_mps if on else 0.0, 0.0, "stair", True, DEPLOY_UP)
             p = self.phase
+
+        if p == APPROACH:
+            if mode != TRACKS or reason != DOWN_REASON:
+                self._go(DRIVE, s)  # the yes is gone (the core asks again, or it is wheels)
+                return Plan(0.0, 0.0, "drive", False, DRIVE)
+            if s.edge_ahead_m > st.deploy_edge_m:
+                return Plan(min(max(fwd, 0.0), st.approach_mps), 0.0, "drive", False, APPROACH)
+            self._go(DEPLOY_DOWN, s)  # there, or the edge out of the camera's sight: here
+            return Plan(0.0, 0.0, "stair", False, DEPLOY_DOWN)
 
         if p == DEPLOY_DOWN:
             if stair and s.now - self.since >= st.deploy_s:

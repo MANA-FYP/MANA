@@ -3,6 +3,7 @@ whose answer is known."""
 
 import math
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -63,6 +64,18 @@ def test_steps_count_again_at_once_when_the_phone_page_is_reloaded():
     count(walk(60.0), counter)
     again = count(walk(10.0, seed=3), counter)
     assert abs(len(again) - 18) <= 1
+
+
+def test_a_reading_that_is_not_a_number_is_skipped_and_steps_go_on():
+    """JSON lets NaN and Infinity through. One such reading made the followed gravity NaN, and
+    no step was counted again for the session (#492)."""
+    counter = StepCounter()
+    count(walk(10.0), counter)
+    assert counter.add(10.0, float("nan"), 0.0, G) is None
+    assert counter.add(10.01, 0.0, float("inf"), G) is None
+    assert math.isfinite(counter.gravity)
+    again = count(walk(20.0, seed=3, t0=10.0 + 1 / RATE), counter)
+    assert abs(len(again) - 36) <= 1
 
 
 def test_step_length_is_longer_for_a_stronger_swing_and_stays_in_bounds():
@@ -213,6 +226,29 @@ def test_one_fix_far_off_is_refused_but_several_that_agree_move_the_track():
     assert not track.on_gps(fix_at(track, 80, 0, 2.0, 3.0))
     assert track.on_gps(fix_at(track, 80, 0, 3.0, 3.0))  # the third in a row: it moved
     assert track.x == pytest.approx(80.0, abs=0.01)
+
+
+def test_a_fix_with_an_accuracy_of_0_is_taken_as_good_to_a_metre():
+    """The Geolocation API allows an accuracy of 0 (mock locations send it). It made the
+    variance 0: a second fix at the same time divided 0 by 0, and every later one was refused
+    as a jump (#491)."""
+    track = Track()
+    assert track.on_gps(fix_at(track, 0, 0, 10.0, 0.0))
+    assert track.var == pytest.approx(1.0)
+    assert track.on_gps(fix_at(track, 0, 0, 10.0, 0.0))  # the same time: no division by 0
+    assert track.on_gps(fix_at(track, 1, 0, 11.0, 0.0))  # a metre on, a second later
+    assert len(track.refused) == 0 and track.x > 0.3
+
+
+def test_a_fix_that_is_not_a_number_is_not_taken():
+    """JSON allows NaN: a NaN accuracy or place made the position NaN for good (review of #498)."""
+    for bad in ({"accuracy_m": float("nan")}, {"lat": float("nan")}, {"t": float("inf")}):
+        track = Track()
+        assert track.on_gps(Fix(0.0, 31.5204, 74.3587, 4.0))
+        f = Fix(1.0, 31.52041, 74.3587, 4.0)
+        assert not track.on_gps(replace(f, **bad))
+        assert track.on_gps(Fix(2.0, 31.52042, 74.3587, 4.0))
+        assert math.isfinite(track.x) and math.isfinite(track.y) and math.isfinite(track.var)
 
 
 def test_a_track_put_right_by_gps_adds_no_distance_but_the_walk_on_does():

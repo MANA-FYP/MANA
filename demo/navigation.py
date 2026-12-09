@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 EARTH_R = 6_371_000.0  # m
 STEP_MAX_M = 1.0  # the longest step the counter gives out
+BEST_GPS_M = 1.0  # a fix's accuracy is never taken as better than this
 COMPASS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
 
 
@@ -85,6 +86,10 @@ class StepCounter:
     def add(
         self, t: float, ax: float, ay: float, az: float, rot: float | None = None
     ) -> Step | None:
+        if not all(math.isfinite(v) for v in (t, ax, ay, az)):
+            # JSON allows NaN and Infinity: one such reading would make the followed gravity NaN,
+            # and no step would count again for the session (#492, as demo/floors.py, #193)
+            return None
         if rot is not None:
             self.turns.append((t, rot))
             while self.turns and self.turns[0][0] < t - 3.0:  # a step is given out within 2.1 s
@@ -249,6 +254,17 @@ class Track:
 
     def on_gps(self, fix: Fix) -> bool:
         """Take a fix into the position. Returns whether it was used."""
+        if not all(math.isfinite(v) for v in (fix.t, fix.lat, fix.lon)) or (
+            fix.accuracy_m is not None and math.isnan(fix.accuracy_m)
+        ):
+            # JSON allows NaN: a fix like that is no fix. Taken, it made the position and its
+            # variance NaN for the rest of the session (review of #498)
+            return False
+        if fix.accuracy_m is not None and fix.accuracy_m < BEST_GPS_M:
+            # no fix is exact: an accuracy of 0 (the Geolocation API allows it, mock locations
+            # send it) made the variance 0, so the next fix at the same time divided 0 by 0 and
+            # every later one was refused as a jump. It is taken as the best a phone gives (#491)
+            fix = replace(fix, accuracy_m=BEST_GPS_M)
         self._grow(fix.t)
         self.last_fix = fix
         if fix.accuracy_m is None or fix.accuracy_m > self.poor_gps_m or self._coasting(fix):
