@@ -2310,3 +2310,39 @@ odometry where there is one.
 The run logs, scores and tracks are in `runs/g5_blind_kerb/` (`BUILDS.txt` says which core each
 ran). Run again with the final core (the strip check added after review, D20): the same, stopped
 0.59 m short of the edge after 2.06 m (`after_r1`).
+
+## Fine-tuning stairs_plain.pt on Gazebo frames: not better (9 December 2026)
+
+The chair's stairs classifiers run `stairs_plain.pt` at 2 % (with `rgb_mend_s2.pt` at 10 % in
+#523's pair). That model is the only one that reads a down flight's top edge, but it also calls
+about a third of level Gazebo views stairs. Four fine-tunes of it were tried, to cut that rate
+without losing the top edge. None did. The weights stay as they are.
+
+- Training frames: the Gazebo stairwell renders (345 front, 147 rear), labelled from the true depth
+  by `tools/label_gazebo_stairs.py`, plus SANPO's training stairs (62 frames) and non-stairs (643).
+  A and B also added Mendeley's stairs (1500 frames), D 300, C none. B, C and D also added the
+  level, stairwell and top-edge views of half the scored places (a place is a view's name without
+  its _a/_b or its distance; md5 picks the half). Those are scored only on the other half.
+- `tools/train_stair_seg.py --init stairs_plain.pt --amp`, batch 4, about 420 MB of GPU.
+- Scored on the g3 Gazebo frames (day, night, lit), the rear mount, flights A and B, SANPO's test
+  walks (224 stair frames, 300 without), and the 154 RealSense frames of the Mendeley RGB-D set.
+
+Held-out places (frames called stairs / frames). The pair is the live candidate:
+
+| rule | flat day | flat night | flat rear | rear corridor | fA | fB | top edge day | top edge lit | curb cut day | kerb down day | SANPO stairs | SANPO flat | RealSense |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| plain 2 % | 53/240 | 1/56 | 57/241 | 8/12 | 26/36 | 0/30 | 5/5 | 5/5 | 0/16 | 0/40 | 117/224 | 2/300 | 77/154 |
+| plain 2 % or s2 10 % | 54/240 | 1/56 | 58/241 | 8/12 | 36/36 | 30/30 | 5/5 | 5/5 | 1/16 | 0/40 | 127/224 | 2/300 | 147/154 |
+| B, 8 epochs, 2 % | 107/240 | 29/56 | 90/241 | 0/12 | 36/36 | 30/30 | 2/5 | 2/5 | 16/16 | 40/40 | 131/224 | 128/300 | 143/154 |
+| C, 6 epochs, 2 % | 59/240 | 1/56 | 51/241 | 0/12 | 36/36 | 30/30 | 2/5 | 2/5 | 9/16 | 22/40 | 8/224 | 45/300 | 89/154 |
+| C, 6 epochs, 10 % | 6/240 | 0/56 | 5/241 | 0/12 | 36/36 | 30/30 | 0/5 | 0/5 | 1/16 | 0/40 | 0/224 | 5/300 | 46/154 |
+| D, 6 epochs, 10 % | 38/240 | 0/56 | 19/241 | 0/12 | 36/36 | 30/30 | 0/5 | 0/5 | 1/16 | 16/40 | 12/224 | 14/300 | 89/154 |
+
+- With Mendeley's frames (A, B), the models called nearly everything stairs: A after 6 epochs
+  marked 212 of 366 level day views, every curb cut and every kerb. Without them (C), the level
+  rate fell, but the top edge was lost, kerbs read as stairs, and SANPO's stairs were missed.
+- What did get better: the rear corridor views (0/12 against 8/12) and, for A, the top edge at
+  night (4/5 against 0/5 for every weights file in use). Neither came without the losses above.
+- The training frames are the same Gazebo campus as the scored ones, from other places or views.
+- The rear camera's false stairs are handled instead by giving it `rgb_mend_s2.pt` at 10 %
+  (`rear_stairs_weights`, #535).
