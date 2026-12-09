@@ -665,9 +665,10 @@ class VdaModel:
 class MonoModel:
     """A camera-only mode model (mana_perception.mono_depth, e.g. "da3-metric-l": Depth Anything 3
     Metric Large, Apache-2.0) behind DepthModel's estimate(). The focal length comes from the
-    phone's lens (Mount.long_fov_deg). On Gazebo frames its depth error was less than half V2
-    Small's (AbsRel 0.14 against 0.34, docs/depth_models.md), but it needs a GPU (about 0.9 GB
-    in half precision, 30 ms a frame on the lab's), so V2 Small stays the default."""
+    phone's lens (Mount.long_fov_deg). On Gazebo frames, in its own metres, its depth error within
+    2 m was less than half V2 Small's (AbsRel 0.168 against 0.433, docs/depth_models.md), but it
+    needs a GPU (about 0.9 GB in half precision, 51 ms a frame on the lab's), so V2 Small stays
+    the default."""
 
     def __init__(self, est, mount: Mount | None = None):
         self.est, self.mount = est, mount or Mount()

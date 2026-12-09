@@ -25,6 +25,7 @@ Latency: the model's own time per frame (after 3 warm-up frames), and its peak G
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
 import sys
@@ -68,14 +69,17 @@ def frames(data: Path):
 
 
 def pixel_errors(pred: np.ndarray, gt: np.ndarray) -> dict:
-    """Sums per band, to pool over frames: n, sum |e|/gt, sum e^2, count within delta1."""
+    """Sums per band, to pool over the pixels of many frames: n (pixels with a prediction),
+    sum |e|/gt, sum e^2, count within delta1, and the true pixels in the band (with or without a
+    prediction: n of them is the valid share)."""
     out = {}
     for lo, hi in BANDS:
-        m = np.isfinite(gt) & (gt >= lo) & (gt < hi) & np.isfinite(pred) & (pred > 0)
+        band = np.isfinite(gt) & (gt >= lo) & (gt < hi)
+        m = band & np.isfinite(pred) & (pred > 0)
         g, p = gt[m].astype(np.float64), pred[m].astype(np.float64)
         ratio = np.maximum(p / g, g / p)
         sums = [float(np.sum(np.abs(p - g) / g)), float(np.sum((p - g) ** 2))]
-        out[f"{lo:g}-{hi:g}"] = [int(m.sum()), *sums, int(np.sum(ratio < 1.25))]
+        out[f"{lo:g}-{hi:g}"] = [int(m.sum()), *sums, int(np.sum(ratio < 1.25)), int(band.sum())]
     return out
 
 
@@ -179,11 +183,34 @@ def truth(z, mount: str) -> np.ndarray:
     return gt
 
 
-def scalings(own: float | None, cal: float) -> dict:
-    """raw: the model's own metres; cal: times the dev scale; frame: each frame's own floor scale
-    (else cal); held: the frame's own only within md.DIFFER of cal (mono_depth_node's Scale,
-    with cal for its held scale: these frames are stills, not a walk)."""
-    return {"raw": 1.0, "cal": cal, "frame": own or cal, "held": md.gated(own, cal)}
+def back_m(name: str) -> float:
+    """How far back from its place a sweep's view stands (tools/mono_depth_collect.py: name_0.4);
+    0 for a view that is not part of a sweep."""
+    tail = name.rsplit("_", 1)[-1]
+    try:
+        return float(tail)
+    except ValueError:
+        return 0.0
+
+
+def held_scales(rows: list, items: list, cal: dict, metric: bool) -> list:
+    """mono_depth_node's scale (md.Scale) for every frame, as the chair would meet them: each place
+    or sweep on its own, a sweep from its farthest view to its nearest (the way the chair drives
+    up to the hazard, travelling the gap between views), the held scale starting at the dev
+    frames' one. A model without metres that has none gives None: the node sends nothing."""
+    out: list = [None] * len(rows)
+    groups: dict = {}
+    for i, r in enumerate(rows):
+        groups.setdefault((r["group"], r["mount"]), []).append(i)
+    for (_, mount), idx in groups.items():
+        idx.sort(key=lambda i: -back_m(rows[i]["name"]))
+        s = md.Scale(MOUNTS[mount][0], metric=metric, held=cal[mount])
+        last = None
+        for i in idx:
+            b = back_m(rows[i]["name"])
+            went = 0.0 if last is None else max(0.0, last - b)
+            out[i], last = s.factor(items[i][0], items[i][2], went), b
+    return out
 
 
 def settings_from(text: str) -> dp.Settings:
@@ -221,8 +248,16 @@ def score(a) -> int:
         s = [r["floor_scale"] for r in rows if r["mount"] == m and r["split"] == "dev"
              and r["floor_scale"] and r["truth"]["ground"] == dp.FLAT]  # fmt: skip
         cal[m] = float(np.median(s)) if s else 1.0
-    for row, (pred, gt, cam) in zip(rows, items, strict=True):
-        for key, k in scalings(row["floor_scale"], cal[row["mount"]]).items():
+    metric = md.MODELS.get(info["model"], ("", "", True))[2]
+    held = held_scales(rows, items, cal, metric)
+    for row, (pred, gt, cam), h in zip(rows, items, held, strict=True):
+        own, c = row["floor_scale"], cal[row["mount"]]
+        # raw: the model's own metres; cal: times the dev scale; frame: each frame's own floor
+        # scale (else cal); held: mono_depth_node's (held_scales)
+        for key, k in (("raw", 1.0), ("cal", c), ("frame", own or c), ("held", h)):
+            if k is None:  # nothing sent: no reading, no pixels
+                row[key], row[f"px_{key}"] = None, None
+                continue
             row[key], row[f"px_{key}"] = (
                 reading(pred * k, cam, a.settings),
                 pixel_errors(pred * k, gt),
@@ -259,7 +294,7 @@ def tune(a) -> int:
         st = replace(dp.DEFAULTS, **dict(zip((k for k, _ in axes), vals, strict=True)))
         edge = seen = curb = curb_seen = flat = false = 0
         for pred, own, t, cam in items:
-            r = dp.read_ground(pred * md.gated(own, cal), cam, st)
+            r = dp.read_ground(pred * md.gated(own, cal, md.below_tol(cam.height_m)), cam, st)
             if t.ground in DOWN:
                 edge += 1
                 seen += r.ground in (*DOWN, dp.CURB) and r.distance_m <= t.distance_m + LATE_M
@@ -273,45 +308,73 @@ def tune(a) -> int:
 
 # --- the tables -----------------------------------------------------------------------------
 def pooled(rows, key, band):
-    n = s_rel = s_sq = s_d1 = 0
+    """AbsRel, delta1, RMSE pooled over the pixels of these frames (not a mean of frames), and the
+    share of true pixels that had a prediction."""
+    n = s_rel = s_sq = s_d1 = n_gt = 0
     for r in rows:
         if r.get(key) is None:
             continue
-        c, rel, sq, d1 = r[key][band]
+        c, rel, sq, d1, *rest = r[key][band]
         n, s_rel, s_sq, s_d1 = n + c, s_rel + rel, s_sq + sq, s_d1 + d1
+        n_gt += rest[0] if rest else c
     if not n:
         return None
-    return s_rel / n, s_d1 / n, math.sqrt(s_sq / n)
+    return s_rel / n, s_d1 / n, math.sqrt(s_sq / n), n / max(1, n_gt)
+
+
+NOTHING = {"ground": dp.UNKNOWN, "dist": None, "step": None, "obst": None, "label": None}
 
 
 def mana_scores(rows, key):
-    """Edge recall and in time, false stops, obstacle agreement, over these frames."""
+    """Edge recall and in time, false stops, obstacle agreement, over these frames. A frame the
+    node sent nothing for (a model without metres, its scale not learned) reads as unknown ground
+    and no obstacle. Also, for docs/depth_models.md: what a rule taking every ramp the camera reads
+    for a step would catch and stop for, and how the stairs down beyond 0.5 m were read."""
+    got = {id(r): r[key] or NOTHING for r in rows}
+
+    def g(r):
+        return got[id(r)]
+
     edges = [r for r in rows if r["truth"]["ground"] in DOWN]
-    seen = [r for r in edges if r[key]["ground"] in DOWN + (dp.CURB,)]
+    seen = [r for r in edges if g(r)["ground"] in DOWN + (dp.CURB,)]
     in_time = [
         r for r in seen
-        if r[key]["dist"] is not None and r[key]["dist"] <= r["truth"]["dist"] + LATE_M
+        if g(r)["dist"] is not None and g(r)["dist"] <= r["truth"]["dist"] + LATE_M
     ]  # fmt: skip
     flat = [r for r in rows if r["truth"]["ground"] in (dp.FLAT, dp.RAMP)]
-    false = [r for r in flat if r[key]["ground"] in STEP]
-    unknown = [r for r in rows if r[key]["ground"] == dp.UNKNOWN]
+    false = [r for r in flat if g(r)["ground"] in STEP]
+    unknown = [r for r in rows if g(r)["ground"] == dp.UNKNOWN]
     curbs = [r for r in rows if r["truth"]["ground"] == dp.CURB]
-    curb_seen = [r for r in curbs if r[key]["ground"] in STEP]
-    same = [r for r in rows if r[key]["ground"] == r["truth"]["ground"]]
+    curb_seen = [r for r in curbs if g(r)["ground"] in STEP]
+    same = [r for r in rows if g(r)["ground"] == r["truth"]["ground"]]
     obst = [r for r in rows if r["truth"]["obst"] is not None]
-    both = [r for r in obst if r[key]["obst"] is not None]
-    err = [abs(r[key]["obst"] - r["truth"]["obst"]) for r in both]
-    ghost = [r for r in rows if r["truth"]["obst"] is None and r[key]["obst"] is not None]
+    both = [r for r in obst if g(r)["obst"] is not None]
+    err = [abs(g(r)["obst"] - r["truth"]["obst"]) for r in both]
+    ghost = [r for r in rows if r["truth"]["obst"] is None and g(r)["obst"] is not None]
     clear = [r for r in rows if r["truth"]["obst"] is None]
+    ramp_step = (*STEP, dp.RAMP)
+    far_down = [r for r in rows if r["truth"]["ground"] == dp.STAIRS_DOWN
+                and (r["truth"]["dist"] or 0.0) > 0.5]  # fmt: skip
     return {
-        "frames": len(rows), "same_ground": len(same) / max(1, len(rows)),
+        "frames": len(rows), "sent": sum(r[key] is not None for r in rows),
+        "same_ground": len(same) / max(1, len(rows)),
         "edges": len(edges), "edge_seen": len(seen), "edge_in_time": len(in_time),
         "flat": len(flat), "false_steps": len(false), "unknown": len(unknown),
         "curbs": len(curbs), "curb_seen": len(curb_seen),
         "obst": len(obst), "obst_found": len(both),
         "obst_err_med": float(np.median(err)) if err else None,
         "obst_ghost": len(ghost), "clear": len(clear),
+        "ramp_as_step_edges": sum(g(r)["ground"] in ramp_step for r in edges),
+        "ramp_as_step_flat": sum(g(r)["ground"] in ramp_step for r in flat),
+        "far_stairs_down": len(far_down),
+        "far_stairs_down_as_ramp": sum(g(r)["ground"] == dp.RAMP for r in far_down),
     }  # fmt: skip
+
+
+def load_result(path) -> dict:
+    """A score JSON, or the gzipped one committed under docs/results/depth_models."""
+    raw = Path(path).read_bytes()
+    return json.loads(gzip.decompress(raw) if str(path).endswith(".gz") else raw)
 
 
 def md_row(res: dict, rows: list, key: str) -> str:
@@ -323,9 +386,10 @@ def md_row(res: dict, rows: list, key: str) -> str:
     err = "-" if s["obst_err_med"] is None else f"{s['obst_err_med']:.2f} m"
     cells = [
         res["model"], f"{np.median(ms):.0f}" if ms else "-", str(res["peak_mb"] or "-"),
-        f"{px[0][0]:.3f}", f"{px[1][0]:.3f}", f"{px[2][1]:.2f}", pct,
+        f"{px[0][0]:.3f}", f"{px[1][0]:.3f}", f"{px[2][1]:.2f}", f"{100 * px[2][3]:.0f} %", pct,
         f"{s['edge_in_time']}/{s['edges']}", f"{s['curb_seen']}/{s['curbs']}",
         f"{s['obst_found']}/{s['obst']}", err, f"{s['obst_ghost']}/{s['clear']}",
+        f"{s['sent']}/{s['frames']}",
     ]  # fmt: skip
     return "| " + " | ".join(cells) + " |"
 
@@ -333,13 +397,13 @@ def md_row(res: dict, rows: list, key: str) -> str:
 def table(a) -> int:
     if a.md:
         for path in a.results:
-            res = json.loads(Path(path).read_text())
+            res = load_result(path)
             rows = [r for r in res["frames"] if r["mount"] == a.mount and r["split"] == a.split]
             if rows:
                 print(md_row(res, rows, a.md))
         return 0
     for path in a.results:
-        res = json.loads(Path(path).read_text())
+        res = load_result(path)
         for mount in MOUNTS:
             rows = [r for r in res["frames"] if r["mount"] == mount and r["split"] == a.split]
             if not rows:
