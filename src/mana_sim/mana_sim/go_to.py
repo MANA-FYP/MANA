@@ -685,6 +685,17 @@ class GoTo:
                 turns += 1
                 yield from self._face_the_way(here, via, xy)
                 continue
+            if self._stopped_ahead() and unstuck < self.unsticks and here is not None:
+                # Nav2 gave its goal up (no way from where it stands, MANA's thing marked close
+                # before it) while MANA holds the chair: away from the thing, then again, before
+                # any waiting (Gazebo, 9 Dec: "no valid path found" a box's length off)
+                unstuck += 1
+                self._note(f"Held: {r.mana().reason}. Backing off to find a way round")
+                self._place(*here)
+                yield from self._back_off(here[2])
+                self._frame = None
+                r.clear_near(2.0)
+                continue
             tries += 1
             gone = tries > self.nav_retries
             if not gone and self._stopped_ahead():
@@ -760,7 +771,7 @@ class GoTo:
         straight back (MANA looks behind a backing chair and stops it there too), so that Nav2's
         way round begins before MANA's stop distance; then towards the plan again. Nothing MANA
         stops for is driven at: only turns on the spot and a move away from it."""
-        r, p = self.robot, self.profile
+        r = self.robot
         self._note(f"Held: {r.mana().reason}. Finding a way round")
         self._place(*here)
         way = self._plan_way(here, plan)
@@ -769,15 +780,22 @@ class GoTo:
         side = self._plan_side(here, plan) or (1.0 if off >= 0.0 else -1.0)
         if not (yield from self._sweep(side, max(0.0, side * off) + 0.3)):
             yield from self._turn(here[2], 15.0)
-            d = self.back_off_m
-            to = (here[0] - d * math.cos(here[2]), here[1] - d * math.sin(here[2]))
-            yield from self._line(*to, here[2], -p.back_mps, d / p.back_mps + 4.0)
+            yield from self._back_off(here[2])
             hx, hy, _ = self._here()
             on = self._plan_way((hx, hy, here[2]), plan)
             if on is not None and abs(wrap(on - here[2])) > 0.1:
                 yield from self._turn(on, 15.0)
         r.drive(0.0, 0.0)
         self._frame = None
+
+    def _back_off(self, yaw: float):
+        """back_off_m straight back along heading yaw (the chair placed: _place); MANA looks
+        behind a backing chair and stops it there too."""
+        p, d = self.profile, self.back_off_m
+        hx, hy, _ = self._here()
+        to = (hx - d * math.cos(yaw), hy - d * math.sin(yaw))
+        yield from self._line(*to, yaw, -p.back_mps, d / p.back_mps + 4.0)
+        self.robot.drive(0.0, 0.0)
 
     def _sweep(self, side: float, most: float, seconds: float = 20.0):
         """On the spot to the left (side 1) or right, until MANA has let the chair go for half a

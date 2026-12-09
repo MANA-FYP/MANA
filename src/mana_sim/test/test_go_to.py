@@ -1374,7 +1374,9 @@ def test_a_stop_of_manas_on_the_way_is_waited_out_not_taken_for_a_blocked_way():
 
     sim.nav_state = nav_state
     assert run(go, sim) == "arrived" and at(sim, "room_105")
-    assert "Waiting: Obstacle ahead, stopping" in sim.said and go.reroutes == 0
+    # backed off a little first (the thing may be marked close before it), not another way
+    assert any("Backing off" in t or t.startswith("Waiting") for t in sim.said)
+    assert go.reroutes == 0
 
 
 @pytest.mark.parametrize(
@@ -1490,7 +1492,8 @@ def test_held_whichever_way_it_turns_the_chair_backs_off_then_the_old_waiting():
     real = sim.drive
     sim.drive = lambda v, w: (backs.append(v) if v < 0 else None, real(v, w))[1]
     run(go, sim, seconds=400.0)
-    assert sum("Finding a way round" in t for t in sim.said) >= 2 and backs
+    tries = sum("Finding a way round" in t or "Backing off" in t for t in sim.said)
+    assert tries >= 2 and backs
     assert go.state == "failed" or go.reroutes >= 1
 
 
