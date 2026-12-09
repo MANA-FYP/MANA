@@ -7,6 +7,10 @@ mana_core:
     rear_sensors: true
     # SAHARA climbs only backwards: at a step up seen ahead it asks to turn the chair round (#376)
     climb_reverse: true
+    # "Way clear, go ahead." not while a stop holds (steer.SteerGuide quiet_under_stop): with it off
+    # the guide said it under an obstacle stop for a box straight ahead of where the chair faced
+    # (review of #364)
+    steer_quiet_under_stop: true
     # SAHARA's top speed on wheels (sahara_controller max_linear_speed). Braking: the team's model
     # sets no limit on the wheels (in Gazebo they stood still within 0.04 m from 1 m/s), so the
     # simulation brakes as a powered wheelchair with a rider does, 1.5 m/s2
