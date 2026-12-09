@@ -82,6 +82,7 @@ def nodes(context):
             "headlights": a["headlights"],
             "light": a["light"],
             "stairs_roi_m": a["stairs_roi_m"],
+            "allow_reset": "true",  # a new start in the game: the core afresh too (mana/reset)
             **{k: a[k] for k in DEPTH_ARGS},
         }.items(),
     )

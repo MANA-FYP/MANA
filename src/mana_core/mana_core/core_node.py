@@ -34,7 +34,7 @@ from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
-from std_msgs.msg import Int32, String
+from std_msgs.msg import Empty, Int32, String
 
 from mana_core import decision as d
 from mana_core import steer, two_way
@@ -108,6 +108,7 @@ class CoreNode(Node):
         self.two_way = self.declare_parameter("rear_sensors", False).value
         if limits.climb_reverse and not self.two_way:
             raise ValueError("climb_reverse needs rear_sensors: the climb is watched behind")
+        rear = None
         if self.two_way:
             if controller != "mana":
                 raise ValueError("rear_sensors needs controller mana")
@@ -118,34 +119,26 @@ class CoreNode(Node):
                     for k in REAR_MOUNT
                 },
             )
-            self.core = two_way.TwoWayCore(limits, mount, rear)
-        elif controller == "mana":
-            self.core = d.DecisionCore(limits, mount)
-        elif controller == "baseline":
-            self.core = BaselineController(limits)
-        else:
+        elif controller not in ("mana", "baseline"):
             raise ValueError(f"controller must be mana or baseline, not {controller!r}")
         self.controller = controller
-        # a last check outside the tree: it can only make the output more cautious (monitor.py);
-        # not on the baseline, whose drives are repeated and compared as they are (#81)
-        if self.two_way:
-            self.monitor = two_way.TwoWayMonitor(limits, mount, rear)
-        else:
-            self.monitor = Monitor(limits, mount)
-        self.last_reason = None
-        self.named = None  # (the core's reason, the reason with a name): tick
-        self.held_since = None  # when the slow-down line began to wait for a side (tick)
+        self.built = (limits, mount, rear)
+        self.message_s = (
+            self.declare_parameter("message_gap_s", 1.5).value,
+            self.declare_parameter("message_max_age_s", 6.0).value,
+        )
+        self.quiet_under_stop = self.declare_parameter("steer_quiet_under_stop", False).value
+        self.fresh()
+        # a simulation's new start (the game puts the chair elsewhere): the core as at startup,
+        # on mana/reset. Never on a device: what the core holds is what it has seen
+        if self.declare_parameter("allow_reset", False).value:
+            self.create_subscription(Empty, "mana/reset", self.on_reset, 1)
         path = self.declare_parameter("report_log", "").value
         self.report_log = open(path, "w", buffering=1) if path else None  # noqa: SIM115
         if self.report_log:
             self.report_log.write(
                 "time,topic,source,kind,distance_m,trust,step_height_m,seen_to_m,pitch_rad\n"
             )
-        # what the user hears: one message at a time, the most urgent first (see messages.py)
-        self.queue = MessageQueue(
-            gap_s=self.declare_parameter("message_gap_s", 1.5).value,
-            max_age_s=self.declare_parameter("message_max_age_s", 6.0).value,
-        )
         # step directions ("Steps up ahead, 2 metres.") for a host with no chair, such as a cane
         self.directions = self.declare_parameter("directions", False).value
         if self.directions and controller == "baseline":
@@ -168,23 +161,56 @@ class CoreNode(Node):
             self.way_asked = False
             self.create_subscription(Twist, "cmd_vel", self.on_way_asked, 10)
             self.way_check = self.create_timer(NO_WAY_ASKED_S, self.check_way_asked)
-        # which way is open when the way ahead is blocked, from the 3D camera's three corridors
-        self.way = WayTeller()
-        # and which side to move to when something is in the way and a side is open (steer.py)
-        self.steer = steer.SteerGuide(
-            quiet_under_stop=self.declare_parameter("steer_quiet_under_stop", False).value
-        )
         self.create_subscription(WayReport, "way", self.on_way, 10)
-        # the all-round view's last report ahead (stamp, from the front, bearing): steer.close_side
-        self.surround_seen = None
         self.drive = self.create_publisher(DriveRequest, "drive_request", 10)
         self.message = self.create_publisher(UserMessage, "user_message", 10)
         # how many outputs the monitor has made more cautious so far (0 for a healthy tree)
         self.overrides = self.create_publisher(Int32, "monitor_overrides", 10)
-        # the baseline has no branches or motion to read a state from
-        self.supervisor = Supervisor() if controller == "mana" else None
         self.state = self.create_publisher(String, "mobility_state", 10)
         self.create_timer(0.1, self.tick)
+
+    def fresh(self) -> None:
+        """Everything the core holds, as at startup: the tree's memory (edges, latches, the
+        mode, held stops), the monitor's, the messages waiting, the way and the side told."""
+        limits, mount, rear = self.built
+        if self.two_way:
+            self.core = two_way.TwoWayCore(limits, mount, rear)
+        elif self.controller == "mana":
+            self.core = d.DecisionCore(limits, mount)
+        else:
+            self.core = BaselineController(limits)
+        # a last check outside the tree: it can only make the output more cautious (monitor.py);
+        # not on the baseline, whose drives are repeated and compared as they are (#81)
+        if self.two_way:
+            self.monitor = two_way.TwoWayMonitor(limits, mount, rear)
+        else:
+            self.monitor = Monitor(limits, mount)
+        self.last_reason = None
+        self.named = None  # (the core's reason, the reason with a name): tick
+        self.held_since = None  # when the slow-down line began to wait for a side (tick)
+        # what the user hears: one message at a time, the most urgent first (see messages.py)
+        self.queue = MessageQueue(gap_s=self.message_s[0], max_age_s=self.message_s[1])
+        # which way is open when the way ahead is blocked, from the 3D camera's three corridors
+        self.way = WayTeller()
+        # and which side to move to when something is in the way and a side is open (steer.py)
+        self.steer = steer.SteerGuide(quiet_under_stop=self.quiet_under_stop)
+        # the all-round view's last report ahead (stamp, from the front, bearing): steer.close_side
+        self.surround_seen = None
+        # the baseline has no branches or motion to read a state from
+        self.supervisor = Supervisor() if self.controller == "mana" else None
+
+    def on_reset(self, _msg: Empty) -> None:
+        """allow_reset: the simulation put the device somewhere else (the game's new start). An
+        edge seen on the way down a flight held "Drop ahead, stopping" at the next start on level
+        floor (Gazebo, 9 Dec, g7): the gate was reset there, the core was not.
+
+        A reset also forgets the user's own choices: STOP, SLOW_DOWN (the speed), MANUAL and
+        TRACKS. The game does not send them again: a new start is a new drive, the chair put down
+        on its wheels with go_to's trip cancelled (its own choices with it), and the game's own
+        commands (TRACKS or AUTOMATIC on its keys, yes and no) are for the moment they are
+        pressed (review of #518)."""
+        self.fresh()
+        self.get_logger().info("reset: the core as at startup (a new start in the simulation)")
 
     @staticmethod
     def measured(msg) -> float:

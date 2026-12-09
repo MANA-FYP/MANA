@@ -114,7 +114,8 @@ def make_game(gn, mana_on=True):
     game.orbit, game.shared = g.Orbit(), [0.0] * 8
     game.driver_pub, game.chair_pub = Pub(), Pub()
     game.mode_pub, game.goto_pub, game.user_pub = Pub(), Pub(), Pub()
-    game.reset_pub = Pub()
+    game.reset_pub, game.core_reset_pub = Pub(), Pub()
+    game.chair_mode = "DRIVE  forward=+0.0 side=+0.0"
     game.auto, game.auto_cmd, game.auto_at = False, (0.0, 0.0), 0.0
     game.goto_status, game.goto_at, game.trip_from, game.last_goal = None, 0.0, 0, None
     game.plan_pts, game.flight, game.mana_mode, game.posture = [], "drive", "drive", None
@@ -354,9 +355,65 @@ def test_a_new_start_resets_the_gates_flight_and_places_the_chair_for_go_to(gn):
     game.call = lambda service, req, timeout_ms=3000: True
     lvl, x, y, _z, yaw = g.STARTS["stairs_up"]
     game.pose = (x, y, 4.0, yaw, 0.0)
+    order = []  # what went out, in order, and whether the odometry had the chair there then
+    for name in ("reset_pub", "core_reset_pub", "goto_pub"):
+        pub = getattr(game, name)
+        pub.publish = lambda m, n=name, p=pub: (order.append((n, game.pose[:2])), p.msgs.append(m))
     assert game.teleport("stairs_up")
     assert [m.data for m in game.reset_pub.msgs] == ["stairs_up"]
     assert game.goto_pub.msgs[-1].data.startswith(f"here {lvl} ")
+    # MANA's core afresh (core_node allow_reset) once, with the chair at the start, before
+    # go_to is told where it is
+    names = [n for n, _ in order]
+    assert names.count("core_reset_pub") == 1
+    assert names.index("reset_pub") < names.index("core_reset_pub") < len(names) - 1
+    assert names[-1] == "goto_pub"
+    at = dict(order)["core_reset_pub"]
+    assert math.hypot(at[0] - x, at[1] - y) < 0.5
+
+
+def new_start_from_stair_mode(gn, monkeypatch, wheels_after_s):
+    """A new start with the chair on its tracks (part way up a flight): sahara_controller's status
+    turns DRIVE wheels_after_s after the game asks for drive (None: never). What went out, in
+    order, with the chair's status then."""
+    game = make_game(gn)
+    game.world, game.robot = "campus5", "sahara"
+    game.call = lambda service, req, timeout_ms=3000: True
+    _lvl, x, y, _z, yaw = g.STARTS["stairs_up"]
+    game.pose = (x, y, 4.0, yaw, 0.0)
+    game.chair_mode = "STAIR  forward=+0.0 side=+0.0"
+    monkeypatch.setattr(gn, "WHEELS_WAIT_S", 1.0)
+    order = []
+
+    def drive(m):
+        order.append(("chair_mode", m.data))
+        if m.data == "drive" and wheels_after_s is not None:
+            threading.Timer(wheels_after_s, lambda: setattr(game, "chair_mode", "DRIVE")).start()
+
+    game.mode_pub.publish = drive
+    for name in ("core_reset_pub", "goto_pub"):
+        pub = getattr(game, name)
+        pub.publish = lambda m, n=name: order.append((n, game.chair_mode.split()[0]))
+    assert game.teleport("stairs_up")
+    return order
+
+
+def test_a_new_start_puts_the_chair_on_its_wheels_before_the_core_starts_afresh(gn, monkeypatch):
+    """g7, 9 Dec (climb_restart on a9f36c3): after a new start from part way up a flight the chair
+    stood on its tracks while the arms came up, its leaning cameras read "Drop ahead", and the
+    core, started afresh then, held it. The game asks for the wheels, and the core starts afresh
+    once the chair is on them, before go_to is told where it is."""
+    order = new_start_from_stair_mode(gn, monkeypatch, 0.3)
+    assert order[0] == ("chair_mode", "drive")
+    assert ("core_reset_pub", "DRIVE") in order
+    assert [n for n, _ in order][-2:] == ["core_reset_pub", "goto_pub"]
+
+
+def test_a_new_start_does_not_wait_for_ever_for_the_wheels(gn, monkeypatch):
+    t0 = time.time()
+    order = new_start_from_stair_mode(gn, monkeypatch, None)
+    assert ("core_reset_pub", "STAIR") in order and order[-1][0] == "goto_pub"
+    assert time.time() - t0 < 3.0  # WHEELS_WAIT_S (1 s here), then on
 
 
 def goto_running(game, trip=3, state="running"):
