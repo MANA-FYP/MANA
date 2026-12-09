@@ -113,6 +113,9 @@ class SaharaNode(Node):
         )
         self.create_subscription(ObstacleReport, "rear/obstacle", self.on_rear_obstacle, 10)
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
+        # the game's new start (the gate's flight is reset on the same topic): the host's edge
+        # and step memory is about where the chair was (sahara.SaharaHost.new_start)
+        self.create_subscription(String, "reset_flight", self.on_reset, 1)
         if self.host is None:  # whoever drives the chair: what is commanded
             self.create_subscription(Twist, "cmd_vel", self.on_command, 10)
         else:
@@ -140,6 +143,11 @@ class SaharaNode(Node):
         self.decided = (int(m.mode), bool(m.stop), float(m.speed_limit), bool(m.behind), m.reason)
         self.decided_at = self.now()
         self.still = bool(m.still)
+
+    def on_reset(self, m: String) -> None:
+        if self.host is not None:
+            self.host.new_start()
+            self.get_logger().info(f"host reset: {m.data}")
 
     def on_mode(self, m: String) -> None:
         if m.data in (sahara.DRIVE, sahara.STAIR):

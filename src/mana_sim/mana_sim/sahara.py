@@ -453,6 +453,17 @@ class SaharaHost(Host):
         self.there: str | None = DRIVE  # the mode the arms last arrived in, None on the way
         self.told = DRIVE  # the mode SAHARA was last told
 
+    def new_start(self) -> None:
+        """The chair was put somewhere else (the game's new start, reset_flight): what it kept
+        about an edge or a step where it was is not about where it is now. Kept, the stairs-down
+        edge's turn hold stayed on after a start at the edge and the chair turned on the spot
+        nowhere until it had backed 0.3 m (Gazebo, 9 Dec: auto305 after the edge run, 95 s in the
+        lobby). A start at an edge holds the turn again as soon as the core asks about it. The
+        arms and the mode are the chair's own and stay as they are."""
+        self.down = self.edge = self.descended = self.climbing = False
+        self.backed = self.level_m = 0.0
+        self.said = ""
+
     def drive(
         self,
         request: tuple[int, bool, float, bool, str] | None,
