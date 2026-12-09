@@ -350,6 +350,24 @@ def test_the_monitor_s_yes_holds_pitched_as_steep_as_a_flight():
     assert m.said_yes
 
 
+@pytest.mark.parametrize("speed, kept", [(0.15, True), (0.3, False)])
+def test_the_monitor_s_yes_holds_a_slow_tip_within_a_flight_s_run_by_odometry(speed, kept):
+    """Review of #418, as the core: 3 s tipping at 0.15 rad with the flight out of view. At a
+    crawl (0.45 m from the yes) the yes holds; at 0.3 m/s for 5 s (1.5 m on) it lapses."""
+    m, t = Monitor(mount=CHAIR), NOW
+    m.on_odometry(t, speed)
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 1.65, 0.17))
+    m.check(t, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    for k in range(1, 31 if kept else 51):
+        t = NOW + k / 10
+        m.on_odometry(t, speed)
+        m.on_motion(MotionReport(t, 0.9, pitch_rad=0.15))
+        m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT))
+        m.check(t, False, SLOW)
+    assert m.said_yes == kept
+
+
 def test_at_the_top_edge_with_nothing_keeping_the_yes_stairs_down_still_stop():
     m, t = _at_the_top_edge(classifier=Ground.FLAT)
     m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, 0.17))
