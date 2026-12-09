@@ -90,13 +90,13 @@
   <!-- the lamps hang on a link of their own (a fixed joint kept as a joint, not merged into
        base_link), so that Gazebo moves them with the chair. A spot light shines along its
        direction, in the link's frame -->
-  <xacro:macro name="lamp" params="name xyz dir range inner outer">
+  <xacro:macro name="lamp" params="name xyz dir reach inner outer">
     <light name="${name}" type="spot">
       <pose>${xyz} 0 0 0</pose>
       <direction>${dir}</direction>
       <diffuse>1 0.97 0.9 1</diffuse>
       <specular>0.2 0.2 0.2 1</specular>
-      <attenuation><range>${range}</range><constant>0.3</constant><linear>0.03</linear>
+      <attenuation><range>${reach}</range><constant>0.3</constant><linear>0.03</linear>
         <quadratic>0.004</quadratic></attenuation>
       <spot><inner_angle>${inner}</inner_angle><outer_angle>${outer}</outer_angle>
         <falloff>1.0</falloff></spot>
@@ -120,11 +120,11 @@
       <preserveFixedJoint>true</preserveFixedJoint>
     </gazebo>
     <gazebo reference="headlight_link">
-      <xacro:lamp name="headlight_left" xyz="0.05 0.25 0" dir="1 0 -0.3" range="25"
+      <xacro:lamp name="headlight_left" xyz="0.05 0.25 0" dir="1 0 -0.3" reach="25"
                   inner="0.35" outer="0.75"/>
-      <xacro:lamp name="headlight_right" xyz="0.05 -0.25 0" dir="1 0 -0.3" range="25"
+      <xacro:lamp name="headlight_right" xyz="0.05 -0.25 0" dir="1 0 -0.3" reach="25"
                   inner="0.35" outer="0.75"/>
-      <xacro:lamp name="backlight" xyz="-1.25 0 0.5" dir="-1 0 -0.6" range="10"
+      <xacro:lamp name="backlight" xyz="-1.25 0 0.5" dir="-1 0 -0.6" reach="10"
                   inner="0.5" outer="1.0"/>
     </gazebo>
   </xacro:if>
