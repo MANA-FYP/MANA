@@ -62,7 +62,8 @@ def test_a_frame_is_written_as_sanpo_with_its_stairs_in_red_15(tmp_path):
     d = frame(tmp_path, FLOOR)
     out = tmp_path / "root"
     assert lg.label(d, out, 1.25, 0.3, ()) == 1
-    m = np.array(Image.open(out / "train" / "gazebo_frames" / "front" / "segmentation_masks" / "tf_a.png"))
+    sm = out / "train" / "gazebo_frames" / "front" / "segmentation_masks"
+    m = np.array(Image.open(sm / "tf_a.png"))
     assert set(np.unique(m[..., 0])) <= {0, lg.STAIR_ID}
     assert (out / "train" / "gazebo_frames" / "front" / "video_frames" / "tf_a.png").exists()
 

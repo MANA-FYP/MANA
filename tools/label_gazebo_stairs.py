@@ -1,5 +1,5 @@
-"""Stair masks for Gazebo frames of the campus5 stairwell, from the true depth: each pixel's point in
-the world, and whether it lies on a flight's steps (mana_sim.campus_world's stairs: flight A and
+"""Stair masks for Gazebo frames of the campus5 stairwell, from the true depth: each pixel's point
+in the world, and whether it lies on a flight's steps (mana_sim.campus_world's stairs: flight A and
 flight B of every storey). Writes them in SANPO's layout, so that tools/train_stair_seg.py can add
 them to its training frames (--extra-root):
 
@@ -33,7 +33,9 @@ EDGE_M = 0.03  # how far off a step's faces a point still counts (depth and roun
 WALL_M = 0.05  # points this near the stairwell's walls and spine are the walls
 
 
-def points(depth: np.ndarray, x: float, y: float, z: float, yaw: float, height: float, pitch: float):
+def points(
+    depth: np.ndarray, x: float, y: float, z: float, yaw: float, height: float, pitch: float
+):
     """The world point (X, Y, Z) behind each pixel of a depth image along the optical axis."""
     rows, cols = depth.shape
     f = (cols / 2.0) / math.tan(HFOV / 2.0)
