@@ -255,8 +255,9 @@ ORDER = (
 
 
 # the reasons a held stop passes a case on (report.done): the core's own words (mana_core decision
-# DROP_REASONS, STEP_STOP, ASK_DOWN; tests/test_scenario_cases.py keeps them in step). An obstacle
-# case passes on "<what> ahead, stopping" for anything but a drop or a step
+# DROP_REASONS, STEP_STOP, ASK_DOWN, BLIND_STOP; tests/test_scenario_cases.py keeps them in step).
+# An obstacle case passes on "<what> ahead, stopping" for anything but a drop, a step or the blind
+# stop
 DROP_REASONS = (
     "Stairs down ahead, stopping",
     "Drop ahead, stopping: ground sensors not available",
@@ -264,6 +265,10 @@ DROP_REASONS = (
 )
 STEP_STOP = "Step ahead, stopping"
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"
+# the core holds the chair where the ground it can see ends (D20: the end of the seen ground is a
+# drop), so this is a drop case's stop; it is no obstacle seen, though it ends in " ahead,
+# stopping", and a dead 3D camera is not an obstacle case done (#503)
+BLIND_STOP = "Cannot see the ground ahead, stopping"
 # a held stop counts only after the chair went this far (not one held at the start: a fault)
 MOVED_M = 0.5
 # and an obstacle case's only this near its hazard (not one held for a wall beside it)
@@ -274,9 +279,13 @@ def passes_on(name: str, reason: str) -> bool:
     """Whether a stop held for this reason is what the case is to stop for."""
     kind = CASES[name]["kind"]
     if kind == "drop":
-        return reason in (*DROP_REASONS, STEP_STOP, ASK_DOWN)
+        return reason in (*DROP_REASONS, STEP_STOP, ASK_DOWN, BLIND_STOP)
     if kind == "obstacle":
-        return reason.endswith(" ahead, stopping") and reason not in (*DROP_REASONS, STEP_STOP)
+        return reason.endswith(" ahead, stopping") and reason not in (
+            *DROP_REASONS,
+            STEP_STOP,
+            BLIND_STOP,
+        )
     return False
 
 

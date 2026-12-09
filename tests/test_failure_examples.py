@@ -46,6 +46,15 @@ def test_false_boxes_count_only_at_the_kept_confidence():
     assert missed == [] and [p.conf for p in false] == [0.4]
 
 
+def test_a_second_box_of_a_merged_class_on_one_object_is_no_false_box():
+    """#506: a car and a truck box on one van both became vehicle, and the weaker was listed as a
+    false vehicle box."""
+    truth = [Box("vehicle", 100, 100, 300, 250)]
+    preds = [Box("vehicle", 102, 101, 298, 251, 0.62), Box("vehicle", 99, 98, 301, 249, 0.41)]
+    missed, false = fe.failures(preds, truth, "vehicle", conf=0.3, min_px=10)
+    assert missed == [] and false == []
+
+
 def test_pick_takes_the_strongest_one_per_walk():
     found = [
         {"walk": "a", "strength": 0.2},
