@@ -151,6 +151,38 @@ def test_cone_echoes_keep_each_cones_nearest():
     assert out == pytest.approx([3.0, 1.2, 0.9])
 
 
+def test_an_echo_closer_than_range_min_is_the_nearest_echo_not_none():
+    """REP 117: -inf is something closer than range_min. It was dropped as no echo, so a person
+    3 cm behind the chair gave no reading while the same person at 6 cm stopped it (#484)."""
+    angles = [-0.85 + i * 0.05 for i in range(35)]
+    ranges = [math.inf] * 35
+    ranges[17] = -math.inf  # straight ahead of the ring
+    out = px.cone_echoes(ranges, angles[0], 0.05, 0.05, CONES)
+    assert out == pytest.approx([math.inf, 0.05, math.inf])
+    ranges[16] = 0.6  # a further echo in the same cone does not hide it
+    assert px.cone_echoes(ranges, angles[0], 0.05, 0.05, CONES)[1] == pytest.approx(0.05)
+
+
+def test_the_rear_ring_reports_a_person_closer_than_range_min():
+    """The rear ring (min_m 0, as proximity_node's default) read -inf as nothing behind (#484)."""
+    rear = px.RingSettings((px.Cone(0.0, 0.3),), half_width_m=0.4, report_m=1.0)
+    angles = [-0.85 + i * 0.05 for i in range(35)]
+    ranges = [math.inf] * 14 + [-math.inf] * 7 + [math.inf] * 14
+    echoes = px.cone_echoes(ranges, angles[0], 0.05, 0.05, rear.cones)
+    r = px.ring_read(echoes, rear, None)
+    assert r.cone == 0 and r.distance_m == pytest.approx(0.05)
+
+
+def test_the_front_ring_still_leaves_an_echo_under_range_min_to_the_close_approach():
+    """Ahead, under min_m, the close approach decides; -inf read as range_min stays under it."""
+    ring = px.RingSettings(CONES, half_width_m=0.4, min_m=0.35, explain_m=0.25)
+    angles = [-0.85 + i * 0.05 for i in range(35)]
+    ranges = [math.inf] * 35
+    ranges[17] = -math.inf
+    echoes = px.cone_echoes(ranges, angles[0], 0.05, 0.05, CONES)
+    assert math.isinf(px.ring_read(echoes, ring, []).distance_m)
+
+
 def test_an_echo_ahead_is_reported_without_a_lidar():
     r = px.ring_read([math.inf, 1.2, math.inf], RING, None)
     assert r.distance_m == pytest.approx(1.2) and r.cone == 1
