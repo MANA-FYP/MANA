@@ -126,3 +126,18 @@ def test_a_clock_going_back_restarts_the_dwell_timers():
     run(gt, [30.0] * 2, 105)  # leave timer running from 105
     _, changes = run(gt, [30.0] * 6, 0)  # the clock jumps back to 0
     assert changes and changes[0][1] == IN and changes[0][0] <= 4
+
+
+def test_a_clock_going_back_does_not_turn_the_time_into_a_multipath_bias():
+    """The same good fix at the same place, before and after the clock jumps back 110 s (a world
+    reset, a bag played again): the negative time since the last fix made a bias of 327 m, trust
+    0 and INDOOR, for about 11 minutes."""
+    gt = GpsTrust()
+    for t in range(100, 111):
+        gt.update(float(t), 3.0, pos_m=(0.0, 0.0))
+    for t in range(0, 6):
+        r = gt.update(float(t), 3.0, pos_m=(0.0, 0.0))
+        assert r.trust > 0.9 and r.state == OUT and r.bound_m < 10.0, (t, r)
+    # a real jump after the reset still counts
+    r = gt.update(6.0, 3.0, pos_m=(60.0, 0.0))
+    assert r.trust < 0.5
