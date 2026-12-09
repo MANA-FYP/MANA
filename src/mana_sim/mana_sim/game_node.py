@@ -1221,6 +1221,7 @@ class Web:
                 )
 
     async def run(self):
+        g.redact_logs()  # a malformed request's headers are logged by aiohttp: never the key
         runner = web.AppRunner(self.app, access_log=None)
         await runner.setup()
         await web.TCPSite(runner, self.g.host, self.g.port).start()

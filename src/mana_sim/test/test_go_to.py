@@ -9,7 +9,17 @@ from pathlib import Path
 import pytest
 from mana_core.decision import Command, DecisionCore, Mode
 from mana_sim.floor_graph import FloorGraph
-from mana_sim.go_to import ASK_DOWN, TICK_S, GoTo, Mana, Profile, Robot, post_allowed, wrap
+from mana_sim.go_to import (
+    ASK_DOWN,
+    TICK_S,
+    Failed,
+    GoTo,
+    Mana,
+    Profile,
+    Robot,
+    post_allowed,
+    wrap,
+)
 
 CONFIG = Path(__file__).parents[1] / "config" / "campus5"
 GRAPH = FloorGraph.load(CONFIG)
@@ -69,6 +79,7 @@ class Sim(Robot):
         # lowest speed, by its settings), on a landing as in the corridor
         self.two_way = False
         self.rear_stop_m = REAR_STOP_M  # D21: 0.35 m off a wall the rear sensors agree on
+        self.rear_crawl_mps = math.inf  # D21: backing across the stairwell no faster than this
         self.nav_wedge_x = None  # passing this x in the corridor, Nav2 swings the chair at a wall
         self.wedged = False  # ...and stands there, MANA holding the chair before the wall
         self.cables = []  # (level, x): across the corridor there
@@ -244,6 +255,8 @@ class Sim(Robot):
             v = 0.0
         if v < 0 and self.two_way and self._wall_behind() < self.rear_stop_m:
             v = 0.0  # MANA looks behind a backing chair too ("Obstacle behind, stopping")
+        if v < 0 and self.two_way and self._in_stairwell() and abs(math.cos(self.yaw)) > 0.9:
+            v = max(v, -self.rear_crawl_mps)  # across the stairwell, its side wall behind
         if asked and not v and self.phase == "drive":
             self.held_s += dt  # asked to go by its driver, held by MANA
         before = self._flight()
@@ -1011,6 +1024,25 @@ def test_a_turn_held_in_the_lift_is_made_again_once_it_is_there():
     assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
 
 
+@pytest.mark.parametrize("delay", [4.5, 5.0, 6.0])
+def test_a_turn_made_again_in_the_lift_is_not_taken_for_time_the_door_stays_open(delay):
+    """#512: the lift's arrival was timed only after the turn made again there, and the door
+    taken to have opened 3 s after that: the seconds of that turn were taken for time it still
+    stood open, and with the turn held until 4.5 to 6 s after the door began to open the chair
+    drove out as it shut on it."""
+    go, sim = trip("room 205")
+    sim.tight = CABIN
+    seen = {}
+
+    def each():
+        if sim.lift_floor == 1 and sim.door_state != "shut" and "open" not in seen:
+            seen["open"] = sim.t
+        if "open" in seen and sim.t >= seen["open"] + delay:
+            sim.tight = None  # whatever held the turn moves `delay` s after the door opened
+
+    assert run(go, sim, each=each) == "arrived" and at(sim, "room_205") and safe(sim)
+
+
 def test_a_turn_held_for_good_in_the_lift_is_said_and_nothing_driven():
     go, sim = trip("room 205")
     sim.tight = CABIN
@@ -1183,6 +1215,95 @@ def test_on_manas_own_core_the_users_speed_and_mode_are_put_back_as_they_were(be
     assert robot.sent.count("slower") == robot.sent.count("faster") == 2 * steps
 
 
+def test_a_speed_the_user_chooses_between_two_holds_is_the_one_put_back():
+    """#513: the user's choices were read at a trip's first hold only, so a speed chosen
+    between two stairwells of the trip was undone at the next release (the steps of the old
+    speed given back): 0.5 chosen, 1.0 after the stairwell."""
+    robot = Wired(Command.MANUAL)  # manual, full speed
+    go = GoTo(GRAPH, robot)
+    go._hold()
+    go._release()
+    robot.core.on_command(SLOWER, 1.0)
+    robot.core.on_command(SLOWER, 1.0)  # the user: 0.5
+    go._hold()
+    assert robot.user() == (False, 0.25, Mode.WHEELS)
+    go._release()
+    assert robot.user() == (False, 0.5, Mode.WHEELS)
+
+
+def test_after_a_flight_lent_to_manas_gate_the_users_manual_mode_and_new_speed_come_back():
+    """#513: the mode lent to MANA's gate for a flight (AUTOMATIC) is not the user's and is not
+    read as theirs at the next hold; the speed is, as the user has it then."""
+    robot = Wired(Command.TRACKS)  # manual on tracks, full speed
+    go = GoTo(GRAPH, robot)
+    go._hold()
+    go._release(automatic=True)  # a flight for MANA's gate
+    assert robot.core.automatic
+    robot.core.on_command(SLOWER, 1.0)  # the user: 0.75
+    go._hold()
+    go._release()
+    assert robot.user() == (False, 0.75, Mode.TRACKS)
+
+
+def test_a_mode_the_user_chooses_between_two_holds_is_the_one_put_back():
+    """#513, the mode: once a release has put everything back, the next hold reads the user's
+    choices afresh, so tracks chosen in manual mode between two stairwells are not undone into
+    the automatic mode of before the first."""
+    robot = Wired()  # automatic, full speed
+    go = GoTo(GRAPH, robot)
+    go._hold()
+    go._release()
+    assert robot.user() == (True, 1.0, Mode.WHEELS)
+    robot.core.on_command(Command.TRACKS, 1.0)  # the user: manual, on tracks
+    go._hold()
+    go._release()
+    assert robot.user() == (False, 1.0, Mode.TRACKS)
+
+
+def _placed_then(end) -> tuple[GoTo, Sim]:
+    """A trip to room 101 placed by go_to's odometry (_frame), ended by end(go), then the chair
+    moved 4 m east without its wheels' odometry seeing it (pushed with the motors free)."""
+    go, sim = trip("room 101")
+    while go._frame is None and sim.t < 600:
+        go.tick()
+        sim.step()
+    assert go._frame is not None
+    end(go)
+    frozen = sim.odom()
+    sim.x += 4.0
+    sim.odom = lambda: frozen
+    return go, sim
+
+
+def _fail(go: GoTo) -> None:
+    def failing():
+        raise Failed("The way is gone")
+        yield
+
+    go._run = failing()
+    go.tick()
+    assert go.state == "failed"
+
+
+@pytest.mark.parametrize("end", [GoTo.cancel, _fail, lambda go: None], ids=["cancel", "fail", "on"])
+def test_a_trip_cancelled_failed_or_started_over_leaves_no_placement_to_the_next(end):
+    """#514: go_to's placement of the chair (_frame) was cleared on arrival only: after a
+    cancelled or failed trip the next one took the old placement, carried on by odometry, for
+    the chair's place, planned its route from there and relocalised the chair to it."""
+    go, sim = _placed_then(end)
+    if go.state != "running":
+        assert go._frame is None
+    told, where = [], [round(v, 2) for v in sim.pose()[:2]]
+    sim.relocalise = lambda x, y, yaw: told.append((x, y))
+    assert go.start("room 104")  # a trip still running is cancelled by the start
+    assert go._frame is None
+    for _ in range(600):
+        go.tick()
+        sim.step()
+    assert go.status()["route"][0]["pts"][0] == where  # where the localisation has it
+    assert not any(abs(x - 22.5) < 0.5 for x, _y in told)  # never the old placement
+
+
 @pytest.mark.parametrize("gate", [False, True])
 @pytest.mark.parametrize("goal,level", [("room 205", 0), ("lobby", 1)])
 def test_on_a_landing_the_chair_goes_across_rear_first(goal, level, gate):
@@ -1222,6 +1343,18 @@ def test_held_behind_at_the_d21_stop_on_a_landing_the_chair_takes_the_next_fligh
     sim.two_way = sim.landing_walls = True
     sim.rear_stop_m = 0.35
     assert run(go, sim) == "arrived" and safe(sim)
+    assert sim.level == 1 and go.blocked == set()
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_a_slow_crawl_to_the_d21_stop_is_not_given_up(gate):
+    """g9, 9 Dec (affbdf4, a slow lab): backing across the half landing at about 0.03 m/s, the
+    chair was 0.3 m short of flight B's line when go_to's 40 s ran out, and the trip gave the
+    flight up. While the chair still gains on the line, the time is not up."""
+    go, sim = trip("room 205", use=("stairs",), gate=gate)
+    sim.two_way = sim.landing_walls = True
+    sim.rear_stop_m, sim.rear_crawl_mps = 0.35, 0.03
+    assert run(go, sim, seconds=3000) == "arrived" and safe(sim)
     assert sim.level == 1 and go.blocked == set()
 
 

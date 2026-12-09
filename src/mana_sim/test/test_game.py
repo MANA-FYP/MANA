@@ -52,6 +52,26 @@ def test_posture_changes_only_where_mana_allows():
         assert g.mode_allowed(want, 0.0, 0.0, None) == (False, "MANA is not answering")
 
 
+def test_a_speed_or_slope_not_known_allows_no_posture_change():
+    """#516: `abs(x) > limit` is False for NaN, so a speed or pitch that was not known passed as
+    a standstill on level ground: stand, recline and stair mode allowed."""
+    level = (False, 1.0, "Level ground", 0)
+    stairs = (True, 0.0, "Step ahead, stopping", 0)
+    for bad in (math.nan, math.inf):
+        assert g.mode_allowed("stand", bad, 0.0, level) == (False, "stop first")
+        assert g.mode_allowed("stair", bad, 0.0, stairs) == (False, "stop first")
+        assert g.mode_allowed("recline", 0.0, bad, level) == (False, "not on a slope")
+        assert g.mode_allowed("stand", 0.0, bad, level) == (False, "not on a slope")
+    assert g.mode_allowed("drive", math.nan, math.nan, level) == (True, "")
+
+
+def test_a_speed_limit_that_is_not_a_number_is_not_go():
+    """#516: min(1.0, nan) is 1.0: a NaN speed limit from MANA showed GO 100 % "clear"."""
+    d = g.decision((False, math.nan, "", 0))
+    assert (d.state, d.percent) == ("STOP", 0)
+    assert g.decision((True, math.nan, "Person ahead", 0)).why == "Person ahead"
+
+
 def test_the_chase_camera_sits_behind_and_above_looking_at_the_chair():
     o = g.Orbit(yaw=0.0, pitch=0.5, dist=4.0)
     x, y, z, pitch, yaw = g.chase_pose(10.0, 5.0, 0.0, math.pi / 2, o)
@@ -451,3 +471,38 @@ def test_the_chase_camera_keeps_under_a_tree_s_leaves():
                                      up_max=g.CANOPY_UNDER_M - g.TARGET_UP)  # fmt: skip
     assert z == pytest.approx(0.15 + g.CANOPY_UNDER_M) and pitch > 0.1
     assert not g.under_tree((20.0, 16.5), trees)  # the building
+
+
+# ---- the access key never in a log line (9 Dec: a CR in the Cookie header, game.log)
+
+FAKE = "Zq9FAKEKEYabcdef1234"
+
+
+def test_a_malformed_cookie_header_logged_by_the_web_server_never_shows_the_key():
+    import io
+    import logging
+
+    log = logging.getLogger("aiohttp.server")
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    log.addHandler(handler)
+    g.redact_logs()
+    try:
+        raw = "b'Cookie: mana_k=" + FAKE + "\\r'"  # as aiohttp's BadHttpMessage shows it
+        try:
+            raise ValueError("400, message: Missing expected LF after header value:\n    " + raw)
+        except ValueError:
+            log.exception("Error handling request")
+        log.error("GET /?k=%s HTTP/1.1", FAKE)
+        log.error("Authorization: Bearer %s", FAKE)
+    finally:
+        log.removeHandler(handler)
+    text = out.getvalue()
+    assert FAKE not in text
+    assert "Error handling request" in text and "Cookie" in text and "<removed>" in text
+
+
+def test_redact_keeps_what_is_not_secret():
+    assert g.redact("GET /api/state?view=map&k=" + FAKE) == "GET /api/state?view=map&k=<removed>"
+    assert g.redact("mana_k=" + FAKE + "; theme=dark") == "mana_k=<removed>; theme=dark"
+    assert g.redact("nothing secret here") == "nothing secret here"

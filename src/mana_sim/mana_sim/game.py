@@ -9,7 +9,10 @@ start points, a path on one floor's map for "go to", and the access key.
 
 import heapq
 import hmac
+import logging
 import math
+import re
+import traceback
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -99,9 +102,13 @@ def decision(request: tuple[bool, float, str, int] | None, tracks: int = 1) -> D
     if request is None:
         return Decision("WAIT", 0, "MANA is starting")
     stop, limit, reason, mode = request
-    pct = int(round(100 * max(0.0, min(1.0, limit))))
     if stop:
         return Decision("STOP", 0, reason or "stop")
+    # a speed limit that is not a number is not "clear": min(1.0, nan) is 1.0, which read as
+    # GO 100 % (#516). MANA has answered (not WAIT), but with no speed it allows: STOP
+    if not math.isfinite(limit):
+        return Decision("STOP", 0, reason or "speed limit not known")
+    pct = int(round(100 * max(0.0, min(1.0, limit))))
     if mode == tracks:
         return Decision("STOP", 0, reason or "tracks needed: no driving on wheels")
     if pct < 100:
@@ -126,9 +133,11 @@ def mode_allowed(
         return True, ""
     if request is None:  # the core not started, dead, or quiet for over a second
         return False, "MANA is not answering"
-    if abs(speed_mps) > 0.05:
+    # written so that a speed or pitch that is not a number (NaN: not known) is refused: with
+    # `abs(x) > limit` a NaN passed as a standstill on level ground (#516)
+    if not abs(speed_mps) <= 0.05:
         return False, "stop first"
-    if want in ("stand", "recline") and abs(pitch_rad) > math.radians(4):
+    if want in ("stand", "recline") and not abs(pitch_rad) <= math.radians(4):
         return False, "not on a slope"
     if want == "stair":
         reason = request[2].lower()
@@ -728,6 +737,53 @@ def key_ok(key: str | None, given: str = "", cookie: str = "") -> bool:
         return v.encode("utf-8", "surrogatepass")
 
     return any(v and hmac.compare_digest(b(v), b(key)) for v in (given, cookie))
+
+
+# what a log line must never carry: the access key in a Cookie or Authorization header's value, in
+# the mana_k cookie, or in a query's k= (aiohttp logs a malformed request's raw header bytes: a CR
+# in the Cookie header put the demo key into game.log, twice on 9 Dec)
+_SECRETS = (
+    # a header's whole value, to the line's end or a quote (a repr's closing ')
+    re.compile(r"(?i)\b((?:set-)?cookie|authorization)(\s*[:=]\s*)[^\r\n'\"]*"),
+    re.compile(r"(?i)(mana_k=)[^;\s'\"\\]*"),
+    re.compile(r"([?&]k=)[^&\s'\"#\\]*"),
+)
+
+
+def redact(text: str) -> str:
+    """text with every secret above replaced by <removed>."""
+    for pattern in _SECRETS:
+        text = pattern.sub(r"\1\2<removed>" if pattern.groups == 2 else r"\1<removed>", text)
+    return text
+
+
+class Redacted(logging.Filter):
+    """A logger filter: the record, its traceback included, is formatted and redacted before any
+    handler sees it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        parts = [record.getMessage()]
+        if record.exc_info:
+            parts.append("".join(traceback.format_exception(*record.exc_info)))
+        elif record.exc_text:
+            parts.append(record.exc_text)
+        if record.stack_info:
+            parts.append(record.stack_info)
+        text = "\n".join(parts)
+        record.msg, record.args = redact(text), None
+        record.exc_info = record.exc_text = record.stack_info = None
+        return True
+
+
+WEB_LOGGERS = ("aiohttp.server", "aiohttp.web", "aiohttp.access", "aiohttp.internal")
+
+
+def redact_logs(names=WEB_LOGGERS) -> None:
+    """The web server's loggers never pass on the key (game_node, before the page is served)."""
+    for name in names:
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, Redacted) for f in logger.filters):
+            logger.addFilter(Redacted())
 
 
 def finite(v, default: float = 0.0) -> float:

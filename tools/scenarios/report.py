@@ -48,7 +48,13 @@ def done(r: dict) -> bool:
         return False
     if r["outcome"].startswith("MANA held a stop"):
         reason = r["outcome"].split(": ", 1)[1] if ": " in r["outcome"] else ""
-        if not cases.passes_on(r["case"], reason) or r.get("moved_m", 0.0) < cases.MOVED_M:
+        if not cases.passes_on(r["case"], reason):
+            return False
+        # a run recorded before run_case.py kept moved_m (runs/g4_sensors, runs/g5_blind_kerb)
+        # has neither it nor held_moved_m: how far it went is unknown, not 0 m, so it is not
+        # failed for it (#505)
+        moved = r.get("moved_m", r.get("held_moved_m"))
+        if moved is not None and moved < cases.MOVED_M:
             return False
         if r["kind"] == "obstacle":
             gap = r.get("final_hazard_gap", r.get("hazard_held_gap"))  # the hold that ended it

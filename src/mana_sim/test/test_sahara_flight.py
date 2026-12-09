@@ -358,3 +358,97 @@ def test_a_turn_round_starts_away_from_an_edge_beside_the_chair():
         )
         p = f.step(fl.Sensed(0.1, (0.3, 0.0), ask, "DRIVE", 0.0, 0.3, (0.0, 0.0), 0.0))
         assert f.phase == fl.TURN and math.copysign(1.0, p.turn) == want
+
+
+def test_a_late_core_request_in_manual_tracks_keeps_the_tracks_and_the_view():
+    """#508: the gate passes no request once the core's is older than its watchdog. Manual
+    tracks read that as wheels: one late request half way up a flight asked for drive mode
+    there, and when the request came back the view turned forward though the chair was
+    climbing backwards."""
+    c = Chair()
+    manual = (fl.TRACKS, False, fl.MANUAL_REASON)
+    c.status, c.pitch = "STAIR", math.radians(-14.0)
+    for _ in range(int(ST.flip_s / 0.1) + 2):
+        p = c.step(driver=(-0.2, 0.0), request=manual)
+    assert (p.phase, p.reversed, p.forward) == (fl.MANUAL, True, 0.2)
+    p = c.step(driver=(-0.2, 0.0), request=None)  # the request late by one tick
+    assert (p.phase, p.mode, p.reversed, p.forward, p.turn) == (
+        fl.MANUAL,
+        "stair",
+        True,
+        0.0,
+        0.0,
+    )
+    p = c.step(driver=(-0.2, 0.0), request=manual)  # back again: still looking back
+    assert (p.phase, p.mode, p.reversed, p.forward) == (fl.MANUAL, "stair", True, 0.2)
+    # the core saying wheels still ends it
+    p = c.step(driver=(0.0, 0.0), request=(fl.WHEELS, False, fl.MANUAL_REASON))
+    assert (p.phase, p.mode) == (fl.DRIVE, "drive")
+
+
+def test_a_paused_turn_round_goes_on_the_same_way_and_does_not_back_away():
+    """#509: while the driver let go the headway and hold clocks kept running, so on going on
+    the turn flipped side at once and counted a flip; two pauses backed the chair away."""
+    f = fl.Flight()
+    up = (fl.TRACKS, False, UP)
+    t, yaw = 0.0, 0.0
+
+    def step(driver):
+        return f.step(fl.Sensed(t, driver, up, "DRIVE", 0.0, yaw, (0.0, 0.0), 0.0))
+
+    p = step((0.3, 0.0))
+    first = math.copysign(1.0, p.turn)
+    for _ in range(10):  # turning, the chair following
+        yaw += p.turn * 0.1
+        t += 0.1
+        p = step((0.3, 0.0))
+    for _pause in range(2):
+        for _ in range(int(ST.held_s * 2 / 0.1) + 10):  # longer than the no headway time
+            t += 0.1
+            assert step((0.0, 0.0)).phase == fl.TURN
+        t += 0.1
+        p = step((0.3, 0.0))
+        assert p.phase == fl.TURN and p.forward == 0.0
+        assert math.copysign(1.0, p.turn) == first
+    assert f.flips == 0 and f.backoffs == 0
+
+
+def test_a_turn_round_held_by_the_gate_and_paused_goes_on_the_same_way():
+    """#509, the hold clock: the gate held the turn, the driver let go for longer than held_s
+    with the hold still on; on going on the turn flipped side at once."""
+    f = fl.Flight()
+    up = (fl.TRACKS, False, UP)
+    t, yaw = 0.0, 0.0
+
+    def step(driver, held):
+        return f.step(fl.Sensed(t, driver, up, "DRIVE", 0.0, yaw, (0.0, 0.0), 0.0, held=held))
+
+    p = step((0.3, 0.0), False)
+    first = math.copysign(1.0, p.turn)
+    for _ in range(5):  # turning, then held by the gate
+        yaw += p.turn * 0.1
+        t += 0.1
+        p = step((0.3, 0.0), True)
+    for _ in range(int(ST.held_s / 0.1) + 5):  # let go, still held, longer than held_s
+        t += 0.1
+        step((0.0, 0.0), True)
+    t += 0.1
+    p = step((0.3, 0.0), True)
+    assert p.phase == fl.TURN and math.copysign(1.0, p.turn) == first
+    assert f.flips == 0
+
+
+def test_one_backward_tick_long_after_another_does_not_end_the_turn():
+    """#509: a single backward tick started the backing away clock, and going on never cleared
+    it, so one more backward tick much later ended the turn at once, whatever flip_s said."""
+    c = Chair()
+    up = (fl.TRACKS, False, UP)
+    c.step(request=up)
+    c.step(driver=(-0.2, 0.0), request=up)
+    for _ in range(50):
+        c.step(request=up)
+    p = c.step(driver=(-0.2, 0.0), request=up)
+    assert p.phase == fl.TURN and (p.forward, p.turn) == (0.0, 0.0)
+    for _ in range(int(ST.flip_s / 0.1) + 2):  # kept to, it still ends the turn
+        p = c.step(driver=(-0.2, 0.0), request=up)
+    assert p.phase == fl.DRIVE

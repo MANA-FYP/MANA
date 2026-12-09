@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from mana_sim.floor_graph import FloorGraph, Leg, NoRoute
 
 TICK_S = 0.1
+GAIN_M = 0.05  # _line(gaining=True): this much nearer the end is the chair still getting there
 SPEED_STEP = 0.25  # one SLOW_DOWN or SPEED_UP of the user's speed with MANA (decision.SPEED_STEP)
 ASK_DOWN = "Stairs down ahead. Say yes to go down on tracks"  # as MANA's own question
 ASK_TURN = "Turn the chair round"  # in MANA's question at stairs up ahead (core: climb_reverse)
@@ -251,7 +252,7 @@ class GoTo:
     _yes_at: float = -math.inf  # when MANA's question was last answered
     _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
     _held: bool = False  # the choice of wheels or tracks is held with MANA (_hold)
-    _user: Mana | None = None  # the user's choices as MANA had them before this trip's first hold
+    _user: Mana | None = None  # the user's choices as MANA had them before the hold (_hold)
     _down_yes: bool = False  # the user has said yes to the stairs down being taken (_ask_down)
     _go_on: bool = False  # lined up before a flight: MANA's question to turn round is answered
     _retries: int = 0  # times every way was blocked and tried again
@@ -270,6 +271,9 @@ class GoTo:
         self.stepwise, self.cuts, self._retries = set(), {}, 0
         self.legs, self.leg, self._answer = [], 0, None
         self._user, self._down_yes = None, False
+        # a placement left by a trip that was cancelled or failed is not where the chair is now
+        # (it may have been driven since): the localisation is in charge until the next (#514)
+        self._frame = None
         self._run = self._trip(name)
         return True
 
@@ -278,7 +282,7 @@ class GoTo:
             self.robot.nav_cancel()
             self.robot.drive(0.0, 0.0)
             self._release()
-            self.state, self._run = "cancelled", None
+            self.state, self._run, self._frame = "cancelled", None, None
             self._note("Stopped. The trip is cancelled")
 
     def answer(self, yes: bool) -> None:
@@ -296,7 +300,7 @@ class GoTo:
             self.robot.nav_cancel()
             self.robot.drive(0.0, 0.0)
             self._release()
-            self.state, self._run = "failed", None
+            self.state, self._run, self._frame = "failed", None, None
             self._note(str(e), urgent=True)
 
     def status(self) -> dict:
@@ -435,8 +439,18 @@ class GoTo:
         its gate turns the chair round where it stands and backs it up the flight."""
         if not self._held:
             self._held = True
-            if self._user is None:  # what is to be put back: read before go_to changes any of it
-                self._user = self.robot.mana()
+            # what is to be put back: read before go_to changes any of it, at every hold, since
+            # the user may choose another speed between two holds of a trip (#513). Only the
+            # mode lent to MANA's gate for a flight (_release(automatic=True)) is not read
+            # again: it is the user's from before the flight that the next release puts back
+            now = self.robot.mana()
+            if self._user is not None:
+                now = Mana(
+                    automatic=self._user.automatic,
+                    user_speed=now.user_speed,
+                    user_tracks=self._user.user_tracks,
+                )
+            self._user = now
             self.robot.command("wheels")
             # and the user's speed at its lowest (a quarter of the top speed): MANA's stop
             # distance grows with the speed it allows, 1.47 m at the user's full speed, and on
@@ -463,6 +477,8 @@ class GoTo:
                 self.robot.command("automatic")
             elif self._user.user_tracks:
                 self.robot.command("tracks")
+            if not automatic:  # all put back: the next hold reads the user's choices afresh
+                self._user = None
 
     def _place(self, x: float, y: float, yaw: float) -> None:
         """The chair is at this map pose now: later moves are measured from here by odometry."""
@@ -507,10 +523,15 @@ class GoTo:
         r.drive(0.0, 0.0)
         return False
 
-    def _line(self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None):
+    def _line(
+        self, x: float, y: float, yaw: float, v: float, seconds: float, stop=None, gaining=False
+    ):
         """Along the line through (x, y) with heading yaw, forwards (v > 0) or backwards, until
-        the chair has passed (x, y) along it, within seconds; stop(): give up now. True: there."""
+        the chair has passed (x, y) along it, within seconds; stop(): give up now. True: there.
+        gaining: within seconds of the chair last coming GAIN_M nearer, so that a crawl MANA
+        lets (D21 behind) is not given up while it still gets there."""
         t0, held, last = self.robot.now(), 0.0, self.robot.now()
+        best = math.inf
         c, s = math.cos(yaw), math.sin(yaw)
         # the time MANA holds the chair (up to wait_s) is not the move's own
         while self.robot.now() - t0 < seconds + min(held, self.wait_s):
@@ -523,6 +544,8 @@ class GoTo:
             if ahead <= 0.0:
                 self.robot.drive(0.0, 0.0)
                 return True
+            if gaining and ahead < best - GAIN_M:
+                best, t0 = ahead, now
             if stop is not None and stop():
                 break
             side = -(hx - x) * s + (hy - y) * c  # left of the line: positive
@@ -990,15 +1013,20 @@ class GoTo:
         r.lift_call(c, leg.to_level)
         turned = yield from self._turn(wrap(yaw + math.pi))
         there = lambda: r.lift_level(c) == leg.to_level  # noqa: E731
+        # _alight takes the door to open 3 s after the lift reports the level: the report is
+        # timed as it comes, not after a turn made again below, whose seconds would otherwise
+        # be taken for time the door still stands open (#512). A lift already there once the
+        # turn has ended came at a time not known: its door must be seen shut and open again
+        timed = not there()
         if not (yield from self._until(there, self.lift_wait_s)):
             r.lift_call(c, leg.to_level)
             if not (yield from self._until(there, self.lift_wait_s)):
                 raise Failed(f"The lift did not reach {name}. I am in the lift")
+        reported = r.now() if timed else None
         # a turn MANA's gate held (something beside the chair): again where the lift stands.
         # Never out facing the cabin's back wall
         if not turned and not (yield from self._turn(wrap(yaw + math.pi))):
             raise Failed("I could not turn round in the lift. I am in the lift")
-        reported = r.now()
         self.level = leg.to_level
         r.set_level(self.level, *self._here())
         # out into the corridor. The door that opens as the lift arrives is fresh; one found
@@ -1307,7 +1335,10 @@ class GoTo:
             to = x - math.cos(away) * p.pivot_m
             on = lambda: abs(self._here()[0] - x) <= tol - p.pivot_m  # noqa: E731
             held = lambda: self.robot.mana().stop and on()  # noqa: E731
-            done = yield from self._line(to, self._here()[1], away, -p.back_mps, 40.0, stop=held)
+            # within 40 s of the last 5 cm gained: on a slow lab, crawling at the wall behind,
+            # the chair took 40 s for 1 m and was 0.3 m short when a flat 40 s ran out (g9, 9 Dec)
+            here = self._here()[1]
+            done = yield from self._line(to, here, away, -p.back_mps, 40.0, held, gaining=True)
             ok = ok and (done or held())
         ok = ok and (yield from self._turn(yaw))
         yield from self._fix(c, 5)

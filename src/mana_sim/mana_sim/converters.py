@@ -198,8 +198,10 @@ def scan_is_level(pitch_rad: float | None, roll_rad: float | None, max_rad: floa
 
 def fresh_tilt(tilt, now_s: float, max_age_s: float = 0.5) -> tuple[float | None, float | None]:
     """(pitch, roll) from a (pitch, roll, time) kept from the IMU, or (None, None) once it is older
-    than max_age_s: a tilt from before the IMU went quiet must not turn the lidar off for good."""
-    if tilt is None or now_s - tilt[2] > max_age_s:
+    than max_age_s: a tilt from before the IMU went quiet must not turn the lidar off for good.
+    One stamped after now is not fresh either: the clock went back (a simulation reset), and the
+    tilt from before it would otherwise be kept until the clock passed its stamp again (#515)."""
+    if tilt is None or not 0.0 <= now_s - tilt[2] <= max_age_s:
         return None, None
     return tilt[0], tilt[1]
 

@@ -155,6 +155,28 @@ def test_adaptive_margin_ignores_a_nan_or_infinite_error():
     assert math.isfinite(aci.update(0.05))
 
 
+def test_a_nan_calibration_error_is_left_out_of_the_margin():
+    """One NaN among the calibration errors could make the quantile NaN, and max(0, nan) is 0: no
+    margin at all (#497). It is now left out, as update() leaves it out."""
+    errors = [0.05 * i for i in range(1, 40)]
+    clean = conformal_margin(errors, 0.1)
+    for at in range(len(errors) + 1):
+        with_nan = errors[:at] + [math.nan] + errors[at:]
+        assert conformal_margin(with_nan, 0.1) == clean
+        aci = AdaptiveMargin(with_nan, alpha=0.1)
+        assert aci.floor == aci.margin == clean
+        assert all(math.isfinite(e) for e in aci._scores)
+    assert conformal_margin(errors + [math.inf, -math.inf], 0.1) == clean
+    with pytest.raises(ValueError):
+        AdaptiveMargin([math.nan, math.nan], alpha=0.1)
+
+
+def test_a_nan_trust_is_calibrated_as_the_lowest():
+    # it raised StopIteration (#497)
+    cal = TrustCalibrator().fit([0.2, 0.5, 0.9], [False, True, True])
+    assert cal.calibrate(math.nan) == cal.calibrate(0.0) == 0.0
+
+
 def test_conflict_grows_with_distance_disagreement():
     near, far = ground(Ground.DROP, 1.0), ground(Ground.DROP, 1.4)
     assert 0.0 < conflict(near, far) < conflict(near, ground(Ground.DROP, 3.0)) <= 1.0
