@@ -217,6 +217,24 @@ def profile(depth: np.ndarray, cam: Camera, settings: Settings = DEFAULTS) -> Pr
     )
 
 
+def _lean(d, h, settings):
+    """The slope of the ground just before each bin: the line through the ramp_bins bins ending
+    there when they are seen without a gap, follow it as closely as a ramp does and are no steeper
+    than one; else 0. On a ramp the ground across a stretch the camera could not see changes by
+    this slope as well, which is no step."""
+    lean = np.zeros(len(d))
+    n = settings.ramp_bins
+    for i in range(n - 1, len(d)):
+        x, y = d[i - n + 1 : i + 1], h[i - n + 1 : i + 1]
+        if x[-1] - x[0] > (n - 0.5) * settings.bin_m:
+            continue
+        slope, at_zero = np.polyfit(x, y, 1)
+        fit = np.sqrt(np.mean((slope * x + at_zero - y) ** 2))
+        if fit <= settings.ramp_fit_m and settings.ramp_slope <= abs(slope) <= settings.ramp_max:
+            lean[i] = slope
+    return lean
+
+
 def _steps(d, h, settings):
     """Sharp height changes along the profile: (edge distance, change) pairs, nearest first.
 
@@ -226,10 +244,15 @@ def _steps(d, h, settings):
       steep one, climbs more slowly and for longer.
     - A lower level seen past a stretch the camera could not see: the ground hidden behind the
       edge of a drop or of a stair tread.
+
+    On a ramp, both are measured from the ramp's line carried on (_lean), not from level: going
+    up, the ground past a step down is higher by the slope times the stretch between them, which
+    made an 8 cm step read as nothing and a 15 cm one as 9 cm.
     """
     dh, dd = np.diff(h), np.diff(d)
+    lean = _lean(d, h, settings)
     hidden = dd > 1.5 * settings.bin_m  # ground the camera could not see between two bins
-    edge = hidden & (dh <= -settings.step_m)
+    edge = hidden & (dh - lean[:-1] * dd <= -settings.step_m)
     fast = ~hidden & (np.abs(dh) >= settings.step_m / 4) & (np.abs(dh) / dd >= settings.steep / 4)
     found = []
     i = 0
@@ -249,9 +272,10 @@ def _steps(d, h, settings):
             continue
         # the height between the level ground on either side, not the sum of noisy jumps
         reach = 3 * settings.bin_m
-        before = h[(d <= d[a]) & (d >= d[a] - reach)]
-        after = h[(d >= d[b + 1]) & (d <= d[b + 1] + reach)]
-        total = float(np.median(after) - np.median(before))
+        before = (d <= d[a]) & (d >= d[a] - reach)
+        after = (d >= d[b + 1]) & (d <= d[b + 1] + reach)
+        apart = float(np.median(d[after]) - np.median(d[before]))
+        total = float(np.median(h[after]) - np.median(h[before])) - lean[a] * apart
         if abs(total) >= settings.step_m:
             found.append((d[a] + settings.bin_m / 2.0, total))
         i = b + 1
