@@ -284,6 +284,60 @@ def test_no_way_round_is_said_only_when_every_way_round_was_seen_blocked():
     assert spanning and not w.round_unseen and fh.label(spanning, w) == fh.ACROSS
 
 
+def on_ramp(slope, thing_m=0.0, at=1.4, start=0.0):
+    """A floor rising at `slope` from `start` ahead of the camera (from under the chair when 0),
+    with a thing thing_m deep lying across the path from `at`, 2 cm along it."""
+
+    def ground(x):
+        rise = np.where(x < start, 0.0, (x - start) * slope)
+        return rise + np.where((x >= at) & (x < at + 0.02), thing_m, 0.0)
+
+    return ground
+
+
+@pytest.mark.parametrize("thing_m", [0.05, 0.07])
+def test_a_low_thing_on_a_ramp_the_chair_is_on_is_found(thing_m):
+    """With the chair on a 1:12 ramp the floor 1.4 m ahead is 11.7 cm above the floor under the
+    camera; a 5 or 7 cm thing there is low on its floor, not tall."""
+    pitch = -math.atan(1 / 12)  # nose up, REP 103
+    image = syn.render(on_ramp(1 / 12, thing_m), dp.tilted(CAM, pitch), rows=240, cols=320)
+    for st in (S, replace(S, noise_per_m2=0.0)):
+        h = fh.find(image, CAM, st, chair_pitch_rad=pitch)
+        assert h is not None, st
+        assert h.distance_m == pytest.approx(1.4, abs=0.05)
+
+
+@pytest.mark.parametrize("slope", [1 / 12, -1 / 12, 1 / 6])
+def test_a_ramp_the_chair_is_on_is_not_something_on_the_floor(slope):
+    pitch = -math.atan(slope)
+    clean = syn.render(on_ramp(slope), dp.tilted(CAM, pitch), rows=240, cols=320)
+    rng = np.random.default_rng(3)
+    for image in [clean] + [stereo_noise(clean, rng) for _ in range(5)]:
+        for st in (S, replace(S, noise_per_m2=0.0)):
+            assert fh.find(image, CAM, st, chair_pitch_rad=pitch) is None, (slope, st)
+
+
+@pytest.mark.parametrize("start", [0.0, 0.6])
+@pytest.mark.parametrize("cable_m", [0.015, 0.02])
+def test_a_thin_cable_on_a_ramp_is_found_at_its_height_by_a_noise_free_camera(start, cable_m):
+    """Gazebo's depth has no noise. On level floor a 1.5 or 2 cm cable 1.4 m ahead is found; on a
+    1:12 ramp, under the chair or starting 0.6 m ahead, it must be too, near its own height."""
+    pitch = -math.atan(1 / 12) if start == 0.0 else 0.0
+    cam = dp.tilted(CAM, pitch) if pitch else CAM
+    image = syn.render(on_ramp(1 / 12, cable_m, start=start), cam, rows=240, cols=320)
+    h = fh.find(image, CAM, replace(S, noise_per_m2=0.0), chair_pitch_rad=pitch)
+    assert h is not None
+    assert h.distance_m == pytest.approx(1.4, abs=0.05)
+    assert h.height_m == pytest.approx(cable_m, abs=0.004)
+
+
+@pytest.mark.parametrize("at", [0.6, 0.8, 1.2])
+def test_stairs_down_near_are_not_taken_for_a_ramp(at):
+    clean = syn.render(syn.stairs(at, -0.17), CAM, rows=240, cols=320)
+    for st in (S, replace(S, noise_per_m2=0.0)):
+        assert fh.find(clean, CAM, st) is None, st
+
+
 CABLE = (0.9, 0.92, -W, W, 0.0, 0.02)
 ONCE = (2.0, 2.1, 0.3, 0.45, 0.0, 0.07)  # 7 cm at 2 m, left: in one frame only
 
