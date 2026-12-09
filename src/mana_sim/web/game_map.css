@@ -22,7 +22,7 @@
 #nav-banner .ico svg { width: 32px; height: 32px; }
 #nav-banner .txt { min-width: 0; }
 #nav-banner .big { font-size: 20px; font-weight: 800; line-height: 1.2; }
-#nav-banner .small { font-size: 14px; opacity: .85; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#nav-banner .small { font-size: 14px; opacity: .85; margin-top: 2px; }
 #nav-banner.arrived { border-color: rgba(34,197,94,.7); } #nav-banner.arrived .ico { background: #16a34a; }
 #nav-banner.failed { border-color: rgba(239,68,68,.7); } #nav-banner.failed .ico { background: #b91c1c; }
 #nav-banner .auto { display: inline-block; font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: 999px; background: #22c55e; color: #052e16; margin-right: 6px; vertical-align: 1px; }
@@ -100,3 +100,9 @@
 #play .srch::before { left: 9px; } #play .srch::after { left: 20px; }
 @media (max-width: 1500px) { #bm-legend { display: none; } #bm-keys { display: none; } }
 @media (max-height: 820px) { #side { width: 220px !important; } }
+/* a laptop screen: the drive line between the counters (left) and the minimap (right) */
+@media (max-width: 1500px) {
+  #drive { left: auto; right: calc(var(--mm) + 32px); transform: none; max-width: calc(100vw - var(--mm) - 560px); gap: 12px; }
+  #caps { grid-template-columns: repeat(3, 36px); } .cap { height: 36px; font-size: 16px; }
+  #drivetxt { font-size: 18px; } #holdtxt { font-size: 16px; }
+}
