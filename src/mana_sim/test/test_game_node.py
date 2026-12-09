@@ -114,6 +114,7 @@ def make_game(gn, mana_on=True):
     game.orbit, game.shared = g.Orbit(), [0.0] * 8
     game.driver_pub, game.chair_pub = Pub(), Pub()
     game.mode_pub, game.goto_pub, game.user_pub = Pub(), Pub(), Pub()
+    game.reset_pub = Pub()
     game.auto, game.auto_cmd, game.auto_at = False, (0.0, 0.0), 0.0
     game.goto_status, game.goto_at, game.trip_from, game.last_goal = None, 0.0, 0, None
     game.plan_pts, game.flight, game.mana_mode, game.posture = [], "drive", "drive", None
@@ -344,6 +345,17 @@ def test_set_up_actions_are_logged_with_their_times(gn):
     events = [r["event"] for r in recs]
     assert events == ["Dropped a bottle 1.6 m ahead", "Cleared the dropped things"]
     assert recs[0]["at"] == [1.6, 0.0] and all("t" in r and "sim" in r for r in recs)
+
+
+def test_a_new_start_resets_the_gates_flight_and_places_the_chair_for_go_to(gn):
+    game = make_game(gn)
+    game.world, game.robot = "campus5", "sahara"
+    game.call = lambda service, req, timeout_ms=3000: True
+    lvl, x, y, _z, yaw = g.STARTS["stairs_up"]
+    game.pose = (x, y, 4.0, yaw, 0.0)
+    assert game.teleport("stairs_up")
+    assert [m.data for m in game.reset_pub.msgs] == ["stairs_up"]
+    assert game.goto_pub.msgs[-1].data.startswith(f"here {lvl} ")
 
 
 def goto_running(game, trip=3, state="running"):

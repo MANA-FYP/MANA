@@ -303,6 +303,7 @@ class Game(Node):
         self.chair_pub = self.create_publisher(Twist, "chair_cmd", 10)
         self.mode_pub = self.create_publisher(String, "chair_mode", 10)
         self.goto_pub = self.create_publisher(String, "go_to", 10)
+        self.reset_pub = self.create_publisher(String, "reset_flight", 1)
         self.user_pub = self.create_publisher(UserCommand, "user_command", 10)
         self.create_subscription(Twist, "gate_out", self.on_gate, 10)
         self.create_subscription(String, "mana_mode", self.on_mana_mode, 10)
@@ -671,7 +672,9 @@ class Game(Node):
         ok = self.call(f"/world/{self.world}/set_pose", p)
         if not ok:
             self.note(f"Could not move to {where}")
-        else:  # go_to: the level's map, and the chair's place on it for the localisation, once
+        else:
+            self.reset_pub.publish(String(data=where))  # the gate's flight phase: drive again
+            # go_to: the level's map, and the chair's place on it for the localisation, once
             # the odometry has the chair there (go_to carries the place on by the odometry since)
             t0 = time.time()
             while time.time() - t0 < 5.0 and not (

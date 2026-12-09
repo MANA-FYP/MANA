@@ -160,7 +160,16 @@ class SaharaGate(RobotGate):
         sub(ObstacleReport, "detector", self.on_detector, 10)
         sub(LaserScan, "stair_rear/scan", self.on_stair_scan, 10)
         sub(ObstacleReport, "stair_rear/obstacle", self.on_stair_camera, 10)
+        sub(String, "reset_flight", self.on_reset, 1)
         self.create_timer(0.5, self.set_heights)
+
+    def on_reset(self, msg: String) -> None:
+        """The chair was put somewhere else (the game's new start): drive again from there. Left
+        in a flight phase (Gazebo, 9 Dec: a start after a climb kept "climb" and every run after
+        it stood with "Drop behind, stopping")."""
+        self.flight = fl.Flight(self.flight.st)
+        self.step = None
+        self.get_logger().info(f"flight reset: {msg.data}")
 
     # ---- what the chair is doing
 

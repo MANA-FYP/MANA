@@ -120,6 +120,7 @@ def nodes(context):
             ("gate_out", "/sahara/cmd_vel"),  # the SAHARA host's command: MANA's, to the chair
             ("mana_mode", "/sahara/mode"),  # the SAHARA gate's mode for the chair
             ("flight", "/sahara/flight"),
+            ("reset_flight", "/sahara/reset_flight"),  # a new start: the gate drives again
             ("chair_cmd", CHAIR_CMD),
             ("chair_mode", CHAIR_MODE),
             ("auto_cmd", AUTO_CMD),

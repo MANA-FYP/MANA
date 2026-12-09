@@ -542,6 +542,7 @@ def mana_nodes(
             ("sahara_mode", f"{pre}/sahara/mode"),
             ("sahara_status", "/sahara/status"),
             ("flight", f"{pre}/sahara/flight"),
+            ("reset_flight", f"{pre}/sahara/reset_flight"),
             ("asked", asked),
             ("detector", "/mana_detector/obstacle"),
             ("motion", "/mana_gate/motion"),  # the core's motion is the SAHARA node's
