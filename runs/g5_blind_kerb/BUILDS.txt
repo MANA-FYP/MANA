@@ -9,3 +9,5 @@ first_fix_r1  0800528 + a first, uncommitted version of D20 that counted the way
               allowed only: stopped at 5.3 s before the chair moved, 2.61 m from the edge
 odometry_r1   0800528 + the core of 68cf2fa (odometry, a 0.3 rad turn allowance): stopped at
               59.3 s, 0.59 m short of the edge, after 2.06 m
+after_r1      0800528 + the core of 29f9486 (odometry, the strip check after review): stopped at
+              55.4 s, 0.59 m short of the edge, after 2.06 m (the same as odometry_r1)

@@ -2308,5 +2308,5 @@ having moved (the scenario's driver starts at about 50 s): the way is now measur
 odometry where there is one.
 
 The run logs, scores and tracks are in `runs/g5_blind_kerb/` (`BUILDS.txt` says which core each
-ran). These ran before the strip check added after review (D20); the drive is straight, so it is
-not expected to change them, and a run with the final core is queued on the lab.
+ran). Run again with the final core (the strip check added after review, D20): the same, stopped
+0.59 m short of the edge after 2.06 m (`after_r1`).
