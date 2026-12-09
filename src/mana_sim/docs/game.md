@@ -9,7 +9,7 @@ flight phases) and Nav2 with go_to (launch/multifloor.launch.py). With MANA on, 
 with MANA off the commands go straight to the chair.
 
 ```bash
-ros2 launch mana_sim game.launch.py models:=<campus5 models> key_file:=<file with the access key>     stairs_weights:=<stairs_plain.pt> torch_path:=<site-packages with torch>
+ros2 launch mana_sim game.launch.py models:=<campus5 models> key_file:=<file with the access key>     stairs_weights:=<stairs_plain.pt>@0.02,<rgb_mend_s2.pt>@0.10 torch_path:=<site-packages with torch>
 # then open http://127.0.0.1:8450/?k=<key> (once; the key is then kept in a cookie)
 ```
 
