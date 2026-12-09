@@ -1346,7 +1346,7 @@ class Middleware:
         in two frames in a row is remembered, and while it is not cleared, reported at the
         distance left with the trust it was seen with, unless a new drop report is nearer."""
         walked, heading = self._walked(), self.nav.track.heading
-        kept = self._kept(source, ground)
+        kept = self._kept(source, ground, trust)
         if ground in (Ground.DROP, Ground.STAIRS_DOWN):
             near = math.isfinite(distance_m) and distance_m <= EDGE_SEEN_M
             if near and trust >= self.core.limits.min_trust:
@@ -1375,9 +1375,12 @@ class Middleware:
         held = sum(s.length_m for s in self.nav.held)
         return self.nav.track.step_m + held + self.nav.dropped_m
 
-    def _kept(self, source: Source, ground: Ground) -> tuple[Ground, float, float] | None:
+    def _kept(
+        self, source: Source, ground: Ground, trust: float = 0.0
+    ) -> tuple[Ground, float, float] | None:
         """The edge remembered for this source as (ground, distance left, trust), or None. It is
-        forgotten here on the evidence _edge describes: ground is what the source reports now."""
+        forgotten here on the evidence _edge describes: ground and trust are what the source
+        reports now."""
         edge = self._edges.get(source)
         if edge is None:
             return None
@@ -1392,7 +1395,13 @@ class Middleware:
             and abs((heading - edge.heading + 180.0) % 360.0 - 180.0) > EDGE_TURN_DEG
         )
         lag = EDGE_LAG_M + EDGE_LAG_SHARE * (walked - edge.seen_walked_m)
-        level = ground in (Ground.FLAT, Ground.RAMP) and left >= EDGE_VIEW_M + lag
+        # level ground the core would ignore is no evidence either: one dim frame erased the
+        # edge (#470)
+        level = (
+            ground in (Ground.FLAT, Ground.RAMP)
+            and trust >= self.core.limits.min_trust
+            and left >= EDGE_VIEW_M + lag
+        )
         if turned or level or past:
             del self._edges[source]
             return None
