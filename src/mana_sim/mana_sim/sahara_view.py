@@ -240,6 +240,7 @@ def slit(pts: np.ndarray, origins: np.ndarray, floor: np.ndarray | None = None) 
     slot along the way. floor: level floor seen before (kept_floor), with the level floor in pts."""
     keep = np.zeros(len(pts), dtype=bool)
     low = (pts[:, 2] < -DROP_M) & (origins[:, 2] > 0.0) if len(pts) else keep
+    low &= np.isfinite(pts).all(axis=1) if len(pts) else keep  # a NaN or inf point: no slit
     if not low.any():
         return keep
     p, c = pts[low], origins[low]

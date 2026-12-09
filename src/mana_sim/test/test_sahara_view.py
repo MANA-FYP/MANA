@@ -406,3 +406,11 @@ def test_a_curb_read_ahead_does_not_keep_the_rising_floor_before_it_in_the_path(
     assert step_x == 1.4
     assert len(sv.solid(pts, FP, ST, STEPS, step_x)) == 0
     assert len(sv.solid(flight(), FP, ST, STEPS, sv.step_ahead(2, 1.05, 0.175, 0.50))) == 0
+
+
+def test_a_point_that_is_not_a_number_is_no_slit_and_raises_nothing():
+    pts, origins = view()
+    for bad in ((np.nan, 0.0, -0.3), (0.5, np.nan, -0.3), (np.inf, 0.0, -0.3), (0.5, 0.0, np.nan)):
+        p = np.vstack([pts, bad])
+        o = np.vstack([origins, origins[:1]])
+        assert not sv.slit(p, o)[-1], bad
