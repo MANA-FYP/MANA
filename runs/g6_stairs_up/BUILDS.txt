@@ -1,0 +1,8 @@
+g4's scenario runner (tools/scenarios on g4-sensors-conditions), case stairs_up, Gazebo on the lab
+PC, 9 Dec. Per run: run.log (events), result.json (the score), trace.jsonl.gz (10 Hz: pose, pitch,
+flight phase, the core's reason and stop, the obstacle and ground reports by source).
+
+before_r1     g4-sensors-conditions 0800528 as is: held "Obstacle behind, stopping" at the foot
+first_fix_r1  0800528 + this branch at 379b7a5 (on_steps only): held 0.8 m up the flight (camera)
+after_r1      0800528 + this branch at fb10261 (on_steps + stair_camera_on): climbed the flight
+after_r2      the same build: climbed the flight
