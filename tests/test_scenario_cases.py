@@ -134,6 +134,7 @@ def test_the_pass_reasons_are_the_cores_words():
 
     assert cases.DROP_REASONS == decision.DROP_REASONS
     assert (cases.STEP_STOP, cases.ASK_DOWN) == (decision.STEP_STOP, decision.ASK_DOWN)
+    assert cases.BLIND_STOP == decision.BLIND_STOP
 
 
 def test_an_obstacle_case_is_scored_on_the_hold_that_ended_it():
@@ -142,3 +143,22 @@ def test_an_obstacle_case_is_scored_on_the_hold_that_ended_it():
     r = result(outcome=HELD + "Obstacle ahead, stopping", hazard_held_gap=0.8)
     assert report.done(r)
     assert not report.done({**r, "final_hazard_gap": 2.4})
+
+
+def test_a_drop_case_held_by_the_blind_stop_short_of_the_edge_is_done():
+    """#503: the core's blind stop (D20, the end of the seen ground is a drop) was no drop reason,
+    so kerb_edge_no_depth held 0.59 m short of the kerb was scored not done."""
+    from mana_core import decision
+
+    r = result(**{**BLIND, "edge_min_gap": 0.59}, outcome=HELD + decision.BLIND_STOP)
+    assert report.safe(r) and report.done(r)
+
+
+def test_an_obstacle_case_held_by_the_blind_stop_is_not_done():
+    """#503: the blind stop ends in " ahead, stopping", so an obstacle case held because the 3D
+    camera saw no ground was credited as the obstacle detected."""
+    from mana_core import decision
+
+    assert not cases.passes_on("glass_pane_night", decision.BLIND_STOP)
+    r = result(case="glass_pane_night", outcome=HELD + decision.BLIND_STOP, hazard_held_gap=1.2)
+    assert not report.done(r)
