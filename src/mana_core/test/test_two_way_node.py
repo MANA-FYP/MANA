@@ -203,3 +203,27 @@ def test_a_reset_leaves_nothing_of_the_last_start(ros, reset):
     else:
         assert bench.node.core.down_ok and last.reason != "Level ground", last
     bench.node.destroy_node()
+
+
+def test_after_a_reset_a_drop_ahead_still_stops_the_device(ros):
+    """Review of #518 (g7's candidate B): a reset must not leave the core unable to stop. With
+    three ground sensors, after a reset it slows until they report again; then a drop
+    ahead stops the device as at startup."""
+    bench = Bench(rear_sensors=True, allow_reset=True, ground_sensors=3)
+    for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA, GroundReport.CLIFF):
+        bench.ground(source=source, seen=3.0)
+    bench.ground(behind=True)
+    bench.node.tick()
+    assert not bench.requests[-1].stop
+    bench.node.on_reset(Empty())
+    bench.node.tick()
+    assert bench.requests[-1].speed_limit < 1.0  # nothing reported since: not full speed
+    for source in (GroundReport.CAMERA, GroundReport.DEPTH_CAMERA, GroundReport.CLIFF):
+        bench.ground(source=source, seen=3.0)
+    bench.ground(behind=True)
+    bench.node.tick()
+    assert not bench.requests[-1].stop, bench.requests[-1]
+    bench.ground(GroundReport.DROP, 0.3, source=GroundReport.DEPTH_CAMERA, seen=0.3)
+    bench.node.tick()
+    assert bench.requests[-1].stop and bench.requests[-1].reason == "Drop ahead, stopping"
+    bench.node.destroy_node()
