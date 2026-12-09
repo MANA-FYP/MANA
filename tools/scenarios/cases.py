@@ -160,12 +160,14 @@ CASES = {
         title="stairwell, floor 1: up the flight to the mid landing (backwards)",
     ),
     "stairs_down": dict(
-        # floor 2 down flight B after the yes, to the mid landing (z 2.25). Through the door to
-        # 0.5 m short of the landing's middle (the turn there swung the chair's back into the door
-        # frame at y 14.65), east along the landing, the turn south 1.1 m from its east wall (the
-        # corners clear it) and 1.5 m from the flight's top edge, straight down at x 2.8
-        pose=(2.0, 17.3, 4.08, -math.pi / 2),
-        route=[(2.0, 15.4), (2.0, 13.9), (3.1, 13.9), (3.1, 9.0)],
+        # floor 2 down flight B after the yes, to the mid landing (z 2.25): from the landing, square
+        # to the flight 1.45 m before its top edge (x 2.9: the chair clear of the spine wall, 2.06
+        # to 2.16, and of the east wall), to the top, MANA's question, the yes, down. From the
+        # door (2.0, 17.3) the chair cannot get there: going east along the 2.5 m landing, MANA's
+        # 0.8 m margin stops it 0.95 m from the east wall with its middle at x 2.18, too far west
+        # to go down the flight clear of the spine wall (Gazebo, 9 Dec)
+        pose=(2.9, 14.35, 4.08, -math.pi / 2),
+        route=[(2.9, 9.0)],
         yes=True,
         kind="descend",
         goal_z=2.6,
