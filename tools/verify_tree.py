@@ -328,6 +328,7 @@ BRANCH_REASONS = {
     "stairs down": [re.escape(d.ASK_DOWN)],
     "going down": [r"Going down the stairs on tracks"],
     "turn round": [r"(Stairs|Curb) ahead\. Turn the chair round to climb (them|it) backwards"],
+    "blind": [re.escape(d.BLIND_STOP), r"Waiting for the ground sensors.*, stopping"],  # D20
     "manual": [
         r"Manual mode",
         re.escape(d.NO_GROUND),
@@ -378,7 +379,7 @@ def reason_names_one_branch(reason):
     )
 
 
-STOP_BRANCHES = {"user stop", "drop", "obstacle", "lone step", "stairs down", "turn round"}
+STOP_BRANCHES = {"user stop", "drop", "obstacle", "lone step", "stairs down", "turn round", "blind"}
 
 
 def _sensor_m(mount, source):
@@ -402,6 +403,7 @@ def _usable(validity):
 INV_DOWN_SLOW = "stairs down, not stopped => tracks and not faster than slow"
 INV_NO_GROUND = "no fresh trusted ground report => not faster than slow"
 INV_NO_DEPTH = "no fresh trusted 3D-camera ground report (chair) => not faster than slow"
+INV_BLIND = "no 3D-camera ground report and none measured before (chair), off a flight => stop"
 INV_SOUND = "a siren heard changes nothing but to slow down: same stop, never faster (#47)"
 
 
@@ -517,6 +519,14 @@ def check(spec, mount, run_result):
         # I9 a host that needs its 3D camera
         if getattr(mount, "depth_required", False) and not depth_grounds and not slow_speed:
             bad(INV_NO_DEPTH, f"speed {dec.speed_limit}")
+        # I11 D20: a fresh core has measured no ground with its 3D camera (the spec's reports have
+        # no seen_to_m), so without a usable one now it does not drive forward, unless on tracks
+        # and maybe on a flight (tilted, or the tilt unknown), where a stop is the worse (D16)
+        tracks = spec.control == "manual_tracks" or (spec.control == "auto" and spec.mode == 1)
+        flight = tracks and spec.motion in ("tilted", "none")
+        if getattr(mount, "depth_required", False) and not depth_grounds and not flight:
+            if not dec.stop:
+                bad(INV_BLIND, f"{fired}: {dec.reason!r}")
     return found
 
 
@@ -532,6 +542,7 @@ ASSERTS = {
     INV_DOWN_SLOW: TRACKS_SLOW,
     INV_NO_GROUND: "dec.speed_limit <= 0.3",
     INV_NO_DEPTH: "dec.speed_limit <= 0.3",
+    INV_BLIND: "dec.stop",
 }
 
 

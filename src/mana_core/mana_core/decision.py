@@ -119,6 +119,11 @@ NO_GROUND = "Ground sensors not available, slowing down"
 # the 3D camera is the one sensor that sees a drop: without it the rest cannot tell level ground
 # from an edge (the camera's classifier has no drops, the lidar's plane is above the ground)
 NO_DEPTH = "Cannot see the ground ahead, slowing down"
+# and once the ground it last saw is used up (D20): forward would be onto ground no sensor has seen
+BLIND_STOP = "Cannot see the ground ahead, stopping"
+# turned this much since that report (odometry), the ground it measured is no longer taken for the
+# ground ahead: half of the 3D camera's half-view (1.2 rad wide on the simulated chairs)
+BLIND_TURN_RAD = 0.3
 WAITING = "Waiting for the ground sensors"  # then which are up, as _waiting_reason says
 SENSOR_NAMES = {
     Source.CAMERA: "the camera",
@@ -692,6 +697,10 @@ class DecisionCore:
         self.tilted = False  # motion known and not level: on tracks, a flight
         self._latch: dict[str, set] = {}  # held stop: the sensors that saw its hazard
         self._edge: dict[str, float] = {}  # held stop: its edge, in travelled_m
+        # where the ground the 3D camera last measured ends, from the device's own point (_blind,
+        # D20): in travelled_m (NaN: none measured); by odometry (None: none then), with the
+        # heading and the odometry's gaps (CloseApproach) at that report
+        self._seen_to: tuple[float, float | None, float, int] = (math.nan, None, 0.0, 0)
         self.now = 0.0
         self.decision = Decision(Mode.WHEELS, True, 0.0, "Starting", Priority.INFO)
         self._obstacle_seen_at = -math.inf  # _update_obstacle_latch
@@ -752,6 +761,16 @@ class DecisionCore:
                 report, ground=Ground.DROP, distance_m=report.seen_to_m, step_height_m=math.nan
             )
         self._keep(self.ground_own, report.source, report)
+        if (
+            report.source == Source.DEPTH_CAMERA
+            and report.trust >= self.limits.min_trust
+            and self.ground_own[report.source] is report
+        ):  # how far it measured ground, at the place the device was when it did (_blind)
+            reach = self.mount.sensor_m(report.source) + _reach(report)
+            at = self.travelled_m + self._own_mps() * (report.stamp - self.now)
+            odo = self.close.odometer(report.stamp)
+            odo = None if odo is None else odo + reach
+            self._seen_to = (at + reach, odo, self.close.heading, self.close.gaps)
         r = self._from_front(report)
         if (
             r.source == Source.DEPTH_CAMERA
@@ -1681,18 +1700,50 @@ class DecisionCore:
             and not any(r.source == Source.DEPTH_CAMERA for r in self._grounds())
         )
 
+    def _blind(self) -> bool:
+        """D20: the host has a 3D camera (Mount.depth_required) and no usable ground report from
+        it, gone or not up yet, and the device's front has come to the stop distance of a drop
+        (drop_stop_m) from where the ground it last measured ends: what lies past it no sensor
+        has seen. Without that measure, or without odometry or the host's speed (Mount.top_mps) to
+        tell how far the device went since, at once. Once stopped, it holds until release_m more
+        is free. Not mid-flight, where a stop is the worse (D16)."""
+        if not self.mount.depth_required or self._on_flight():
+            return False
+        if any(r.source == Source.DEPTH_CAMERA for r in self._grounds()):
+            return False
+        d = self.decision
+        held = d.stop and (d.reason == BLIND_STOP or d.reason.startswith(WAITING))
+        stop_m = self.drop_stop_m() + (self.limits.release_m if held else 0.0)
+        return not self._seen_left_m() > stop_m  # NaN: nothing measured
+
+    def _seen_left_m(self) -> float:
+        """How far the front is short of where the ground the 3D camera last measured ends (D20):
+        by odometry when it ran on unbroken since that report, and NaN once the device has turned
+        more than BLIND_TURN_RAD since (that ground is no longer ahead); else from the speeds the
+        core allowed (an upper bound on the way gone, also while the device stood still)."""
+        place, odo_place, heading, gaps = self._seen_to
+        front = self.mount.front_m(self.mode, self._switching())
+        odo = self.close.odometer(self.now)
+        if odo_place is not None and odo is not None and self.close.gaps == gaps:
+            if abs(self.close.heading - heading) > BLIND_TURN_RAD:
+                return math.nan
+            return odo_place - odo - front
+        if self.mount.top_mps <= 0:
+            return math.nan
+        return place - self.travelled_m - front
+
+    def _blind_reason(self) -> str:
+        return self._waiting_reason("stopping") if self._waiting_for_ground() else BLIND_STOP
+
     def _ground_sensors_up(self) -> set:
         return {SENSOR_OF.get(source, source) for source in self.ground}
 
-    def _waiting_reason(self) -> str:
+    def _waiting_reason(self, doing: str = "slowing down") -> str:
         """Which sensors are up, so the person or a helper knows what to check when one never
         comes (Waqas, #152): "Waiting for the ground sensors (1 of 2 up: the 3D camera), slowing
         down". The core knows how many to expect, not which, so it names those that are up."""
         up = sorted(SENSOR_NAMES.get(s, s.name.lower()) for s in self._ground_sensors_up())
-        return (
-            f"{WAITING} ({len(up)} of {self.mount.ground_sensors} up: {', '.join(up)}),"
-            " slowing down"
-        )
+        return f"{WAITING} ({len(up)} of {self.mount.ground_sensors} up: {', '.join(up)}), {doing}"
 
     def _someone_near(self) -> PresenceReport | None:
         """A person sensed without a camera (Wi-Fi), recently and trusted. It has no distance, so it
@@ -2027,6 +2078,11 @@ class DecisionCore:
                     lambda: self._held("turn round"),
                     lambda: self._stop(ASK_TURN[self.turn_for]),
                 ),
+                branch(  # D20, above manual and the tracks: no driving onto ground not seen
+                    "blind",
+                    self._blind,
+                    lambda: self._stop(self._blind_reason()),
+                ),
                 branch(
                     "manual",
                     lambda: not self.automatic,
@@ -2218,6 +2274,7 @@ class CloseApproach:
         self.sign = 1.0  # the way looked at, in odometry's forward: -1 behind (two_way)
         self.odo: tuple[float, float, float] | None = None  # stamp, odometer, speed
         self.heading = 0.0  # from odometry's turn rate
+        self.gaps = 0  # breaks in the odometer: a gap or the clock gone back (DecisionCore._blind)
         self.seen: dict[Source, list[_Seen]] = {}  # each 3D sensor's last APPROACH_WINDOW_S
         self.start: dict[Source, float] = {}  # where each sensor's track began, from the front
         self.detector_at = -math.inf
@@ -2247,8 +2304,10 @@ class CloseApproach:
             self.detector_at = self.veto_until = self.glass_at = self.released_at = -math.inf
             self.clear = []
             self.odo = (stamp, old[1], speed_mps)
+            self.gaps += 1
         elif stamp - old[0] > lim.max_age_s:
             self.odo = (stamp, old[1], speed_mps)  # a gap: how far it went is not known, none
+            self.gaps += 1
         else:
             self.odo = (stamp, old[1] + old[2] * (stamp - old[0]), speed_mps)
             self.heading += self._turn * (stamp - old[0])
