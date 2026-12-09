@@ -286,3 +286,38 @@ def test_a_person_counts_as_hit_only_when_the_chair_moves_towards_them():
     assert g.contact_kind(pose, 0.0, 0.9, 0.2) == "walked into"  # standing still
     assert g.contact_kind(pose, 0.3, -0.9, 0.1) == "walked into"  # came up from behind
     assert g.contact_kind(pose, -0.3, -0.9, 0.1) == "person"  # reversing into them
+
+
+# ---- the access key never in a log line (9 Dec: a CR in the Cookie header, game.log)
+
+FAKE = "Zq9FAKEKEYabcdef1234"
+
+
+def test_a_malformed_cookie_header_logged_by_the_web_server_never_shows_the_key():
+    import io
+    import logging
+
+    log = logging.getLogger("aiohttp.server")
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    log.addHandler(handler)
+    g.redact_logs()
+    try:
+        raw = "b'Cookie: mana_k=" + FAKE + "\\r'"  # as aiohttp's BadHttpMessage shows it
+        try:
+            raise ValueError("400, message: Missing expected LF after header value:\n    " + raw)
+        except ValueError:
+            log.exception("Error handling request")
+        log.error("GET /?k=%s HTTP/1.1", FAKE)
+        log.error("Authorization: Bearer %s", FAKE)
+    finally:
+        log.removeHandler(handler)
+    text = out.getvalue()
+    assert FAKE not in text
+    assert "Error handling request" in text and "Cookie" in text and "<removed>" in text
+
+
+def test_redact_keeps_what_is_not_secret():
+    assert g.redact("GET /api/state?view=map&k=" + FAKE) == "GET /api/state?view=map&k=<removed>"
+    assert g.redact("mana_k=" + FAKE + "; theme=dark") == "mana_k=<removed>; theme=dark"
+    assert g.redact("nothing secret here") == "nothing secret here"
