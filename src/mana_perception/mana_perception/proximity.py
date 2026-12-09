@@ -124,13 +124,25 @@ class RampWatch:
 
     def __init__(self, s: RampSettings | None = None):
         self.s = s or RampSettings()
-        self.last: tuple | None = None  # (depth_m, spot) of the last reading
+        # (depth_m, spot) the next reading is measured against: the last one taken where the spot
+        # had moved STEP_M or more, so that the noise allowance does not add up while it stands
+        self.last: tuple | None = None
         self.sloping = False  # the floor read has been level, or a ramp's, since it was level
 
+    STEP_M = 0.01
+
     def read(self, r: CliffReading, spot: tuple[float, float] | None) -> CliffReading:
-        last, self.last = self.last, (r.depth_m, spot)
+        last = self.last
+        if (
+            last is None
+            or spot is None
+            or last[1] is None
+            or math.dist(spot, last[1]) >= self.STEP_M
+        ):
+            self.last = (r.depth_m, spot)
         if r.ground == FLAT:
             self.sloping = spot is not None
+            self.last = (r.depth_m, spot)
             return r
         if r.ground != DROP or not self.sloping or last is None or spot is None or last[1] is None:
             self.sloping = False

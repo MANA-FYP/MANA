@@ -313,3 +313,10 @@ def test_an_ultrasonic_echo_ahead_stops_as_any_obstacle():
     c = core(mount)
     c.on_obstacle(ObstacleReport(NOW, 0.8, Source.ULTRASONIC, math.inf))
     assert not c.tick(NOW).stop
+
+
+def test_standing_the_noise_allowance_does_not_add_up():
+    """Review of #415: standing, each reading 9 mm deeper than the last was a ramp's for ever.
+    Measured against the last reading where the spot moved, the fall is a drop."""
+    got = watch_along([(0.0, 0.0), (0.01, 0.05), *[(0.01, 0.05 + 0.009 * k) for k in range(1, 6)]])
+    assert got[0] == px.FLAT and px.DROP in got[2:]

@@ -209,3 +209,39 @@ def test_a_ramp_up_that_begins_at_the_wheels_is_not_in_the_path():
     box = np.array([(1.2, y, z) for y in np.linspace(-0.3, 0.3, 6) for z in (0.25, 0.3)])
     xy = sv.solid(np.concatenate([pts, box]), FP, ST, STEPS, None)
     assert np.any(np.isclose(xy[:, 0], 1.2))  # a box on the ramp still stands up
+
+
+def board_on_level_floor(height, x0=0.80, x1=0.90):
+    """Level floor, and a board across the path from x0 to x1 that hides the floor under it."""
+    floor = floor_ahead(0.0, x1=2.5)
+    floor = floor[(floor[:, 0] < x0) | (floor[:, 0] >= x1)]
+    board = np.array(
+        [(x, y, height) for x in np.arange(x0, x1, 0.02) for y in np.linspace(-0.5, 0.5, 10)]
+    )
+    return np.concatenate([floor, board])
+
+
+def test_a_low_board_across_the_path_on_level_floor_still_stands_up():
+    """Review of #415: the levelling took a board as wide as the path for floor."""
+    for h in (0.05, 0.06, 0.07, 0.08):
+        pts = board_on_level_floor(h)
+        main = sr.solid(pts, FP, ST)
+        xy = sv.solid(pts, FP, ST, STEPS, None)
+        assert len(xy) == len(main) > 0, h
+
+
+def test_a_board_and_a_box_behind_it_both_stand_up():
+    box = np.array(
+        [(x, y, z) for x in (1.05, 1.1, 1.15) for y in (-0.1, 0.0, 0.1) for z in (0.04, 0.08)]
+    )
+    pts = np.concatenate([board_on_level_floor(0.05, 0.80, 1.00), box])
+    xy = sv.solid(pts, FP, ST, STEPS, None)
+    assert np.any(np.isclose(xy[:, 0], 0.80, atol=0.03)) and np.any(np.isclose(xy[:, 0], 1.1))
+    assert len(xy) == len(sr.solid(pts, FP, ST))
+
+
+def test_no_rise_is_carried_past_the_bins_read():
+    pts = floor_ahead(1 / 12, x1=3.0)
+    far = pts[pts[:, 0] > FP.front_m + sv.RAMP_PAST_M + 0.05]
+    out = sv.level_front(pts, FP, ST)
+    assert np.array_equal(out[pts[:, 0] > FP.front_m + sv.RAMP_PAST_M + 0.05], far)

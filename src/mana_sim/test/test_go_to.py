@@ -95,6 +95,7 @@ class Sim(Robot):
         # it is in its lane within 1.3 m of the footrest; Nav2's plan goes round it, by `via`, but
         # its controller, held, keeps the nose on it (Gazebo, 9 Dec: replan, floor 3)
         self.box, self.via, self.box_near = None, [], math.inf
+        self.box_reason = "Obstacle ahead, stopping"
 
     # ---- the world
     def _box_ahead(self):
@@ -488,7 +489,7 @@ class Sim(Robot):
         if self.wedged and abs(math.sin(self.yaw)) > 0.5:
             return Mana(True, "Obstacle ahead, stopping", self.tracks)  # the wall 1 m ahead
         if self._box_ahead():
-            return Mana(True, "Obstacle ahead, stopping", self.tracks)
+            return Mana(True, self.box_reason, self.tracks)
         if self.desks and self._desk_ahead():
             return Mana(True, "Obstacle ahead, stopping", self.tracks)
         for a, b, reason in self.stops:
@@ -1542,9 +1543,14 @@ def test_a_stop_for_what_is_behind_the_chair_is_not_waited_for_going_on():
     go, sim = trip("room 305", level=2, pose=FLOOR3)
     sim.stops = [(2.0, 200.0, "Obstacle behind, stopping")]
     real = sim._decision
-    sim._decision = lambda: (
-        Mana(False, "Level ground", sim.tracks) if sim.nav == "active" else real()
-    )
+
+    def decision():
+        if sim.nav == "active":
+            return Mana(False, "Level ground", sim.tracks)
+        m = real()
+        return replace(m, behind=m.stop)  # decided for the way behind, standing after backing
+
+    sim._decision = decision
     assert run(go, sim) == "arrived" and at(sim, "room_305")
     assert not any(t.startswith("Waiting") for t in sim.said) and go.reroutes == 0
 
@@ -1567,3 +1573,13 @@ def test_after_nav2_finds_no_way_what_it_marked_under_the_chair_is_cleared_first
     sim.nav_state = nav_state
     assert run(go, sim) == "arrived" and at(sim, "room_305")
     assert len(cleared) >= 2 and all(size >= 1.6 for _t, size in cleared)
+
+
+def test_a_box_ahead_whose_stop_reads_behind_is_still_gone_round():
+    """The core says "Obstacle behind, stopping" for a thing ahead while something behind is
+    near too (review of #415): go_to goes by the request's behind flag, not the words."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.box, sim.via = (2, 10.0, 16.5), [(10.0, 17.4)]
+    sim.box_reason = "Obstacle behind, stopping"
+    assert run(go, sim) == "arrived" and at(sim, "room_305") and safe(sim)
+    assert any("Finding a way round" in t for t in sim.said) and go.reroutes == 0

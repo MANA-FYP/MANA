@@ -344,7 +344,9 @@ class GoToNode(Node, Robot):
         )
         if self.now() - self._request[0] > FRESH_S:
             return Mana(True, "MANA is silent", False, **user)
-        return Mana(m.stop, m.reason, m.mode == DriveRequest.TRACKS, **user)
+        return Mana(
+            m.stop, m.reason, m.mode == DriveRequest.TRACKS, behind=m.behind, still=m.still, **user
+        )
 
     def drive(self, v: float, w: float) -> None:
         m = Twist()

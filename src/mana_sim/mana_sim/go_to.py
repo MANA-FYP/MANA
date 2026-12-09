@@ -73,6 +73,10 @@ class Mana:
     automatic: bool = True
     user_speed: float = 1.0
     user_tracks: bool = False
+    # the decision was made for the way behind (DriveRequest.behind: the chair backing, or
+    # standing after backing), and it holds the turn and the reverse too (DriveRequest.still)
+    behind: bool = False
+    still: bool = False
 
 
 class Robot:
@@ -634,12 +638,14 @@ class GoTo:
             r.nav_start(xy[0], xy[1], yaw)
             at, since, turned = r.odom(), r.now(), False
             held = None  # since when MANA has stopped the chair without a break
+            ahead = None  # and for the way on
             while r.nav_state() == "active":
                 here, now = r.pose(), r.odom()
-                held = (held or r.now()) if self._stopped_ahead() else None
+                held = (held or r.now()) if r.mana().stop else None  # any stop: the give-up
+                ahead = (ahead or r.now()) if self._stopped_ahead() else None
                 if (
-                    held is not None
-                    and r.now() - held > self.unstick_s
+                    ahead is not None
+                    and r.now() - ahead > self.unstick_s
                     and unstuck < self.unsticks
                     and here is not None
                     and math.hypot(here[0] - xy[0], here[1] - xy[1]) >= self.near_m
@@ -707,11 +713,13 @@ class GoTo:
             yield from self._until(lambda: False, 2.0)  # the costmaps catch up
 
     def _stopped_ahead(self) -> bool:
-        """MANA stops the chair going on: not a stop for what is behind it, which it keeps while
-        the chair stands after backing (two_way: the way last asked) and lets go of once Nav2
-        asks to go forward again (Gazebo, 9 Dec: "Waiting: Obstacle behind" until given up)."""
+        """MANA stops the chair going on: any stop but one decided for the way behind
+        (DriveRequest.behind), which it keeps while the chair stands after backing (two_way: the
+        way last asked) and lets go of once Nav2 asks to go forward again. Not the reason's
+        words: the core says "Obstacle behind" for a thing ahead while something behind is near
+        too (decision: a report ahead never replaces one beside or behind; review of #415)."""
         m = self.robot.mana()
-        return m.stop and "behind" not in m.reason.lower()
+        return m.stop and not m.behind
 
     def _off_the_way(self, here: tuple, via, goal: tuple, by: float = 0.3) -> bool:
         return abs(wrap(self._way(here, via, goal) - here[2])) > by
