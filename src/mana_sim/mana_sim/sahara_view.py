@@ -13,7 +13,7 @@
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from mana_core.decision import PASSING
@@ -126,6 +126,38 @@ def drops(pts: np.ndarray, fp: sr.Footprint) -> np.ndarray:
     out = sr.gap(xy, fp)
     low = pts[:, 2] < -(DROP_M + DROP_SLOPE * out)
     return xy[low & (out <= DROP_REACH_M)]
+
+
+TURN_HYST_M = 0.03  # a turn held goes again only with this much more room than margin_m
+
+
+def turn_still_held(held: float, turn: float, views: list) -> bool:
+    """Whether a turn stays held: held is the way (+1 left, -1 right, 0 none) the gate held a
+    turn last. That way stays held until every view (points or None when not fresh, footprint,
+    settings) is fresh and the turn's arc keeps margin_m plus TURN_HYST_M from what is in it.
+    Gazebo, campus5, 9 Dec (g9): at flight A's top the gate held the turn round on one tick and
+    let it through on the next, with no fresh view to hold it; the chair crept round to 5 cm off
+    the stairwell's wall and stood there for good."""
+    if not turn or math.copysign(1.0, turn) != held:
+        return False
+    for xy, fp, st in views:
+        wider = replace(st, margin_m=st.margin_m + TURN_HYST_M)
+        if xy is None or sr.comes_near(xy, fp, 0.0, turn, wider):
+            return True
+    return False
+
+
+def turn_clears(views: list) -> tuple[bool, bool]:
+    """(left, right): whether turning half round that way on the spot keeps the footprint
+    margin_m from what each view (points, footprint, settings) has; False without a view."""
+    out = []
+    for side in (1.0, -1.0):
+        ok = True
+        for xy, fp, st in views:
+            half = replace(st, horizon_s=math.pi, step_s=0.05)
+            ok &= xy is not None and not sr.comes_near(xy, fp, 0.0, side, half)
+        out.append(ok)
+    return out[0], out[1]
 
 
 CONFIRM_M = 1.0  # a 3D report this near the detector's distance is the same thing
