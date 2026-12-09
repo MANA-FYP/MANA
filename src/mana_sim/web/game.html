@@ -6,109 +6,178 @@
 <title>MANA campus drive</title>
 <link rel="icon" href="data:,">
 <style>
-  :root { --go: #22c55e; --slow: #f59e0b; --stop: #ef4444; --ink: #f8fafc; --panel: rgba(15, 23, 42, .72); }
+  /* The view is the hero: a status pill, the stairs card in a flight, speed and the minimap; the
+     rest (the menus, the details, the camera inset, the keys) behind the icons, on demand. */
+  :root { --go: #22c55e; --slow: #f59e0b; --stop: #ef4444; --ink: #f8fafc; --glass: rgba(10, 16, 32, .84); --line: rgba(148, 163, 184, .35); }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0b1020; color: var(--ink); font: 18px/1.35 system-ui, sans-serif; overflow: hidden; }
-  #view { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: grab; }
+  html, body { margin: 0; height: 100%; background: #0b1020; color: var(--ink); font: 20px/1.3 system-ui, sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; }
+  svg.i { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: grab; background: #000; }
   #view:active { cursor: grabbing; }
-  .panel { position: fixed; background: var(--panel); border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(4px); }
+  body.camview #view { object-fit: contain; }  /* the chair's own cameras: the whole picture */
+  .glass { position: fixed; background: var(--glass); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(6px);
+    box-shadow: 0 6px 24px rgba(0,0,0,.45); }
   #off-frame { position: fixed; inset: 0; border: 10px solid var(--stop); pointer-events: none; display: none; }
   body.off #off-frame { display: block; }
-  #mana { left: 16px; top: 16px; font-size: 22px; font-weight: 800; padding: 14px 20px; border: 0; border-radius: 14px; cursor: pointer; color: #fff; background: var(--go); box-shadow: 0 4px 18px rgba(0,0,0,.4); }
-  body.off #mana { background: var(--stop); }
-  #mana small { display: block; font-size: 12px; font-weight: 600; opacity: .9; }
-  #top { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-  #top .panel { position: static; }
-  #decision { text-align: center; min-width: 520px; max-width: 760px; }
-  #state { font-size: 46px; font-weight: 900; letter-spacing: 1px; }
-  #why { font-size: 24px; font-weight: 600; }
-  #subs { font-size: 22px; margin-top: 6px; display: none; }
+
+  /* top left: MANA on or off, and the icon rail */
+  #mana { left: 16px; top: 16px; display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: 999px; cursor: pointer;
+    font-size: 20px; font-weight: 800; letter-spacing: .5px; }
+  #mana .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--go); box-shadow: 0 0 10px var(--go); }
+  body.off #mana .dot { background: var(--stop); box-shadow: 0 0 10px var(--stop); }
+  #rail { left: 16px; top: 74px; padding: 6px; display: flex; flex-direction: column; gap: 4px; border-radius: 14px; }
+  #rail button { width: 50px; height: 50px; border: 0; border-radius: 10px; background: transparent; color: #cbd5e1; font-size: 26px;
+    display: grid; place-items: center; cursor: pointer; }
+  #rail button:hover { background: rgba(255,255,255,.07); color: #fff; }
+  #rail button.on { background: #2563eb; color: #fff; }  /* only what is open or shown */
+  #rail hr { width: 70%; border: 0; border-top: 1px solid var(--line); margin: 3px auto; }
+  .drawer { left: 90px; top: 74px; width: 360px; padding: 14px 16px; display: none; z-index: 5; }
+  .drawer.on { display: block; }
+  .drawer h3 { margin: 0 0 10px; font-size: 22px; }
+  .drawer .k, .k { font-size: 16px; opacity: .8; }
+  .drawer button { margin: 3px 2px; padding: 8px 12px; border-radius: 10px; border: 0; background: #334155; cursor: pointer; font-size: 18px; }
+  .drawer button:hover { background: #475569; }
+  .drawer input { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: var(--ink); font-size: 18px; }
+  kbd { display: inline-block; min-width: 1.4em; padding: 0 5px; border-radius: 5px; background: #1e293b; border: 1px solid #475569; font: 700 .85em system-ui; text-align: center; }
+
+  /* top centre: the status pill, the stairs card, a question, the mission */
+  #top { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  #top .glass { position: static; }
+  #decision { display: flex; align-items: center; gap: 14px; padding: 8px 22px 8px 10px; border-radius: 999px; max-width: 820px; border-width: 3px; }
+  #decision .ico { flex: none; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; font-size: 34px; background: #475569; }
+  #state { font-size: 34px; font-weight: 900; letter-spacing: 1px; line-height: 1.05; }
+  #why { font-size: 20px; font-weight: 600; opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 700px; }
+  #decision.GO .ico { background: #15803d; } #decision.SLOW .ico { background: #b45309; } #decision.STOP .ico { background: #b91c1c; }
   .GO #state { color: var(--go); } .SLOW #state { color: var(--slow); } .STOP #state { color: var(--stop); } .WAIT #state { color: #94a3b8; }
-  body.off #decision { opacity: .55; filter: grayscale(1); }
-  #would { display: none; font-size: 16px; }
-  body.off #would { display: block; }
-  #drive { left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 18px; align-items: center; }
-  #caps { display: grid; grid-template-columns: repeat(3, 46px); gap: 5px; }
-  .cap { height: 46px; border-radius: 8px; background: #1e293b; border: 2px solid #475569; color: #94a3b8; font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+  #decision.STOP { border-color: var(--stop); } #decision.SLOW { border-color: rgba(245,158,11,.7); }
+  body.off #decision { filter: grayscale(1); opacity: .7; }
+  #stage { width: 640px; padding: 12px 18px; display: flex; gap: 16px; align-items: center; border-width: 3px; border-color: #38bdf8;
+    opacity: 0; visibility: hidden; transition: opacity .6s, visibility .6s; }
+  #stage.on { opacity: 1; visibility: visible; }
+  #stage .ico { flex: none; width: 70px; height: 70px; border-radius: 50%; background: #0284c7; display: grid; place-items: center; font-size: 44px; }
+  #stage .tx { flex: 1; min-width: 0; }
+  #st_ttl { font-size: 34px; font-weight: 900; line-height: 1.1; }
+  #st_ln { font-size: 18px; opacity: .9; margin-top: 2px; }
+  #st_dots { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  #st_dots i { flex: 1; height: 8px; border-radius: 4px; background: #334155; }
+  #st_dots i.done { background: var(--go); } #st_dots i.now { background: #fff; box-shadow: 0 0 10px #fff; }
+  #st_dots:empty { display: none; }
+  #stage.ask { border-color: var(--slow); } #stage.ask .ico { background: #b45309; }
+  #stage.done { border-color: var(--go); } #stage.done .ico { background: #15803d; }
+  #st_yn { display: none; margin-top: 8px; } #stage.yn #st_yn { display: block; }
+  .yes, .no { padding: 6px 16px; border-radius: 10px; border: 0; font-weight: 800; cursor: pointer; margin-right: 6px; }
+  .yes { background: var(--go); color: #fff; } .no { background: #475569; color: #fff; }
+  #ask { padding: 10px 16px; display: none; border: 3px solid var(--slow); font-size: 20px; }
+  #mission { padding: 6px 14px; display: none; font-size: 17px; border-radius: 999px; }
+
+  /* top right: the view switch and the camera inset */
+  #views { right: 16px; top: 16px; padding: 5px; display: flex; gap: 3px; border-radius: 14px; }
+  #views button { width: 50px; height: 46px; border: 0; border-radius: 10px; background: transparent; color: #cbd5e1; font-size: 26px;
+    display: grid; place-items: center; cursor: pointer; }
+  #views button:hover { background: rgba(255,255,255,.07); } #views button.on { background: #f8fafc; color: #0b1020; }
+  #inset { right: 16px; top: 80px; width: 300px; padding: 6px; display: none; }
+  body.inset #inset { display: block; }
+  #inset img { width: 100%; border-radius: 10px; display: block; background: #111827; min-height: 60px; }
+  #inset .lbl { font-size: 15px; font-weight: 700; margin: 0 4px 4px; }
+  #vcap { left: 50%; bottom: 120px; transform: translateX(-50%); padding: 8px 18px; font-size: 22px; font-weight: 800; border-radius: 999px;
+    opacity: 0; transition: opacity .5s; pointer-events: none; }
+  #vcap.on { opacity: 1; }
+
+  /* bottom left: speed and floor; the details behind (i) */
+  #readout { left: 16px; bottom: 16px; padding: 8px 18px; border-radius: 999px; font-size: 20px; display: flex; gap: 14px; align-items: baseline; }
+  #readout b { font-size: 32px; }
+  #details { left: 90px; bottom: 80px; width: 520px; padding: 14px 16px; display: none; }
+  body.details #details { display: block; }
+  #drive { display: flex; gap: 16px; align-items: center; }
+  #caps { display: grid; grid-template-columns: repeat(3, 40px); gap: 4px; }
+  .cap { height: 40px; border-radius: 8px; background: #1e293b; border: 2px solid #475569; color: #94a3b8; font-weight: 800; font-size: 18px;
+    display: flex; align-items: center; justify-content: center; }
   .cap.on { background: #f8fafc; border-color: #f8fafc; color: #0b1020; }
-  .cap.wide { grid-column: span 3; font-size: 16px; }
-  #drivetxt { font-size: 24px; font-weight: 700; }
-  #holdtxt { font-size: 20px; font-weight: 700; color: var(--stop); min-height: 1.35em; }
+  .cap.wide { grid-column: span 3; font-size: 15px; }
+  #drivetxt { font-size: 20px; font-weight: 700; } #holdtxt { font-size: 18px; font-weight: 700; color: var(--stop); min-height: 1.3em; }
   #drive.holds #drivetxt { color: #fca5a5; }
-  #side { right: 16px; top: 16px; width: 280px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
-  #side canvas, #side img { width: 100%; min-height: 60px; border-radius: 8px; background: #111827; display: block; }
-  #side .lbl { font-size: 15px; opacity: .8; margin: 2px 2px -4px; }
-  #stats { left: 16px; bottom: 16px; min-width: 300px; }
-  #stats b { font-size: 30px; }
-  #counts b { font-size: 20px; }
-  #perf { display: none; }
-  body.debug #perf { display: block; }
-  .row { display: flex; gap: 14px; flex-wrap: wrap; }
-  .k { opacity: .8; font-size: 15px; }
-  #play { left: 16px; top: 120px; width: 270px; }
-  #play button { margin: 2px 2px; padding: 5px 8px; border-radius: 8px; border: 0; background: #334155; color: var(--ink); cursor: pointer; font-size: 15px; }
-  #play button:hover { background: #475569; }
-  #play input { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--ink); }
-  #help { right: calc(var(--mm) + 36px); bottom: 16px; font-size: 15px; width: 300px; display: none; }
+  #counts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 17px; }
+  #counts b { font-size: 21px; }
+  #perf { display: none; font-size: 14px; } body.debug #perf { display: block; }
+  #notes { left: 50%; bottom: 20px; transform: translateX(-50%); padding: 6px 16px; font-size: 18px; border-radius: 999px; display: none; }
+  #help { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 620px; padding: 18px 22px; display: none; font-size: 18px; z-index: 6; }
   body.help #help { display: block; }
-  #notes { left: 50%; bottom: 150px; transform: translateX(-50%); font-size: 18px; text-align: center; text-shadow: 0 1px 3px #000; background: none; }
-  #mission { font-size: 18px; display: none; text-align: center; }
-  #link { left: 50%; top: 45%; transform: translateX(-50%); font-size: 20px; display: none; }
-  /* g1: the autopilot, MANA's question and SAHARA's flight phase */
-  #flight { font-size: 20px; font-weight: 700; color: #7dd3fc; display: none; margin-top: 4px; }
-  #auto { font-size: 18px; display: none; text-align: center; border: 2px solid #38bdf8; }
-  #auto b { color: #7dd3fc; }
-  #auto button, #ask button { margin-left: 8px; padding: 4px 12px; border-radius: 8px; border: 0; font-weight: 800; cursor: pointer; }
-  #ask { font-size: 22px; display: none; text-align: center; border: 3px solid var(--slow); }
-  #ask .yes { background: var(--go); color: #fff; font-size: 22px; } #ask .no { background: #475569; color: #fff; font-size: 22px; }
+  #help h3 { margin: 0 0 8px; } #help div { margin: 4px 0; }
+  #link { left: 50%; top: 45%; transform: translateX(-50%); padding: 10px 16px; display: none; }
+  /* presenter mode (T): the status, the stairs card and the speed */
+  body.presenter :is(#mana, #rail, .drawer, #views, #inset, #details, #mission, #vcap, #notes, #mm-wrap, #mm-btn, #mm-floor, #nav-banner) { display: none !important; }
 </style>
 <link rel="stylesheet" href="static/game_map.css">
+<style>:root { --mm: min(210px, 25vh); }  /* a smaller minimap; click it for the full map */</style>
 </head>
 <body>
 <img id="view" alt="" draggable="false">
 <div id="off-frame"></div>
-<button id="mana" class="panel" title="M">MANA ON<small>every command goes through MANA</small></button>
+<button id="mana" class="glass" title="M: MANA on or off"><span class="dot"></span><span id="manatxt">MANA ON</span></button>
+<nav id="rail" class="glass">
+  <button data-drawer="play" data-ico="pin" title="Go to (Enter)"></button>
+  <button data-drawer="dr_missions" data-ico="flag" title="Missions"></button>
+  <button data-drawer="dr_starts" data-ico="home" title="Start at"></button>
+  <button data-drawer="dr_drop" data-ico="box" title="Drop something in front (1-4)"></button>
+  <button data-drawer="dr_mode" data-ico="seat" title="Chair mode (F Q E R)"></button>
+  <hr>
+  <button id="b_details" data-ico="info" title="Details: what you ask, what MANA lets, the counters (I)"></button>
+  <button id="b_inset" data-ico="cam" title="Show the chair's camera in a corner"></button>
+  <button id="b_help" data-ico="help" title="Keys and help (H)"></button>
+  <button id="b_presenter" data-ico="screen" title="Presenter mode: the status, the stairs and the speed only (T)"></button>
+</nav>
+<div id="play" class="drawer glass"><h3>Go to</h3>
+  <input id="dest" placeholder="room 305, lobby, lift 3 ..." autocomplete="off">
+  <div class="k" style="margin-top:8px"><kbd>Enter</kbd> MANA drives there &middot; <kbd>G</kbd> the map &middot; a drive key takes over, <kbd>P</kbd> goes on</div></div>
+<div id="dr_missions" class="drawer glass"><h3>Missions</h3><div id="missions"></div></div>
+<div id="dr_starts" class="drawer glass"><h3>Start at</h3><div id="starts"></div></div>
+<div id="dr_drop" class="drawer glass"><h3>Drop in front</h3>
+  <button data-drop="person"><kbd>1</kbd> person</button><button data-drop="cable"><kbd>2</kbd> cable</button>
+  <button data-drop="box"><kbd>3</kbd> box</button><button data-drop="bottle"><kbd>4</kbd> bottle</button>
+  <button id="clear"><kbd>X</kbd> clear</button><div class="k">A dropped person stays.</div></div>
+<div id="dr_mode" class="drawer glass"><h3>Chair mode</h3>
+  <button data-mode="drive"><kbd>F</kbd> drive</button><button data-mode="stand"><kbd>Q</kbd> stand</button>
+  <button data-mode="recline"><kbd>E</kbd> recline</button><button data-mode="stair"><kbd>R</kbd> stair</button>
+  <div class="k">MANA decides whether the chair may.</div></div>
 <div id="top">
-  <div id="decision" class="panel WAIT"><div id="state">...</div><div id="why">connecting</div><div id="flight"></div>
-    <div id="subs"></div>
-    <div id="would">MANA is OFF: this is what it would do (not connected)</div></div>
-  <div id="mission" class="panel"></div>
-  <div id="ask" class="panel"><span id="asktxt"></span><button class="yes" id="yes">Y Yes</button><button class="no" id="no">N No</button></div>
+  <div id="decision" class="glass WAIT"><span class="ico" id="d_ico"></span>
+    <div style="min-width:0"><div id="state">...</div><div id="why">connecting</div></div></div>
+  <div id="ask" class="glass"><span id="asktxt"></span> <button class="yes"><kbd>Y</kbd> Yes</button><button class="no"><kbd>N</kbd> No</button></div>
+  <div id="mission" class="glass"></div>
+  <div id="stage" class="glass"><div class="ico" id="st_ico"></div>
+    <div class="tx"><div id="st_ttl"></div><div id="st_ln"></div><div id="st_dots"></div>
+      <div id="st_yn"><button class="yes"><kbd>Y</kbd> Yes</button><button class="no"><kbd>N</kbd> No</button></div></div></div>
 </div>
-<div id="notes" class="panel"></div>
-<div id="drive" class="panel">
-  <div id="caps"><div></div><div class="cap" id="cap_W">W</div><div></div>
+<div id="views" class="glass">
+  <button data-view="chase" data-ico="chase" title="Chase camera: drag to orbit, wheel to zoom (V: next view, C: reset)"></button>
+  <button data-view="front" data-ico="cam" title="The chair's front camera"></button>
+  <button data-view="rear" data-ico="camback" title="The chair's rear camera"></button>
+  <button data-view="depth" data-ico="depth" title="The 3D camera's depth (near red, far blue)"></button>
+  <button data-view="top" data-ico="top" id="v_top" title="Top-down"></button>
+</div>
+<div id="inset" class="glass"><div class="lbl" id="lbl_a">Front camera</div><img id="front" alt=""></div>
+<div id="vcap" class="glass"></div>
+<div id="readout" class="glass"><span><b id="speed">0.00</b> m/s</span><span id="floor">-</span></div>
+<div id="details" class="glass">
+  <div id="drive"><div id="caps"><div></div><div class="cap" id="cap_W">W</div><div></div>
     <div class="cap" id="cap_A">A</div><div class="cap" id="cap_S">S</div><div class="cap" id="cap_D">D</div>
     <div class="cap wide" id="cap_Space">Space</div></div>
-  <div><div id="drivetxt">You: stand still</div><div id="holdtxt"></div></div>
+    <div><div id="drivetxt">You: stand still</div><div id="holdtxt"></div></div></div>
+  <div class="k" id="mwhy" style="margin-top:8px"></div><div class="k" id="cmode"></div><div class="k" id="gnote"></div><div class="k" id="said"></div>
+  <div id="counts"><span>MANA stops <b id="c_stops">0</b></span><span>People avoided <b id="c_avoid">0</b></span>
+    <span>People hit <b id="c_phit">0</b></span><span>Things hit <b id="c_thit">0</b></span></div>
+  <div class="k" id="perf"></div>
 </div>
-<div id="link" class="panel">Connection lost, trying again...</div>
-<div id="side" class="panel">
-  <div class="lbl" id="camlbl">Chair's camera</div><img id="front" alt="">
-  <div class="lbl">3D camera (near: red, far: blue)</div><img id="depth" alt="">
-</div>
-<div id="play" class="panel">
-  <div class="k">Go to (Enter): MANA drives there. Map: G</div>
-  <input id="dest" placeholder="room 305, lobby, lift 3 ..." autocomplete="off">
-  <div class="k" style="margin-top:8px">Missions</div><div id="missions"></div>
-  <div class="k" style="margin-top:6px">Start at</div><div id="starts"></div>
-  <div class="k" style="margin-top:6px">Drop in front (1-4), clear (X)</div>
-  <div><button data-drop="person">1 person</button><button data-drop="cable">2 cable</button><button data-drop="box">3 box</button><button data-drop="bottle">4 bottle</button><button id="clear">X clear</button></div>
-  <div class="k" style="margin-top:6px">Chair mode (MANA decides)</div>
-  <div><button data-mode="drive">F drive</button><button data-mode="stand">Q stand</button><button data-mode="recline">E recline</button><button data-mode="stair">R stair</button></div>
-</div>
-<div id="stats" class="panel">
-  <div class="row"><div><b id="speed">0.00</b> m/s</div><div><b id="floor">-</b></div><div class="k" id="cmode"></div></div>
-  <div class="row k" id="counts" style="margin-top:4px"><span>MANA stops: <b id="c_stops">0</b></span>
-    <span>People avoided: <b id="c_avoid">0</b></span>
-    <span>People hit: <b id="c_phit">0</b></span>
-    <span>Things hit: <b id="c_thit">0</b></span></div>
-  <div class="k" id="perf" style="margin-top:4px"></div><div class="k">H: keys and help</div>
-</div>
-<div id="help" class="panel"><b>Keys</b> W A S D or arrows: drive, Shift: faster, Space: stop (also ends "go to")<br>
-  Mouse drag: look round, wheel: zoom, C: camera back<br>M: MANA on/off, Q stand, E recline, R stair, F drive<br>
-  1-4: drop a person, cable, box, bottle in front; X: clear the things (a person stays)<br>Enter: type where to go (MANA's autopilot drives there, any floor; a drive key takes over, P: go on)<br>
-  Tab or G: the map; click a place or the floor on any floor to set the route, then Go<br>Y / N: answer MANA's question (stairs down)<br>H: hide this help</div>
+<div id="notes" class="glass"></div>
+<div id="link" class="glass">Connection lost, trying again...</div>
+<div id="help" class="glass"><h3>Keys</h3>
+  <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows drive, <kbd>Shift</kbd> faster, <kbd>Space</kbd> stop (also ends "go to")</div>
+  <div><kbd>M</kbd> MANA on or off &middot; <kbd>Y</kbd>/<kbd>N</kbd> answer MANA &middot; <kbd>P</kbd> autopilot goes on</div>
+  <div><kbd>V</kbd> next view (chase, front, rear, depth, top) &middot; drag: orbit, wheel: zoom &middot; <kbd>C</kbd> reset the view</div>
+  <div><kbd>Enter</kbd> go to a place &middot; <kbd>Tab</kbd>/<kbd>G</kbd> the map &middot; <kbd>1</kbd>-<kbd>4</kbd> drop, <kbd>X</kbd> clear</div>
+  <div><kbd>F</kbd> drive <kbd>Q</kbd> stand <kbd>E</kbd> recline <kbd>R</kbd> stair (MANA decides)</div>
+  <div><kbd>I</kbd> details &middot; <kbd>T</kbd> presenter mode &middot; <kbd>H</kbd> this help &middot; <kbd>Esc</kbd> close</div></div>
 <script src="static/game_map.js"></script>
 <script>
 "use strict";
@@ -117,7 +186,44 @@ document.body.classList.toggle("debug", DEBUG);
 if (location.search.includes("k=")) history.replaceState(null, "", location.pathname + (DEBUG ? "?debug=1" : ""));  // never leave the key on screen
 const $ = (id) => document.getElementById(id);
 const view = $("view");
-const imgs = { 1: view, 2: $("front"), 3: $("depth") };
+// icons (inline: the lab serves no other files)
+const ICON = {
+  up: '<path d="M3 20h5v-5h5v-5h5V5h3"/><path d="M4 11l6-6M6 5h4v4"/>',
+  down: '<path d="M21 20h-5v-5h-5v-5H6V5H3"/><path d="M14 4l6 6M20 6v4h-4"/>',
+  turn: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
+  back: '<path d="M12 4v15"/><path d="M6 13l6 6 6-6"/>',
+  tracks: '<rect x="2.5" y="8" width="19" height="9" rx="4.5"/><circle cx="7" cy="12.5" r="1.6"/><circle cx="17" cy="12.5" r="1.6"/><path d="M10 12.5h4"/>',
+  check: '<path d="M4.5 12.5l5 5 10-11"/>',
+  stop: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M8 12h8"/>',
+  slow: '<path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/>',
+  wait: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+  ask: '<path d="M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 1.8V15"/><path d="M12 18.5v.5"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><path d="M12 17v.3"/>',
+  pin: '<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>',
+  flag: '<path d="M5 21V4"/><path d="M5 4h12l-2.5 4 2.5 4H5"/>',
+  home: '<path d="M3 11l9-7 9 7"/><path d="M6 10v10h12V10"/>',
+  box: '<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
+  seat: '<path d="M7 3v10h9"/><path d="M8 13l-2 7M15 13l3 7"/><path d="M11 9h6"/>',
+  cam: '<rect x="2.5" y="7" width="14" height="11" rx="2"/><path d="M16.5 11l5-2.5v8l-5-2.5"/>',
+  camback: '<rect x="7.5" y="7" width="14" height="11" rx="2"/><path d="M7.5 11l-5-2.5v8l5-2.5"/>',
+  chase: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>',
+  depth: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
+  top: '<path d="M12 2.5v8"/><path d="M8.5 7l3.5 3.5L15.5 7"/><rect x="4" y="14" width="16" height="7" rx="1.5"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8"/>',
+};
+const svg = (k) => `<svg class="i" viewBox="0 0 24 24">${ICON[k] || ICON.info}</svg>`;
+document.querySelectorAll("[data-ico]").forEach((el) => (el.innerHTML = svg(el.dataset.ico)));
+
+// the main view and the inset: which channel each shows (1 chase, 2 chair's camera, 3 depth)
+const ROUTE = { chase: [1, 2], top: [1, 2], front: [2, 1], rear: [2, 1], depth: [3, 2] };
+const VIEWS = ["chase", "front", "rear", "depth", "top"];  // V: the next
+let curView = "chase";
+function slotOf(ch) {
+  const i = ROUTE[curView].indexOf(ch);
+  if (i === 1 && !document.body.classList.contains("inset")) return null;  // the inset is off: not drawn
+  return [view, $("front")][i] || null;
+}
 let ws, offset = 0, bestRtt = 1e9, lat = [], st = null, maps = null, said = 0, lastKeys = "";
 const held = new Set();
 
@@ -137,24 +243,25 @@ const busy = {}, shown = { 1: 0, 2: 0, 3: 0 };
 function onFrame(buf) {
   // the browser decodes the JPEG itself (an img element); a view still decoding drops the frame
   const ch = new Uint8Array(buf, 0, 1)[0];
-  if (busy[ch]) { send({ t: "ack" }); return; }
+  const img = slotOf(ch);
+  if (busy[ch] || !img) { send({ t: "ack" }); return; }
   busy[ch] = true;
   const t = new DataView(buf, 1, 8).getFloat64(0, true);
   const url = URL.createObjectURL(new Blob([new Uint8Array(buf, 9)], { type: "image/jpeg" }));
-  const img = imgs[ch];
   img.onload = img.onerror = (e) => {
     URL.revokeObjectURL(url);
     busy[ch] = false;
     send({ t: "ack" });
     if (e.type !== "load") return;
     shown[ch]++;
-    if (ch === 1) lat.push(1000 * (Date.now() / 1000 - (t - offset)));
+    if (ch === ROUTE[curView][0]) lat.push(1000 * (Date.now() / 1000 - (t - offset)));
   };
   img.src = url;
 }
 let shownFps = 0;
-setInterval(() => { shownFps = shown[1] / 2; shown[1] = 0; }, 2000);
+setInterval(() => { const c = ROUTE[curView][0]; shownFps = shown[c] / 2; shown[1] = shown[2] = shown[3] = 0; }, 2000);
 
+let spoken = { text: "", until: 0 };
 function onText(m) {
   if (m.t === "pong") {
     const now = Date.now() / 1000, rtt = now - m.c;
@@ -165,52 +272,110 @@ function onText(m) {
   if (m.t !== "state") return;
   st = m;
   document.body.classList.toggle("off", !m.mana_on);
-  $("mana").innerHTML = m.mana_on ? "MANA ON<small>every command goes through MANA</small>"
-    : "MANA OFF<small>commands go straight to the chair</small>";
-  const d = m.decision, box = $("decision");
-  box.className = "panel " + d.state;
-  $("state").textContent = d.state === "SLOW" ? `SLOW ${d.percent}%` : d.state;
-  $("why").textContent = d.why + (m.gate_note ? ` (${m.gate_note})` : "");
-  const fl = FLIGHT[m.flight] || "";
-  $("flight").style.display = fl ? "block" : "none"; $("flight").textContent = fl ? `SAHARA: ${fl}` : "";
-  $("camlbl").textContent = m.cam === "rear" ? "Chair's rear camera (it goes backwards)" : "Chair's camera";
-  $("ask").style.display = m.ask ? "block" : "none"; $("asktxt").textContent = m.ask ? `MANA asks: ${m.ask}` : "";
-
+  $("manatxt").textContent = m.mana_on ? "MANA ON" : "MANA OFF";
+  $("mana").title = m.mana_on ? "M: every command goes through MANA" : "M: commands go straight to the chair";
+  for (const s of m.spoken) if (s.n > said) {
+    said = s.n;
+    spoken = { text: s.text, until: Date.now() + 5000 };
+    $("said").textContent = (m.mana_on ? "MANA said: " : "(MANA would say) ") + s.text;
+    if (m.mana_on && s.speak && window.speechSynthesis) {
+      if (s.urgent) speechSynthesis.cancel();
+      speechSynthesis.speak(new SpeechSynthesisUtterance(s.text));
+    }
+  }
+  // the status pill: one word, one line (MANA's newest words for 5 s, else its reason)
+  const d = m.decision;
+  const hl = m.headline || { text: d.state === "SLOW" ? `SLOW ${d.percent}%` : d.state, tone: d.state, hold: "" };
+  const onFlight = hl.hold.startsWith("MANA sets");  // the gate moving the chair on a flight
+  $("decision").className = "glass " + hl.tone;
+  $("state").textContent = hl.text;
+  const down = ["descend", "deploy down", "approach", "foot"].includes(m.flight);
+  $("d_ico").innerHTML = svg(onFlight ? (down ? "down" : "up") : { GO: "check", SLOW: "slow", STOP: "stop" }[hl.tone] || "wait");
+  const line = Date.now() < spoken.until ? spoken.text : d.why;
+  $("why").textContent = (m.mana_on ? "" : "MANA off, would: ") + line;
+  $("why").style.display = m.stage ? "none" : "";  // the stairs card says it; MANA's words under I
+  $("mwhy").textContent = `MANA: ${d.why}`;
+  $("why").title = d.why + (m.gate_note ? ` (${m.gate_note})` : "");
+  drawStage(m.stage, m.ask);
+  drawView(m);
   $("speed").textContent = m.speed.toFixed(2);
   $("floor").textContent = m.floor;
+  // the details (I)
   $("cmode").textContent = m.chair_mode ? `Chair: ${m.chair_mode}` : "";
-  $("drivetxt").textContent = m.drive.text;
-  $("drive").classList.toggle("holds", m.drive.holds);
-  $("holdtxt").textContent = !m.drive.holds ? "" : m.drive.sent.every((v) => Math.abs(v) < 0.005) ? "MANA is holding the chair" : "MANA is holding the chair back";
+  $("gnote").textContent = m.gate_note ? `SAHARA's gate: ${m.gate_note}` : "";
+  $("drivetxt").innerHTML = esc(m.drive.text).replace(" · ", "<br>");  // you, then MANA
+  $("drive").classList.toggle("holds", m.drive.holds && !onFlight);
+  $("holdtxt").textContent = hl.hold;
+  $("holdtxt").style.color = onFlight ? "var(--slow)" : "";
   const c = m.counters;
   $("c_stops").textContent = c.stops; $("c_avoid").textContent = c.people_avoided;
   $("c_phit").textContent = c.people_hit; $("c_thit").textContent = c.things_hit;
   $("perf").textContent = `video ${m.fps["1"]} fps (shown here ${shownFps}), cameras ${m.fps["2"]}/${m.fps["3"]} fps, ` +
     `frame delay ${m.latency_ms ?? "-"} ms, round trip ${window.rttMs ? window.rttMs.toFixed(0) : "-"} ms, ` +
     `key to motion ${m.key_to_motion_ms ?? "-"} ms`;
-  $("notes").innerHTML = m.notes.map((n) => `<div>${esc(n)}</div>`).join("");
-  for (const s of m.spoken) if (s.n > said) {
-    said = s.n;
-    const el = $("subs"); el.textContent = (m.mana_on ? "MANA says: " : "(MANA would say) ") + s.text; el.style.display = "block";
-    clearTimeout(el.hide); el.hide = setTimeout(() => (el.style.display = "none"), 5000);
-    if (m.mana_on && s.speak && window.speechSynthesis) {
-      if (s.urgent) speechSynthesis.cancel();
-      speechSynthesis.speak(new SpeechSynthesisUtterance(s.text));
-    }
-  }
+  const note = m.notes[m.notes.length - 1];  // the newest only, as a toast
+  $("notes").style.display = note ? "block" : "none"; $("notes").textContent = note || "";
+  const yn = !!(m.stage && m.stage.tone === "ask" && m.stage.seq === "down" && m.ask);
+  $("ask").style.display = m.ask && !yn ? "block" : "none"; $("asktxt").textContent = m.ask ? `MANA asks: ${m.ask}` : "";
   const mi = $("mission");
   if (m.mission) {
     mi.style.display = "block";
     mi.innerHTML = m.mission.done ? `<b>Done: ${esc(m.mission.title)}</b> in ${m.mission.s} s`
-      : `<b>${esc(m.mission.title)}</b> ${m.mission.s} s<br><span class="k">${esc(m.mission.hint)}</span>`;
+      : `<b>${esc(m.mission.title)}</b> &middot; ${m.mission.s} s`;
+    mi.title = m.mission.hint;
   } else mi.style.display = "none";
   MapUI.update(m);  // the minimap, the next turn, the full map (game_map.js)
 }
-const FLIGHT = { turn: "turning round to climb backwards", back: "backing up to the first step", deploy: "tracks coming down",
-  climb: "climbing backwards on its tracks", top: "at the top: wheels coming down", face: "turning to face the way on",
-  "deploy down": "tracks down to go down", descend: "going down on its tracks, front first", foot: "at the foot: wheels again",
-  "manual tracks": "on its tracks (your choice)" };
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+// the stairs card (game.StageBanner's stage: seq, i, title, line, icon, tone, steps); it fades out
+function drawStage(s, ask) {
+  const el = $("stage");
+  el.classList.toggle("on", !!s);
+  if (!s) return;
+  el.className = "glass on " + s.tone + (s.tone === "ask" && s.seq === "down" && ask ? " yn" : "");
+  $("st_ico").innerHTML = svg(s.icon);
+  $("st_ttl").textContent = s.title;
+  $("st_ln").textContent = s.line;
+  $("st_dots").innerHTML = s.steps.map((t, i) => `<i class="${i < s.i ? "done" : i === s.i ? "now" : ""}" title="${esc(t)}"></i>`).join("");
+}
+// the main view (the server's, the same on every page), the inset's label, a caption on a change
+let capKey = "";
+function drawView(m) {
+  if (m.view in ROUTE) curView = m.view;
+  const r = ROUTE[curView], cam = m.cam === "rear" ? "Rear camera" : "Front camera";
+  $("lbl_a").textContent = r[1] === 1 ? "Chase view" : cam;
+  document.body.classList.toggle("camview", r[0] !== 1);
+  document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === curView));
+  $("v_top").title = m.indoors ? "Top-down (indoors it stays under the ceiling)" : "Top-down";
+  const well = r[0] === 1 && curView === "chase" && m.stairwell_cam;
+  const cap = curView === "top" ? (m.indoors ? "Top-down, under the ceiling" : "Top-down")
+    : curView === "depth" ? `${m.cam === "rear" ? "Rear 3D" : "3D"} camera: near red, far blue`
+    : r[0] === 2 ? cam : well ? "Stairwell camera (drag or wheel: free camera, C: back)" : "Chase camera";
+  if (cap !== capKey) {
+    capKey = cap;
+    const el = $("vcap"); el.textContent = cap; el.classList.add("on");
+    clearTimeout(el.hide); el.hide = setTimeout(() => el.classList.remove("on"), 3000);
+  }
+}
+function setView(v) { curView = v; send({ t: "view", view: v }); }
+
+// the drawers and toggles: one drawer at a time; Esc or a click outside closes it
+function drawer(id) {
+  document.querySelectorAll(".drawer").forEach((d) => d.classList.toggle("on", d.id === id && !d.classList.contains("on")));
+  document.querySelectorAll("[data-drawer]").forEach((b) => b.classList.toggle("on", $(b.dataset.drawer).classList.contains("on")));
+}
+const SHOWN = { b_details: "details", b_inset: "inset", b_help: "help", b_presenter: "presenter" };
+function toggle(cls) {  // the rail's icon lit only while its panel is shown
+  document.body.classList.toggle(cls);
+  for (const [id, c] of Object.entries(SHOWN)) $(id).classList.toggle("on", document.body.classList.contains(c));
+}
+document.querySelectorAll("[data-drawer]").forEach((b) => (b.onclick = () => drawer(b.dataset.drawer)));
+$("b_details").onclick = () => toggle("details");
+$("b_inset").onclick = () => toggle("inset");
+$("b_help").onclick = () => toggle("help");
+$("b_presenter").onclick = () => toggle("presenter");
+document.addEventListener("mousedown", (e) => { if (!e.target.closest(".drawer, #rail")) drawer(null); });
 
 function keyAxes() {
   const f = (held.has("KeyW") || held.has("ArrowUp") ? 1 : 0) - (held.has("KeyS") || held.has("ArrowDown") ? 1 : 0);
@@ -227,12 +392,16 @@ function drawKeys() {  // the keys held, lit (the arrows light W A S D)
 const ACT = { KeyQ: ["mode", "stand"], KeyE: ["mode", "recline"], KeyR: ["mode", "stair"], KeyF: ["mode", "drive"],
   Digit1: ["drop", "person"], Digit2: ["drop", "cable"], Digit3: ["drop", "box"], Digit4: ["drop", "bottle"] };
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT") return;
-  if (e.code === "Enter") { $("dest").focus(); e.preventDefault(); return; }
+  if (e.target.tagName === "INPUT") { if (e.code === "Escape") { e.target.blur(); drawer(null); } return; }
+  if (e.code === "Escape") { drawer(null); if (document.body.classList.contains("help")) toggle("help"); return; }
+  if (e.code === "Enter") { if (!$("play").classList.contains("on")) drawer("play"); $("dest").focus(); e.preventDefault(); return; }
   if (e.code === "KeyM" && !e.repeat) { send({ t: "mana", on: !(st && st.mana_on) }); return; }
   if (e.code === "KeyX" && !e.repeat) { send({ t: "clear" }); return; }
   if (e.code === "KeyC") { send({ t: "cam", reset: 1 }); return; }
-  if (e.code === "KeyH") { document.body.classList.toggle("help"); return; }
+  if (e.code === "KeyV" && !e.repeat) { setView(VIEWS[(VIEWS.indexOf(curView) + 1) % VIEWS.length]); return; }
+  if (e.code === "KeyH") { toggle("help"); return; }
+  if (e.code === "KeyI" && !e.repeat) { toggle("details"); return; }
+  if (e.code === "KeyT" && !e.repeat) { toggle("presenter"); return; }
   if ((e.code === "KeyY" || e.code === "KeyN") && !e.repeat) { send({ t: "answer", answer: e.code === "KeyY" ? "yes" : "no" }); return; }
   if (e.code === "KeyP" && !e.repeat) { send({ t: "auto", auto: true }); return; }
   if (e.code === "Space") { held.clear(); spaceDown = true; drawKeys(); send(keyAxes()); send({ t: "stop" }); e.preventDefault(); return; }
@@ -243,14 +412,16 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keyup", (e) => { held.delete(e.code); if (e.code === "Space") spaceDown = false; drawKeys(); send(keyAxes()); });
 window.addEventListener("blur", () => { held.clear(); spaceDown = false; drawKeys(); send(keyAxes()); });
 $("mana").onclick = () => send({ t: "mana", on: !(st && st.mana_on) });
-$("yes").onclick = () => send({ t: "answer", answer: "yes" });
-$("no").onclick = () => send({ t: "answer", answer: "no" });
+document.querySelectorAll(".yes").forEach((b) => (b.onclick = () => send({ t: "answer", answer: "yes" })));
+document.querySelectorAll(".no").forEach((b) => (b.onclick = () => send({ t: "answer", answer: "no" })));
 $("clear").onclick = () => send({ t: "clear" });
 document.querySelectorAll("[data-drop]").forEach((b) => (b.onclick = () => send({ t: "drop", what: b.dataset.drop })));
 document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => send({ t: "mode", mode: b.dataset.mode })));
+document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 document.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) b.blur(); });
 let drag = null;
-view.addEventListener("mousedown", (e) => (drag = [e.clientX, e.clientY]));
+view.addEventListener("mousedown", (e) => { if (e.button === 0 || e.button === 2) { drag = [e.clientX, e.clientY]; e.preventDefault(); } });
+view.addEventListener("contextmenu", (e) => e.preventDefault());  // right-drag orbits too
 window.addEventListener("mouseup", () => (drag = null));
 window.addEventListener("mousemove", (e) => {
   if (!drag) return;
@@ -263,8 +434,8 @@ fetch("maps.json").then((r) => r.json()).then((m) => {
   MapUI.init(m, send);  // the "go to" box's suggestions and Enter are the map's too
   $("missions").innerHTML = Object.entries(m.missions).map(([k, t]) => `<button data-mission="${k}">${esc(t)}</button>`).join("");
   $("starts").innerHTML = m.starts.map((k) => `<button data-start="${k}">${k}</button>`).join("");
-  document.querySelectorAll("[data-mission]").forEach((b) => (b.onclick = () => send({ t: "mission", id: b.dataset.mission })));
-  document.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => send({ t: "start", where: b.dataset.start })));
+  document.querySelectorAll("[data-mission]").forEach((b) => (b.onclick = () => { send({ t: "mission", id: b.dataset.mission }); drawer(null); }));
+  document.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => { send({ t: "start", where: b.dataset.start }); drawer(null); }));
 });
 connect();
 </script>

@@ -112,6 +112,7 @@ def make_game(gn, mana_on=True):
     game.log_lock = threading.Lock()
     game.counters, game.score_from, game.mission = g.Counters(), 0.0, None
     game.orbit, game.shared = g.Orbit(), [0.0] * 8
+    game.view, game.saved_orbit, game.banner = "chase", None, g.StageBanner()
     game.driver_pub, game.chair_pub = Pub(), Pub()
     game.mode_pub, game.goto_pub, game.user_pub = Pub(), Pub(), Pub()
     game.reset_pub = Pub()
@@ -533,3 +534,55 @@ def test_go_tos_legs_from_its_status(gn):
     first = trip.legs
     trip.set({**status, "leg": 1}, GRAPH)
     assert trip.legs is first  # the same plan: the map does not plan it again
+
+
+def test_the_page_picks_the_main_view_and_bad_views_are_ignored(gn):
+    game = make_game(gn)
+    game.on_page({"t": "cam", "zoom": 1.5, "dyaw": 0.4})
+    mine = (game.orbit.yaw, game.orbit.dist)
+    game.on_page({"t": "view", "view": "top"})
+    assert game.view == "top" and game.shared[6] == pytest.approx(g.TOP_ORBIT.pitch)
+    for bad in ("sky", None, 7, {"x": 1}):
+        game.on_page({"t": "view", "view": bad})
+        assert game.view == "top"
+    game.on_page({"t": "view", "view": "chase"})
+    assert (game.orbit.yaw, game.orbit.dist) == mine  # the chase orbit back from before the top
+    game.on_page({"t": "view", "view": "rear"})
+    assert game.rear_shown() and game.view == "rear"
+    game.on_page({"t": "cam", "reset": 1})  # C: the chase view as at the start
+    assert game.view == "chase" and game.orbit == g.Orbit() and not game.rear_shown()
+    game.flight = "climb"  # backing up a flight: the rear cameras, as before
+    assert game.rear_shown()
+    game.on_page({"t": "view", "view": "front"})
+    assert not game.rear_shown()
+
+
+def test_zoom_and_orbit_from_the_page_stay_in_their_limits(gn):
+    game = make_game(gn)
+    for _ in range(60):
+        game.on_page({"t": "cam", "zoom": 1.12, "dpitch": 0.3})
+    assert game.orbit.dist == g.ORBIT_DIST[1] and game.orbit.pitch == g.ORBIT_PITCH[1]
+    for _ in range(60):
+        game.on_page({"t": "cam", "zoom": 1 / 1.12, "dpitch": -0.3, "dyaw": 0.5})
+    o = game.orbit
+    assert (
+        o.dist == g.ORBIT_DIST[0] and o.pitch == g.ORBIT_PITCH[0] and -math.pi <= o.yaw <= math.pi
+    )
+    assert game.shared[5:8] == [o.yaw, o.pitch, o.dist]
+
+
+def test_the_chase_camera_stays_under_the_ceiling_indoors(gn):
+    assert gn.indoors(1, 3.0, 14.1)  # the stairwell (the stairwell start point)
+    assert not gn.indoors(0, 40.0, 1.5)  # the plaza
+
+
+def test_the_stairwell_camera_only_until_the_player_moves_the_camera(gn):
+    assert gn.stairwell_cam(1.2, 13.9, 4.05, g.Orbit()) is not None
+    assert gn.stairwell_cam(1.2, 13.9, 4.05, g.TOP_ORBIT) is None  # the top view
+    assert gn.stairwell_cam(1.2, 13.9, 4.05, g.Orbit(dist=9.0)) is None  # zoomed
+    assert gn.stairwell_cam(40.0, 1.5, 0.15, g.Orbit()) is None
+    game = make_game(gn)  # the orbit as the page leaves it: dragged, then C
+    game.on_page({"t": "cam", "dyaw": 0.3})
+    assert game.orbit != g.Orbit()
+    game.on_page({"t": "cam", "reset": 1})
+    assert game.orbit == g.Orbit()
