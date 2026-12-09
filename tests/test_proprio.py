@@ -26,6 +26,14 @@ def riser_pitch(travel_m: float, h: float = CURB) -> float:
     return -math.asin(rise / L)
 
 
+def curb_down_pitch(travel_m: float, h: float = CURB) -> float:
+    """The pitch going down a step of height h: the front wheels drop over its edge (nose down),
+    and a wheelbase later the rear wheels drop and the chassis comes back to level."""
+    front = -riser_pitch(travel_m, h)  # each axle drops as a wheel climbing the edge would rise
+    rear = -riser_pitch(travel_m - L, h)
+    return front - rear
+
+
 def ramp_pitch(travel_m: float, degrees: float = 15.0) -> float:
     """The pitch as the front axle goes up the foot of a ramp, then the whole chair is on it."""
     a = math.radians(degrees)
@@ -112,6 +120,23 @@ def test_a_rough_floor_is_no_vote(hz, speed, seed):
 def test_a_step_down_is_no_vote():
     # nose down: the front wheels leave a curb
     assert votes(trace(lambda s: -riser_pitch(s), 0.36)) == []
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.36, 0.6, 1.2])
+@pytest.mark.parametrize("noise", [0.0, 0.01])
+def test_the_rear_wheels_coming_down_a_curb_are_no_vote(speed, noise):
+    """The rear wheels dropping a wheelbase after the front bring the nose back up from nose down
+    to level, 0.19 rad in a jerk. It was a "jump" vote (a "travel" one at 0.1 m/s), though the
+    chair went down, and the core took it for the second sensor of a curb ahead (#494)."""
+    reports = trace(curb_down_pitch, speed, seconds=CONTACT_S + (L + 0.5) / speed, noise=noise)
+    assert votes(reports) == []
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.36])
+def test_a_riser_met_going_gently_downhill_is_still_a_vote(speed):
+    # nose down 3 degrees (0.05 rad) when the front meets the curb: its part above level counts
+    got = votes(trace(lambda s: 0.05 + riser_pitch(s), speed))
+    assert got and CONTACT_S <= got[0].stamp <= CONTACT_S + 0.15 / speed
 
 
 def test_a_lip_of_two_centimetres_is_no_vote():
