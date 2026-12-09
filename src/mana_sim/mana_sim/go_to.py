@@ -221,7 +221,7 @@ class GoTo:
     _yes_at: float = -math.inf  # when MANA's question was last answered
     _frame: tuple | None = None  # (map pose, odom pose) when the chair was last placed
     _held: bool = False  # the choice of wheels or tracks is held with MANA (_hold)
-    _user: Mana | None = None  # the user's choices as MANA had them before this trip's first hold
+    _user: Mana | None = None  # the user's choices as MANA had them before the hold (_hold)
     _down_yes: bool = False  # the user has said yes to the stairs down being taken (_ask_down)
     _go_on: bool = False  # lined up before a flight: MANA's question to turn round is answered
     _retries: int = 0  # times every way was blocked and tried again
@@ -405,8 +405,18 @@ class GoTo:
         its gate turns the chair round where it stands and backs it up the flight."""
         if not self._held:
             self._held = True
-            if self._user is None:  # what is to be put back: read before go_to changes any of it
-                self._user = self.robot.mana()
+            # what is to be put back: read before go_to changes any of it, at every hold, since
+            # the user may choose another speed between two holds of a trip (#513). Only the
+            # mode lent to MANA's gate for a flight (_release(automatic=True)) is not read
+            # again: it is the user's from before the flight that the next release puts back
+            now = self.robot.mana()
+            if self._user is not None:
+                now = Mana(
+                    automatic=self._user.automatic,
+                    user_speed=now.user_speed,
+                    user_tracks=self._user.user_tracks,
+                )
+            self._user = now
             self.robot.command("wheels")
             # and the user's speed at its lowest (a quarter of the top speed): MANA's stop
             # distance grows with the speed it allows, 1.47 m at the user's full speed, and on
@@ -433,6 +443,8 @@ class GoTo:
                 self.robot.command("automatic")
             elif self._user.user_tracks:
                 self.robot.command("tracks")
+            if not automatic:  # all put back: the next hold reads the user's choices afresh
+                self._user = None
 
     def _place(self, x: float, y: float, yaw: float) -> None:
         """The chair is at this map pose now: later moves are measured from here by odometry."""
