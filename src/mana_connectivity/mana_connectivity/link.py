@@ -56,7 +56,10 @@ class LinkSelector:
         bluetooth = Link.BLUETOOTH if bluetooth_missed < self.missed_to_leave else None
         if self.active == Link.BLUETOOTH and bluetooth and wifi_up:
             # Bluetooth carries the alerts: Wi-Fi must be steady for back_s first
-            self._steady_since = now if self._steady_since is None else self._steady_since
+            if self._steady_since is None or now < self._steady_since:
+                # a clock step back restarts the wait, or alerts would stay on Bluetooth until
+                # the clock passed the old start again (#483)
+                self._steady_since = now
             if now - self._steady_since >= self.back_s:
                 self.active, self._steady_since = Link.WIFI, None
             return self.active
