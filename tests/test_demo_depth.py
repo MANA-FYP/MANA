@@ -216,6 +216,21 @@ def test_a_new_scene_is_learned_again_after_walking_on():
     assert r.read(outdoors, PITCH, steps=7).reading.ground == FLAT
 
 
+def test_after_starting_again_a_new_scene_is_learned_again_after_walking_on():
+    """Starting again makes a new track, so its steps go back to 0 while the depth reader is kept.
+    The reader counted the steps since the frames began to differ from the old walk's count, so
+    every level frame read as a drop until the old count was walked again (#490)."""
+    r = reader_on(scale=1.0)
+    outdoors = scene(syn.flat, scale=1.4)
+    assert r.read(outdoors, PITCH, steps=300).reading.ground == DROP  # 300 steps into a walk
+    assert r.read(outdoors, PITCH, steps=0).reading.ground == DROP  # started again: 0 steps
+    r.read(outdoors, PITCH, steps=4)  # four steps on, no edge was there: learn again
+    for steps in (5, 6):
+        r.read(outdoors, PITCH, steps=steps)
+    assert r.held == pytest.approx(1 / 1.4, abs=0.02)
+    assert r.read(outdoors, PITCH, steps=7).reading.ground == FLAT
+
+
 # ---- the ground, with the model's scale off
 
 
