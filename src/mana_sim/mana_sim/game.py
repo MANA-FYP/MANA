@@ -276,6 +276,22 @@ def headline(d: Decision, flight: str, sent: tuple[float, float], holds: bool,
     return {"text": text, "tone": d.state, "hold": hold}
 
 
+# MANA's reasons that are the stairs card's own (the card says them): anything else is shown
+STAIRS_WHY = ("stair", "track", "curb", "kerb", "step", "flight")
+
+
+def reason_shown(stage: object, d: Decision) -> bool:
+    """Whether MANA's reason stays on the line under the status pill. With the stairs card up the
+    line is hidden only for a GO or for a stop or slowdown that is the stairs' own; a stop or
+    slowdown for anything else (a person, a drop, an obstacle) is always shown, on the tracks
+    and on a flight too (review of #529: a drop stop on the player's tracks showed no reason)."""
+    if stage is None:
+        return True
+    if d.state == "GO":
+        return False
+    return not any(w in d.why.lower() for w in STAIRS_WHY)
+
+
 KNOWN_PHASES = (*PHASE_STAGE, "drive", "manual tracks")
 
 

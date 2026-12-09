@@ -506,3 +506,23 @@ def test_redact_keeps_what_is_not_secret():
     assert g.redact("GET /api/state?view=map&k=" + FAKE) == "GET /api/state?view=map&k=<removed>"
     assert g.redact("mana_k=" + FAKE + "; theme=dark") == "mana_k=<removed>; theme=dark"
     assert g.redact("nothing secret here") == "nothing secret here"
+
+
+def test_with_the_stairs_card_up_a_stop_for_anything_but_the_stairs_still_shows_its_reason():
+    """Review of #529: the card hid MANA's reason for a drop on the tracks, a person on the way."""
+    cases = [  # (flight, MANA's request, shown)
+        ("manual tracks", (True, 0.0, "Drop ahead, stopping", 1), True),
+        ("manual tracks", (False, 0.3, "Person ahead, slowing down", 1), True),
+        ("approach", (True, 0.0, "Person ahead, stopping", 0), True),
+        ("drive", (True, 0.0, "Person ahead, stopping", 0), True),
+        ("climb", (True, 0.0, "Curb behind, changing to tracks", 1), False),
+        ("descend", (True, 0.0, "Going down the stairs on tracks", 1), False),
+        ("manual tracks", (False, 1.0, "", 1), False),  # GO: the card says it
+    ]
+    for flight, req, shown in cases:
+        d = g.decision(req)
+        stage = g.stage_of(flight, req[2], None) or g.Stage(
+            "up", 5, "On wheels again", "", "", "done"
+        )
+        assert g.reason_shown(stage, d) is shown, (flight, req[2])
+    assert g.reason_shown(None, g.decision((True, 0.0, "Curb behind, changing to tracks", 1)))

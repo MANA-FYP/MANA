@@ -293,7 +293,7 @@ function onText(m) {
   $("d_ico").innerHTML = svg(onFlight ? (down ? "down" : "up") : { GO: "check", SLOW: "slow", STOP: "stop" }[hl.tone] || "wait");
   const line = Date.now() < spoken.until ? spoken.text : d.why;
   $("why").textContent = (m.mana_on ? "" : "MANA off, would: ") + line;
-  $("why").style.display = m.stage ? "none" : "";  // the stairs card says it; MANA's words under I
+  $("why").style.display = m.why_shown === false ? "none" : "";  // game.reason_shown
   $("mwhy").textContent = `MANA: ${d.why}`;
   $("why").title = d.why + (m.gate_note ? ` (${m.gate_note})` : "");
   drawStage(m.stage, m.ask);

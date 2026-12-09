@@ -870,7 +870,9 @@ class Game(Node):
             "indoors": indoors(lvl, x, y),
             "stairwell_cam": stairwell_cam(x, y, z, self.orbit) is not None,
             # the stairs banner: the gate's phase, MANA's request and question, the height
-            "stage": self.banner.update(self.flight, req, self.question(), z, time.time()),
+            "stage": (
+                stage := self.banner.update(self.flight, req, self.question(), z, time.time())
+            ),
             "auto": self.auto,
             "ask": self.question(),
             "mana": {"stop": bool(req[0]), "reason": req[2], "tracks": req[3] == 1}
@@ -884,6 +886,7 @@ class Game(Node):
             "sent": [round(v, 2) for v in self.sent],
             "mana_on": self.mana_on,
             "decision": {"state": d.state, "percent": d.percent, "why": d.why},
+            "why_shown": g.reason_shown(stage, d),  # MANA's reason under the pill
             # the big line: STOP only for a chair MANA holds still (game.headline)
             "headline": g.headline(
                 d,
