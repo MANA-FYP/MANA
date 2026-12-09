@@ -157,3 +157,21 @@ def test_stale_or_bad_measurement_bypasses_and_fresh_does_not():
         u, bypassed = track_speed(tr, 0.3, 0.2, 0.1, 0.5, 1.0, False, 0.0)
         assert not bypassed and 0.0 <= u <= 0.3
         assert track_speed(tr, 0.3, 0.2, 0.1, 0.5, 1.0, True, 0.0) == (0.0, False)  # stop
+
+
+def test_after_a_stale_odom_bypass_the_command_goes_on_from_what_was_sent():
+    """#510: the bypass reset the tracker to the brake command (0) while the host's 1.0 m/s was
+    sent, so the first fresh tick cut the command to 0.1 m/s, against the rate bound."""
+    for tr in both():
+        v = 1.0
+        for _ in range(60):  # cruising, odom fresh
+            v, _ = track_speed(tr, 1.0, v, 0.05, 0.5, 1.0, False, 0.0)
+        sent = []
+        for _ in range(5):  # odom late: the host's own speed goes out
+            sent.append(track_speed(tr, 1.0, v, 0.6, 0.5, 1.0, False, 0.0))
+        assert sent[-1] == (1.0, True)
+        last = 1.0
+        for _ in range(3):  # odom fresh again, the chair still going 1.0 m/s
+            u, bypassed = track_speed(tr, 1.0, 1.0, 0.05, 0.5, 1.0, False, 0.0)
+            assert not bypassed and abs(u - last) <= tr.du_max * DT + 1e-9
+            last = u
