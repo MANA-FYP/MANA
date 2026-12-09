@@ -595,7 +595,14 @@ class Game(Node):
         ok = self.call(f"/world/{self.world}/set_pose", p)
         if not ok:
             self.note(f"Could not move to {where}")
-        else:  # go_to: the level's map, and the chair's place on it for the localisation
+        else:  # go_to: the level's map, and the chair's place on it for the localisation, once
+            # the odometry has the chair there (go_to carries the place on by the odometry since)
+            t0 = time.time()
+            while time.time() - t0 < 5.0 and not (
+                self.pose and math.hypot(self.pose[0] - x, self.pose[1] - y) < 0.5
+            ):
+                time.sleep(0.1)
+            time.sleep(0.5)
             self.goto_pub.publish(String(data=f"here {lvl} {x:.3f} {y:.3f} {yaw:.4f}"))
         return ok
 

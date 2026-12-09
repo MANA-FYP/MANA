@@ -311,6 +311,7 @@ STARTS = {
     "plaza": (0, 40.0, 1.5, 0.15, math.pi),
     "lobby": (0, 20.5, 8.0, 0.45, math.pi / 2),
     "floor3": (2, 8.0, 16.5, 7.65, 0.0),
+    "floor4": (3, 28.0, 16.5, 11.25, 0.0),  # floor 4's corridor (a dropped person stays there)
     "stairwell": (1, 3.0, 14.1, 4.05, -math.pi / 2),  # floor 2's landing, facing the down flight
     "stairs_up": (1, 1.2, 14.1, 4.05, -math.pi / 2),  # the same landing, facing the up flight
     "crossing": (0, 12.0, -3.0, 0.15, -math.pi / 2),
