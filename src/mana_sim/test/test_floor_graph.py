@@ -188,3 +188,17 @@ def test_a_point_of_the_users_own_in_the_stairwell_is_reached_by_the_stairs():
     assert all(n.name != "c02@2" for n in legs[-1].nodes)  # not out into the corridor and back
     graph.set_point("map_point", 2, 30.0, 16.5)  # moved: the old one's edges are gone
     assert graph.route(2, 8.0, 16.5, "map_point")[-1].goal.x == 30.0
+
+
+def test_the_road_is_crossed_on_a_zebra_straight_across_never_straight_over_elsewhere():
+    graph = FloorGraph.load(CONFIG)
+    graph.set_point("map_point", 0, 12.0, -16.5)  # south of the road, at the x 12 zebra
+    legs = graph.route(0, 12.0, -3.0, "map_point")
+    hops = [h for leg in legs for h in leg.hops]
+    names = [n.name for leg in legs for n in leg.nodes]
+    assert "zebra12_s@0" in names and "door" in hops  # over the zebra, straight
+    graph.set_point("map_point", 0, 40.0, -16.5)  # far from a zebra: not straight over the road
+    names = [n.name for leg in graph.route(0, 40.0, 1.5, "map_point") for n in leg.nodes]
+    assert any(n.startswith("zebra") for n in names)
+    graph.set_point("map_point", 0, 30.0, 0.0)  # the same side: straight there
+    assert len(graph.route(0, 40.0, 1.5, "map_point")[0].nodes) == 1

@@ -73,6 +73,7 @@ class FloorGraph:
     levels: dict[int, dict] = field(default_factory=dict)
     places: tuple[str, ...] = ()  # what a user may ask for
     inner: set[str] = field(default_factory=set)  # nodes reached only through their doorway
+    gates: list = field(default_factory=list)  # (level, x0, y0, x1, y1, span) of each crossing
 
     # ---- building it
     def add(self, node: Node) -> None:
@@ -133,9 +134,15 @@ class FloorGraph:
                 g.add(Node(f"{name}@{level}", level, j["x"], j["y"], None, "junction"))
         for e in graph.get("edges", []):
             a, b = e["between"]
+            # a crossing (a zebra over a road) is driven straight like a doorway, and no straight
+            # drive goes over the road it crosses (its gate: the line across it, span m each way)
+            kind = "door" if e.get("kind") == "crossing" else "drive"
             for level in levels(e.get("levels", "all")):
                 if f"{a}@{level}" in g.nodes and f"{b}@{level}" in g.nodes:
-                    g.join(f"{a}@{level}", f"{b}@{level}")
+                    g.join(f"{a}@{level}", f"{b}@{level}", kind)
+                    if e.get("kind") == "crossing":
+                        p, q = g.nodes[f"{a}@{level}"], g.nodes[f"{b}@{level}"]
+                        g.gates.append((level, p.x, p.y, q.x, q.y, float(e.get("span", 50.0))))
         # the named places, each joined to the nearest junction of its level; a room off the
         # corridor through a point before its door, on the line its place faces along
         skip = set(graph.get("not_destinations", []))
@@ -221,11 +228,13 @@ class FloorGraph:
             if f"{c}@{level}" in self.nodes and (b := v.get("box"))
             and b[0] <= x <= b[1] and b[2] <= y <= b[3]
         ]  # fmt: skip
+        node = self.nodes[name]  # the nearest junction on this side of any road
+        near = [n for n in self.nearest(level, x, y, 99) if not self.over_gate(level, node, n)]
         if room:  # in a stairwell: on its landing, reached from its stop, not the corridor
             self.join(name, room[0])
             self.inner.add(name)
-        elif self.nearest(level, x, y) is not None:
-            self._to_junction(name)
+        elif near:
+            self.join(name, near[0].name)
         else:
             for n in [n for n in self.nodes.values() if n.level == level and n.name != name]:
                 self.join(name, n.name)
@@ -285,7 +294,8 @@ class FloorGraph:
             for n in on
             if n.name in self.inner and (math.hypot(n.x - x, n.y - y) < 0.6 or self.within(n, x, y))
         ]
-        near = [n for n in self.nearest(level, x, y, 2) if n.name not in cut]
+        sides = [n for n in self.nearest(level, x, y, 99) if not self.over_gate(level, here, n)]
+        near = [n for n in sides[:2] if n.name not in cut]
         if at:
             # in a room or on the stairwell's landing: the way on is out through its door
             g.join("here", min(at, key=lambda n: math.hypot(n.x - x, n.y - y)).name)
@@ -301,7 +311,10 @@ class FloorGraph:
             if direct and near and self.nodes[goal].level == level and goal not in self.inner:
                 # the same level: straight there is one Nav2 goal, unless a blocked piece is
                 # between; a room is entered through its door's point, never straight
-                if not self._crosses_blocked(here, self.nodes[goal], blocked):
+                goal_node = self.nodes[goal]
+                if not self._crosses_blocked(here, goal_node, blocked) and not self.over_gate(
+                    level, here, goal_node
+                ):
                     g.join("here", goal)
         return g._legs(g.path("here", goal, blocked, use))
 
@@ -311,6 +324,26 @@ class FloorGraph:
         box = self.connectors.get(stop.name.split("@")[0], {}).get("box")
         m = 0.8
         return bool(box) and box[0] + m <= x <= box[1] - m and box[2] + m <= y <= box[3] - m
+
+    def over_gate(self, level: int, a: Node, b: Node) -> bool:
+        """The straight way from a to b goes over a road a crossing crosses (its gate: the line
+        through the crossing's middle, along the road, span m each way)."""
+        for lv, x0, y0, x1, y1, span in self.gates:
+            if lv != level:
+                continue
+            mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+            ux, uy = x1 - x0, y1 - y0  # across the road
+            n = math.hypot(ux, uy) or 1.0
+            ux, uy = ux / n, uy / n
+            sa = (a.x - mx) * ux + (a.y - my) * uy
+            sb = (b.x - mx) * ux + (b.y - my) * uy
+            if sa * sb >= 0:
+                continue  # the same side of the road
+            t = sa / (sa - sb)  # where the way meets the road's line, along it
+            px, py = a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)
+            if abs((px - mx) * -uy + (py - my) * ux) <= span:
+                return True
+        return False
 
     def _crosses_blocked(self, a: Node, b: Node, blocked) -> bool:
         """A straight drive from a to b on one level would use a blocked corridor piece: its
