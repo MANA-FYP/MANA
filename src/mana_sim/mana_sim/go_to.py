@@ -184,6 +184,7 @@ class GoTo:
     use: tuple[str, ...] = ("lift", "stairs")
     auto_yes: bool = False  # answer the question before the stairs down by itself (test runs)
     nav_retries: int = 2
+    max_reroutes: int = 8  # ways tried after a blocked one, before the trip fails
     wait_s: float = 90.0  # a stop of MANA's is waited out this long before the way is blocked
     lift_wait_s: float = 120.0
     # the lift's door is taken to shut this long before it does (its open time: the
@@ -338,6 +339,8 @@ class GoTo:
                 else:
                     self.blocked.add(b.edge)
                 self.reroutes += 1
+                if self.reroutes > self.max_reroutes:  # never round and round for good
+                    raise Failed(f"{b.why}. I found no other way to {self._name(goal)}") from None
                 self._note(f"{b.why}. Looking for another way")
 
     def _name(self, place: str) -> str:

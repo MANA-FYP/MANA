@@ -283,7 +283,9 @@ class FloorGraph:
             # onto the corridor at the two junctions the chair is between, or straight to this
             # level's lift, or (no junctions: an open space) to anything on the level
             for n in on:
-                stop = n.kind in ("lift", "stairs") and n.name not in self.inner
+                # straight to the lift's or the stairs' stop only where the level is driven
+                # straight (direct): driven junction by junction, a far stop is not one goal
+                stop = direct and n.kind in ("lift", "stairs") and n.name not in self.inner
                 if n in near or stop or self.nearest(level, x, y) is None:
                     g.join("here", n.name)
             if direct and near and self.nodes[goal].level == level and goal not in self.inner:
