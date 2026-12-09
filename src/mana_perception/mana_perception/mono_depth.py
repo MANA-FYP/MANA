@@ -12,6 +12,7 @@ the path from it unchanged. The models (licences checked per checkpoint, docs/de
   dav2-indoor-s  Depth Anything V2 Metric Indoor Small (the phone demo's, demo/depth.py)
   dav2-outdoor-s Depth Anything V2 Metric Outdoor Small
   moge2-s        MoGe-2 ViT-S (Ruicheng/moge-2-vits-normal, MIT), given the lens's field of view
+  moge2-b        MoGe-2 ViT-B (Ruicheng/moge-2-vitb-normal, MIT)
   da3-s          Depth Anything 3 Small (Apache-2.0): depth up to a scale only; Scale sets it
 
 The heavy packages (torch, transformers, depth_anything_3, moge) are imported only when a model is
@@ -147,6 +148,7 @@ def _hf(name, dev, half, res):
 
 
 def _da3(name, dev, half, res, metric):
+    os.environ.setdefault("DA3_LOG_LEVEL", "WARN")  # not three lines of timings a frame
     import torch
     from depth_anything_3.api import DepthAnything3
 
@@ -195,7 +197,7 @@ def _moge(name, dev, half, res):
         fov = math.degrees(2 * math.atan(rgb.shape[1] / (2 * fx)))
         kw = {"num_tokens": res} if res else {}
         with torch.inference_mode():
-            out = model.infer(x, fov_x=fov, use_fp16=half, apply_mask=False, **kw)
+            out = model.infer(x, fov_x=fov, use_fp16=half, apply_mask=True, **kw)
         return out["depth"].float().cpu().numpy()
 
     return run
