@@ -61,11 +61,11 @@ REVERSED = (BACK, DEPLOY_UP, CLIMB, TOP)
 STAIR_PHASES = (DEPLOY_UP, CLIMB, DEPLOY_DOWN, DESCEND)  # the chair in stair mode
 
 
-def stair_rear_on(phase: str, on_flight: bool, reversed_: bool, arm: float) -> bool:
-    """Whether the Stair-mode rear sensors (STAIR_REAR) count: backing up a flight once on it, or
-    on its top landing, the arms all down (arm, 0 to 1). In any other posture they look at the
-    floor or the sky."""
-    top = phase == TOP or (phase == CLIMB and on_flight)
+def stair_rear_on(phase: str, on_steps: bool, reversed_: bool, arm: float) -> bool:
+    """Whether the Stair-mode rear sensors (STAIR_REAR) count: backing up a flight once the tracks
+    are all on it (Flight.on_steps), or on its top landing, the arms all down (arm, 0 to 1). In
+    any other posture they look at the floor, the sky or, at the foot, into the steps."""
+    top = phase == TOP or (phase == CLIMB and on_steps)
     return reversed_ and arm > 0.95 and top
 
 
@@ -82,6 +82,9 @@ class FlightSettings:
     flat_pitch_rad: float = -0.80  # the chassis on level ground in stair mode (-45.9 degrees)
     level_rad: float = 0.05  # within this of flat_pitch_rad: the tracks lie flat
     flight_rad: float = 0.12  # further than this from it: on the flight
+    # the tracks' length on the ground (sahara_view.Fronts.ground_tracks: 0.24 m ahead of the base
+    # origin, 0.92 behind): backed this far up a flight from its foot, they are all on it
+    tracks_m: float = 1.16
     park_m: float = 0.8  # on from where the tracks lay flat again, before the wheels come down
     # (turning round the chair swings its wheels 0.55 m about a point 0.19 m ahead of the base
     # origin: 0.8 m keeps them off the flight just climbed)
@@ -139,6 +142,7 @@ class Flight:
         self.start_xy = (0.0, 0.0)
         self.slow_since: float | None = None
         self.on_flight = False
+        self.on_steps = False  # climbing, the tracks all on the flight (_all_on, stair_rear_on)
         self.flat_xy: tuple[float, float] | None = None
         self.still_since: float | None = None
         self.flips = 0  # turns held one way, then the other
@@ -158,7 +162,7 @@ class Flight:
         if phase in (TURN, FACE):
             self.target = _wrap(s.yaw + math.pi)
         if phase in (CLIMB, DESCEND):
-            self.on_flight, self.flat_xy = False, None
+            self.on_flight, self.flat_xy, self.on_steps = False, None, False
 
     def pitched(self, pitch: float, stair: bool) -> bool:
         """The chassis is pitched on a flight: in stair mode and away from its level pitch."""
@@ -201,6 +205,16 @@ class Flight:
         if abs(ahead - behind) <= self.st.centre_m:
             return 0.0
         return self.st.creep_mps if ahead > behind else -self.st.creep_mps
+
+    def _all_on(self, s: Sensed) -> bool:
+        """Climbing, the tracks all on the flight: pitched off the level and backed tracks_m up
+        it since the climb began at its foot. The pitch alone is not that: at the foot the tracks'
+        rear end is up on the first step already (Gazebo, campus5 flight A, 9 Dec: 34 degrees
+        back, 12 off the level, as the climb began), and the backrest's lidar, level with the
+        flight only once the chair leans with it, saw the steps rising behind as something 0.32 m
+        from the chair's end: the core held "Obstacle behind, stopping" at the foot for good."""
+        off = abs(s.pitch - self.st.flat_pitch_rad)
+        return off > self.st.flight_rad and math.dist(s.xy, self.start_xy) >= self.st.tracks_m
 
     def _parked(self, s: Sensed) -> bool:
         """On the flight, then level again (tracks flat) for park_m."""
@@ -332,6 +346,7 @@ class Flight:
             p = self.phase
 
         if p in (CLIMB, DESCEND):
+            self.on_steps = self.on_steps or (p == CLIMB and self._all_on(s))
             if self._parked(s):
                 self._go(TOP if p == CLIMB else FOOT, s)
                 return Plan(0.0, 0.0, "drive", p == CLIMB, self.phase)
