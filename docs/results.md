@@ -2306,3 +2306,7 @@ With D20 the chair still drove 2.06 m over the ground the 3D camera had measured
 A first version that counted the way from the speeds allowed stopped the chair 5.3 s in without it
 having moved (the scenario's driver starts at about 50 s): the way is now measured by
 odometry where there is one.
+
+The run logs, scores and tracks are in `runs/g5_blind_kerb/` (`BUILDS.txt` says which core each
+ran). Run again with the final core (the strip check added after review, D20): the same, stopped
+0.59 m short of the edge after 2.06 m (`after_r1`).
