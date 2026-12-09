@@ -94,3 +94,31 @@ def test_nothing_is_sent_outside_the_active_phase(ros):
     assert grounds == [] and obstacles == []
     grounds, _ = run({"cliff/front/scan": cliff_scan(0.6)}, phase="drive", gate="flight")
     assert grounds and grounds[0].ground == GroundReport.DROP
+
+
+def test_with_the_odometry_a_curb_cuts_slope_is_a_ramp_and_a_kerb_a_drop(ros):
+    """odom_topic given: the cliff beams' spot is followed, and a fall in the floor read that
+    grew as the chair came on, as a ramp's does, is RAMP; one met all at once is DROP."""
+    from nav_msgs.msg import Odometry
+
+    params = [
+        rclpy.parameter.Parameter("odom_topic", value="odom"),
+        rclpy.parameter.Parameter("cliff_front_x_m", value=0.76),
+    ]
+    node = ProximityNode(parameter_overrides=params)
+    sent = []
+    node.ground.publish = sent.append
+
+    def at(x: float, depth: float) -> int:
+        m = Odometry()
+        m.pose.pose.position.x, m.pose.pose.orientation.w = x, 1.0
+        node.on_odom(m)
+        node.on_cliff(cliff_scan(depth), False)
+        return sent[-1].ground
+
+    # on 0.025 m a reading, the floor read falling 1:12 from level: a ramp, never a drop
+    got = [at(0.025 * k, max(0.0, (0.025 * k - 0.5) / 12)) for k in range(60)]
+    assert GroundReport.DROP not in got and GroundReport.RAMP in got
+    # back on level floor, then a kerb's 0.15 m all at once: a drop
+    assert at(3.0, 0.0) == GroundReport.FLAT and at(3.025, 0.15) == GroundReport.DROP
+    node.destroy_node()

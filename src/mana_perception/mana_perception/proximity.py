@@ -108,8 +108,9 @@ class RampSettings:
     # than a 1:12 curb cut, and the spot meets a slope ahead of the device a little further out)
     grade: float = 0.125
     noise_m: float = 0.01  # the floor read may change this much between two readings on its own
-    # no ramp reads deeper than this from level ground (SAHARA, 1:12: 0.07 m with its front wheels
-    # at the slope's start); deeper is a drop however it came (a kerb is 0.15 m, a riser 0.18 m)
+    # no ramp reads deeper than this from level ground (SAHARA at 1:12: 0.07 m at most, its beams
+    # 0.85 m past its front wheels, which tilt it once on the slope); deeper is a drop however it
+    # came (a kerb is 0.15 m, a riser 0.18 m)
     max_m: float = 0.10
     # the spot moved further than this between two readings (a jump of the odometry, a start
     # put somewhere else): what was read before says nothing about the floor now
