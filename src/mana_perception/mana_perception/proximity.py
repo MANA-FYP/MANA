@@ -129,6 +129,12 @@ class RampSettings:
     # allowance (grade x 0.3 + noise, 0.0475 m) let a 5 cm step at a ramp's crest, read 1 cm
     # short, pass for the ramp (issue #463); at 0.1 m it is 0.0225 m
     gap_m: float = 0.1
+    # a fall read for this far with no level reading since is no ramp's (the last level reading,
+    # the anchor, has gone stale: review of #415, R2b). Coming onto a cut the read stays below
+    # level until the front wheels tip the chair (the spot 0.385 m ahead of the footrest, 0.85 m
+    # ahead of the front wheels): on the chair's model for about 1.1-1.25 m (1:20 to 1:10), but
+    # past drop_min_m for 0.9 m at most (1:12), and a tail read FLAT is never made a stop
+    run_m: float = 1.2
 
 
 class RampWatch:
@@ -147,13 +153,16 @@ class RampWatch:
         # (depth_m, spot) the next reading is measured against: the last one taken where the spot
         # had moved STEP_M or more, so that the noise allowance does not add up while it stands
         self.last: tuple | None = None
+        self.prev = None  # the spot of the reading before, which the gap is measured from
         self.anchor: tuple | None = None  # (depth_m, spot) of the last level reading
         self.sloping = False  # the floor read has been level, or a ramp's, since it was level
 
-    STEP_M = 0.01
+    # the step check's reference moves only every STEP_M of the spot: 5 cm, so that a lip after a
+    # gentle fall cannot spend 1 cm of noise each centimetre (review of #415, R2a)
+    STEP_M = 0.05
 
     def read(self, r: CliffReading, spot: tuple[float, float] | None) -> CliffReading:
-        last = self.last
+        last, prev, self.prev = self.last, self.prev, spot
         if (
             last is None
             or spot is None
@@ -169,27 +178,33 @@ class RampWatch:
             if spot is not None and r.depth_m <= self.s.noise_m:
                 self.sloping, self.anchor = True, (r.depth_m, spot)
             else:
-                self.sloping = self.sloping and self._gentle(r, spot, last)
+                self.sloping = self.sloping and self._gentle(r, spot, last, prev)
             return r
         if r.ground != DROP or not self.sloping:
             self.sloping = False
             return r
-        if self._gentle(r, spot, last) and r.depth_m <= self.s.max_m:
+        if self._gentle(r, spot, last, prev) and r.depth_m <= self.s.max_m:
             return CliffReading(RAMP, r.distance_m, r.step_height_m, r.beams, r.depth_m)
         self.sloping = False  # a drop, until the floor reads level again
         return r
 
-    def _gentle(self, r: CliffReading, spot, last) -> bool:
+    def _gentle(self, r: CliffReading, spot, last, prev) -> bool:
         """The floor read fell no faster than a ramp's slope: since the anchor, the noise allowed
-        once; and since the last reading, the spot no further than gap_m from it (inf, nan:
-        never)."""
+        once; and since the step check's reference. The spot no further than gap_m from the
+        reading before (inf, nan: never), and so no further than gap_m + STEP_M from the
+        reference. Review of #522: with the gap from the reference, which lags the spot by up to
+        STEP_M, uneven spacings (20 Hz scans, 50 Hz odometry: 4 and 6 cm at 1 m/s) or one missed
+        scan read a 1:12 cut as a drop."""
         if spot is None or last is None or last[1] is None or self.anchor is None:
             return False
         moved = math.dist(spot, last[1])
         step = r.depth_m - last[0] <= self.s.grade * moved + self.s.noise_m
         a_depth, a_spot = self.anchor
         whole = r.depth_m - a_depth <= self.s.grade * math.dist(spot, a_spot) + self.s.noise_m
-        return moved <= self.s.gap_m and step and whole
+        run = math.dist(spot, a_spot) <= self.s.run_m
+        gap = math.inf if prev is None else math.dist(spot, prev)
+        near = gap <= self.s.gap_m and moved <= self.s.gap_m + self.STEP_M
+        return near and step and whole and run
 
 
 @dataclass(frozen=True)

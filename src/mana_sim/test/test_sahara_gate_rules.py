@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import yaml
 from mana_core.decision import Ground, GroundReport, MotionReport, ObstacleReport, Source
 from mana_core.two_way import TwoWayCore
 
@@ -164,3 +165,162 @@ def test_a_backward_ask_between_two_reports_still_turns_the_report_round():
         behind = sv.way(asked_x, behind)
     assert sv.surround_way(REAR_03, FP, 0.0, behind)[0]
     assert not sv.surround_way(REAR_03, FP, 0.0, False)[0]  # the way kept at reports only
+
+
+# campus5's stairwell at the mid landing (campus_world STAIR, STAIR_SPINE, the flights' top edge)
+WEST_X, TOP_EDGE_Y = 0.3, 9.88
+WALL = np.array([(WEST_X - 0.01, y) for y in np.arange(6.3, 12.4, 0.02)])
+FLIGHT_A_TOP = np.array([(x, y) for x in np.arange(0.32, 2.06, 0.04) for y in (9.9, 9.95, 10.0)])
+TOP_POSE = (1.10, 8.84, 1.59)  # g9, 9 Dec: the chair on flight A's top, before the turn round
+CONTACT = sv.contact(0.0, False)
+# the point the chair turns about on its wheels, as the gate is given it
+TURN_CENTRE = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "config" / "sahara_mounts.yaml").read_text()
+)["chair"]["turn_centre_m"]
+
+
+def chair(points: np.ndarray, pose) -> np.ndarray:
+    x, y, yaw = pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    dx, dy = points[:, 0] - x, points[:, 1] - y
+    return np.stack([c * dx + s * dy, -s * dx + c * dy], axis=1)
+
+
+def views(pose, fresh=True, pivot=TURN_CENTRE, extra=None):
+    wall = WALL if extra is None else np.concatenate([WALL, extra])
+    return [
+        (chair(wall, pose) if fresh else None, FP, replace(ST, pivot_m=pivot)),
+        (chair(FLIGHT_A_TOP, pose) if fresh else None, CONTACT, replace(ST, pivot_m=pivot)),
+    ]
+
+
+def turned(pose, w, dt, pivot=TURN_CENTRE):
+    """The chair turned w * dt about its pivot (the base origin moves round it)."""
+    x, y, yaw = pose
+    px, py = x + pivot * math.cos(yaw), y + pivot * math.sin(yaw)
+    yaw += w * dt
+    return px - pivot * math.cos(yaw), py - pivot * math.sin(yaw), yaw
+
+
+def moved(pose, fwd, w, dt, pivot=TURN_CENTRE):
+    """The chair turned w * dt about its pivot, then on fwd * dt."""
+    x, y, yaw = turned(pose, w, dt, pivot)
+    return x + fwd * dt * math.cos(yaw), y + fwd * dt * math.sin(yaw), yaw
+
+
+def nearest_wall(pose, extra=None) -> float:
+    wall = WALL if extra is None else np.concatenate([WALL, extra])
+    return float(sr.gap(chair(wall, pose), FP).min())
+
+
+def run_turn(pose, way, sticky, pivot_model, stale_every=2, ticks=400, extra=None):
+    """The gate holding a turn round (0.4 rad/s, 20 Hz) with the all-round view fresh one tick in
+    stale_every: the nearest the chair's footprint (about its real pivot) comes to the wall.
+    sticky: the gate's own hold (sahara_view.gate_hold); else surround.hold alone, as before."""
+    held, nearest = (0.0, 0.0), math.inf
+    for k in range(ticks):
+        v = views(pose, fresh=k % stale_every == 0, pivot=pivot_model, extra=extra)
+        turn = 0.4 * way
+        if sticky:
+            _, turn, _, held = sv.gate_hold(0.0, turn, v, True, held, 1.0)
+        elif v[0][0] is not None:
+            _, turn, _ = sr.hold(v[0][0], FP, 0.0, turn, v[0][2])
+        pose = turned(pose, turn, 0.05)
+        nearest = min(nearest, nearest_wall(pose, extra))
+    return nearest, pose
+
+
+def run_face(pose, extra=None, stale_every=2, seconds=40.0):
+    """The flight turning round at the top (FACE), the gate holding its plan each tick (20 Hz)
+    with the all-round view fresh one tick in stale_every: (nearest to a wall, the last phase)."""
+    f, dt, held, gate_held = fl.Flight(), 0.05, (0.0, 0.0), False
+    s = fl.Sensed(now=0.0, driver=(0.3, 0.0), request=(fl.WHEELS, False, ""), status="DRIVE",
+                  pitch=0.0, yaw=pose[2], xy=pose[:2], speed=0.0)  # fmt: skip
+    f._go(fl.FACE, replace(s, clears=sv.turn_clears(views(pose, extra=extra))))
+    nearest = nearest_wall(pose, extra)
+    for k in range(int(seconds / dt)):
+        v = views(pose, fresh=k % stale_every == 0, extra=extra)
+        s = replace(s, now=k * dt, yaw=pose[2], xy=pose[:2], held=gate_held)
+        plan = f.step(s)
+        if plan.phase != fl.FACE:
+            break
+        fwd, turn, why, held = sv.gate_hold(plan.forward, plan.turn, v, True, held, 1.0)
+        gate_held = why.startswith("turn held")
+        pose = moved(pose, fwd, turn, dt)
+        nearest = min(nearest, nearest_wall(pose, extra))
+    return nearest, f.phase
+
+
+def test_a_turn_held_at_a_wall_stays_held_while_the_view_is_stale():
+    """g9, 9 Dec: at flight A's top the gate held the turn round on one tick and let it through
+    on the next, with no fresh view; the chair crept round to 5 cm off the stairwell's wall and
+    stood there. Held that way, it stays held until a fresh view clears it, with room to spare;
+    and the turn is checked about the point the wheels turn about (turn_centre_m)."""
+    before, _ = run_turn(TOP_POSE, -1.0, sticky=False, pivot_model=0.0)
+    assert before < ST.margin_m  # the gate as it was: into the margin
+    after, _ = run_turn(TOP_POSE, -1.0, sticky=True, pivot_model=TURN_CENTRE)
+    assert after >= ST.margin_m - 1e-6
+    stale = views(TOP_POSE, fresh=False)
+    assert not sv.still_held(0.0, -0.4, views(TOP_POSE), turning=True)  # nothing held
+    assert sv.still_held(-1.0, -0.4, stale, turning=True)  # stale: kept
+    assert not sv.still_held(-1.0, 0.4, stale, turning=True)  # the other way: free
+    assert sv.still_held(-1.0, -0.08, stale, turning=False)  # a forward speed the same way
+
+
+def test_at_flight_as_top_the_turn_round_goes_the_way_that_clears():
+    """8 cm west of flight A's middle the right turn sweeps a corner to the wall and the left
+    one clears it (and the top edge); at the middle both clear; between walls 1.6 m apart
+    neither does, and the chair holds."""
+    assert sv.turn_clears(views(TOP_POSE)) == (True, False)
+    assert sv.turn_clears(views((1.18, 8.84, 1.59))) == (True, True)
+    east = np.array([(1.9, y) for y in np.arange(6.3, 9.88, 0.02)])
+    assert sv.turn_clears(views(TOP_POSE, extra=east)) == (False, False)
+    assert sv.turn_clears(views(TOP_POSE, fresh=False)) == (False, False)  # not known
+    for way in (1.0, -1.0):
+        nearest, _ = run_turn(TOP_POSE, way, sticky=True, pivot_model=TURN_CENTRE, extra=east)
+        assert nearest >= ST.margin_m - 1e-6
+    # left, as chosen, the chair turns round, never held, and keeps the margin
+    nearest, pose = run_turn(TOP_POSE, 1.0, sticky=True, pivot_model=TURN_CENTRE, ticks=157)
+    assert abs(fl._wrap(pose[2] - (TOP_POSE[2] + math.pi))) < 0.05
+    assert nearest >= ST.margin_m
+
+
+def test_the_flight_turns_round_the_way_that_clears():
+    f = fl.Flight()
+    s = fl.Sensed(now=0.0, driver=(0.3, 0.0), request=(fl.WHEELS, False, ""), status="DRIVE",
+                  pitch=0.0, yaw=1.59, xy=(1.10, 8.84), speed=0.0)  # fmt: skip
+    f._go(fl.FACE, replace(s, clears=(False, True)))
+    assert f.side == -1.0
+    f._go(fl.FACE, replace(s, clears=(True, False), edge_side=1.0))
+    assert f.side == 1.0
+    f.side = 1.0
+    f._go(fl.FACE, replace(s, clears=(True, True), edge_side=1.0))
+    assert f.side == -1.0  # both clear: the edge's side decides, as before
+
+
+def test_held_both_ways_round_the_back_off_does_not_go_into_the_wall():
+    """Review of #521: held both ways round between two walls, the flight backs away; a forward
+    speed held at the wall went through every stale tick, to a gap of 0. Held that way, it stays
+    held while the view is stale. With one wall, the flight turns round the way that clears."""
+    east = np.array([(1.9, y) for y in np.arange(6.3, 9.88, 0.02)])
+    nearest, _ = run_face(TOP_POSE, extra=east)
+    assert nearest >= ST.margin_m - 1e-6
+    nearest, phase = run_face(TOP_POSE)
+    assert nearest >= ST.margin_m and phase == fl.DRIVE  # turned round
+
+
+def test_a_forward_speed_held_stays_held_on_a_stale_view_and_the_frame_counts():
+    behind_wall = np.array([(-(FP.rear_m + 0.04), y) for y in np.linspace(-0.6, 0.6, 30)])
+    fresh = [(behind_wall, FP, ST), (None, CONTACT, ST)]
+    # backing (forward in the reversed travel frame, way -1): the wall is ahead there
+    flipped = [(sv.flip(behind_wall), sr.Footprint(FP.rear_m, FP.front_m, FP.half_m), ST),
+               (np.zeros((0, 2)), CONTACT, ST)]  # fmt: skip
+    fwd, _, why, held = sv.gate_hold(0.08, 0.0, flipped, True, (0.0, 0.0), -1.0)
+    assert fwd == 0.0 and why == sr.HELD_FORWARD and held == (-1.0, 0.0)
+    stale = [(None, FP, ST), (None, CONTACT, ST)]
+    fwd, _, _, held = sv.gate_hold(0.08, 0.0, stale, True, held, -1.0)
+    assert fwd == 0.0 and held == (-1.0, 0.0)  # still backing: held
+    fwd, _, _, _ = sv.gate_hold(0.08, 0.0, stale, True, held, 1.0)
+    assert fwd == 0.08  # forward in the chair's frame, away from the wall: free
+    fwd, _, _, _ = sv.gate_hold(0.08, 0.0, fresh, True, (0.0, 0.0), 1.0)
+    assert fwd == 0.08  # the same wall, checked in the frame going away from it

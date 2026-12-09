@@ -157,6 +157,19 @@ def test_the_rear_reader_is_sahara_depth_node_with_stair_mode_s_settings():
     assert "mana_depth_ground_rear" not in gate
 
 
+def test_the_host_hears_the_game_s_new_start_as_the_gate_does():
+    """Gazebo, 9 Dec: only the gate's flight was reset at a new start; the host (sahara_node)
+    kept the stairs-down edge's turn hold. Both listen on the same topic."""
+    text = (PKG / "launch" / "sahara_campus.launch.py").read_text()
+    host = text[text.index('executable="sahara_node"') :]
+    host = host[: host.index("s = config")]
+    gate = text[text.index('executable="sahara_gate"') :]
+    remap = '("reset_flight", f"{pre}/sahara/reset_flight")'
+    assert remap in host and remap in gate
+    node = (PKG / "mana_sim" / "sahara_node.py").read_text()
+    assert '"reset_flight", self.on_reset' in node and "self.host.new_start()" in node
+
+
 def test_the_core_reads_sahara_s_odometry_and_the_detector_s_frames_directly():
     """#398: the close approach needs how far the chair really went (core_node's odom) and the
     detector's frames (detector_frame), which go to the core as they are, not through the gate."""
