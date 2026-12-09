@@ -28,8 +28,6 @@ Arguments:
   mounts      where the sensors sit; empty: config/sahara_mounts.yaml
   chair_cmd, chair_mode  the topics sahara_controller follows instead of /sahara/cmd_vel and
               /sahara/mode (the game: its node passes MANA's on, or with MANA off the driver's)
-  floor_cloud true: the front 3D camera's reader also sends the low things on the floor as
-              /floor_cloud (in base_footprint), for Nav2's costmaps (config/nav2_multifloor.yaml)
 
 Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /cmd_vel and /odom):
   /cmd_vel_driver    geometry_msgs/Twist   the driver (keyboard, Nav2, a script): forward is the
@@ -151,7 +149,7 @@ def setup(context):
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "models")
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
         + ("detector_weights", "glass_weights", "mounts", "report_log")
-        + ("chair_cmd", "chair_mode", "floor_cloud")
+        + ("chair_cmd", "chair_mode")
     }
     share = get_package_share_directory("mana_sim")
     bring = get_package_share_directory("sahara_bringup")
@@ -259,7 +257,6 @@ def setup(context):
             a["stairs_weights"],
             a["torch_path"],
             a["report_log"],
-            a["floor_cloud"].lower() == "true",
         )
         out += detector(config, a["detector_weights"], a["glass_weights"], a["torch_path"])
     return out
@@ -299,7 +296,6 @@ def mana_nodes(
     weights: str,
     torch_path: str = "",
     report_log: str = "",
-    floor_cloud: bool = False,
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -345,17 +341,13 @@ def mana_nodes(
         if weights
     ]
     reader = {"floor_noise_per_m2": 0.0, "switch_s": 4.0, **sim}  # as launch/sahara.launch.py
-    front = sahara.depth_settings(config, "depth_link")
-    if floor_cloud:  # on the ground under base_link, the camera ahead of it and above
-        x = config["sensors"]["depth_link"]["xyz"][0]
-        front.update(cloud_frame="base_footprint", cloud_x_m=x, cloud_z_m=front["camera_height_m"])
     readers = [
         Node(
             package="mana_perception",
             executable="depth_node",
             name="mana_depth_ground",
             output="screen",
-            parameters=[{**front, **reader}, params],
+            parameters=[{**sahara.depth_settings(config, "depth_link"), **reader}, params],
             remappings=[("motion", "/front/motion"), ("odom", "/sahara/odom")],
         ),
         Node(  # with Stair mode's settings of its own and the landing rule (#401)
@@ -502,7 +494,6 @@ def generate_launch_description():
         "report_log": "",  # a file: the core writes every ground and obstacle report to it (CSV)
         "chair_cmd": "",
         "chair_mode": "",
-        "floor_cloud": "false",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]

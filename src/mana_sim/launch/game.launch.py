@@ -11,8 +11,7 @@ It starts three things:
   (detector_weights, glass_weights), the core with the rear sensors and the backward climb, the
   SAHARA node as the chair's host and the SAHARA gate with its flight phases. Here the chair's
   controller follows /game/chair_cmd and /game/chair_mode, which game_node writes: MANA's
-  (/sahara/cmd_vel, /sahara/mode) with MANA on, the driver's command with it off; and the front
-  3D camera's reader sends the low things on the floor to Nav2 (/floor_cloud);
+  (/sahara/cmd_vel, /sahara/mode) with MANA on, the driver's command with it off;
 - launch/multifloor.launch.py, after nav_delay_s: Nav2 on the level's map with AMCL, and go_to,
   which takes the chair to a place on any floor by the lift or the stairs. Its commands (Nav2's
   and its own short moves) go to /game/auto_cmd, which game_node passes on as the driver's
@@ -78,7 +77,6 @@ def nodes(context):
             "report_log": a["report_log"],
             "chair_cmd": CHAIR_CMD,
             "chair_mode": CHAIR_MODE,
-            "floor_cloud": "true",
         }.items(),
     )
     nav = IncludeLaunchDescription(
