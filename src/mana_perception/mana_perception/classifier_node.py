@@ -25,6 +25,15 @@ Parameters:
   ground_max_m  with segmenter: only stairs on the ground within this many metres count, from
              camera_height_m, camera_pitch_rad and camera_hfov_rad (mana_perception.stair_roi);
              0 (default): the whole picture, as on the phone
+  backend    seg (default): segmenter is a stairs segmentation model, as above; lines: it is a
+             stair-lines model (mana_perception.stair_lines, tools/train_stair_lines.py): stairs
+             when at least 3 parallel step edges at a regular spacing are seen in the colour frame
+             and the depth image, which it reads on depth/image (32FC1 or 16UC1) from a 3D camera
+             at the same place on the chair, depth_height_m high, pitched depth_pitch_rad down,
+             depth_hfov_rad wide (defaults: this camera's own defaults), moved into this camera's
+             view. The 3D camera's own reader
+             measures steps from that depth's geometry; this is a learnt model of how step edges
+             look in colour and depth: the two share the depth, not the method.
 """
 
 import math
@@ -40,20 +49,26 @@ from mana_perception import detection, ground_classifier
 
 
 class ClassifierNode(Node):
-    def __init__(self, model=None):
-        super().__init__("mana_ground_classifier")
+    def __init__(self, model=None, **node_args):
+        super().__init__("mana_ground_classifier", **node_args)
         path = self.declare_parameter("model", "ground.onnx").value
         seg = self.declare_parameter("segmenter", "").value
         threads = self.declare_parameter("threads", 2).value
         self.period_s = 1.0 / self.declare_parameter("rate_hz", 5.0).value
+        backend = self.declare_parameter("backend", "seg").value
+        self.lines = backend == "lines"
         log = self.get_logger().error
+        if backend not in ("seg", "lines"):
+            log(f"backend {backend!r} is neither seg nor lines; seg it is")
         if model is None and seg:
             import torch
 
+            from mana_perception.stair_lines import StairLineModel
             from mana_perception.stair_seg import StairSegModel
 
             torch.set_num_threads(int(threads))
-            model, path = StairSegModel.load(seg, log=log), seg
+            kind = StairLineModel if self.lines else StairSegModel
+            model, path = kind.load(seg, log=log), seg
         self.model = model or ground_classifier.GroundModel.load(path, log=log)
         roi = [
             self.declare_parameter(k, v).value
@@ -66,6 +81,14 @@ class ClassifierNode(Node):
         ]
         if roi[3] > 0.0 and hasattr(self.model, "ground_roi"):
             self.model.ground_roi = tuple(float(v) for v in roi)
+        self.mount = [float(v) for v in roi[:3]]  # this camera's height, pitch, hfov
+        self.depth_mount = [
+            float(self.declare_parameter(k, v).value)
+            for k, v in (("depth_height_m", 1.0), ("depth_pitch_rad", 0.3), ("depth_hfov_rad", 1.2))
+        ]
+        self.depth = None  # (metres, the time it came) of the newest depth image
+        if self.lines:
+            self.create_subscription(Image, "depth/image", self.on_depth, 1)
         if self.model is None:
             log(f"no ground classifier: install onnxruntime and check the model {path!r}")
         self.last: Time | None = None
@@ -80,6 +103,27 @@ class ClassifierNode(Node):
             self.warned.add(text)
             self.get_logger().warning(text)
 
+    def on_depth(self, m: Image) -> None:
+        from mana_perception import depth
+
+        metres = depth.to_metres(m.encoding, m.height, m.width, m.step, m.data, m.is_bigendian)
+        if metres is None:
+            self.warn_once(f"depth encoding {m.encoding!r} is not supported; use 32FC1 or 16UC1")
+            return
+        self.depth = (metres, self.get_clock().now())
+
+    def depth_view(self, shape, now: Time):
+        """The newest depth image (at most 1 s old) in this camera's view, at half its size; None
+        without one (the model then reads the colour alone)."""
+        if self.depth is None or (now - self.depth[1]).nanoseconds / 1e9 > 1.0:
+            return None
+        from mana_perception.stair_lines import reproject
+
+        h, pitch, hfov = self.mount
+        dh, dpitch, dhfov = self.depth_mount
+        out = (shape[0] // 2, shape[1] // 2)
+        return reproject(self.depth[0], dhfov, dh, dpitch, out, hfov, h, pitch)
+
     def on_image(self, m: Image) -> None:
         if self.model is None:
             return
@@ -91,7 +135,10 @@ class ClassifierNode(Node):
             self.warn_once(f"image encoding {m.encoding!r} is not supported; use rgb8 or bgr8")
             return
         self.last = now
-        label, probability = self.model.classify(image)
+        if self.lines:
+            label, probability = self.model.classify(image, self.depth_view(image.shape, now))
+        else:
+            label, probability = self.model.classify(image)
         light = detection.camera_trust_factor(detection.brightness(image))
         msg = GroundReport(
             trust=float(probability * light),

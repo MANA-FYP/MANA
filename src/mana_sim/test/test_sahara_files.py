@@ -212,3 +212,14 @@ def test_every_3d_camera_and_lidar_is_blind_to_glass():
         assert masks == ["4294967293"], name
         found.append(name)
     assert "sur_front_low" in found and "stair_rear_camera" in found and "lidar" in found
+
+
+def test_the_stairs_backend_is_seg_unless_the_launch_asks_for_lines():
+    """stairs_backend:=lines makes stairs_weights a stair-lines model for both RGB classifiers,
+    each reading the 3D camera beside it; the default stays the segmentation model."""
+    text = (PKG / "launch" / "sahara_campus.launch.py").read_text()
+    assert '"stairs_backend": "seg"' in text and '"backend": stairs_backend' in text
+    for depth, frame in (("/depth/image", "depth_link"), ("/rear/depth/image", "rear_depth_link")):
+        assert f'"{depth}",\n                "{frame}",' in text
+    game = (PKG / "launch" / "game.launch.py").read_text()
+    assert '"stairs_backend": a["stairs_backend"]' in game and '"stairs_backend": ("seg"' in game
