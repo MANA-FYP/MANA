@@ -45,7 +45,8 @@ class Profile:
     # turns the chair round where it stands, and its rear swings 0.79 m about the turning point
     nose_gap_m: float = 0.45
     # from base_link, on wheels: to the footrest's front, to the tracks' rear end, and to the
-    # point the chair turns about on the spot (measured in Gazebo: 0.19 m ahead of base_link)
+    # point the chair turns about on the spot (measured in Gazebo: 0.19 m ahead of base_link;
+    # 0.22 m from 39 turns, 9 Dec: multifloor.launch.py gives go_to_node AMCL's turn_centre_x)
     front_m: float = 0.74
     rear_m: float = 0.46
     pivot_m: float = 0.19
