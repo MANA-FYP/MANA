@@ -1276,7 +1276,7 @@ def test_with_the_3d_camera_blind_and_no_odometry_the_yes_is_not_kept():
 
 def test_with_the_3d_camera_blind_a_turn_after_the_yes_ends_it():
     """Review of #417: after the yes, a turn of 90 degrees at the top and 1 m along the edge, the
-    camera blind, kept the yes and D20 could not stop the chair. A turn of BLIND_TURN_RAD or more
+    camera blind, kept the yes and D20 could not stop the chair. A turn of depth_strip_rad or more
     since the yes and the flight is no longer ahead."""
     c = yes_on_tracks_blind()
     blind_for(c, NOW + 0.1, 1.0, turn=0.5)  # 0.5 rad on the spot
