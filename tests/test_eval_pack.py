@@ -96,6 +96,38 @@ def test_gazebo_trace_walks_assist_and_route_fixtures(tmp_path):
     assert by_stage["walks"]["n"] == 3 and by_stage["walks"]["disagree"] == ["stairs"]
 
 
+def test_told_marks_in_a_walks_csv_are_no_missed_hazards(tmp_path, capsys):
+    """#504: score_walks --out writes the told marks in the same CSV as the hazards, with caught
+    left empty, and the pack counted each as a missed hazard (2 of 3 missed for one stair caught
+    and two told marks; it is 0 of 1)."""
+    from tools import score_walks
+
+    put(
+        tmp_path,
+        "marks.csv",
+        "recording,hazard,start_s,end_s,note\n"
+        "w1,stairs_up,10,15,stairs\n"
+        "w1,way_left,30,35,blocked corridor\n"
+        "w1,door_push,50,55,door\n",
+    )
+    put(
+        tmp_path / "dec",
+        "w1.csv",
+        "walk_s,state,why,kind,text\n0,go,,,\n11,stop,Stairs ahead,,\n12,go,,,\n"
+        "31,,,way,Way ahead blocked. Open to your left\n51,,,door,Door ahead: push\n",
+    )
+    out = tmp_path / "pack" / "walks.csv"
+    out.parent.mkdir()
+    args = ["--marks", str(tmp_path / "marks.csv"), "--decisions", str(tmp_path / "dec")]
+    score_walks.main([*args, "--out", str(out)])
+    capsys.readouterr()
+    found = ep.read_folders([out.parent])
+    assert [w["hazard"] for w in found.walks] == ["stairs_up"]
+    safety, _ = ep.safety_and_comfort([], found.assist, found.walks)
+    missed = row(safety, "missed hazard", "walks")
+    assert (missed.k, missed.n) == (0, 1)
+
+
 def test_route_summary_maps_a_leg_to_a_scenario(tmp_path):
     leg = {
         "leg": "stairs_up",
