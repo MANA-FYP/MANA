@@ -519,9 +519,13 @@ class Game(Node):
         self.key_text = g.key_letters(fwd, turn, fast)
         if fwd or turn:
             self.posture = None  # driving off: MANA's mode again
+        # the page closed (Web.ws sets the keys' time 0): every trip ends. A page that is only
+        # slow (Chrome starved on a loaded machine) stops the keys and the page's own path, not
+        # go_to's autopilot, which drives on through MANA as on the real chair
+        closed = at == 0.0
         with self.nav:
-            if quiet or fwd or turn:  # a key takes over from "go to"
-                self.cancel_goto("The page went quiet" if quiet else "You took over")
+            if closed or fwd or turn or (quiet and not self.auto):  # a key takes over
+                self.cancel_goto("You took over" if fwd or turn else "The page went quiet")
             if self.auto:  # go_to's command (Nav2's, or its own moves); none for a while: stand
                 return self.auto_cmd if time.time() - self.auto_at <= AUTO_SILENT_S else (0.0, 0.0)
             if self.path and self.pose:
@@ -532,8 +536,8 @@ class Game(Node):
                     self.goal = None
                 return v, w
         # g2 map: a key takes over from the autopilot and the route stays; else it drives
-        if quiet or fwd or turn:
-            self.navi.set_auto(False, "The page went quiet" if quiet else "Manual driving")
+        if closed or fwd or turn:
+            self.navi.set_auto(False, "The page closed" if closed else "Manual driving")
         elif self.pose and (cmd := self.navi.command(*self.here())) is not None:
             return cmd
         return g.drive_command(fwd, turn, fast)

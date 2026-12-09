@@ -1236,8 +1236,13 @@ class GoTo:
             self._go_on = False
         if not taking():
             held = self._held_for_the_ground()
+            # MANA stopped for a step up its 3D camera alone sees (its camera's stairs model did
+            # not agree: in Gazebo, 9 Dec, the rising flight lay above its ground ROI): the map
+            # says this is the flight, so go_to takes it by hand, MANA on its tracks looking
+            # behind the chair. A drop or stairs down it stopped for are not taken
+            step = held and self.robot.mana().reason.startswith("Step ahead")
             self._hold()
-            return False if held else None  # stopped for the step: not a flight to take by hand
+            return False if held and not step else None
         last, at = r.now(), r.odom()
         while taking() or r.on_tracks() is not False or abs(r.pitch()) > p.level_rad:
             r.drive(p.stair_mps, 0.0)
