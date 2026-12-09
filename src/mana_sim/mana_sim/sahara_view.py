@@ -349,6 +349,24 @@ def turn_clears(views: list) -> tuple[bool, bool]:
     return out[0], out[1]
 
 
+TURN_SPARE_M = 0.3  # room kept for a skid-steered turn on the spot drifting sideways
+
+
+def turn_way(views: list) -> tuple[bool, bool]:
+    """turn_clears, and when both ways clear, the way that still clears with TURN_SPARE_M more
+    margin, if only one does. A skid-steered turn drifts (0.4 m in Gazebo, 5 Dec): at campus5's
+    flight B foot the gate kept turning the way of its last turn, drifted to the stairwell's
+    east wall and was held there for minutes, while the other way cleared (10 Dec)."""
+    clears = turn_clears(views)
+    if clears == (True, True):
+        roomy = turn_clears(
+            [(xy, fp, replace(st, margin_m=st.margin_m + TURN_SPARE_M)) for xy, fp, st in views]
+        )
+        if roomy[0] != roomy[1]:
+            return roomy
+    return clears
+
+
 CONFIRM_M = 1.0  # a 3D report this near the detector's distance is the same thing
 
 
