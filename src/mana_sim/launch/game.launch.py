@@ -77,6 +77,9 @@ def nodes(context):
             "report_log": a["report_log"],
             "chair_cmd": CHAIR_CMD,
             "chair_mode": CHAIR_MODE,
+            "extras": a["extras"],
+            "headlights": a["headlights"],
+            "light": a["light"],
         }.items(),
     )
     nav = IncludeLaunchDescription(
@@ -137,6 +140,9 @@ ARGS = {
     "detector_weights": ("", "YOLO weights for the object detector (none: no detector)"),
     "glass_weights": ("", "the detector's glass model (a closed glass door)"),
     "report_log": ("", "a CSV file: the core writes every ground and obstacle report to it"),
+    "extras": ("true", "the cliff sensors and ultrasonic ring at each end (proximity_node)"),
+    "headlights": ("true", "the chair's lamps"),
+    "light": ("day", "day, dusk or night: the campus's sun, sky and lamps"),
     "nav": ("true", "Nav2 and go_to: the autopilot"),
     "nav_delay_s": ("30.0", "start Nav2 this long after the simulation (a loaded machine)"),
     "wait_s": ("25.0", "the autopilot waits out a stop of MANA's this long, then another way"),

@@ -15,6 +15,14 @@ sensors:
   gps_link: {xyz: [-0.30, 0.0, 1.70], pitch: 0.0, yaw: 0.0}
   rear_camera_link: {xyz: [-0.45, 0.0, 1.60], pitch: 0.3, yaw: 3.14159265}
   rear_depth_link: {xyz: [-0.45, 0.0, 1.55], pitch: 0.6, yaw: 3.14159265}
+# cliff sensors and the ultrasonic ring (urdf/sahara_extras.urdf.xacro, extras:=true), read only
+# with the chair in Drive mode (mana_perception proximity_node): in Stair mode the chassis leans
+# back and they look at the steps it stands on. Both cliff lines are read with one height and pitch
+extras:
+  cliff_front_link: {xyz: [0.76, 0.0, 0.25], pitch: 0.6, yaw: 0.0}
+  cliff_rear_link: {xyz: [-0.48, 0.0, 0.25], pitch: 0.6, yaw: 3.14159265}
+  ring_front_link: {xyz: [0.78, 0.0, 0.50], pitch: 0.0, yaw: 0.0}
+  ring_rear_link: {xyz: [-0.48, 0.0, 0.50], pitch: 0.0, yaw: 3.14159265}
 chair:  # from the model's collision boxes
   front_m: 0.74        # the footrest, ahead of base_link
   rear_m: 0.46         # the back of the tracks and wheels in Drive mode, behind base_link

@@ -7,10 +7,12 @@
   and camera_info. launch/sahara_campus.launch.py.
 
   Arguments: controllers and sim_mode (sahara.urdf.xacro's), mounts and sensors
-  (sahara_sensors.urdf.xacro's).
+  (sahara_sensors.urdf.xacro's), extras and headlights (sahara_extras.urdf.xacro's).
 -->
 <robot name="sahara" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:include filename="$(find mana_sim)/urdf/sahara_sensors.urdf.xacro"/>
+  <!-- cliff sensors, the ultrasonic ring and the lamps (args extras, headlights) -->
+  <xacro:include filename="$(find mana_sim)/urdf/sahara_extras.urdf.xacro"/>
 
   <xacro:macro name="mount" params="name xyz rpy">
     <link name="${name}">
