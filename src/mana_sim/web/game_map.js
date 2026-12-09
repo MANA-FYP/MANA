@@ -488,7 +488,8 @@ const MapUI = (() => {
       `${fmtDist(n.dist_m)} <span>·</span> ${fmtEta(n.eta_s)}${via.length ? ` <span>· via the ${via.join(" and ")}</span>` : ""}`;
     const steps = R.length && !["arrived", "failed"].includes(state) ? `<ol>${R.map((l, i) => `<li class="${i === n.leg_i ? "now" : ""}">${esc(stepWords(l, i, R))}</li>`).join("")}</ol>` : "";
     // another floor: the lift (the quickest) or the stairs (SAHARA climbs them), the user's pick
-    const other = at && chair().k !== at[0] && ["driving", "failed", "planning"].includes(state) && n.leg_i <= 0;
+    const other = at && chair().k !== at[0] && ["driving", "lift", "stairs", "failed", "planning"].includes(state) &&
+      (!R.length || R[0].level === chair().k);  // still on the floor the trip starts from
     const pick = n.via || (via.length === 1 ? via[0] : "");
     const viaRow = other && !p ? `<div class="via">Via <button data-a="via-lift" class="${pick === "lift" ? "on" : ""}">Lift</button>` +
       `<button data-a="via-stairs" class="${pick === "stairs" ? "on" : ""}">Stairs (SAHARA climbs)</button></div>` : "";
