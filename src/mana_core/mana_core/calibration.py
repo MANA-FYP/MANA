@@ -48,7 +48,10 @@ def conformal_margin(errors: Sequence[float], alpha: float) -> float:
 class AdaptiveMargin:
     """A margin kept up to date as errors arrive. Starts from the split-conformal value of the
     calibration errors, which is also its floor. update(error) takes the next reported - true
-    and returns the margin to use for the one after; miss_rate says how often it was exceeded."""
+    and returns the margin to use for the one after; miss_rate says how often it was exceeded.
+    With too few calibration errors for alpha that value is +inf: the margin is +inf until the
+    errors seen, calibration and online, are enough for a finite one, which is then the floor.
+    A +inf floor kept the margin at +inf for good, whatever errors came."""
 
     def __init__(
         self,
@@ -82,6 +85,8 @@ class AdaptiveMargin:
         self.misses, self.seen = self.misses + miss, self.seen + 1
         self._alpha_t += self.gamma * (self.alpha - miss)
         self._scores.append(error)
+        if math.isinf(self.floor):
+            self.floor = conformal_margin(self._scores, self.alpha)
         self.margin = max(self.floor, self._level())
         return self.margin
 
