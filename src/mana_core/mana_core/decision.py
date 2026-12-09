@@ -687,6 +687,7 @@ class DecisionCore:
         self.down_start_m = 0.0  # where they begin, along the way the device has travelled
         self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
         self.down_yes_m = 0.0  # and how far the device had travelled then
+        self.down_yes_odo: float | None = None  # and the odometer then (CloseApproach), if known
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -1012,6 +1013,7 @@ class DecisionCore:
             self.down_ok = True  # also just after the question, which one reading can end
             self.down_flight_m = self.down_start_m
             self.down_yes_m = self.travelled_m
+            self.down_yes_odo = self.close.odometer(self.now)
         elif command in (Command.SPEED_UP, Command.SLOW_DOWN):
             self.automatic = False
             step = SPEED_STEP if command == Command.SPEED_UP else -SPEED_STEP
@@ -1289,12 +1291,21 @@ class DecisionCore:
 
     def _down_pitched(self, pitch_rad: float) -> bool:
         """Pitched nose down on the flight the yes was for: as steep as stairs, or tipping over
-        onto them with the flight seen within down_forget_s. A ramp's pitch alone is not a flight:
-        it kept a yes for as long as the chair was on a ramp, far from the stairs it was given
-        for, and stood in for a second sensor at any stairs down there (review of #354)."""
+        onto them, with the flight seen within down_forget_s or, by odometry, within FLIGHT_RUN_M
+        of where the yes was given. A ramp's pitch alone is not a flight: it kept a yes for as
+        long as the chair was on a ramp, far from the stairs it was given for, and stood in for a
+        second sensor at any stairs down there (review of #354). The distance holds a slow tip: on
+        tracks at a crawl the chair can tip for longer than down_forget_s with the flight out of
+        view under the camera, and it lost the yes on the brink (review of #418). Only measured
+        odometry counts: travelled_m stands still while the slides move, and the monitor has
+        the same odometer to agree with. Without it, the time alone."""
         lim = self.limits
+        odo, at = self.close.odometer(self.now), self.down_yes_odo
+        near = at is not None and odo is not None and abs(odo - at) <= FLIGHT_RUN_M
         return pitch_rad > lim.level_rad and (
-            pitch_rad >= lim.flight_pitch_rad or self.now - self.down_seen_at <= lim.down_forget_s
+            pitch_rad >= lim.flight_pitch_rad
+            or self.now - self.down_seen_at <= lim.down_forget_s
+            or near
         )
 
     def _still_down(self) -> bool:
