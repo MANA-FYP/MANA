@@ -739,8 +739,11 @@ class Game(Node):
                 "done": bool(self.mission[2]),
             }
         plan = self.plan_pts if self.auto else []
+        status = self.goto_status if self.auto and self.goto_ready() else None
+        if status and status.get("trip", 0) < self.trip_from:  # go_to has not taken it up yet
+            status = {"state": "planning", "goal": "", "text": "Planning the way"}
         nav = g.nav_view(
-            self.goto_status if self.auto and self.goto_ready() else None,
+            status,
             self.flight,
             g.path_length([(x, y), *plan]) if plan else None,
         )

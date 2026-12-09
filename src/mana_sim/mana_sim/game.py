@@ -335,8 +335,8 @@ MISSIONS = {
         "Reach room 305", "floor3", (2, 37.2, 13.4), 1.2, "Along the corridor; mind the cable"
     ),
     "auto305": Mission(
-        "Autopilot: plaza to room 305",
-        "plaza",
+        "Autopilot: lobby to room 305",
+        "lobby",
         (2, 37.2, 13.4),
         1.2,
         "Type room 305 (Enter) or click it on the map (G): the chair drives itself, takes the "
