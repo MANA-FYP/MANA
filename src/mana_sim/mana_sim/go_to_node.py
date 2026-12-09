@@ -102,6 +102,9 @@ class GoToNode(Node, Robot):
         self.dir = Path(p("graph_dir", str(share / "config" / "campus5")).value)
         self.graph = FloorGraph.load(self.dir)
         self.map_frame = p("map_frame", "map").value
+        # AMCL's base frame this far ahead of base_frame (multifloor.launch.py turn_centre_x): the
+        # place given it (initialpose) is that frame's
+        self.amcl_base_x = p("amcl_base_x_m", 0.0).value
         self.base_frame = p("base_frame", "base_footprint").value
         d = Profile()
         profile = Profile(
@@ -496,6 +499,7 @@ class GoToNode(Node, Robot):
         c, sn = math.cos(d), math.sin(d)
         x, y = x + c * (nx - ox) - sn * (ny - oy), y + sn * (nx - ox) + c * (ny - oy)
         yaw = math.atan2(math.sin(nyaw + d), math.cos(nyaw + d))
+        x, y = x + self.amcl_base_x * math.cos(yaw), y + self.amcl_base_x * math.sin(yaw)
         m = PoseWithCovarianceStamped()
         m.header.frame_id = self.map_frame
         m.header.stamp = self.get_clock().now().to_msg()

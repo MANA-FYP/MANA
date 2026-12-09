@@ -79,3 +79,32 @@ def test_a_suitcase_the_detector_names_ends_the_cameras_band_short_of_it(node):
     go.on_obstacle(depth(2.5, "counter"))
     spin()
     assert max(x for x, _y in points(got["/mana_clear"])) <= 0.45 + 1.0 - 0.2 + 1e-3
+
+
+def test_amcl_is_given_its_base_frames_place_ahead_of_the_chairs():
+    """AMCL's base frame is the point the chair turns about (multifloor.launch.py turn_centre_x,
+    0.22 m ahead of base_footprint): the chair's place told it is moved there along its heading."""
+    import math
+
+    from geometry_msgs.msg import PoseWithCovarianceStamped
+
+    rclpy.init(args=["--ros-args", "-p", "web_port:=0", "-p", "amcl_base_x_m:=0.22"])
+    go, probe = GoToNode(), rclpy.create_node("probe")
+    got = []
+    probe.create_subscription(PoseWithCovarianceStamped, "initialpose", got.append, 10)
+    executor = SingleThreadedExecutor()
+    executor.add_node(go)
+    executor.add_node(probe)
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end:
+        executor.spin_once(timeout_sec=0.05)
+    go.relocalise(10.0, 16.1, math.pi / 2)
+    go.place()
+    end = time.monotonic() + 1.0
+    while not got and time.monotonic() < end:
+        executor.spin_once(timeout_sec=0.05)
+    p = got[-1].pose.pose.position
+    assert abs(p.x - 10.0) < 1e-6 and abs(p.y - (16.1 + 0.22)) < 1e-6
+    for n in (go, probe):
+        n.destroy_node()
+    rclpy.shutdown()
