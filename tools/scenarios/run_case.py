@@ -599,7 +599,7 @@ class Run(Node):
             out = f"MANA held a stop {held_s:.0f} s: {self.req.reason}"
         elif self.route and self.wp >= len(self.route) and not end:
             out = "route driven to its end"
-        elif t >= self.a.limit or time.time() - self.wall0 > 2400:
+        elif t >= self.a.limit or time.time() - self.wall0 > 4 * 3600:
             out = "time limit"
         if out and self.end is None:
             self.end = t

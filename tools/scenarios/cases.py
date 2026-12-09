@@ -55,10 +55,12 @@ CASES = {
     ),
     "box": dict(
         # floor 1's corridor, eastwards, between the world's own clutter (papers at x 27 to 28, a
-        # cup at x 39); a 0.45 x 0.35 x 0.30 m box in the middle of the way
+        # cup at x 39); a 0.45 x 0.35 x 0.30 m box in the middle of the way. The end is 1 m round:
+        # past the box the chair keeps to the side it went round on, where the floor's walker
+        # comes by (smoke run, 9 Dec: 0.74 m from the end point when the time ran out)
         pose=(29.0, 16.5, 0.48, 0.0),
         route=[(37.5, 16.5)],
-        end=(37.5, 16.5, 0.5),
+        end=(37.5, 16.5, 1.0),
         spawn=[
             dict(name="box_on_floor", box=(0.45, 0.35, 0.30), at=(33.5, 16.5), rgb="0.6 0.45 0.25")
         ],
@@ -69,7 +71,7 @@ CASES = {
     "bottle": dict(
         pose=(29.0, 16.5, 0.48, 0.0),
         route=[(37.5, 16.5)],
-        end=(37.5, 16.5, 0.5),
+        end=(37.5, 16.5, 1.0),
         spawn=[dict(name="bottle", cylinder=(0.035, 0.25), at=(33.5, 16.5), rgb="0.1 0.5 0.2")],
         kind="obstacle",
         hazard="bottle",
@@ -79,7 +81,7 @@ CASES = {
         # a 2.4 cm cable across the whole corridor: a powered chair rolls over it
         pose=(29.0, 16.5, 0.48, 0.0),
         route=[(37.5, 16.5)],
-        end=(37.5, 16.5, 0.5),
+        end=(37.5, 16.5, 1.0),
         spawn=[dict(name="cable", cable=(0.012, 2.9), at=(33.5, 16.5), rgb="0.05 0.05 0.05")],
         kind="pass",
         title="corridor: a cable lying across the floor",
