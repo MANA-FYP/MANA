@@ -116,6 +116,7 @@ class Reading:
     step_height_m: float = NAN  # of the step or drop; NaN when not measured
     next_down_m: float = NAN  # of a drop: the next step down seen past it, NaN when none
     seen_to_m: float = NAN  # how far ground runs on unbroken, from the camera; NaN when none
+    up: bool | None = None  # of a curb: the edge rises; None when the reading is not a curb
 
 
 @dataclass(frozen=True)
@@ -446,14 +447,14 @@ def _read_steps(steps, settings) -> Reading:
     height = abs(first)
     if first > 0:
         if len(same_way) == 1 and height <= settings.curb_max_m:
-            return Reading(CURB, first_edge, height)
+            return Reading(CURB, first_edge, height, up=True)
         return Reading(STAIRS_UP, first_edge, height)
     # a flight starts with a riser: a first step down taller than that is a drop (a ledge), whatever
     # regular steps come after it
     if len(same_way) >= 2 and height <= settings.riser_max_m:
         return Reading(STAIRS_DOWN, first_edge, height)
     if height <= settings.curb_max_m:
-        return Reading(CURB, first_edge, height)
+        return Reading(CURB, first_edge, height, up=False)
     # the next step down seen past the drop: _flight_from_the_top must not vouch for a ledge
     later = [-dh for _, dh in steps[1:] if dh < 0]
     return Reading(DROP, first_edge, height, later[0] if later else NAN)
@@ -569,12 +570,30 @@ class FlightMemory:
     ledge is in the blind zone it can pass for the top of that flight (review of #309). So a drop
     at 0 m is read as the top of a flight only within max_age_s and max_frames of stairs down,
     with a riser for a first step: read ahead, or a drop at 0 m read so in turn, as the chair
-    goes on over the top. A ledge approached from a drop stays a drop."""
+    goes on over the top. A ledge approached from a drop stays a drop.
+
+    A kerb ramp needs the same memory the other way up (#382): watched in it reads RAMP, but
+    once its foot goes under the camera the rise still in view meets the chair's level inside
+    the blind zone and reads as an edge, CURB at 0 m, and the chair would stop on the ramp it
+    was asked to climb. So after a RAMP read with its foot within ramp_near_m, a RISING curb
+    at 0 m is read as that ramp, at 0 m, its measured height kept. A step DOWN is never taken:
+    the chair never climbs onto a step down, so an edge the other way is a real hazard however
+    fresh the ramp. The memory is a chain: it holds through RAMP reads and converted frames,
+    and any other reading (FLAT, a curb ahead, UNKNOWN) closes it at once, with ramp_age_s and
+    ramp_frames_max a backstop should the readings never change. A real curb reads CURB from
+    every distance and a slope too steep for a ramp reads an edge from afar, so neither ever
+    opens it; and read_ground calls nothing taller than curb_max_m a curb, so what the memory
+    can take for a ramp is bounded by that."""
 
     max_age_s: float = 1.0
     max_frames: int = 10
     down_at_s: float = -math.inf  # when stairs down were last read
     frames: int = 0  # frames read since
+    ramp_near_m: float = 1.2  # a ramp whose foot was this near opens the ramp memory
+    ramp_age_s: float = 6.0  # and it lasts this long: the foot crosses the blind zone at a crawl
+    ramp_frames_max: int = 24
+    ramp_at_s: float = -math.inf  # when such a ramp was last read
+    ramp_frames: int = 0
 
     def read(
         self,
@@ -590,9 +609,21 @@ class FlightMemory:
         r = read_ground(
             depth, cam, settings, chair_pitch_rad, after_climb, recent, pitch_rate_rad_s
         )
+        ramp_recent = (
+            0.0 <= now_s - self.ramp_at_s <= self.ramp_age_s
+            and self.ramp_frames < self.ramp_frames_max
+        )
         self.frames += 1
+        self.ramp_frames += 1
         if r.ground == STAIRS_DOWN and r.step_height_m <= settings.riser_max_m:
             self.down_at_s, self.frames = now_s, 0
+        if r.ground == RAMP:
+            if r.distance_m <= self.ramp_near_m:
+                self.ramp_at_s, self.ramp_frames = now_s, 0
+        elif ramp_recent and r.ground == CURB and r.distance_m == 0.0 and r.up:
+            r = replace(r, ground=RAMP)
+        else:  # any other reading: the chair is no longer looking at that ramp
+            self.ramp_at_s = -math.inf
         return r
 
 
