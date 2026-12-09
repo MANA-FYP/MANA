@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from mana_core.decision import ObstacleReport, Source
+from mana_core.decision import NARROW_PASSAGE, ObstacleReport, Source
 from mana_core.two_way import TwoWayCore
 
 from mana_sim import converters as conv
@@ -71,22 +71,24 @@ def scan(*things):
 
 def gate_report(on: bool, ranges, angle_min, inc):
     """The gate's STAIR_REAR from a scan (sahara_gate_node.on_stair_scan and stair_rear_report):
-    None while the sensors do not count or nothing is in the path; else the gap from the end."""
+    None while the sensors do not count or nothing is in the path; else (the gap from the end,
+    its label: a narrow passage for an echo only beside the path)."""
     if not on:
         return None
     found = conv.nearest_in_path(ranges, angle_min, inc, CONE, MAX_M, 0.1, HALF, PASSAGE)
     if found is None:
         return None
-    return sv.stair_rear_gap(found[0], LIDAR_XZ, LEAN, H0, REAR_M)
+    gap = sv.stair_rear_gap(found[0], LIDAR_XZ, LEAN, H0, REAR_M)
+    return gap, NARROW_PASSAGE if found[2] else ""
 
 
-def core_stops(gap) -> bool:
-    """The core, reversing on the tracks, with the gate's STAIR_REAR (none: nothing sent)."""
+def core_stops(report) -> bool:
+    """The core, reversing on the tracks, with the gate's STAIR_REAR (None: nothing sent)."""
     core = TwoWayCore(None, AHEAD, BEHIND)
     core.look(True)
     core.on_obstacle(ObstacleReport(0.1, 0.9, Source.DEPTH_CAMERA, math.inf), True)
-    if gap is not None:
-        core.on_obstacle(ObstacleReport(0.1, 0.9, Source.STAIR_REAR, gap), True)
+    if report is not None:
+        core.on_obstacle(ObstacleReport(0.1, 0.9, Source.STAIR_REAR, *report), True)
     return core.tick(0.2).stop
 
 
@@ -101,7 +103,7 @@ def test_the_logged_stall_at_the_foot_of_the_flight():
     assert f.phase == fl.CLIMB
     by_pitch = abs(FOOT_PITCH - ST.flat_pitch_rad) > ST.flight_rad  # the old rule: on the flight
     old = gate_report(fl.stair_rear_on(f.phase, by_pitch, True, 1.0), *foot)
-    assert old == pytest.approx(0.32, abs=0.01) and core_stops(old)  # the stall, as logged
+    assert old[0] == pytest.approx(0.32, abs=0.01) and core_stops(old)  # the stall, as logged
     new = gate_report(fl.stair_rear_on(f.phase, f.on_steps, True, 1.0), *foot)
     assert new is None and not core_stops(new)
 
@@ -157,8 +159,8 @@ def test_a_person_or_a_thing_behind_on_the_flight_still_stops_the_chair(thing):
         assert u < 2.0
     on = fl.stair_rear_on(f.phase, f.on_steps, True, 1.0)
     assert gate_report(on, *scan()) is None and not core_stops(None)  # the flight alone: climbs
-    gap = gate_report(on, *scan(thing))
-    assert gap is not None and gap < 0.9 and core_stops(gap)  # within the core's 0.8 m margin
+    seen = gate_report(on, *scan(thing))
+    assert seen is not None and seen[0] < 0.9 and core_stops(seen)  # within the core's 0.8 m margin
 
 
 def test_standing_at_the_foot_odometry_still_the_sensors_stay_off_however_long():
@@ -167,3 +169,36 @@ def test_standing_at_the_foot_odometry_still_the_sensors_stay_off_however_long()
     for k in range(600):
         f.step(sensed(ST.deploy_s + 0.1 * (k + 1), FLIGHT_PITCH, FOOT_XY, 0.0))
     assert not f.on_steps
+
+
+def wall_beside(lateral_m: float):
+    """The backrest lidar's ranges with a wall along the flight lateral_m to the left."""
+    inc = math.pi / (N - 1)
+    out = []
+    for i in range(N):
+        b = -math.pi / 2 + i * inc
+        out.append(lateral_m / math.sin(b) if b > 0.05 else math.inf)
+    return out, -math.pi / 2, inc
+
+
+def test_on_the_flight_the_lidar_counts_and_the_camera_waits_for_the_level():
+    """The first fix in Gazebo (9 Dec, stairs_up): the chair went 0.8 m up flight A (pitch -0.229,
+    on the flight), then the backrest camera's reader, which takes the ground for a level landing,
+    sent the steps as an obstacle 0.6 to 0.8 m behind and the core stopped there. The lidar had
+    only the spine wall beside the flight (1.02 m at +0.59 rad: a narrow passage, a slow)."""
+    f = climbing(flight_a(0.0))
+    t, u = ST.deploy_s, 0.0
+    while not f.on_steps:
+        t, u = t + 0.1, u + 0.01
+        f.step(sensed(t, flight_a(u), (FOOT_XY[0], FOOT_XY[1] - u)))
+    pitched = f.pitched(-0.229, True)
+    assert pitched
+    assert not fl.stair_camera_on(f.phase, f.on_steps, True, 1.0, pitched)
+    assert not core_stops(None)  # the camera's 0.72 m is not sent
+    lidar = fl.stair_rear_on(f.phase, f.on_steps, True, 1.0)
+    seen = gate_report(lidar, *wall_beside(0.57))
+    assert seen is not None and seen[1] == NARROW_PASSAGE and not core_stops(seen)
+    # level on the landing, and at the top: the camera counts again
+    assert fl.stair_camera_on(f.phase, f.on_steps, True, 1.0, False)
+    assert fl.stair_camera_on(fl.TOP, False, True, 1.0, False)
+    assert not fl.stair_camera_on(fl.CLIMB, False, True, 1.0, False)  # at the foot: not yet

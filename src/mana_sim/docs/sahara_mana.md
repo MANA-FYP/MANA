@@ -124,13 +124,15 @@ There is no rider in the model: nothing stands for the rider's legs in front of 
   3D source (the 3D camera reader the chair travels towards or the all-round view, in the last
   0.5 s) also has something in the path within 1 m; glass always (the 3D cameras see through it).
   A detector alone mistook the corridor floor for a bed and stopped the chair in Gazebo.
-- Behind in stair mode atop a flight (`climb` once the tracks are all on the flight, and `top`; backwards, the arms
-  all down): a 3D camera on the backrest's top (`/stair_rear/depth`, read by
-  `mana_depth_stair_rear` as it sits then, 0.51 m above the landing, 0.2 rad down) and a lidar
-  on the backrest, level in that posture (`/stair_rear/scan`). The gate sends their obstacles to
-  the core as `Source.STAIR_REAR`, behind, measured from the chair's end; of the two sensors'
-  fresh reports, the nearer. In any other posture they look at the floor or the sky and are not
-  read.
+- Behind in stair mode on and atop a flight (backwards, the arms all down): a lidar on the
+  backrest, level in that posture (`/stair_rear/scan`), and a 3D camera on the backrest's top
+  (`/stair_rear/depth`, read by `mana_depth_stair_rear` as it sits then, 0.51 m above the
+  landing, 0.2 rad down). The lidar counts in `climb` once the tracks are all on the flight
+  (pitched, and backed their length up it: at the foot it looks into the steps) and in `top`; the
+  camera only with the chassis level as well (on the flight its reader takes the steps for
+  things). The gate sends their obstacles to the core as `Source.STAIR_REAR`, behind, measured
+  from the chair's end; of the two sensors' fresh reports, the nearer. In any other posture they
+  look at the floor or the sky and are not read.
 - People walking (all-round view, `surround.Tracker`): a cluster counts as a walker once it has
   walked 0.15 m; its velocity is a line fit over the last second (one leg's swing is not a turn);
   clusters in the shadow of something nearer are dropped. A walker is checked against the move the

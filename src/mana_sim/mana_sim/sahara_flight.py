@@ -69,6 +69,15 @@ def stair_rear_on(phase: str, on_steps: bool, reversed_: bool, arm: float) -> bo
     return reversed_ and arm > 0.95 and top
 
 
+def stair_camera_on(phase: str, on_steps: bool, reversed_: bool, arm: float, pitched: bool) -> bool:
+    """Whether the backrest's 3D camera counts as STAIR_REAR: as stair_rear_on, and only with the
+    chassis level (not pitched on the flight). Its reader takes the ground for a level landing
+    0.51 m under the camera; on the flight the steps cross that plane, and it read them as
+    something 0.6 to 0.8 m behind (Gazebo, campus5 flight A, 9 Dec: the climb stood half way up).
+    The lidar scans a plane parallel to the nosings there: it counts on the flight."""
+    return stair_rear_on(phase, on_steps, reversed_, arm) and not pitched
+
+
 @dataclass(frozen=True)
 class FlightSettings:
     turn_rps: float = 0.4  # turning round on the spot
