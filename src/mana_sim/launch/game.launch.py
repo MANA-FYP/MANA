@@ -42,6 +42,7 @@ from launch_ros.actions import Node
 from mana_sim import game as g
 
 SIM = {"use_sim_time": True}
+DEPTH_ARGS = ("depth", "depth_model", "depth_weights", "depth_device", "depth_scale", "depth_path")
 CHAIR_CMD, CHAIR_MODE, AUTO_CMD = "/game/chair_cmd", "/game/chair_mode", "/game/auto_cmd"
 
 
@@ -80,6 +81,7 @@ def nodes(context):
             "extras": a["extras"],
             "headlights": a["headlights"],
             "light": a["light"],
+            **{k: a[k] for k in DEPTH_ARGS},
         }.items(),
     )
     nav = IncludeLaunchDescription(
@@ -143,6 +145,15 @@ ARGS = {
     "extras": ("true", "the cliff sensors and ultrasonic ring at each end (proximity_node)"),
     "headlights": ("true", "the chair's lamps"),
     "light": ("day", "day, dusk or night: the campus's sun, sky and lamps"),
+    "depth": (
+        "camera",
+        "camera: the front 3D camera; mono: camera-only mode (g3, mono_depth_node)",
+    ),
+    "depth_model": ("", "camera-only mode: mono_depth_node's model"),
+    "depth_weights": ("", "camera-only mode: the model's weights folder"),
+    "depth_device": ("", "camera-only mode: cpu or cuda"),
+    "depth_scale": ("", "camera-only mode: how its depth is scaled"),
+    "depth_path": ("", "camera-only mode: folders of Python packages for the model"),
     "nav": ("true", "Nav2 and go_to: the autopilot"),
     "nav_delay_s": ("30.0", "start Nav2 this long after the simulation (a loaded machine)"),
     "wait_s": ("25.0", "the autopilot waits out a stop of MANA's this long, then another way"),
