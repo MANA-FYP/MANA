@@ -34,6 +34,10 @@ chair:  # from the model's collision boxes
   # in Stair mode base_link's origin is this far against the ground under the tracks (from the
   # model's track boxes; Gazebo on level floor: -0.206)
   stair_origin_m: -0.206
+  # on its wheels the chair turns on the spot about this point ahead of base_link: measured in
+  # Gazebo as the median of 39 turns in the odometry (g7, 9 Dec, 0.226 m). The SAHARA gate checks
+  # turns about it
+  turn_centre_m: 0.22
 # depth_node's settings for the rear 3D camera in Stair mode (mana_sim/sahara_depth_node.py). Its
 # height and tilt there follow from its mount and the two numbers above: 0.55 m above the ground
 # under the tracks, 80 degrees down, and 0.5 m behind the tracks' end. In Drive mode both 3D

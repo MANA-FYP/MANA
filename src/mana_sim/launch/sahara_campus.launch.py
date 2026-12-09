@@ -543,6 +543,7 @@ def mana_nodes(
                 "front_camera_xz": [s["depth_link"]["xyz"][0], s["depth_link"]["xyz"][2]],
                 "rear_camera_xz": [s["rear_depth_link"]["xyz"][0], s["rear_depth_link"]["xyz"][2]],
                 "lidar_pose": [*s["lidar_link"]["xyz"], s["lidar_link"]["yaw"]],
+                "turn_centre_m": float(config["chair"]["turn_centre_m"]),
             },
         ],
         remappings=[

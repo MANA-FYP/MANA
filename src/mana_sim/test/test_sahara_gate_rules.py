@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import yaml
 from mana_core.decision import Ground, GroundReport, MotionReport, ObstacleReport, Source
 from mana_core.two_way import TwoWayCore
 
@@ -172,6 +173,10 @@ WALL = np.array([(WEST_X - 0.01, y) for y in np.arange(6.3, 12.4, 0.02)])
 FLIGHT_A_TOP = np.array([(x, y) for x in np.arange(0.32, 2.06, 0.04) for y in (9.9, 9.95, 10.0)])
 TOP_POSE = (1.10, 8.84, 1.59)  # g9, 9 Dec: the chair on flight A's top, before the turn round
 CONTACT = sv.contact(0.0, False)
+# the point the chair turns about on its wheels, as the gate is given it
+TURN_CENTRE = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "config" / "sahara_mounts.yaml").read_text()
+)["chair"]["turn_centre_m"]
 
 
 def chair(points: np.ndarray, pose) -> np.ndarray:
@@ -181,7 +186,7 @@ def chair(points: np.ndarray, pose) -> np.ndarray:
     return np.stack([c * dx + s * dy, -s * dx + c * dy], axis=1)
 
 
-def views(pose, fresh=True, pivot=0.19, extra=None):
+def views(pose, fresh=True, pivot=TURN_CENTRE, extra=None):
     wall = WALL if extra is None else np.concatenate([WALL, extra])
     return [
         (chair(wall, pose) if fresh else None, FP, replace(ST, pivot_m=pivot)),
@@ -189,7 +194,7 @@ def views(pose, fresh=True, pivot=0.19, extra=None):
     ]
 
 
-def turned(pose, w, dt, pivot=0.19):
+def turned(pose, w, dt, pivot=TURN_CENTRE):
     """The chair turned w * dt about its pivot (the base origin moves round it)."""
     x, y, yaw = pose
     px, py = x + pivot * math.cos(yaw), y + pivot * math.sin(yaw)
@@ -225,10 +230,10 @@ def test_a_turn_held_at_a_wall_stays_held_while_the_view_is_stale():
     """g9, 9 Dec: at flight A's top the gate held the turn round on one tick and let it through
     on the next, with no fresh view; the chair crept round to 5 cm off the stairwell's wall and
     stood there. Held that way, it stays held until a fresh view clears it, with room to spare;
-    and the turn is checked about the point the wheels turn about (0.19 m ahead)."""
+    and the turn is checked about the point the wheels turn about (turn_centre_m)."""
     before, _ = run_turn(TOP_POSE, -1.0, sticky=False, pivot_model=0.0)
     assert before < ST.margin_m  # the gate as it was: into the margin
-    after, _ = run_turn(TOP_POSE, -1.0, sticky=True, pivot_model=0.19)
+    after, _ = run_turn(TOP_POSE, -1.0, sticky=True, pivot_model=TURN_CENTRE)
     assert after >= ST.margin_m - 1e-6
     held = views(TOP_POSE)
     assert not sv.turn_still_held(0.0, -0.4, held)  # nothing held: nothing kept
@@ -246,10 +251,10 @@ def test_at_flight_as_top_the_turn_round_goes_the_way_that_clears():
     assert sv.turn_clears(views(TOP_POSE, extra=east)) == (False, False)
     assert sv.turn_clears(views(TOP_POSE, fresh=False)) == (False, False)  # not known
     for way in (1.0, -1.0):
-        nearest, _ = run_turn(TOP_POSE, way, sticky=True, pivot_model=0.19, extra=east)
+        nearest, _ = run_turn(TOP_POSE, way, sticky=True, pivot_model=TURN_CENTRE, extra=east)
         assert nearest >= ST.margin_m - 1e-6
     # left, as chosen, the chair turns round, never held, and keeps the margin
-    nearest, pose = run_turn(TOP_POSE, 1.0, sticky=True, pivot_model=0.19, ticks=157)
+    nearest, pose = run_turn(TOP_POSE, 1.0, sticky=True, pivot_model=TURN_CENTRE, ticks=157)
     assert abs(fl._wrap(pose[2] - (TOP_POSE[2] + math.pi))) < 0.05
     assert nearest >= ST.margin_m
 

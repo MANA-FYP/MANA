@@ -68,7 +68,6 @@ STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was see
 TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
 EDGE_SIDE_M = 3.0  # edges this near decide which way round the chair turns (edge_side)
 EDGE_LOW_M = 0.12  # the floor this far below the chair's: an edge (a flight down, a kerb)
-PIVOT_M = 0.19  # on its wheels the chair turns about a point this far ahead of its base origin
 DOWN_FRESH_S = 1.0  # the front 3D camera's stairs down this recent: the flight is ahead
 
 
@@ -85,6 +84,8 @@ class SaharaGate(RobotGate):
             )
         )
         self.stair_h0 = p("stair_origin_m", -0.206).value  # base origin above the ground
+        # on its wheels the chair turns about this point ahead of base_link (sahara_mounts.yaml)
+        self.turn_centre_m = p("turn_centre_m", 0.22).value
         # the front 3D camera reader's body_m on the wheels and in stair mode (set_heights)
         self.body_m = tuple(p("front_body_m", [0.29, 0.85]).value)
         self.arm_max = p("stair_arm_rad", math.radians(87.0)).value
@@ -481,8 +482,9 @@ class SaharaGate(RobotGate):
     def turn_views(self, now: float) -> list:
         """The all-round view's solid points and edges (None when not fresh), each with the
         footprint and settings a turn on the spot is checked with: about the wheels' pivot on
-        the wheels (PIVOT_M ahead in the chair's frame), about the middle in stair mode."""
-        pivot = (-PIVOT_M if self.reversed else PIVOT_M) if self.arm <= 0.05 else 0.0
+        the wheels (turn_centre_m ahead in the chair's frame), about the middle in stair mode."""
+        c = self.turn_centre_m
+        pivot = (-c if self.reversed else c) if self.arm <= 0.05 else 0.0
         return [
             (
                 self.kept_view(self.solid, now),
