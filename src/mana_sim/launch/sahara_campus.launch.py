@@ -22,6 +22,9 @@ Arguments:
               (mana_perception classifier_node, needs torch): the camera's half of the core's
               two-sensor rule for stairs. Without them the core has the 3D camera alone, stops
               at a step and never asks for the tracks by itself
+  rear_stairs_weights  the rear camera's classifier's own weights (default: stairs_weights). The
+              rear one only has to find a flight going up behind (the chair climbs backwards); a
+              down flight behind is a drop the rear 3D camera stops for
   torch_path  a folder of Python packages with torch, added to the classifiers' path only
   detector_weights, glass_weights  the RGB object detector on the front camera (people named as
               people, mana_perception detector_node) and its glass model (a closed glass door,
@@ -166,7 +169,7 @@ def setup(context):
     a = {
         k: LaunchConfiguration(k).perform(context)
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "models")
-        + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
+        + ("x", "y", "z", "yaw", "stairs_weights", "rear_stairs_weights", "torch_path")
         + ("detector_weights", "glass_weights", "mounts", "report_log")
         + ("chair_cmd", "chair_mode", "extras", "headlights", "light", "stairs_roi_m")
         + ("depth", "depth_model", "depth_weights", "depth_device", "depth_scale", "depth_path")
@@ -291,6 +294,7 @@ def setup(context):
             extras,
             front,
             float(a["stairs_roi_m"]),
+            a["rear_stairs_weights"],
         )
         if mono:
             out += mono_depth(a, config)
@@ -392,6 +396,7 @@ def mana_nodes(
     extras: bool = False,
     front: dict | None = None,
     stairs_roi_m: float = 5.0,
+    rear_weights: str = "",
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -413,7 +418,7 @@ def mana_nodes(
             # corridor's far end and ceiling were "stairs" and the core slowed all along it
             parameters=[
                 {
-                    "segmenter": weights,
+                    "segmenter": segmenter,
                     "rate_hz": 4.0,
                     "camera_height_m": config["sensors"][frame]["xyz"][2],
                     "camera_pitch_rad": config["sensors"][frame]["pitch"],
@@ -425,13 +430,14 @@ def mana_nodes(
             additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "2"},
             remappings=[("camera/image", image), ("ground", ground)],
         )
-        for name, image, ground, frame in (
-            ("mana_ground_classifier", "/camera/image", "/ground", "camera_link"),
+        for name, image, ground, frame, segmenter in (
+            ("mana_ground_classifier", "/camera/image", "/ground", "camera_link", weights),
             (
                 "mana_ground_classifier_rear",
                 "/rear/camera/image",
                 "/rear/ground",
                 "rear_camera_link",
+                rear_weights or weights,
             ),
         )
         if weights
@@ -598,6 +604,7 @@ def generate_launch_description():
         "z": "",
         "yaw": "",
         "stairs_weights": "",
+        "rear_stairs_weights": "",  # none: the rear classifier takes stairs_weights too
         "torch_path": "",
         "detector_weights": "",
         "glass_weights": "",

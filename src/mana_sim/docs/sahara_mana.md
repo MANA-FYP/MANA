@@ -36,6 +36,7 @@ ros2 launch mana_sim sahara_campus.launch.py world:=campus5 start:=room_305 with
 | `headless` | `true` | Gazebo server only |
 | `traffic` | `true` | campus5: the moving cars and cyclist |
 | `stairs_weights` | | stairs segmentation weights for the RGB cameras' ground classifier (needs torch): the camera's half of the core's two-sensor rule for stairs. Without them the core has the 3D camera alone: it stops at a step and never takes a flight by itself |
+| `rear_stairs_weights` | `stairs_weights` | the rear camera's classifier's own weights. It only has to find a flight going up behind (the chair climbs backwards); a down flight behind is a drop the rear 3D camera stops for. Gazebo frames from the rear mount (9 Dec): `stairs_plain.pt` at 2 % called 101 of 375 level views stairs (15 of 20 in corridors), `rgb_mend_s2.pt` at 10 % (#523's `file@share`) 1 of 375 (0 of 20), at the default 2 % 18 of 375, with flight A behind 35/36 and flight B 36/36 for both |
 | `torch_path` | | a folder of Python packages with torch, for the classifiers only |
 | `mounts` | | where the sensors sit; empty: `config/sahara_mounts.yaml` |
 | `detector_weights` | | object detector (YOLO) on the front camera, reports on `/mana_detector/obstacle`; the gate passes them on to `/obstacle` (below) |
