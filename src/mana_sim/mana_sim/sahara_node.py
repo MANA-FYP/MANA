@@ -83,6 +83,10 @@ class SaharaNode(Node):
         self.decided: tuple[int, bool, float, bool, str] | None = None  # the last drive request
         self.decided_at = 0.0
         self.still = False  # DriveRequest.still: with its stop, no turn and no reverse either
+        # the front 3D camera's stairs down and drops, where they were read (sahara.edge_m)
+        self.camera_x = abs(config["sensors"]["depth_link"]["xyz"][0])
+        self.xy, self.yaw = (0.0, 0.0), 0.0
+        self.edges: list[tuple[float, float, float]] = []
 
         self.mode_pub = self.create_publisher(String, "sahara/mode", 10)
         self.create_subscription(String, "sahara/mode", self.on_mode, 10)
@@ -92,6 +96,7 @@ class SaharaNode(Node):
         self.obstacle = self.create_publisher(ObstacleReport, "obstacle", 10)
         self.ground = self.create_publisher(GroundReport, "ground", 10)
         self.create_subscription(GroundReport, "rear/ground", self.on_rear_ground, 10)
+        self.create_subscription(GroundReport, "ground", self.on_ground, 10)
         self.create_subscription(ObstacleReport, "rear/obstacle", self.on_rear_obstacle, 10)
         self.create_subscription(DriveRequest, "drive_request", self.on_request, 10)
         if self.host is None:  # whoever drives the chair: what is commanded
@@ -152,12 +157,29 @@ class SaharaNode(Node):
             self.slope if conv.fresh_tilt(self.tilt, now)[0] is not None else math.nan,
             self.speed,
             self.still,
+            sahara.edge_m(self.edges, self.xy, now),
         )
         self.out.publish(Twist(linear=Vector3(x=forward), angular=Vector3(z=turn)))
         self.command = (forward, now)
 
     def on_odom(self, m: Odometry) -> None:
         self.speed = float(m.twist.twist.linear.x)
+        p, q = m.pose.pose.position, m.pose.pose.orientation
+        self.xy = (p.x, p.y)
+        self.yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+    def on_ground(self, m: GroundReport) -> None:
+        """The front 3D camera's stairs down or drop ahead: kept where it was read, for the turn
+        at the edge after the question (SaharaHost.drive's edge_m)."""
+        down = m.ground in (GroundReport.STAIRS_DOWN, GroundReport.DROP)
+        if m.behind or m.source != GroundReport.DEPTH_CAMERA or not down:
+            return
+        if not math.isfinite(m.distance_m):
+            return
+        now = self.now()
+        x, y = sahara.edge_point(self.xy, self.yaw, self.camera_x, m.distance_m)
+        keep = [e for e in self.edges if 0.0 <= now - e[0] <= sahara.EDGE_KEEP_S]
+        self.edges = [*keep[-200:], (now, x, y)]
 
     def on_joints(self, m: JointState) -> None:
         if "rear_arm_left_joint" in m.name:
