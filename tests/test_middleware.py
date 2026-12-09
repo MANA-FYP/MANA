@@ -1143,3 +1143,25 @@ def test_on_foot_steps_let_go_at_a_pause_do_not_walk_the_person_past_a_drop():
     assert m.nav.track.step_m == 0.0
     m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=9.1)
     assert Source.CAMERA in m._edges
+
+
+@pytest.mark.parametrize("ground", [Ground.FLAT, Ground.RAMP])
+def test_on_foot_level_ground_below_the_trust_needed_does_not_clear_a_remembered_drop(ground):
+    """#470: a drop is remembered only at the core's min_trust, but level ground at any trust
+    erased it. One dim frame, and 2 m on, with the edge 0.5 m ahead, the core said go."""
+    m = Middleware(on_foot=True)
+    m.nav.track.on_heading(90.0)
+    see(m, Source.CAMERA, Ground.DROP, 2.5, now=0.0)
+    m.on_ground(Source.CAMERA, ground, m.core.limits.min_trust * 0.6, now=0.1)
+    assert Source.CAMERA in m._edges
+    walk(m, 2.0, 1.0)
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=1.7)
+    d = m.core.tick(1.75)
+    assert d.stop and d.reason == "Drop ahead, stopping"
+
+
+def test_on_foot_level_ground_at_the_trust_needed_still_clears_a_drop_in_view():
+    m = Middleware(on_foot=True)
+    see(m, Source.CAMERA, Ground.DROP, 2.5, now=0.0)
+    m.on_ground(Source.CAMERA, Ground.FLAT, m.core.limits.min_trust, now=0.1)
+    assert not m._edges
