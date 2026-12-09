@@ -959,8 +959,9 @@ def test_on_foot_a_remembered_drop_is_forgotten_on_evidence():
     assert m._edge(Source.CAMERA, Ground.FLAT, math.nan)[0] == Ground.FLAT
     assert Source.CAMERA not in m._edges
     see(m, Source.CAMERA, Ground.DROP, 0.8, now=1.0)
-    m.nav.track.on_heading(180.0)  # turned away
-    assert m._edge(Source.CAMERA, Ground.FLAT, math.nan)[0] == Ground.FLAT
+    m.nav.track.on_heading(180.0)  # turned away, and still turned 1 s later (#471)
+    assert m._edge(Source.CAMERA, Ground.FLAT, math.nan, now=1.1)[0] == Ground.DROP
+    assert m._edge(Source.CAMERA, Ground.FLAT, math.nan, now=2.1)[0] == Ground.FLAT
     assert Source.CAMERA not in m._edges
     m.nav.track.on_heading(90.0)
     see(m, Source.CAMERA, Ground.DROP, 0.8, now=2.0)
@@ -1164,4 +1165,54 @@ def test_on_foot_level_ground_at_the_trust_needed_still_clears_a_drop_in_view():
     m = Middleware(on_foot=True)
     see(m, Source.CAMERA, Ground.DROP, 2.5, now=0.0)
     m.on_ground(Source.CAMERA, Ground.FLAT, m.core.limits.min_trust, now=0.1)
+    assert not m._edges
+
+
+def test_on_foot_one_compass_swing_does_not_clear_a_remembered_drop():
+    """#471: one compass reading 50 deg off, as indoors with the person standing still, forgot the
+    edge for good; the heading was back the next instant and the next level report said go."""
+    m = Middleware(on_foot=True)
+    m.on_orientation(None, None, None, compass=90.0)
+    see(m, Source.CAMERA, Ground.DROP, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)  # the edge 0.5 m ahead, out of view
+    m.on_orientation(None, None, None, compass=140.0)  # one noisy reading
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=0.7)
+    m.on_orientation(None, None, None, compass=90.0)  # back, the same way
+    for t in (0.8, 1.0, 1.5, 2.0, 3.0):
+        m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=t)
+        d = m.core.tick(t + 0.05)
+        assert d.stop and d.reason == "Drop ahead, stopping", t
+    assert Source.CAMERA in m._edges
+
+
+def test_on_foot_a_swing_that_comes_back_starts_the_turn_again():
+    """Two swings 1.5 s apart, back in between, are not one turn held for 1 s (#471)."""
+    from demo.middleware import EDGE_TURN_HOLD_S
+
+    m = Middleware(on_foot=True)
+    m.on_orientation(None, None, None, compass=90.0)
+    see(m, Source.CAMERA, Ground.DROP, 1.5, now=0.0)
+    walk(m, 1.0, 0.5)
+    for t, heading in (
+        (1.0, 150.0),
+        (1.5, 90.0),
+        (2.5, 150.0),
+        (2.5 + EDGE_TURN_HOLD_S / 2, 150.0),
+    ):
+        m.on_orientation(None, None, None, compass=heading)
+        m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=t)
+    assert Source.CAMERA in m._edges
+    m.on_ground(Source.CAMERA, Ground.FLAT, 0.9, now=2.5 + EDGE_TURN_HOLD_S)  # held: turned away
+    assert not m._edges
+
+
+def test_on_foot_a_quiet_sources_edge_is_forgotten_after_a_turn_that_holds():
+    """The edge sent again for a quiet source (#468) is forgotten on a turn held for 1 s (#471)."""
+    m = Middleware(on_foot=True)
+    m.on_orientation(None, None, None, compass=90.0)
+    see(m, Source.DETECTOR, Ground.STAIRS_DOWN, 1.5, now=0.0)
+    m.on_orientation(None, None, None, compass=200.0)
+    m.tick(1.0)
+    assert Source.DETECTOR in m._edges
+    m.tick(2.0)
     assert not m._edges
