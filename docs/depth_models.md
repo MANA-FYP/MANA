@@ -67,9 +67,11 @@ we measured.
 - **Split** (`tools/mono_depth_eval.py`): by place or sweep, so a sweep is never in both: 136 dev
   frames and 386 test frames a mount. Only the dev frames choose anything (one scale a model and
   mount, below). Every number here is on the test frames.
-- **The models** at their own input sizes (V2 518, DA3 504, MoGe-2 its default, Metric3D
-  616 x 1064), in half precision on the lab's RTX 4000 Ada. Another user holds most of that GPU,
-  so a model was run on the CPU when it did not fit in about 1.3 GB; its time is then not given.
+- **The models** at their own input sizes (V2 518, DA3 504, MoGe-2 its default), in half
+  precision on the lab's RTX 4000 Ada. Another user holds most of that GPU, so a model was run on
+  the CPU when it did not fit in about 1.3 GB; its time is then the CPU's. DA3's `prediction.depth`
+  comes back at the size the network saw (378 x 504 for these 640 x 480 frames, checked on the lab
+  with the package), so its focal is taken at that size (`mono_depth.da3_metres`).
 - **What MANA reads.** The depth goes through what `depth_node` runs (`depth.read_ground`,
   `structure.find`) at 320 x 240, as `mono_depth_node` sends it. The true depth's reading is the
   reference. An *edge* is a drop or stairs down the true depth reads within 3 m; it counts when
@@ -78,83 +80,102 @@ we measured.
   ground is flat or a ramp, read as a drop, stairs or a curb (the core slows or stops for
   nothing). *Obstacles*: the nearest thing in the path within 3 m, found in both, and its distance
   error; *false obstacles*: found in the model's depth where the true depth has none.
-- **Scaling.** *raw*: the model's own metres. *held* (what `mono_depth_node` does): each frame is
-  scaled so the floor at the bottom of the picture lies at the camera's height, but only when that
-  scale is within 15 % of a held one; otherwise the held one is kept, so lower ground under the
-  camera (a kerb, the top of stairs) still reads as a drop (`mono_depth.gated`). In these stills
-  the held scale is the dev frames' median. *frame*: each frame's own floor scale always: the
-  least noise, but a drop under the camera is scaled away, so it is shown only for comparison.
+- **Pixels.** AbsRel, δ1 and RMSE are **pooled over the pixels** of all the test frames, not a
+  mean of each frame's (the papers above average per image). *Valid*: the share of true pixels
+  (0.1 to 10 m) the model gave a depth for; MoGe-2 masks what it is unsure of, the others give
+  every pixel.
+- **Scaling.** *raw*: the model's own metres. *held*: what `mono_depth_node` does
+  (`mono_depth.Scale`). Each frame is scaled so the floor at the bottom of the picture lies at
+  the camera's height, but only when that scale is at most about 5 % below a held one
+  (`blind_m / (h + blind_m)`: lower ground than that under the camera may be an edge) or 15 %
+  above it; otherwise the held one is kept, so a kerb or the top of stairs under the camera still
+  reads as a drop. The held scale follows only the frames it takes, and is learned again only when
+  10 frames in a row disagree one way (downwards, only while the chair travels 1 m through them).
+  In these stills it starts at the dev frames' median and runs over each place, and over each
+  sweep from its farthest view to its nearest, as the chair would drive up to the hazard.
+  *frame*: each frame's own floor scale always: the least noise, but a drop under the camera is
+  scaled away, so it is shown only for comparison.
+- **The numbers** come from `tools/mono_depth_eval.py table` on the scores committed in
+  `docs/results/depth_models/{day,night}/<model>.json.gz` (one row a frame and mount): `--md
+  held` prints a row of the tables below, and without `--md` it prints all the counts, among them
+  the ones quoted in the text (`ramp_as_step_*`, `far_stairs_down_as_ramp`).
 
 ### Results
 
 The 3D camera's mount, test frames (the true depth reads 38 edges, 62 curbs, 271 flat or ramp
-frames, 114 obstacles). Time: the model alone, median, on the GPU. AbsRel by the true depth's
-range.
+frames, 114 obstacles). Time: the model alone (with its resizing), median. AbsRel by the true
+depth's range, pooled over pixels.
 
-| Model | ms | GPU MB | AbsRel 0.1-2 m | AbsRel 2-5 m | δ1 0.1-10 m | Flat read as a step | Edges in time | Curbs | Obstacles found | Obstacle error (median) | False obstacles |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| *raw* | | | | | | | | | | | |
-| DA V2 Metric Indoor Small | 23 | 120 | 0.433 | 0.235 | 0.58 | 204/271 (75 %) | 29/38 | 42/62 | 93/114 | 0.42 m | 96/272 |
-| DA V2 Metric Outdoor Small | 18 | 120 | 4.032 | 3.633 | 0.00 | 271/271 (100 %) | 38/38 | 62/62 | 51/114 | 1.42 m | 120/272 |
-| DA3 Small (relative) | 48 | 230 | 0.572 | 0.619 | 0.02 | 111/271 (41 %) | 0/38 | 27/62 | 109/114 | 1.00 m | 163/272 |
-| **DA3 Metric Large** | 51 | 919 | **0.168** | **0.105** | **0.84** | 192/271 (71 %) | 27/38 | 36/62 | 101/114 | 0.21 m | 37/272 |
-| *held (camera-only mode)* | | | | | | | | | | | |
-| DA V2 Metric Indoor Small | | | 0.269 | 0.158 | 0.68 | 127/271 (47 %) | 19/38 | 26/62 | 102/114 | 0.15 m | 103/272 |
-| DA V2 Metric Outdoor Small | | | 0.320 | 0.262 | 0.65 | 84/271 (31 %) | 2/38 | 34/62 | 105/114 | 0.76 m | 199/272 |
-| DA3 Small (relative) | | | 0.316 | 0.155 | 0.66 | 110/271 (41 %) | 12/38 | 16/62 | 101/114 | 0.28 m | 58/272 |
-| **DA3 Metric Large** | | | **0.143** | **0.122** | **0.87** | **47/271 (17 %)** | 14/38 | 20/62 | 101/114 | **0.12 m** | **30/272** |
-| *frame (not safe, for comparison)* | | | | | | | | | | | |
-| DA V2 Metric Indoor Small | | | 0.188 | 0.120 | 0.86 | 56/271 (21 %) | 9/38 | 18/62 | 104/114 | 0.15 m | 129/272 |
-| DA3 Metric Large | | | 0.143 | 0.117 | 0.91 | 13/271 (5 %) | 12/38 | 18/62 | 100/114 | 0.09 m | 26/272 |
+| Model | ms | GPU MB | AbsRel 0.1-2 m | AbsRel 2-5 m | δ1 0.1-10 m | Valid | Flat read as a step | Edges in time | Curbs | Obstacles found | Obstacle error (median) | False obstacles |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| *raw (metric models)* | | | | | | | | | | | | |
+| DA V2 Metric Indoor Small | 23 | 120 | 0.433 | 0.235 | 0.58 | 100 % | 204/271 (75 %) | 29/38 | 42/62 | 93/114 | 0.42 m | 96/272 |
+| DA V2 Metric Outdoor Small | 18 | 120 | 4.032 | 3.633 | 0.00 | 100 % | 271/271 (100 %) | 38/38 | 62/62 | 51/114 | 1.42 m | 120/272 |
+| MoGe-2 ViT-S | 82 | 1153 | 21.871 | 0.399 | 0.29 | 94 % | 234/271 (86 %) | 36/38 | 53/62 | 78/114 | 0.29 m | 13/272 |
+| MoGe-2 ViT-B | 8183 (CPU) | - | 22.422 | 0.346 | 0.40 | 96 % | 227/271 (84 %) | 37/38 | 57/62 | 78/114 | 0.17 m | 15/272 |
+| **DA3 Metric Large** | 51 | 919 | **0.168** | **0.105** | **0.84** | 100 % | 192/271 (71 %) | 27/38 | 36/62 | 101/114 | 0.21 m | 37/272 |
+| *held (camera-only mode)* | | | | | | | | | | | | |
+| DA V2 Metric Indoor Small | | | 0.287 | 0.166 | 0.68 | 100 % | 151/271 (56 %) | 19/38 | 34/62 | 103/114 | 0.23 m | 94/272 |
+| DA V2 Metric Outdoor Small | | | 0.344 | 0.264 | 0.64 | 100 % | 206/271 (76 %) | 25/38 | 32/62 | 102/114 | 0.53 m | 163/272 |
+| DA3 Small (relative) | 48 | 230 | 0.327 | 0.147 | 0.68 | 100 % | 164/271 (61 %) | 21/38 | 30/62 | 100/114 | 0.30 m | 55/272 |
+| MoGe-2 ViT-S | | | 16.529 | 0.183 | 0.69 | 94 % | 106/271 (39 %) | 22/38 | 12/62 | 90/114 | 0.19 m | 19/272 |
+| MoGe-2 ViT-B | | | 18.415 | 0.199 | 0.64 | 96 % | 113/271 (42 %) | 32/38 | 20/62 | 85/114 | 0.14 m | 22/272 |
+| **DA3 Metric Large** | | | **0.162** | **0.143** | **0.85** | 100 % | **77/271 (28 %)** | 17/38 | 22/62 | 93/114 | **0.12 m** | 29/272 |
+| *frame (not safe, for comparison)* | | | | | | | | | | | | |
+| DA V2 Metric Indoor Small | | | 0.188 | 0.120 | 0.86 | 100 % | 56/271 (21 %) | 9/38 | 18/62 | 104/114 | 0.15 m | 129/272 |
+| DA3 Metric Large | | | 0.143 | 0.117 | 0.91 | 100 % | 13/271 (5 %) | 12/38 | 18/62 | 100/114 | 0.09 m | 26/272 |
 
-MoGe-2 ViT-S (MIT, 82 ms, 1.15 GB), the same frames: raw 0.399 AbsRel at 2-5 m and δ1 0.29;
-held, flat read as a step 68/271 (25 %), edges in time 17/38, curbs 9/62, obstacles 91/114 at
-0.17 m, false obstacles 19/272. Its pooled AbsRel within 2 m (16.5 held) is not comparable: a few
-frames where it puts the near floor many times too far dominate it, while on most frames it is
-within 15 % (δ1 0.72). Not measured: MoGe-2 ViT-B and Metric3D v2 ViT-S did not fit beside the
-other jobs on the GPU and were still running on the CPU when this was written; Video Depth
-Anything's streaming code needs a C compiler (Triton) the lab PC does not have.
+DA3 Small has no metres of its own, so it has no raw row. MoGe-2's AbsRel within 2 m is not
+comparable: pooled over pixels, a few frames where it puts the near floor many times too far
+dominate it, while about two thirds of its pixels are within 25 % (δ1). Not measured: Metric3D v2
+ViT-S (its
+code needs mmcv, not installed on the lab PC) and Video Depth Anything (its streaming code needs a
+C compiler for Triton, which the lab PC does not have).
 
 Time on the CPU (4 threads, the lab PC busy with other jobs: load about 50 on 28 cores): V2 Small
 0.75 s a frame, DA3 Metric Large 25 s. DA3 needs the GPU.
 
-Low light (dusk, 131 views, the same mount, test frames: 7 edges, 21 curbs, 66 flat, 40
-obstacles):
+Low light (dusk, 131 views, the same mount, 104 test frames: 7 edges, 21 curbs, 66 flat, 40
+obstacles), held:
 
-| Model | AbsRel 0.1-2 m (raw) | δ1 (raw) | Flat read as a step (held) | Edges in time (held) | Obstacles found (held) | Obstacle error | False obstacles |
-|---|---|---|---|---|---|---|---|
-| DA V2 Metric Indoor Small | 0.456 | 0.50 | 24/66 (36 %) | 3/7 | 35/40 | 0.08 m | 28/64 |
-| DA3 Small (relative) | 0.670 | 0.03 | 31/66 (47 %) | 4/7 | 38/40 | 0.16 m | 16/64 |
-| **DA3 Metric Large** | 0.231 | 0.80 | 11/66 (17 %) | 1/7 | 37/40 | 0.09 m | 15/64 |
+| Model | AbsRel 0.1-2 m | δ1 | Flat read as a step | Edges in time | Curbs | Obstacles found | Obstacle error | False obstacles |
+|---|---|---|---|---|---|---|---|---|
+| DA V2 Metric Indoor Small | 0.306 | 0.54 | 29/66 (44 %) | 3/7 | 19/21 | 34/40 | 0.24 m | 27/64 |
+| DA3 Small (relative) | 0.773 | 0.57 | 41/66 (62 %) | 4/7 | 9/21 | 38/40 | 0.16 m | 16/64 |
+| MoGe-2 ViT-S | 10.512 | 0.54 | 38/66 (58 %) | 7/7 | 12/21 | 34/40 | 0.09 m | 13/64 |
+| **DA3 Metric Large** | 0.233 | 0.81 | **16/66 (24 %)** | 2/7 | 5/21 | 35/40 | 0.09 m | 14/64 |
 
 ### What the numbers say
 
 - **Depth Anything 3 Metric Large is the best of the models we may use.** In its own metres its
-  error is less than half V2 Small's (AbsRel 0.17 against 0.43 within 2 m, δ1 0.84 against 0.58).
-  Held to the floor it reads flat floor as a step in 17 % of frames (V2 Small 47 %, MoGe-2 S
-  25 %), finds about as many obstacles as V2 Small (101 and 102 of 114) with a smaller error
-  (0.12 m against 0.15 m), and sees under a third of V2 Small's false obstacles (30 against 103;
-  MoGe-2 S 19). V2 Small and MoGe-2 S read a few more edges in time (19 and 17 of 38 against 14),
-  but only with many more flat frames read as steps. At dusk DA3 still reads the fewest flat frames as a step (17 %
-  against 36 %). It costs about 0.9 GB of GPU memory and 30 ms a frame for the network (51 ms with
-  the resizing); V2 Small 120 MB and 23 ms.
+  depth error within 2 m is less than half V2 Small's (AbsRel 0.168 against 0.433, δ1 0.84
+  against 0.58). Held to the floor as the node holds it, it reads flat floor as a step in 28 % of
+  frames, the fewest (V2 Small 56 %, MoGe-2 S 39 %, MoGe-2 B 42 %), with the smallest obstacle
+  error held (0.12 m; V2 Small 0.23 m) and under a third of V2 Small's false obstacles (29
+  against 94). The others read more edges in time (V2 Small 19, MoGe-2 B 32 of 38 against 17),
+  but only with more flat frames read as steps. At dusk DA3 still reads the fewest flat frames as
+  a step (24 % against 44 % to 62 %). It costs about 0.9 GB of GPU memory and 51 ms a frame on
+  the lab's GPU; V2 Small 120 MB and 23 ms.
 - **No monocular model reads the ground as the 3D camera does.** The ground reader finds a step
   as a 4 cm change in height between 5 cm bins; a 10 % depth error at 2 m is about 10 cm of height.
-  Even DA3 Metric Large, held to the floor, reads 14 of 38 edges in time and 20 of 62 curbs. Its
-  depth smooths a step into a slope: of 18 frames with stairs down more than 0.5 m ahead it read
-  11 as a ramp, and 27 of the 62 curbs too. For the core a ramp only slows the chair ("Ramp
-  ahead, slowing down"). So camera-only mode can stand in for the 3D camera's obstacles, not for
-  its drops: MANA keeps the 3D camera for the ground, and a camera-only device has to treat a
-  "ramp" from the camera at an edge with care. Taking every ramp the camera reads for a step does
-  not fix it: on the test frames DA3 would then catch 34 of 38 edges but stop on 153 of 271 flat
-  frames (56 %).
+  Even DA3 Metric Large, held to the floor, reads 17 of 38 edges in time and 22 of 62 curbs. Its
+  depth smooths a step into a slope: of the 18 frames with stairs down more than 0.5 m ahead it
+  read 11 as a ramp. For the core a ramp only slows the chair ("Ramp ahead, slowing down"). So
+  camera-only mode can stand in for the 3D camera's obstacles, not for its drops: MANA keeps the
+  3D camera for the ground. Taking every ramp the camera reads for a step does not fix it: held,
+  DA3 would then catch 35 of 38 edges but stop on 191 of 271 flat frames.
+- **The one-sided hold costs false steps and buys the drop under the camera.** With the 15 %
+  gate both ways (before the review of #412) DA3 read 17 % of flat frames as steps, but a kerb up
+  to about 0.21 m under the camera was scaled away. Holding the scale within 5 % below makes the
+  model's own frame-to-frame scale noise read as lower ground more often (28 %), and keeps that
+  kerb a step (`tests/test_mono_depth.py`).
 - **Scaling to the floor matters more than the model's own metres.** The relative DA3 Small and
   the outdoor V2 (four times too far indoors) are useless raw and close to the others once held to
   the floor; the floor scale is what the phone demo learned first (`demo/depth.py`, #131).
 - **The colour camera as mounted cannot be read at all.** At `camera_link` (0.3 rad down) the
   nearest floor in view is 1.25 m ahead, past the reader's 1.2 m for the nearest ground, so even
-  the true depth reads "unknown" on level floor. That is why camera-only mode puts its colour
-  camera in the 3D camera's place.
+  the true depth reads "unknown" on level floor (`--mount cam` in the scores of V2 and DA3 Small).
+  That is why camera-only mode puts its colour camera in the 3D camera's place.
 
 ### MANA's stops in the campus world
 
