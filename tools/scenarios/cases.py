@@ -160,9 +160,12 @@ CASES = {
         title="stairwell, floor 1: up the flight to the mid landing (backwards)",
     ),
     "stairs_down": dict(
-        # floor 2 down flight B after the yes, to the mid landing (z 2.25)
+        # floor 2 down flight B after the yes, to the mid landing (z 2.25). Through the door to
+        # 0.5 m short of the landing's middle (the turn there swung the chair's back into the door
+        # frame at y 14.65), east along the landing, the turn south 1.1 m from its east wall (the
+        # corners clear it) and 1.5 m from the flight's top edge, straight down at x 2.8
         pose=(2.0, 17.3, 4.08, -math.pi / 2),
-        route=[(2.0, 15.4), (2.0, 14.3), (3.0, 14.1), (3.04, 9.0)],
+        route=[(2.0, 15.4), (2.0, 13.9), (3.1, 13.9), (3.1, 9.0)],
         yes=True,
         kind="descend",
         goal_z=2.6,
