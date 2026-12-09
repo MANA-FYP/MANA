@@ -136,7 +136,9 @@ class GoToNode(Node, Robot):
         self._plan: list[tuple[float, float]] = []  # Nav2's plan for the goal it drives to
         self._started = False
         self._place = None  # the pose to give AMCL, and when (set_level)
-        self._held = None  # the detector's last thing in the way: (time, x ahead, glass)
+        # the detector's last thing in the way: (time, its place in the odometry's frame); and
+        # until when glass it named holds the 3D camera's clearing off
+        self._held, self._glass_until = None, -math.inf
 
         self.cmd = self.create_publisher(Twist, p("cmd_topic", "/cmd_vel_driver").value, 10)
         self.user = self.create_publisher(UserCommand, "user_command", 10)
@@ -228,19 +230,24 @@ class GoToNode(Node, Robot):
         marks = None
         half = self.go.profile.half_width_m
         # the detector's last thing in the way, kept from the camera's clearing (glass: all of it)
-        held = self._held if self._held and self.now() - self._held[0] < HELD_S else None
+        held = self.held_x()
+        glass = self.now() < self._glass_until
         if depth and math.isfinite(d) and d <= DEPTH_SEES_M:
-            band = scan_checks.clear_band(d, at, half, held and held[1], bool(held and held[2]))
+            band = scan_checks.clear_band(d, at, half, held, glass)
             self._send(self.free_cloud, [(x, y, 0.3) for x, y in band])
         if math.isfinite(d) and d <= CLOUD_REACH_M:
             marks = scan_checks.mana_marks(
                 depth, m.label, d, m.bearing_rad, at, half, None if scan is None else scan[1]
             )
         if marks is not None and not depth:
-            self._held = (self.now(), min(x for x, _y in marks), "glass" in m.label.lower())
+            x0 = min(x for x, _y in marks)
+            ox, oy, oyaw = self.odom()
+            self._held = (self.now(), (ox + x0 * math.cos(oyaw), oy + x0 * math.sin(oyaw)))
+            if "glass" in m.label.lower():
+                self._glass_until = self.now() + HELD_S
         if marks is not None:
             pts = [(x, y, 0.3) for x, y in marks]
-        elif depth and held is None and (not math.isfinite(d) or d > DEPTH_SEES_M):
+        elif depth and held is None and not glass and (not math.isfinite(d) or d > DEPTH_SEES_M):
             # only the 3D camera's "nothing ahead" clears (the all-round view reports nothing
             # past 2 m on: its rays took MANA's box off the costmap as fast as the 3D camera put
             # it there, and Nav2 planned straight at it; Gazebo, 9 Dec). The points lie past the
@@ -251,6 +258,15 @@ class GoToNode(Node, Robot):
         else:
             return
         self._send(self.cloud, pts)
+
+    def held_x(self) -> float | None:
+        """How far ahead of base_link (along the chair's heading now) the detector's last thing
+        in the way lies, kept HELD_S: its place was fixed in the odometry's frame when reported,
+        so a chair that went on since does not clear past it (review of #415)."""
+        if self._held is None or self.now() - self._held[0] >= HELD_S:
+            return None
+        (px, py), (ox, oy, oyaw) = self._held[1], self.odom()
+        return (px - ox) * math.cos(oyaw) + (py - oy) * math.sin(oyaw)
 
     def _send(self, pub, pts: list) -> None:
         if not pts:

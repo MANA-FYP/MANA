@@ -219,11 +219,13 @@ def clear_band(
     short_m: float = 0.2,
     step_m: float = 0.05,
     near_m: float = 0.3,
+    side_m: float = 0.05,
 ) -> list[tuple[float, float]]:
     """Points in the chair's frame (x ahead, y left, from base_link) whose rays from the chair
     clear Nav2's costmap where MANA's 3D camera reads nothing: its nearest thing in the way is
     distance_m ahead of the sensor (origin_m ahead of base_link), so the corridor it reads, the
-    chair's half width half_m and 0.1 m a side, from its nearest reading near_m on, is free up to
+    chair's half width half_m and side_m a side (the reader's own margin: 0.421 m for SAHARA,
+    review of #415), from its nearest reading near_m on, is free up to
     short_m before it. Sent on a source that only clears (mana_clear): what the camera marked and
     has gone (someone walking past) does not stay. A camera reading nothing (fan past its reach,
     go_to_node) clears only in open ground: in a lobby the counter or a wall is always within its
@@ -239,7 +241,7 @@ def clear_band(
     x = origin_m + distance_m - short_m
     if held_x is not None:
         x = min(x, held_x - short_m)
-    x0, w = origin_m + near_m, half_m + 0.1
+    x0, w = origin_m + near_m, half_m + side_m
     if x <= x0:
         return []
     far = [(x, float(y)) for y in np.linspace(-w, w, int(round(2 * w / step_m)) + 1)]

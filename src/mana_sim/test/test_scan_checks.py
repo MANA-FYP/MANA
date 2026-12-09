@@ -334,7 +334,7 @@ def test_the_3d_cameras_corridor_is_cleared_up_to_short_of_its_nearest_thing():
     assert far == pytest.approx(1.75)  # 0.2 m short of the box
     assert not cleared(band) & {cell(x, y) for x, y in marks}
     # as wide as the corridor the reader checks, no wider
-    assert max(abs(y) for _x, y in band) == pytest.approx(HALF + 0.1)
+    assert max(abs(y) for _x, y in band) == pytest.approx(HALF + 0.05)  # the reader's own
 
 
 def test_every_cell_of_a_walkers_old_line_across_the_corridor_is_cleared():

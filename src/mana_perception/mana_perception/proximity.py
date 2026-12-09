@@ -134,13 +134,20 @@ class RampSettings:
 class RampWatch:
     """Tells a ramp down from a drop for one cliff line, from how its floor read changed as the
     beams' spot moved (the odometry): see the module's notes. Without the spot (no odometry) a
-    reading is passed on as it is."""
+    reading is passed on as it is.
+
+    A fall is a ramp's only if, from the last level reading (the anchor), it is no steeper than
+    `grade` over the whole way since, with the read's noise allowed once; and from one reading to
+    the next it fell no faster either (a step on a ramp). Review of #415: measured only step by
+    step, each step had its own 1 cm of noise, so a 45 degree fall read RAMP at 1 cm a reading
+    (0.2 m/s) and anything at 2-5 mm; slowing for the "ramp" made that worse."""
 
     def __init__(self, s: RampSettings | None = None):
         self.s = s or RampSettings()
         # (depth_m, spot) the next reading is measured against: the last one taken where the spot
         # had moved STEP_M or more, so that the noise allowance does not add up while it stands
         self.last: tuple | None = None
+        self.anchor: tuple | None = None  # (depth_m, spot) of the last level reading
         self.sloping = False  # the floor read has been level, or a ramp's, since it was level
 
     STEP_M = 0.01
@@ -159,13 +166,12 @@ class RampWatch:
             # keeps a ramp going only if it came as gently: a 5 cm step at a ramp's crest reads
             # FLAT here, and the level floor past it, read from the chair pitched up the ramp,
             # fell gently from there and was taken for the ramp (issue #463)
-            if spot is None or not r.depth_m <= self.s.noise_m:
-                self.sloping = self.sloping and self._gentle(r, spot, last)
+            if spot is not None and r.depth_m <= self.s.noise_m:
+                self.sloping, self.anchor = True, (r.depth_m, spot)
             else:
-                self.sloping = True
-            self.last = (r.depth_m, spot)
+                self.sloping = self.sloping and self._gentle(r, spot, last)
             return r
-        if r.ground != DROP or not self.sloping or last is None or spot is None or last[1] is None:
+        if r.ground != DROP or not self.sloping:
             self.sloping = False
             return r
         if self._gentle(r, spot, last) and r.depth_m <= self.s.max_m:
@@ -174,13 +180,16 @@ class RampWatch:
         return r
 
     def _gentle(self, r: CliffReading, spot, last) -> bool:
-        """The floor read fell from the last reading no faster than a ramp's slope, the spot
-        moved no further than gap_m (inf, nan: never)."""
-        if spot is None or last is None or last[1] is None:
+        """The floor read fell no faster than a ramp's slope: since the anchor, the noise allowed
+        once; and since the last reading, the spot no further than gap_m from it (inf, nan:
+        never)."""
+        if spot is None or last is None or last[1] is None or self.anchor is None:
             return False
         moved = math.dist(spot, last[1])
-        fell = r.depth_m - last[0]
-        return moved <= self.s.gap_m and fell <= self.s.grade * moved + self.s.noise_m
+        step = r.depth_m - last[0] <= self.s.grade * moved + self.s.noise_m
+        a_depth, a_spot = self.anchor
+        whole = r.depth_m - a_depth <= self.s.grade * math.dist(spot, a_spot) + self.s.noise_m
+        return moved <= self.s.gap_m and step and whole
 
 
 @dataclass(frozen=True)

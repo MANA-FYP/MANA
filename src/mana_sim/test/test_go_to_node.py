@@ -108,3 +108,35 @@ def test_amcl_is_given_its_base_frames_place_ahead_of_the_chairs():
     for n in (go, probe):
         n.destroy_node()
     rclpy.shutdown()
+
+
+def _odom_at(go, x: float) -> None:
+    from nav_msgs.msg import Odometry
+
+    m = Odometry()
+    m.pose.pose.position.x, m.pose.pose.orientation.w = x, 1.0
+    go.on_odom(m)
+
+
+def test_glass_holds_the_clearing_off_whatever_the_detector_names_after_it(node):
+    """Review of #415: the glass flag went with the detector's latest mark only, so a suitcase
+    named after the glass let the camera, which reads through glass, clear the glass's mark."""
+    go, got, spin = node
+    _odom_at(go, 0.0)
+    go.on_obstacle(depth(1.5, "glass", ObstacleReport.DETECTOR))
+    go.on_obstacle(depth(2.5, "suitcase", ObstacleReport.DETECTOR))
+    go.on_obstacle(depth(2.8, "wall"))
+    spin()
+    assert not got["/mana_clear"]
+
+
+def test_the_detectors_thing_is_kept_where_it_is_as_the_chair_goes_on(node):
+    """Review of #415: its place was kept in the chair's frame of when it was named; 1 m on, the
+    band went 1 m past it. Kept in the odometry's frame, the band ends short of it still."""
+    go, got, spin = node
+    _odom_at(go, 0.0)
+    go.on_obstacle(depth(1.5, "suitcase", ObstacleReport.DETECTOR))  # at x 1.95
+    _odom_at(go, 1.0)  # the chair 1 m on: the suitcase 0.95 m ahead of base_link
+    go.on_obstacle(depth(2.6, "wall"))
+    spin()
+    assert all(x <= 0.95 - 0.2 + 1e-3 for x, _y in points(got["/mana_clear"]))

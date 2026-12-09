@@ -492,3 +492,58 @@ def test_standing_the_noise_allowance_does_not_add_up():
     Measured against the last reading where the spot moved, the fall is a drop."""
     got = watch_along([(0.0, 0.0), (0.01, 0.05), *[(0.01, 0.05 + 0.009 * k) for k in range(1, 6)]])
     assert got[0] == px.FLAT and px.DROP in got[2:]
+
+
+# ---- review of #415 (r1, B1): the noise is allowed once, from the last level reading
+
+
+def _fall(step: float, grade: float, start: float = 0.3, to: float = 0.10):
+    """Readings every `step` m of the spot: level, then a fall of `grade` m a metre to `to` m."""
+    out, x = [], 0.0
+    while (d := 0.0 if x < start else grade * (x - start)) <= to + 1e-9:
+        out.append((round(x, 6), d))
+        x += step
+    return out
+
+
+@pytest.mark.parametrize("step", [0.1, 0.05, 0.025, 0.015, 0.01, 0.005, 0.002])
+@pytest.mark.parametrize("grade", [0.2, 0.5, 1.0, 3.0])
+def test_a_fall_steeper_than_1_in_8_is_never_a_ramp_however_close_the_readings(step, grade):
+    """r1's sweep: step by step each reading had its own 1 cm, so the grade read as a ramp was
+    0.125 + 0.01 / spacing: 0.52 at 2.5 cm (Nav2's speed), 1.12 at 1 cm, anything at 2-5 mm."""
+    assert px.RAMP not in watch_along(_fall(step, grade))
+
+
+@pytest.mark.parametrize("step", [0.025, 0.01, 0.005, 0.002])
+def test_a_1_in_12_cut_is_still_a_ramp_at_any_reading_spacing(step):
+    got = watch_along(_fall(step, 1 / 12, to=0.075))
+    assert px.DROP not in got and px.RAMP in got
+
+
+@pytest.mark.parametrize("speed", [0.2, 0.04])
+def test_a_chamfered_10cm_kerb_is_a_drop_at_a_crawl_too(speed):
+    """A kerb chamfered at 45 degrees down to 10 cm, the chair at 0.2 and 0.04 m/s (the line reads
+    at 20 Hz): the cliff line says DROP, never RAMP (it is the near zone the 3D camera misses)."""
+    got = watch_along(_fall(speed / 20.0, 1.0))
+    assert px.RAMP not in got and px.DROP in got
+
+
+def test_standing_creep_from_level_is_not_a_ramp():
+    """r1: at one spot the floor read creeping 9 mm a reading was FLAT, then RAMP at 0.063."""
+    got = watch_along([(0.0, 0.0)] + [(0.0, 0.009 * k) for k in range(1, 9)])
+    assert px.RAMP not in got
+
+
+def test_standing_on_a_ramp_the_read_creeping_on_is_a_drop():
+    """Pins STEP_M: 0.85 m down a 1:12 ramp the chair stands and the read creeps 9 mm a reading.
+    The whole fall is still within 1:8 of the level start, so only the reading it is measured
+    against, kept until the spot moves 1 cm, makes it a drop."""
+    ramp = [(k * 0.025, max(0.0, (k * 0.025 - 0.1) / 12)) for k in range(39)]  # to 7.1 cm
+    x, d = ramp[-1]
+    got = watch_along([*ramp, *[(x, d + 0.009 * k) for k in range(1, 4)]])  # to 9.8 cm
+    assert px.RAMP in got[:39] and got[-1] == px.DROP
+
+
+def test_a_fall_read_after_a_long_gap_is_a_drop():
+    """Pins gap_m (r1): level, then 7 cm read 0.5 m on (a jump of the odometry, readings missed)."""
+    assert watch_along([(0.0, 0.0), (0.5, 0.07)]) == [px.FLAT, px.DROP]

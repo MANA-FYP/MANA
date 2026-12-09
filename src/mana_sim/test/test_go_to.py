@@ -1620,3 +1620,45 @@ def test_before_a_way_is_given_up_the_costmaps_are_cleared_once():
     sim.nav_state = nav_state
     assert run(go, sim) == "arrived"
     assert whole and whole[0] < 30.0
+
+
+# ---- review of #415 (r1, N1): guards pinned
+
+
+def test_a_stop_decided_for_behind_is_not_gone_round_as_if_ahead():
+    """Pins _stopped_ahead's `not m.behind`: MANA holds the chair for what is behind it (the
+    request's behind flag) while Nav2's plan goes round something: no turning away for it."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3, wait_s=120.0)
+    sim.stops, sim.via = [(2.0, 60.0, "Obstacle behind, stopping")], [(10.0, 17.4)]
+    real = sim._decision
+    sim._decision = lambda: (lambda m: replace(m, behind=m.stop))(real())
+    assert run(go, sim) == "arrived" and at(sim, "room_305")
+    assert not any("Finding a way round" in t for t in sim.said)
+
+
+def test_held_whenever_nav2_drives_the_way_is_given_up_after_a_few_turns():
+    """MANA holds the chair only while Nav2 drives it, so each sweep frees it and the goal,
+    given again, is held again (review of #415). The way is given up after a few turns, never
+    turned for ever. (This bounds it through nav_retries: each turn ends its goal. The unsticks
+    limit itself is not reached in this path; with it removed this still passes.)"""
+    go, sim = trip("room 305", level=2, pose=FLOOR3, wait_s=40.0)
+    sim.via = [(10.0, 17.4)]
+    sim._box_ahead = lambda: sim.nav == "active"  # held whenever Nav2 drives, free otherwise
+    run(go, sim, seconds=400.0)
+    gave_up = next(
+        (i for i, t in enumerate(sim.said) if "blocked" in t or t.startswith("Wait")), None
+    )
+    assert gave_up is not None
+    assert 1 <= sum("Finding a way round" in t for t in sim.said[:gave_up]) <= go.unsticks
+
+
+def test_a_sweep_that_frees_the_chair_is_not_followed_by_a_back_off():
+    """Pins the back-off only when the sweep did not free the chair: the box is passed by
+    turning the way the plan goes, never by backing."""
+    go, sim = trip("room 305", level=2, pose=FLOOR3)
+    sim.box, sim.via = (2, 10.0, 16.5), [(10.0, 17.4)]
+    backs = []
+    real = sim.drive
+    sim.drive = lambda v, w: (backs.append(v) if v < 0 else None, real(v, w))[1]
+    assert run(go, sim) == "arrived" and any("Finding a way round" in t for t in sim.said)
+    assert not backs
