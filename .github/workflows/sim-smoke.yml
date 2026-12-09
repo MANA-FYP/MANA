@@ -42,7 +42,7 @@ jobs:
   sim-smoke:
     runs-on: ubuntu-24.04
     container: ros:jazzy-ros-base
-    timeout-minutes: 15
+    timeout-minutes: 30  # the build alone took 12-14 min on busy runners (9 Dec)
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
