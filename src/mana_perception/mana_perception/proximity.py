@@ -270,7 +270,8 @@ def ring_face(echoes: list[float], cones: tuple[Cone, ...]) -> RingFace | None:
     echoes must give the same phi, within FACE_TOL_RAD, no more than FACE_SQUARE_RAD. Its width is
     at least the span between the two side echoes' nearest points, (r_left + r_right) sin(edge):
     ranges and no bearings, so a person centred within 1.2 m (0.6 m wide) fills the side cones
-    too, and only from afar does the width tell a wall from them (CloseApproach, D21)."""
+    too, and only from afar (1.17 m for a wall) does the width tell a wall from them (CloseApproach,
+    D21)."""
     if len(cones) != 3 or len(echoes) != 3 or not all(math.isfinite(r) for r in echoes):
         return None
     left, mid, right = sorted(zip(cones, echoes, strict=True), key=lambda ce: -ce[0].centre_rad)
@@ -288,14 +289,43 @@ def ring_face(echoes: list[float], cones: tuple[Cone, ...]) -> RingFace | None:
     return RingFace(d, span)
 
 
+def broken_by(
+    echoes: list[float], cones: tuple[Cone, ...], half_width_m: float, tol_m: float = 0.05
+) -> tuple[float, float] | None:
+    """Something nearer at the side of a face behind (D21): the middle cone echoes at d, and a
+    side cone echoes nearer than d by more than tol_m (a flat face never echoes nearer at its
+    side than straight on) at a range that may be within the chair's width (in_path). The
+    nearest such echo as (range, its cone's bearing), or None. A low thing stepping into a side
+    cone, under the 3D camera's view, broke the face only this way (review of #480)."""
+    if len(cones) != 3 or len(echoes) != 3:
+        return None
+    by_bearing = sorted(zip(cones, echoes, strict=True), key=lambda ce: ce[0].centre_rad)
+    d = by_bearing[1][1]
+    if not math.isfinite(d):
+        return None
+    near = [
+        (r, c.centre_rad)
+        for c, r in (by_bearing[0], by_bearing[2])
+        if math.isfinite(r) and r < d - tol_m and in_path(r, c, half_width_m)
+    ]
+    return min(near, default=None)
+
+
 def with_face(
-    path: RingReading, face: RingFace | None, face_m: float, agree_m: float = 0.1
+    path: RingReading,
+    face: RingFace | None,
+    face_m: float,
+    agree_m: float = 0.1,
+    broken: tuple[float, float] | None = None,
 ) -> tuple[float, float, float]:
     """The ring's report as (distance, bearing, surface_m) when its face is read too (behind,
-    D21): the path's echo with the face's width when the face is that echo (the middle cone, as
-    near within agree_m), 0 when not; past the path's reach, a face no further than face_m alone,
+    D21): something nearer at the face's side (broken_by) first, as an obstacle (surface 0); the
+    path's echo with the face's width when the face is that echo (the middle cone, as near
+    within agree_m), 0 when not; past the path's reach, a face no further than face_m alone,
     square behind (bearing 0), so the core's close approach can see it wide from afar; else the
     path's echo as it is, or inf."""
+    if broken is not None and not broken[0] >= path.distance_m:
+        return broken[0], broken[1], 0.0
     if math.isfinite(path.distance_m):
         same = face is not None and abs(face.distance_m - path.distance_m) <= agree_m
         return path.distance_m, path.bearing_rad, face.width_m if same else 0.0

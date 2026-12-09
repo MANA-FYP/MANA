@@ -173,8 +173,10 @@ class ProximityNode(Node):
         distance, bearing, surface = r.distance_m, r.bearing_rad, 0.0
         if behind:
             fan = (list(m.ranges), m.angle_min, m.angle_increment, m.range_min)
-            face = px.ring_face(px.cone_echoes(*fan, self.rear_face, _layers(m)), self.rear_face)
-            distance, bearing, surface = px.with_face(r, face, self.rear_face_m)
+            sides = px.cone_echoes(*fan, self.rear_face, _layers(m))
+            face = px.ring_face(sides, self.rear_face)
+            broken = px.broken_by(sides, self.rear_face, ring.s.half_width_m)
+            distance, bearing, surface = px.with_face(r, face, self.rear_face_m, broken=broken)
         out = ObstacleReport(
             trust=float(self.ring_trust),
             source=ObstacleReport.ULTRASONIC,

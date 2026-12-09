@@ -35,7 +35,10 @@ from mana_core.two_way import TwoWayCore, TwoWayMonitor
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "mana_perception"))
 sys.path.insert(0, str(ROOT / "src" / "mana_sim"))
+from mana_perception import depth as dp  # noqa: E402
 from mana_perception import proximity as px  # noqa: E402
+from mana_perception import structure as st  # noqa: E402
+from mana_perception import synthetic as syn  # noqa: E402
 from mana_sim import sahara  # noqa: E402
 
 DT = 0.1
@@ -79,6 +82,54 @@ LIMITS = Limits(
 HALF = 0.3
 PATH = px.RingSettings(cones=(px.Cone(0.0, HALF),), half_width_m=0.4, report_m=1.0)
 FACE = tuple(px.Cone(c, HALF) for c in (-0.55, 0.0, 0.55))
+# SAHARA's rear 3D camera (sahara_mounts.yaml rear_depth_link) and its reader's settings
+RDEPTH = CONFIG["sensors"]["rear_depth_link"]
+RCAM = dp.Camera.from_fov(320, 240, 1.2, RDEPTH["xyz"][2], RDEPTH["pitch"])
+RSET = st.Settings(
+    **{
+        k: v
+        for k, v in sahara.depth_settings(CONFIG, "rear_depth_link").items()
+        if k in ("body_m", "device_width_m")
+    }
+)
+
+
+def people(n: int) -> list[tuple[float, float]]:
+    """n people shoulder to shoulder, as test_close_approach's person(): 0.44 m wide each."""
+    return [(-0.22 * n + 0.44 * i, -0.22 * n + 0.44 * (i + 1)) for i in range(n)]
+
+
+def rendered(t, gap, spans):
+    """What the rear 3D camera's reader (structure.find, face_m) sends for people standing
+    side by side gap behind the chair's back, 0.25 m deep and 1.75 m tall each."""
+    x = gap + END - REAR.depth_camera_m  # from the camera
+    boxes = [(x, x + 0.25, y0, y1, 0.0, 1.75) for y0, y1 in spans]
+    image = syn.render_boxes(boxes, RCAM, rows=240, cols=320)
+    pts = st.way_points(image, RCAM)
+    found = st.find(image, RCAM, RSET, pts=pts)
+    if found is None:
+        return None
+    face = st.face_m(pts, found.distance_m, RSET, RCAM)
+    return ObstacleReport(
+        t, 0.9, Source.DEPTH_CAMERA, found.distance_m, found.label, face, found.bearing_rad
+    )
+
+
+def cone_echoes_of(r: float, spans, cones) -> list[float]:
+    """Each cone's nearest echo of flat-fronted things r off the ring across spans (left, m)."""
+    out = []
+    for c in cones:
+        lo, hi = c.centre_rad - c.half_rad, c.centre_rad + c.half_rad
+        best = math.inf
+        for y0, y1 in spans:
+            a0, a1 = math.atan2(y0, r), math.atan2(y1, r)
+            if a1 < lo or a0 > hi:
+                continue
+            lo2, hi2 = max(a0, lo), min(a1, hi)  # where the cone meets it
+            near = 0.0 if lo2 <= 0.0 <= hi2 else min(abs(lo2), abs(hi2))
+            best = min(best, r / math.cos(near))
+        out.append(best)
+    return out
 
 
 def cone_echoes(r: float, half_wide: float, cones) -> list[float]:
@@ -92,15 +143,29 @@ def cone_echoes(r: float, half_wide: float, cones) -> list[float]:
     return out
 
 
-def ring_report(t, gap, half_wide, bearing=0.0):
-    """What proximity_node sends behind for a face gap behind the chair's back."""
+def ring_report(t, gap, half_wide, spans=None, low=None, thing=math.inf):
+    """What proximity_node sends behind for a face gap behind the chair's back (or people across
+    spans), and a low thing `thing` behind the back across low[2]..low[3] (right negative)."""
     r = gap + END - REAR.ultrasonic_m  # from the ring
     if not math.isfinite(r):
         return ObstacleReport(t, 0.8, Source.ULTRASONIC, math.inf, "", 0.0, 0.0)
-    path = px.ring_read(cone_echoes(r, half_wide, PATH.cones), PATH)
-    face = px.ring_face(cone_echoes(r, half_wide, FACE), FACE)
-    d, b, surface = px.with_face(path, face, 1.6)
-    return ObstacleReport(t, 0.8, Source.ULTRASONIC, d, "", surface, bearing if b else 0.0)
+    things = spans if spans is not None else [(-half_wide, half_wide)]
+
+    def echoes(cones):
+        out = cone_echoes_of(r, things, cones)
+        if low is not None and math.isfinite(thing):
+            lr = thing + END - REAR.ultrasonic_m
+            out = [
+                min(a, b) for a, b in zip(out, cone_echoes_of(lr, [low[2:]], cones), strict=True)
+            ]
+        return out
+
+    path = px.ring_read(echoes(PATH.cones), PATH)
+    sides = echoes(FACE)
+    face = px.ring_face(sides, FACE)
+    broken = px.broken_by(sides, FACE, PATH.half_width_m)
+    d, b, surface = px.with_face(path, face, 1.6, broken=broken)
+    return ObstacleReport(t, 0.8, Source.ULTRASONIC, d, "", surface, b if math.isfinite(d) else 0.0)
 
 
 def depth_report(t, gap, label, face, bearing=0.0):
@@ -141,14 +206,30 @@ def back_up(
     cliff_until=-math.inf,  # and stops reporting from this gap in (its node gone)
     drop_m=None,  # a drop this far in front of the face (between the chair and the wall)
     person_from=None,  # from this gap in, a person stands 0.25 m behind the chair's back
+    spans=None,  # people standing side by side instead of the wall (people()), rendered
+    low=None,  # (from gap, before the wall, right, left): a low thing steps in, under the camera
+    surround=True,  # the all-round view (Mount.surround, sahara_mana.yaml)
+    ring_from=math.inf,  # the ring reports only from this gap in
+    ring_face_after=None,  # (gap): from this gap in the ring's face is never whole (surface 0)
+    ring_moves=None,  # t -> how far the ring's face has come (the 3D camera's stays put)
+    camera_face=None,  # gap -> the face length the 3D camera measures (default: face)
+    ring_width=math.inf,  # the most the ring's face ever measures wide
 ):
     """Backs the chair at BACK_MPS towards the face, start behind its back; the gaps and what
     the monitor (the chair's last check) let through, each tick."""
-    core, monitor = TwoWayCore(LIMITS, FRONT, REAR), TwoWayMonitor(LIMITS, FRONT, REAR)
+    front, rear = (
+        (FRONT, REAR)
+        if surround
+        else (
+            replace(FRONT, surround=False),
+            replace(REAR, surround=False),
+        )
+    )
+    core, monitor = TwoWayCore(LIMITS, front, rear), TwoWayMonitor(LIMITS, front, rear)
     if tracks:
         core.on_command(Command.TRACKS, 1.0)
     gap, v, sent, gaps, out = start, 0.0, [], [], []
-    t, person, cliff_gone = 100.0, None, False
+    t, person, cliff_gone, low_at = 100.0, None, False, None
     for k in range(int(seconds / DT)):
         t += DT
         here = gap - (moves(t) if moves else 0.0)  # the face behind the back on wheels
@@ -158,6 +239,9 @@ def back_up(
             person = gap - 0.25  # where the person stands, counted as the chair's gap is
         people = gap - person if person is not None else math.inf  # behind its back now
         cliff_gone = cliff_gone or here < cliff_until
+        if low is not None and low_at is None and here < low[0]:
+            low_at = gap - (here - low[1])  # where it stands, counted as the chair's gap is
+        thing = gap - low_at if low_at is not None else math.inf  # the low thing behind now
         edge = here - drop_m if drop_m is not None else math.inf  # the drop's edge, behind
         for who in (core, monitor):
             who.on_odometry(t, -v)
@@ -180,22 +264,33 @@ def back_up(
                 ):
                     who.on_obstacle(r, behind=True)
                 continue
-            if camera:
+            if camera and spans is not None:
+                r = rendered(t, here, spans)
+                if r is not None:
+                    who.on_obstacle(r, behind=True)
+            elif camera:
                 lab, bearing = near if near and here < 1.2 else (label, 0.0)
-                f = 0.52 if face_dips and k % face_dips == 0 else face
+                f = camera_face(here) if camera_face else face
+                f = 0.52 if face_dips and k % face_dips == 0 else f
                 who.on_obstacle(depth_report(t, here, lab, f, bearing), behind=True)
             # the gate's all-round view: the nearest point, from the back on wheels, 0.04 m
             # nearer than the 3D camera; on the east wall its bearing read 0.23 to 0.27 rad
             # (Gazebo, 9 Dec), and a face it must match there was held to 0.3 m across
-            bearing = 0.27 if half_wide > 1.0 else 0.0
-            who.on_obstacle(
-                ObstacleReport(t, 0.9, Source.SURROUND, here - 0.04, "", 0.0, bearing), behind=True
-            )
-            if ring:
-                missed = ring_miss and k % ring_miss == 0
+            bearing = 0.27 if half_wide > 1.0 and spans is None else 0.0
+            near_thing = min(here, thing) if low is not None else here
+            if surround:
+                at = near_thing - 0.04
                 who.on_obstacle(
-                    ring_report(t, math.inf if missed else here, half_wide), behind=True
+                    ObstacleReport(t, 0.9, Source.SURROUND, at, "", 0.0, bearing), behind=True
                 )
+            if ring and here < ring_from:
+                missed = ring_miss and k % ring_miss == 0
+                ring_here = here - (ring_moves(t) if ring_moves else 0.0)
+                rr = ring_report(t, math.inf if missed else ring_here, half_wide, spans, low, thing)
+                if ring_face_after is not None and here < ring_face_after:
+                    rr = replace(rr, surface_m=0.0)
+                rr = replace(rr, surface_m=min(rr.surface_m, ring_width))
+                who.on_obstacle(rr, behind=True)
         d = core.tick(t)
         verdict = monitor.check(t, d.stop, d.speed_limit)
         stop, limit = verdict.stop, verdict.speed_limit
@@ -206,7 +301,7 @@ def back_up(
         dv = REAR.decel_mps2 * DT
         v = min(w, v + dv) if w > v else max(w, v - dv)
         gap -= v * DT
-        gaps.append(min(gap - (moves(t) if moves else 0.0), people, edge))
+        gaps.append(min(gap - (moves(t) if moves else 0.0), people, edge, thing))
         out.append((stop, limit, d.reason, core.mode))
     return gaps, out
 
@@ -376,3 +471,128 @@ def test_the_rear_cliff_report_going_stale_mid_crawl_stops_the_chair():
     gaps, out = back_up(cliff_until=0.7)
     assert min(gaps) > STOP_M
     assert out[-1][0]
+
+
+# ---- review of #480
+
+
+@pytest.mark.parametrize("surround", [True, False], ids=["all-round view", "no view"])
+@pytest.mark.parametrize(
+    "low",
+    [(0.6, 0.30, -0.35, -0.15), (0.6, 0.30, -0.30, -0.10), (0.6, 0.25, -0.37, -0.13)]
+    + [(0.6, 0.40, -0.35, -0.15)],
+    ids=["0.30 before, 0.15-0.35", "0.30 before, 0.10-0.30", "0.25 before", "0.40 before"],
+)
+def test_a_low_thing_stepping_into_a_side_cone_is_not_hit(low, surround):
+    """Waqas's review of #480: crawling in to the wall, something low and 0.2 m wide steps in
+    behind at gap 0.6 m, in the chair's width but in a side cone of the ring and under the 3D
+    camera's view. Its echo nearer than the face's breaks the face: the credit goes at once and
+    the ring's track must be wide from afar again. Without the all-round view the ring pair is
+    off altogether (the full margin)."""
+    gaps, out = back_up(low=low, surround=surround)
+    assert min(gaps) > 0.05, min(gaps)  # never into it
+    if not surround:
+        assert min(gaps) >= FULL
+
+
+@pytest.mark.parametrize("n", [1, 2, 3], ids=["one person", "two people", "three people"])
+def test_people_standing_still_behind_keep_the_full_margin(n):
+    """Waqas's review of #480: SAHARA's rear 3D camera reads two people shoulder to shoulder as a
+    wall with a 0.91 m face, three as 1.3 m; the ring's cones as wide from afar. Behind, the
+    3D camera's track must have measured a face at least RING_FACE_M (1.6 m) long: they keep
+    the full margin, with the all-round view too."""
+    gaps, _ = back_up(spans=people(n), start=2.5, seconds=14.0)
+    assert min(gaps) >= FULL, min(gaps)
+
+
+def test_the_rendered_wall_behind_still_qualifies():
+    """The same reader on a wall 3 m wide behind: long enough from afar (1.6 to 2.6 m)."""
+    gaps, _ = back_up(spans=[(-1.5, 1.5)], start=2.5, seconds=16.0)
+    assert min(gaps) <= STOP_M, min(gaps)
+
+
+# one test per guard, each with only that guard between the chair and the thing (Waqas's
+# mutations: each of these was deleted and every test before still passed)
+
+
+def test_guard_the_ring_wide_from_afar():
+    """The ring's face is never measured 0.6 m wide (0.5 m at most), all else a wall's: the
+    full margin."""
+    gaps, _ = back_up(ring_width=0.5)
+    assert min(gaps) >= FULL
+
+
+def test_guard_the_3d_camera_face_length():
+    """The 3D camera's face is 1.2 m long (three people's), everything else a wall's."""
+    gaps, _ = back_up(face=1.2)
+    assert min(gaps) >= FULL
+
+
+def test_guard_the_3d_camera_face_in_the_window():
+    """A wall's length from afar, then from 1.3 m in only 0.4 m long, at the same place."""
+    gaps, _ = back_up(camera_face=lambda g: 3.0 if g > 1.3 else 0.4)
+    assert min(gaps) >= FULL - 0.4
+
+
+def test_guard_the_ring_face_in_the_window():
+    """Wide from afar, then from 1.4 m on the ring's cones never on one face again."""
+    gaps, _ = back_up(ring_face_after=1.4)
+    assert min(gaps) >= FULL
+
+
+def test_guard_the_ring_from_afar():
+    """The ring first reports at 0.75 m, inside obstacle_stop_m, but already wide: a face
+    reported wide this near was not followed from afar (the camera's was)."""
+    gaps, _ = back_up(ring_from=0.75, camera_face=lambda g: 3.0)
+    assert min(gaps) >= 0.6  # the full margin's stop, from where the ring came in
+
+
+def test_guard_the_ring_steady():
+    """The ring's face comes at the chair at 0.2 m/s while the 3D camera's stands still."""
+    gaps, _ = back_up(ring_moves=lambda t: 0.2 * max(0.0, t - 103.0))
+    assert min(gaps) >= FULL - 0.4
+
+
+def test_the_monitor_alone_needs_level_motion():
+    """Waqas's review of #480: the monitor cannot see the mode; it credits the ring pair only on
+    a fresh, level motion report. With the core asking the crawl throughout, the monitor alone
+    keeps the full margin when tilted, and lets the chair in (to its own ground rules) when
+    level."""
+
+    def monitor_only(pitch):
+        monitor = TwoWayMonitor(LIMITS, FRONT, REAR)
+        monitor.look(True)
+        gap, v, sent, least = 3.0, 0.0, [], math.inf
+        t = 100.0
+        for _ in range(160):
+            t += DT
+            monitor.on_odometry(t, -v)
+            monitor.on_motion(MotionReport(t, 1.0, pitch, 0.0, False))
+            monitor.on_ground(ground(t, gap), behind=True)
+            monitor.on_ground(cliff(t), behind=True)
+            monitor.on_obstacle(depth_report(t, gap, "wall", 3.0), behind=True)
+            monitor.on_obstacle(
+                ObstacleReport(t, 0.9, Source.SURROUND, gap - 0.04, "", 0.0, 0.0), behind=True
+            )
+            monitor.on_obstacle(ring_report(t, gap, 3.0), behind=True)
+            verdict = monitor.check(t, False, LIMITS.crawl)
+            want = 0.0 if verdict.stop else min(BACK_MPS, verdict.speed_limit * REAR.top_mps)
+            sent.append((t, want))
+            due = [w for at, w in sent if at <= t - REAR.reaction_s]
+            w = due[-1] if due else 0.0
+            dv = REAR.decel_mps2 * DT
+            v = min(w, v + dv) if w > v else max(w, v - dv)
+            gap -= v * DT
+            least = min(least, gap)
+        return least
+
+    level, tilted = monitor_only(0.0), monitor_only(0.1)
+    assert tilted >= FULL and level < FULL - 0.3, (level, tilted)
+
+
+@pytest.mark.parametrize("drop_m", [0.05, 0.15, 0.3, 0.4])
+def test_a_drop_at_the_foot_of_the_agreed_wall_still_stops_the_chair(drop_m):
+    """Waqas's review of #480: a kerb down or a stair edge at the foot of the wall, inside 0.4 m:
+    the cliff line reads it before the chair's back gets there, D20 and the drop stop it."""
+    gaps, _ = back_up(drop_m=drop_m)
+    assert min(gaps) > 0.0

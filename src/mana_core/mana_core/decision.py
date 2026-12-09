@@ -246,6 +246,10 @@ HANDOVER_S, BLIND_MARGIN_M = 1.0, 0.1
 # face cones, 0.55 rad either side of straight behind, 0.3 rad wide)
 RING_OBSTACLE = "obstacle"
 RING_SPAN_RAD = 0.85
+# behind with the ring, the 3D camera's track must have measured a face at least this long since
+# it began (from afar): two people shoulder to shoulder read 0.91 m and three 1.3 m to SAHARA's
+# rear camera, the half landing's east wall 1.6 to 2.6 m (review of #480; Gazebo, 9 Dec)
+RING_FACE_M = 1.6
 TURN_RAD = 0.5  # turned this far since, a face held for is no longer ahead (CloseApproach.watch)
 # a face held for that neither sensor sees is gone once the 3D camera sees ground this far past it
 BLIND_CLEAR_M = 0.5
@@ -2491,6 +2495,12 @@ class CloseApproach:
             return
         seen = self.seen.setdefault(r.source, [])
         odo = self.odometer(r.stamp)
+        if r.source == Source.ULTRASONIC and r.bearing_rad != 0.0 and math.isfinite(front_m):
+            # a side cone's echo nearer than the face (proximity.broken_by): something stepped in
+            # beside it, under the 3D camera's view. Not a scan missed: the credit goes at once,
+            # and the face must be seen wide from afar again (review of #480)
+            seen.clear()
+            return
         if odo is None or not math.isfinite(front_m):
             # the ring's scan with no face is a scan missed, not the face gone: its track lapses
             # only when no report comes for max_age_s (in Gazebo one scan in a few lost the east
@@ -2509,7 +2519,10 @@ class CloseApproach:
         if not seen:
             self.start[r.source] = front_m
             self.wide[r.source] = False
-        self.wide[r.source] = self.wide[r.source] or r.surface_m >= lim.static_surface_m
+        # behind with the ring the 3D camera's face must be as long as a wall's (RING_FACE_M)
+        ring = self.pair == Source.ULTRASONIC
+        need = RING_FACE_M if ring and r.source == Source.DEPTH_CAMERA else lim.static_surface_m
+        self.wide[r.source] = self.wide[r.source] or r.surface_m >= need
         side = r.distance_m * math.sin(r.bearing_rad)  # NaN for an unknown bearing
         seen.append(_Seen(r.stamp, r.trust, front_m, side, place, r.label, r.surface_m))
         seen[:] = [s for s in seen if s.stamp >= r.stamp - APPROACH_WINDOW_S]
@@ -2531,7 +2544,15 @@ class CloseApproach:
         if self.pair == Source.ULTRASONIC:
             # no detector looks this way: on wheels and level only (never on a flight or with
             # the arms moving), and the face must prove itself wider than a person (_agree_ring)
-            return self.level and self.mount.top_mps > 0 and self.odometer(now) is not None
+            # and only with the all-round view (Mount.surround): something low that steps in behind
+            # is under the 3D camera's view and may be in a side cone of the ring only (review of
+            # #480)
+            return (
+                self.level
+                and self.mount.surround
+                and self.mount.top_mps > 0
+                and self.odometer(now) is not None
+            )
         return (
             lim.static_clear_m > 0
             and self.mount.top_mps > 0
@@ -2586,6 +2607,7 @@ class CloseApproach:
             d.label in (*WALL_LABELS, RING_OBSTACLE)
             and ring.label == ""
             and self._longest(Source.DEPTH_CAMERA) >= lim.static_surface_m
+            and self.wide.get(Source.DEPTH_CAMERA, False)
             and self._longest(Source.ULTRASONIC) > 0
             and self.wide.get(Source.ULTRASONIC, False)
             and abs(d.place_m - ring.place_m) <= AGREE_M
