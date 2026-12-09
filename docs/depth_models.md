@@ -141,3 +141,40 @@ obstacles):
   nearest floor in view is 1.25 m ahead, past the reader's 1.2 m for the nearest ground, so even
   the true depth reads "unknown" on level floor. That is why camera-only mode puts its colour
   camera in the 3D camera's place.
+
+### MANA's stops in the campus world
+
+`tools/mono_depth_stops.py`: the SAHARA chair with MANA in the campus5 world
+(`sahara_campus.launch.py`), the user holding the joystick straight ahead at 0.8 m/s, MANA's gate
+deciding. Where the chair's front (the footrest) stopped, short of the edge or of the person (their
+0.25 m radius). One run each; the true depth is the front 3D camera's, camera-only mode is
+`depth:=mono` with the model named (held scaling).
+
+STOPS_TABLE
+
+## Camera-only mode
+
+```bash
+ros2 launch mana_sim sahara_campus.launch.py world:=campus5 depth:=mono \
+  depth_path:=<depth_anything_3 and its packages> torch_path:=<torch> \
+  depth_weights:=<DA3METRIC-LARGE folder, or the Hugging Face id offline>
+```
+
+The front 3D camera is replaced by a colour camera at its mount (the URDF's `mono_rgb`, on
+`/mono/image`), and `mana_perception mono_depth_node` publishes its depth on `/depth/image` and
+`/depth/camera_info`, which the front reader already reads: nothing after it changes. For the
+core it is still the one 3D camera's report (source `DEPTH_CAMERA`), so the two-sensor rules
+hold as before. `depth_model:=dav2-indoor-s` runs the phone demo's model instead (120 MB, no
+`depth_anything_3` needed).
+
+On the lab PC the model's code is in `~/g3_models` (DA3 from its GitHub repository with only the
+packages inference needs, `stubs/` for two it imports for export only) and its weights in
+`~/g3_models/hf`.
+
+## The phone demo
+
+`python -m demo.server --depth da3-metric-l` uses Depth Anything 3 Metric Large through the same
+`mana_perception.mono_depth`. Depth Anything V2 Small stays the default: DA3 needs a GPU (it ran
+on the lab's, not on a laptop CPU), and on the phone demo the depth's ground is not sent to the
+core by default anyway (`demo/README.md`); what DA3 improves there is the distance to what is in
+the path.

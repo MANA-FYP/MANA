@@ -254,8 +254,19 @@ def setup(context):
             )
     if with_mana or shadow:
         config = sahara.load(mounts)
+        # camera-only mode: the front reader takes a real sensor's floor noise (depth_node's own
+        # default, a D435-class camera's) rather than Gazebo's none; with none, a monocular
+        # model's bumpy floor read as "something low across the path" and the chair never moved
+        front = {"floor_noise_per_m2": 0.0035} if mono else None
         out += mana_nodes(
-            params, mounts, config, shadow, a["stairs_weights"], a["torch_path"], a["report_log"]
+            params,
+            mounts,
+            config,
+            shadow,
+            a["stairs_weights"],
+            a["torch_path"],
+            a["report_log"],
+            front,
         )
         if mono:
             out += mono_depth(a, config)
@@ -329,6 +340,7 @@ def mana_nodes(
     weights: str,
     torch_path: str = "",
     report_log: str = "",
+    front: dict | None = None,
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -380,7 +392,11 @@ def mana_nodes(
             executable="depth_node",
             name="mana_depth_ground",
             output="screen",
-            parameters=[{**sahara.depth_settings(config, "depth_link"), **reader}, params],
+            parameters=[
+                {**sahara.depth_settings(config, "depth_link"), **reader},
+                params,
+                front or {},
+            ],
             remappings=[("motion", "/front/motion"), ("odom", "/sahara/odom")],
         ),
         Node(  # with Stair mode's settings of its own and the landing rule (#401)

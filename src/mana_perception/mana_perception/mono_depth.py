@@ -127,7 +127,7 @@ def _hf(name, dev, half, res):
         rows, cols = rgb.shape[:2]
         s = res / max(rows, cols)  # the long side at res, both sides multiples of 14
         h, w = (max(14, round(v * s / 14) * 14) for v in (rows, cols))
-        x = torch.from_numpy(rgb).to(dev).permute(2, 0, 1)[None].float() / 255.0
+        x = torch.from_numpy(rgb.copy()).to(dev).permute(2, 0, 1)[None].float() / 255.0
         x = torch.nn.functional.interpolate(x, (h, w), mode="bicubic", align_corners=False)
         x = ((x - mean) / std).to(torch.float16 if half else torch.float32)
         with torch.inference_mode():
@@ -182,7 +182,7 @@ def _moge(name, dev, half, res):
     model = MoGeModel.from_pretrained(name).eval().to(dev)
 
     def run(rgb, fx):
-        x = torch.from_numpy(rgb).to(dev).permute(2, 0, 1).float() / 255.0
+        x = torch.from_numpy(rgb.copy()).to(dev).permute(2, 0, 1).float() / 255.0
         fov = math.degrees(2 * math.atan(rgb.shape[1] / (2 * fx)))
         kw = {"num_tokens": res} if res else {}
         with torch.inference_mode():
