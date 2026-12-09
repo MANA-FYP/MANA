@@ -12,6 +12,9 @@ uint8 SURROUND=5          # all round the footprint: a host's side 3D cameras an
 uint8 STAIR_REAR=6        # behind a stair climber in its climbing posture: the sensors it has for that
                           # (SAHARA's backrest 3D camera and levelled lidar), fused by its adapter;
                           # distance_m from the device's end, as SURROUND's
+uint8 CLIFF=7             # ground only (GroundReport.CLIFF); listed so the codes stay one list
+uint8 ULTRASONIC=8        # an ultrasonic ring: the nearest echo in a cone, glass included (the 3D
+                          # camera and the lidar see through glass); distance_m from its sensor
 uint8 source
 
 string label            # detector class, for example "person"; empty when the type is unknown

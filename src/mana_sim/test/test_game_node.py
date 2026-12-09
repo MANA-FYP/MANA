@@ -32,7 +32,7 @@ STUBBED = [
     "geometry_msgs", "geometry_msgs.msg", "std_msgs", "std_msgs.msg", "mana_msgs", "mana_msgs.msg",
     "gz", "gz.msgs10", "gz.msgs10.boolean_pb2", "gz.msgs10.entity_factory_pb2",
     "gz.msgs10.entity_pb2", "gz.msgs10.image_pb2", "gz.msgs10.odometry_pb2", "gz.msgs10.pose_pb2",
-    "gz.transport13", "aiohttp", "cv2",
+    "gz.transport13", "aiohttp", "cv2", "nav_msgs", "nav_msgs.msg",
 ]  # fmt: skip
 
 
@@ -41,6 +41,9 @@ class FakeNode:
 
     def get_logger(self):
         return self.log
+
+    def get_clock(self):
+        return mock.MagicMock()
 
 
 class Pub:
@@ -110,8 +113,13 @@ def make_game(gn, mana_on=True):
     game.counters, game.score_from, game.mission = g.Counters(), 0.0, None
     game.orbit, game.shared = g.Orbit(), [0.0] * 8
     game.driver_pub, game.chair_pub = Pub(), Pub()
+    game.mode_pub, game.goto_pub, game.user_pub = Pub(), Pub(), Pub()
+    game.reset_pub = Pub()
+    game.auto, game.auto_cmd, game.auto_at = False, (0.0, 0.0), 0.0
+    game.goto_status, game.goto_at, game.trip_from, game.last_goal = None, 0.0, 0, None
+    game.plan_pts, game.flight, game.mana_mode, game.posture = [], "drive", "drive", None
     game.score = lambda: None
-    game.levels = LEVELS
+    game.levels, game.graph = LEVELS, GRAPH
     places = gm.places(DEST["destinations"], LEVELS)
     game.navi = gm.Navigator(GRAPH, lambda lv, a, b: [a, b], places, LEVELS,
                              note=lambda text: game.notes.append((time.time(), text)))  # fmt: skip
@@ -340,6 +348,120 @@ def test_set_up_actions_are_logged_with_their_times(gn):
     assert recs[0]["at"] == [1.6, 0.0] and all("t" in r and "sim" in r for r in recs)
 
 
+def test_a_new_start_resets_the_gates_flight_and_places_the_chair_for_go_to(gn):
+    game = make_game(gn)
+    game.world, game.robot = "campus5", "sahara"
+    game.call = lambda service, req, timeout_ms=3000: True
+    lvl, x, y, _z, yaw = g.STARTS["stairs_up"]
+    game.pose = (x, y, 4.0, yaw, 0.0)
+    assert game.teleport("stairs_up")
+    assert [m.data for m in game.reset_pub.msgs] == ["stairs_up"]
+    assert game.goto_pub.msgs[-1].data.startswith(f"here {lvl} ")
+
+
+def goto_running(game, trip=3, state="running"):
+    game.goto_status = {"state": state, "trip": trip, "leg": 0, "legs": [], "route": [], "text": ""}
+    game.goto_at = time.time()
+
+
+def test_the_autopilot_drives_through_go_to_and_a_drive_key_takes_over(gn):
+    game = make_game(gn, mana_on=True)
+    goto_running(game, trip=3, state="arrived")
+    game.on_page({"goto": {"place": "room 305", "auto": True}})  # as the map page sends it
+    assert game.auto and game.goto_pub.msgs[-1].data == "room 305" and game.trip_from == 4
+    game.on_auto_cmd(NS(linear=NS(x=0.4), angular=NS(z=0.2)))
+    game.tick()
+    assert game.driver_pub.last() == (0.4, 0.2)  # go_to's command is the driver's, to MANA
+    # the last trip's end does not stop this one
+    game.on_goto_status(NS(data=json.dumps({"state": "arrived", "trip": 3})))
+    assert game.auto
+    game.keys = (0.0, 1.0, False, time.time())  # A: the player takes over
+    game.tick()
+    assert not game.auto and game.goto_pub.msgs[-1].data == "cancel"
+    assert game.driver_pub.last() == (0.0, g.TURN_RPS)
+    game.keys = (0.0, 0.0, False, time.time())
+    game.on_page({"t": "auto", "auto": True})  # resume (P): the same goal again
+    assert game.auto and game.goto_pub.msgs[-1].data == "room 305"
+    game.on_page({"t": "stop"})
+    assert not game.auto and game.goto_pub.msgs[-1].data == "cancel"
+
+
+def test_a_held_stand_ends_when_the_autopilot_starts_the_gate_takes_the_tracks_or_it_moves(gn):
+    game = make_game(gn, mana_on=True)
+    goto_running(game, state="arrived")
+    game.posture = "stand"  # S, let by MANA at a standstill
+    game.on_mana_mode(NS(data="drive"))
+    assert game.mode_pub.msgs == []  # held while the chair stands still
+    game.on_page({"goto": {"place": "room 305", "auto": True}})
+    assert game.auto and game.posture is None and game.mode_pub.msgs[-1].data == "drive"
+    game.posture = "recline"
+    game.on_mana_mode(NS(data="stair"))  # MANA's gate goes to the tracks for a flight
+    assert game.posture is None and game.mode_pub.msgs[-1].data == "stair"
+    game.posture = "stand"
+    game.on_auto_cmd(NS(linear=NS(x=0.5), angular=NS(z=0.0)))
+    game.tick()  # asked to move: the stand ends
+    assert game.posture is None and game.mode_pub.msgs[-1].data == "stair"
+
+
+def test_mana_off_ends_the_autopilot_and_it_does_not_start_without_mana(gn):
+    game = make_game(gn, mana_on=True)
+    goto_running(game, state="arrived")
+    game.on_page({"goto": {"place": "room 305", "auto": True}})
+    game.on_auto_cmd(NS(linear=NS(x=0.8), angular=NS(z=0.0)))
+    game.on_page({"t": "mana", "on": False})
+    assert not game.auto and game.goto_pub.msgs[-1].data == "cancel"
+    game.tick()
+    assert game.chair_pub.last() == (0.0, 0.0)  # go_to's 0.8 m/s does not reach the chair
+    n = len(game.goto_pub.msgs)
+    game.on_page({"goto": {"place": "room 305", "auto": True}})
+    game.on_page({"t": "auto", "auto": True})
+    assert not game.auto and len(game.goto_pub.msgs) == n and not game.navi.auto
+    assert "The autopilot needs MANA on" in game.notes[-1][1]
+
+
+def test_go_tos_silence_stands_the_chair_and_its_end_turns_the_autopilot_off(gn):
+    game = make_game(gn, mana_on=True)
+    goto_running(game)
+    game.on_page({"t": "goto", "level": 2, "x": 30.0, "y": 16.5})
+    assert game.goto_pub.msgs[-1].data == "point 2 30.00 16.50"
+    game.auto_cmd, game.auto_at = (0.5, 0.0), time.time() - 1.0
+    game.tick()
+    assert game.driver_pub.last() == (0.0, 0.0)
+    game.on_goto_status(NS(data=json.dumps({"state": "arrived", "trip": 4, "text": "There"})))
+    assert not game.auto and "There" in game.notes[-1][1]
+    for bad in ({"t": "goto", "level": 9, "x": 1, "y": 1}, {"t": "goto", "level": 2, "x": "a"}):
+        game.on_page(bad)
+        assert game.goto_pub.msgs[-1].data == "point 2 30.00 16.50"
+
+
+def test_yes_goes_to_go_to_when_it_asks_and_to_mana_otherwise(gn):
+    game = make_game(gn, mana_on=True)
+    sys.modules["mana_msgs.msg"].UserCommand = mock.MagicMock(YES=6, NO=7, TOUCH=1)
+    goto_running(game, state="asking")
+    assert game.question() == "Go on?"
+    game.on_page({"answer": "yes"})
+    assert game.goto_pub.msgs[-1].data == "yes" and not game.user_pub.msgs
+    goto_running(game, state="running")
+    game.request, game.request_at = (
+        (True, 0.0, "Stairs down ahead. Say yes to go down", 0),
+        time.time(),
+    )
+    assert "Say yes" in game.question()
+    game.on_page({"t": "answer", "yes": True})
+    assert len(game.user_pub.msgs) == 1
+
+
+def test_with_mana_on_the_chair_takes_manas_mode_and_with_it_off_the_players(gn):
+    game = make_game(gn, mana_on=True)
+    game.on_mana_mode(NS(data="stair"))
+    assert game.mode_pub.msgs[-1].data == "stair"
+    game.mana_on = False
+    game.on_mana_mode(NS(data="drive"))
+    assert game.mode_pub.msgs[-1].data == "stair"  # MANA off: its mode is not passed on
+    game.on_page({"t": "mana", "on": True})
+    assert game.mode_pub.msgs[-1].data == "drive"
+
+
 def wait_for(cond, s=5.0):
     t = time.time()
     while time.time() - t < s and not cond():
@@ -348,12 +470,12 @@ def wait_for(cond, s=5.0):
 
 
 def test_the_map_sets_a_goal_on_another_floor_and_keys_take_over_from_the_autopilot(gn):
-    game = make_game(gn, mana_on=False)
+    game = make_game(gn, mana_on=True)  # the autopilot only with MANA on
     game.pose = (8.0, 16.5, 7.65, 0.0, 0.0)  # floor 3's corridor, facing east
     game.on_page({"t": "goto", "goto": {"place": "room_305", "auto": True}})
     assert wait_for(lambda: game.navi.state == "driving")
     game.tick()
-    assert game.chair_pub.last()[0] > 0  # the autopilot drives the route
+    assert game.driver_pub.last()[0] > 0  # the autopilot drives the route, through MANA
     st = game.navi.state_fields()
     assert st["nav"]["goal"] == "Room 305" and st["route"][0]["level"] == 2
     assert "_dense" not in st["route"][0]
@@ -363,7 +485,7 @@ def test_the_map_sets_a_goal_on_another_floor_and_keys_take_over_from_the_autopi
     game.keys = (0.0, 0.0, False, time.time())
     game.on_page({"auto": True})
     game.tick()
-    assert game.navi.auto and game.chair_pub.last()[0] > 0
+    assert game.navi.auto and game.driver_pub.last()[0] > 0
     game.on_page({"t": "stop"})
     assert game.navi.auto is False
     game.on_page({"goto": {"level": 0, "x": 20.5, "y": 9.0}})  # a click on floor 1's lobby
@@ -380,3 +502,34 @@ def test_the_state_has_the_route_nav_and_everyones_place_on_every_floor(gn):
     things = game.map_things()
     assert things["map_people"] == [[3, 1.23, 2.0], [2, 3.0, 1.0]]
     assert things["map_drops"] == [[0, "box", 2.0, 0.0], [2, "person", 3.0, 1.0]]
+
+
+def test_go_tos_legs_from_its_status(gn):
+    status = {
+        "trip": 2,
+        "state": "running",
+        "goal": "room_305",
+        "legs": ["drive 0>0 lift@0", "lift 0>2 lift@2", "drive 2>2 room_305"],
+        "route": [
+            {
+                "kind": "drive",
+                "level": 0,
+                "to": 0,
+                "pts": [[20.5, 9.0], [21.2, 16.5], [10.0, 16.1]],
+            },
+            {"kind": "lift", "level": 0, "to": 2, "pts": [[10.0, 16.1], [10.0, 16.1]]},
+            {"kind": "drive", "level": 2, "to": 2, "pts": [[10.0, 16.1], [37.2, 13.4]]},
+        ],
+    }
+    legs = gn.trip_legs(status, GRAPH)
+    assert [(lg.kind, lg.level, lg.to_level) for lg in legs] == [
+        ("drive", 0, 0), ("lift", 0, 2), ("drive", 2, 2)]  # fmt: skip
+    assert legs[0].start.x == 20.5 and legs[0].goal.name == "lift@0"
+    assert legs[2].goal.name == "room_305" and legs[2].goal.kind == "classroom"
+    route = gm.route_from_legs(legs, lambda *a: [], (20.5, 9.0), LEVELS)
+    assert [r["kind"] for r in route] == ["drive", "lift", "drive"] and route[1]["to"] == "floor 3"
+    trip = gn.GoToTrip()
+    trip.set(status, GRAPH)
+    first = trip.legs
+    trip.set({**status, "leg": 1}, GRAPH)
+    assert trip.legs is first  # the same plan: the map does not plan it again

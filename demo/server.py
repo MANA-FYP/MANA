@@ -1458,8 +1458,10 @@ def main(argv=None) -> None:
     p.add_argument("--sounds", metavar="EFFICIENTAT",
                    help="EfficientAT checkout, to hear sirens and horns")  # fmt: skip
     p.add_argument("--depth", nargs="?", const=dz.MODEL, metavar="MODEL",
-                   help="depth from the camera image: Depth Anything V2 by default, or 'vda' for "
-                        "Video Depth Anything Small (streaming; falls back to V2)")  # fmt: skip
+                   help="depth from the camera image: Depth Anything V2 by default, 'vda' for "
+                        "Video Depth Anything Small (streaming; falls back to V2), or "
+                        "'da3-metric-l' for Depth Anything 3 Metric Large (GPU; "
+                        "docs/depth_models.md)")  # fmt: skip
     p.add_argument("--vda-repo", default=dz.VDA_REPO, help="checkout of Video-Depth-Anything")
     p.add_argument("--vda-ckpt", help="metric VDA Small checkpoint (default: in --vda-repo)")
     p.add_argument("--gpu-gb", type=float, default=10.0,

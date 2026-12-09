@@ -17,6 +17,7 @@ Arguments:
               /mana_shadow/cmd_vel and /mana_shadow/mode, so that its decisions can be logged)
   headless    true (default): Gazebo's server only, rendering for the sensors
   traffic     campus5: the moving cars and the cyclist (mana_sim.campus_traffic)
+  stairs_roi_m  the RGB stairs classifiers' ground reach (default 5; 0: the whole picture)
   stairs_weights  stairs segmentation weights for the RGB cameras' ground classifier
               (mana_perception classifier_node, needs torch): the camera's half of the core's
               two-sensor rule for stairs. Without them the core has the 3D camera alone, stops
@@ -26,6 +27,20 @@ Arguments:
               people, mana_perception detector_node) and its glass model (a closed glass door,
               which the 3D cameras and the lidar see through); needs ultralytics and torch
   mounts      where the sensors sit; empty: config/sahara_mounts.yaml
+  chair_cmd, chair_mode  the topics sahara_controller follows instead of /sahara/cmd_vel and
+              /sahara/mode (the game: its node passes MANA's on, or with MANA off the driver's)
+  extras      true (default): the cliff sensors and the ultrasonic ring at each end
+              (urdf/sahara_extras.urdf.xacro), bridged, and read by mana_perception
+              proximity_node into the core's reports (sources CLIFF and ULTRASONIC)
+  headlights  true (default): the chair's lamps, for its cameras in the dark
+  light       campus5: day (default), dusk or night (mana_campus5 --time-of-day: the sun and
+              the sky, street and corridor lamps; at night the rooms and the stairwell are dark)
+  depth       camera (default): the front 3D camera's own depth; mono: camera-only mode, a colour
+              camera where the front 3D camera is (urdf mono_rgb) and its depth from a monocular
+              model (mana_perception mono_depth_node) read by the front reader in its place
+  depth_model, depth_weights, depth_device, depth_scale  mono_depth_node's model, weights,
+              device, scale (its defaults when empty; docs/depth_models.md); depth_path: folders
+              of Python packages for the model (added to its path with torch_path)
 
 Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /cmd_vel and /odom):
   /cmd_vel_driver    geometry_msgs/Twist   the driver (keyboard, Nav2, a script): forward is the
@@ -40,6 +55,7 @@ Topics (the chair's own are under /sahara, so they do not meet MANA's chair's /c
                                            its sign tells the core which way to look
   /drive_request, /user_message, /ground, /obstacle, /motion ...: MANA's core, as on its chair
   /camera/..., /depth/..., /rear/..., /surround/<name>/..., /scan: the sensors
+  /cliff/front/scan, /cliff/rear/scan, /ring/front/scan, /ring/rear/scan: with extras:=true
 """
 
 import os
@@ -84,7 +100,10 @@ BRAKING = {"max_linear_decel": 1.5, "max_linear_accel": 1.0}
 STAIRS_START = (0.0, 0.0, 0.03, 0.0)  # sahara_bringup's own start, its back to the stairs
 
 
-def bridge_args() -> list[str]:
+EXTRAS = ("cliff/front", "cliff/rear", "ring/front", "ring/rear")  # sahara_extras.urdf.xacro
+
+
+def bridge_args(extras: bool = False) -> list[str]:
     """The Gazebo topics bridged, as ros_gz_bridge arguments."""
     out = [
         "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
@@ -104,6 +123,8 @@ def bridge_args() -> list[str]:
             f"/surround/{n}/depth@sensor_msgs/msg/Image[gz.msgs.Image",
             f"/surround/{n}/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
         ]
+    if extras:
+        out += [f"/{n}/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan" for n in EXTRAS]
     return out
 
 
@@ -128,7 +149,7 @@ def start_pose(world: str, start: str, given: dict) -> tuple[float, float, float
     return tuple(vals)
 
 
-def world_file(world: str, models: str) -> str:
+def world_file(world: str, models: str, light: str = "day") -> str:
     if world == "stairs":
         return os.path.join(get_package_share_directory("sahara_bringup"), "worlds", "stairs.sdf")
     if world != "campus5":
@@ -136,7 +157,7 @@ def world_file(world: str, models: str) -> str:
     out = os.path.join(tempfile.gettempdir(), f"mana_campus5_{os.getuid()}")
     from mana_sim import campus_world
 
-    args = ["--out", out] + (["--models", models] if models else [])
+    args = ["--out", out, "--time-of-day", light] + (["--models", models] if models else [])
     campus_world.main(args)
     return os.path.join(out, "campus5.sdf")
 
@@ -147,7 +168,12 @@ def setup(context):
         for k in ("world", "start", "with_mana", "shadow", "headless", "traffic", "models")
         + ("x", "y", "z", "yaw", "stairs_weights", "torch_path")
         + ("detector_weights", "glass_weights", "mounts", "report_log")
+        + ("chair_cmd", "chair_mode", "extras", "headlights", "light", "stairs_roi_m")
+        + ("depth", "depth_model", "depth_weights", "depth_device", "depth_scale", "depth_path")
     }
+    if a["depth"] not in ("camera", "mono"):
+        raise RuntimeError(f"depth:={a['depth']} is neither camera nor mono")
+    mono = a["depth"] == "mono"
     share = get_package_share_directory("mana_sim")
     bring = get_package_share_directory("sahara_bringup")
     desc = get_package_share_directory("sahara_description")
@@ -156,7 +182,8 @@ def setup(context):
     with_mana = a["with_mana"].lower() == "true"
     shadow = not with_mana and a["shadow"].lower() == "true"
     models = a["models"] or os.environ.get("CAMPUS5_MODELS", "")
-    world = world_file(a["world"], models)
+    extras = a["extras"].lower() == "true"
+    world = world_file(a["world"], models, a["light"])
     x, y, z, yaw = start_pose(a["world"], a["start"], a)
     robot = xacro.process_file(
         os.path.join(share, "urdf", "sahara_campus.urdf.xacro"),
@@ -164,6 +191,9 @@ def setup(context):
             "sim_mode": "gazebo",
             "controllers": os.path.join(bring, "config", "controllers.yaml"),
             "mounts": mounts,
+            "extras": str(extras).lower(),
+            "headlights": a["headlights"].lower(),
+            "mono_rgb": str(mono).lower(),
         },
     ).toxml()
     sim = {"use_sim_time": True}
@@ -182,7 +212,10 @@ def setup(context):
         arguments=["-topic", "robot_description", "-name", "sahara"]
         + ["-x", str(x), "-y", str(y), "-z", str(z), "-Y", str(yaw)],
     )
-    chair_cmd = "/sahara/cmd_vel" if with_mana else "/cmd_vel_driver"
+    chair_cmd = a["chair_cmd"] or ("/sahara/cmd_vel" if with_mana else "/cmd_vel_driver")
+    to_chair = [("/cmd_vel", chair_cmd)]
+    if a["chair_mode"]:
+        to_chair.append(("/sahara/mode", a["chair_mode"]))
     after_spawn = [
         Node(
             package="controller_manager",
@@ -201,7 +234,7 @@ def setup(context):
             executable="sahara_controller",
             output="screen",
             parameters=[sim, BRAKING],
-            remappings=[("/cmd_vel", chair_cmd)],
+            remappings=to_chair,
         ),
     ]
     out = [
@@ -218,7 +251,7 @@ def setup(context):
             package="ros_gz_bridge",
             executable="parameter_bridge",
             output="screen",
-            arguments=bridge_args(),
+            arguments=bridge_args(extras),
             remappings=BRIDGE_REMAP,
             parameters=[sim],
         ),
@@ -243,11 +276,82 @@ def setup(context):
             )
     if with_mana or shadow:
         config = sahara.load(mounts)
+        # camera-only mode: the front reader takes a real sensor's floor noise (depth_node's own
+        # default, a D435-class camera's) rather than Gazebo's none; with none, a monocular
+        # model's bumpy floor read as "something low across the path" and the chair never moved
+        front = {"floor_noise_per_m2": 0.0035} if mono else None
         out += mana_nodes(
-            params, mounts, config, shadow, a["stairs_weights"], a["torch_path"], a["report_log"]
+            params,
+            mounts,
+            config,
+            shadow,
+            a["stairs_weights"],
+            a["torch_path"],
+            a["report_log"],
+            extras,
+            front,
+            float(a["stairs_roi_m"]),
         )
+        if mono:
+            out += mono_depth(a, config)
         out += detector(config, a["detector_weights"], a["glass_weights"], a["torch_path"])
+        if extras:
+            out.append(proximity(config, "/mana_shadow" if shadow else ""))
     return out
+
+
+def proximity(config: dict, pre: str) -> Node:
+    """The cliff sensors and the ultrasonic ring into the core's ground and obstacle reports,
+    sent while the chair drives on its wheels (the gate's flight phase "drive"): on a flight
+    their beams look at the steps it stands on."""
+    return Node(
+        package="mana_perception",
+        executable="proximity_node",
+        output="screen",
+        parameters=[
+            {"use_sim_time": True, "gate": f"{pre}/sahara/flight"},
+            sahara.proximity_settings(config),
+        ],
+        remappings=[
+            ("ground", "/ground"),
+            ("obstacle", "/obstacle"),
+            ("scan", "/scan"),
+            *((f"{n}/scan", f"/{n}/scan") for n in EXTRAS),
+        ],
+    )
+
+
+def mono_depth(a: dict, config: dict) -> list:
+    """Camera-only mode: mono_depth_node turns the colour camera in the front 3D camera's place
+    (urdf mono_rgb) into the depth image the front reader reads, on /depth/image and its info."""
+    mount = config["sensors"]["depth_link"]
+    prm = {
+        "use_sim_time": True,
+        "camera_height_m": mount["xyz"][2],
+        "camera_pitch_rad": mount["pitch"],
+    }
+    for k in ("model", "weights", "device", "scale"):
+        if a[f"depth_{k}"]:
+            prm[k] = a[f"depth_{k}"]
+    path = os.pathsep.join(
+        p for p in (os.environ.get("PYTHONPATH", ""), a["depth_path"], a["torch_path"]) if p
+    )
+    return [
+        Node(
+            package="mana_perception",
+            executable="mono_depth_node",
+            output="screen",
+            parameters=[prm],
+            additional_env={"PYTHONPATH": path, "OMP_NUM_THREADS": "4", "HF_HUB_OFFLINE": "1"},
+            remappings=[
+                ("image", "/mono/image"),
+                ("camera_info", "/mono/camera_info"),
+                ("depth/image", "/depth/image"),
+                ("depth/camera_info", "/depth/camera_info"),
+                ("odom", "/sahara/odom"),  # how far the chair went: the scale's relearning
+            ],
+        )
+    ]
 
 
 def detector(config: dict, weights: str, glass: str, torch_path: str) -> list:
@@ -284,6 +388,9 @@ def mana_nodes(
     weights: str,
     torch_path: str = "",
     report_log: str = "",
+    extras: bool = False,
+    front: dict | None = None,
+    stairs_roi_m: float = 5.0,
 ) -> list:
     """launch/sahara.launch.py's MANA (the two 3D camera readers, the SAHARA node, the core with
     rear_sensors, the RGB stairs classifiers with weights) and the SAHARA gate. The core looks the
@@ -310,7 +417,7 @@ def mana_nodes(
                     "camera_height_m": config["sensors"][frame]["xyz"][2],
                     "camera_pitch_rad": config["sensors"][frame]["pitch"],
                     "camera_hfov_rad": 1.2,  # sahara_sensors.urdf.xacro's cameras
-                    "ground_max_m": 5.0,
+                    "ground_max_m": stairs_roi_m,
                     **sim,
                 }
             ],
@@ -335,7 +442,11 @@ def mana_nodes(
             executable="depth_node",
             name="mana_depth_ground",
             output="screen",
-            parameters=[{**sahara.depth_settings(config, "depth_link"), **reader}, params],
+            parameters=[
+                {**sahara.depth_settings(config, "depth_link"), **reader},
+                params,
+                front or {},
+            ],
             remappings=[("motion", "/front/motion"), ("odom", "/sahara/odom")],
         ),
         Node(  # with Stair mode's settings of its own and the landing rule (#401)
@@ -432,6 +543,7 @@ def mana_nodes(
             ("sahara_mode", f"{pre}/sahara/mode"),
             ("sahara_status", "/sahara/status"),
             ("flight", f"{pre}/sahara/flight"),
+            ("reset_flight", f"{pre}/sahara/reset_flight"),
             ("asked", asked),
             ("detector", "/mana_detector/obstacle"),
             ("motion", "/mana_gate/motion"),  # the core's motion is the SAHARA node's
@@ -444,7 +556,10 @@ def mana_nodes(
         ],
     )
     # two ground sensors (the camera and the 3D camera) with the classifiers, as on MANA's chair
-    sensors = {"ground_sensors": 2 if weights else 1, "report_log": report_log}
+    # and the cliff sensors with extras: the core waits for each to have reported once, so that
+    # the cliff and the 3D camera, up first, do not set full speed before the camera is up
+    count = (2 if weights else 1) + (1 if extras else 0)
+    sensors = {"ground_sensors": count, "report_log": report_log}
     core_node = Node(
         package="mana_core",
         executable="core_node",
@@ -480,6 +595,22 @@ def generate_launch_description():
         "glass_weights": "",
         "mounts": "",
         "report_log": "",  # a file: the core writes every ground and obstacle report to it (CSV)
+        # the RGB stairs classifiers count stairs on the ground within this many metres only
+        # (mana_perception.stair_roi; 0: the whole picture). 5 m kept a corridor's far end from
+        # reading as stairs, but a flight going up lies above that ground (Gazebo, 9 Dec: the
+        # campus stairwell's flight read "level", so MANA never took it)
+        "stairs_roi_m": "5.0",
+        "chair_cmd": "",
+        "chair_mode": "",
+        "extras": "true",
+        "headlights": "true",
+        "light": "day",
+        "depth": "camera",  # mono: camera-only mode
+        "depth_model": "",
+        "depth_weights": "",
+        "depth_device": "",
+        "depth_scale": "",
+        "depth_path": "",
     }
     return LaunchDescription(
         [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]

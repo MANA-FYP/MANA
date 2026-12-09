@@ -1,30 +1,33 @@
 # The campus drive: MANA on the SAHARA chair, played in a web page
 
 A game made of the simulation: the SAHARA wheelchair in the campus5 world (docs/campus5_world.md),
-driven from a web page with the keyboard and the mouse. With MANA on, every drive command goes
-through MANA's gate (launch/robot_gate.launch.py), so the player sees MANA slow and stop the chair;
+driven from a web page with the keyboard and the mouse, or by its autopilot. It runs main's SAHARA
+campus stack (launch/sahara_campus.launch.py: the chair's front and rear cameras and 3D cameras,
+lidar and all-round view, MANA's readers, stairs classifiers, core and the SAHARA gate with its
+flight phases) and Nav2 with go_to (launch/multifloor.launch.py). With MANA on, every drive command
+(the keys, or the autopilot's) goes to MANA's SAHARA gate and the chair follows what MANA sends;
 with MANA off the commands go straight to the chair.
 
 ```bash
-python3 -m mana_sim.campus_world --models <models> --out /tmp/campus5
-ros2 launch mana_sim game.launch.py world:=/tmp/campus5/campus5.sdf \
-    resources:=<models>:/tmp/campus5 key_file:=<file with the access key>
+ros2 launch mana_sim game.launch.py models:=<campus5 models> key_file:=<file with the access key>     stairs_weights:=<stairs_plain.pt> torch_path:=<site-packages with torch>
 # then open http://127.0.0.1:8450/?k=<key> (once; the key is then kept in a cookie)
 ```
 
 Do not run the game near a real robot. The launch keeps ROS on this machine
 (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`) and Gazebo in a partition of its own (`GZ_PARTITION`),
-but the game node publishes `/cmd_vel` about 20 times a second, and with MANA off that is the
-page's command as it is.
+but with MANA off the chair's command is the page's as it is.
+
+On a loaded machine Nav2's bring-up can stand (the localisation's lifecycle manager waits for good):
+`nav:=false` and multifloor.launch.py started beside it, again if needed, is how the lab runs it.
 
 ## How it works
 
 | Part | File | What it does |
 |---|---|---|
-| Chair | `urdf/sahara_mana.urdf.xacro` | sahara_description as delivered, plus a colour camera, a 3D camera and a 2D lidar on a bracket at the front of the footrest |
-| MANA | `config/robot_gate_sahara.yaml` | the chair's size and sensor mounting for the core, the 3D camera reader and the gate |
-| Launch | `launch/game.launch.py` | Gazebo (server, headless rendering), the chair and its controllers, the bridge, MANA, the cars, the game node; optionally the object detector |
-| Game node | `mana_sim/game_node.py` | the web server and websocket, the Twist on `cmd_vel_driver`, the switch that sends the chair (`/cmd_vel`) MANA's output (`/mana/cmd_vel`) or the driver's command (`game.chair_command`), the chase camera, objects dropped in Gazebo, start points, missions, "go to" (tests with ROS, Gazebo and the web server stubbed: `test/test_game_node.py`) |
+| Chair and MANA | `launch/sahara_campus.launch.py` | the SAHARA chair (`urdf/sahara_campus.urdf.xacro`), its controllers, MANA as on that chair; here with `chair_cmd`/`chair_mode` so that the game node can switch MANA off, the stairs classifiers on the whole picture (`stairs_roi_m:=0`), and the extras (cliff sensors, ultrasonic ring, lamps) and `light` |
+| Autopilot | `launch/multifloor.launch.py`, `mana_sim/go_to.py` | Nav2 on the level's map, AMCL, go_to (lift, stairs, the zebra crossings, other ways when one is blocked); its commands on `/game/auto_cmd`; MANA's front obstacles in Nav2's costmaps (`/mana_cloud`) |
+| Launch | `launch/game.launch.py` | the two above and the game node |
+| Game node | `mana_sim/game_node.py` | the web server and websocket, the driver's Twist on `/cmd_vel_driver` (keys, or go_to's in autopilot), the switch that sends the chair (`/game/chair_cmd`, `/game/chair_mode`) MANA's (`/sahara/cmd_vel`, `/sahara/mode`) or the driver's command, the SAHARA gate's flight phase and MANA's question (yes/no) for the page, the chase camera, objects dropped in Gazebo, start points, missions (tests with ROS, Gazebo and the web server stubbed: `test/test_game_node.py`) |
 | Rules | `mana_sim/game.py` | keys to speeds, the switch, the HUD's reading of the drive request, posture changes, the chase camera, contacts and counters, missions, a path on one floor's map, the access key (tests: `test/test_game.py`) |
 | Page | `web/game.html` | the chase view, the chair's camera, the 3D camera, MANA's decision, spoken lines (subtitles and the browser's voice), counters |
 | Map | `web/game_map.js`, `web/game_map.css` | the minimap, the next-turn banner and the full map with search (below) |

@@ -298,6 +298,63 @@ def test_a_drop_beside_the_path_is_never_called_open():
         assert ahead == math.inf and right == math.inf, (ahead, right)
 
 
+def drop_with(boxes, edge_left=0.45):
+    """side_drop() with these boxes standing in it, nearer than the floor they hide."""
+    drop = side_drop(edge_left=edge_left)
+    image = syn.render_boxes(boxes)
+    return np.where(image < syn.render_boxes([]) - 1e-6, np.minimum(image, drop), drop)
+
+
+@pytest.mark.parametrize("far_m", [2.7, 2.9, 3.1])
+def test_a_drop_beside_the_path_is_not_hidden_by_something_standing_beyond_it(far_m):
+    """Review of #359: a post or wall standing in the lower floor beyond a platform edge read as
+    the left corridor's distance (2.9 m), so the side was kept open and the user was told to move
+    towards the drop. The floor drops away nearer than the post: that is the corridor's end."""
+    boxes = [(1.8, 2.0, -0.3, 0.3, 0.0, 0.9), (far_m, far_m + 0.3, 0.6, 1.2, -1.0, 1.0)]
+    plain = st.way(drop_with(boxes[:1]), syn.CAMERA, CHAIR)
+    for k, image in enumerate([drop_with(boxes), *frames_of(drop_with(boxes), 2)]):
+        left, ahead, _ = st.way(image, syn.CAMERA, CHAIR)
+        assert left < 1.0 and left == pytest.approx(plain[0], abs=0.1), (k, left)
+        assert ahead == pytest.approx(1.8, abs=0.1)
+
+
+def test_the_side_told_is_not_kept_towards_a_drop_with_something_beyond_it():
+    """Review of #359, end to end: left is told while it is open; then the left corridor's floor
+    drops away with a post standing 2.9 m out in the lower floor. The guide must stop telling left
+    (main kept LEFT, "move left a little", towards the drop)."""
+    from mana_core.steer import LEFT, SteerGuide
+
+    def front(x):
+        return x - CHAIR.body_m if math.isfinite(x) else x
+
+    guide, t = SteerGuide(), 0.0
+    for _ in range(3):  # the left corridor open, the right blocked: left is told
+        guide.on_frame(math.inf, 1.2, 0.5, t)
+        t += 0.1
+    assert guide.side == LEFT
+    boxes = [(1.8, 2.0, -0.3, 0.3, 0.0, 0.9), (2.9, 3.2, 0.6, 1.2, -1.0, 1.0)]
+    w = st.lanes(drop_with(boxes), syn.CAMERA, CHAIR)
+    for _ in range(5):
+        guide.on_frame(front(w.left_m), front(w.ahead_m), 0.5, t, shifts=(w.left_shift_m, 0.0))
+        t += 0.1
+    assert guide.side != LEFT
+
+
+def test_something_standing_before_a_drop_is_still_the_corridor_s_end():
+    """A box nearer than the drop hides the floor behind it, as before: its distance stands. The
+    floor drops 1 m away from 2.2 m on, across the path; a box stands in the left corridor at
+    1.0 m."""
+    drop = syn.render(lambda a: np.where(a >= 2.2, -1.0, 0.0))
+    image = syn.render_boxes([(1.0, 1.2, 0.5, 1.2, 0.0, 1.0)])
+    image = np.where(image < syn.render_boxes([]) - 1e-6, np.minimum(image, drop), drop)
+    left, _, _ = st.way(image, syn.CAMERA, CHAIR)
+    assert left == pytest.approx(1.0, abs=0.1), left
+
+
+def frames_of(image, seeds):
+    return [stereo_noise(image, np.random.default_rng(k)) for k in range(seeds)]
+
+
 def test_someone_right_beside_the_chair_is_not_called_open():
     """The chair's own tracks reach body_m ahead only in its own corridor: a person 0.4 to 0.6 m
     ahead and 0.8 to 1.2 m to the right is in the right corridor, so it is not open (review)."""
