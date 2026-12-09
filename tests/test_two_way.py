@@ -431,3 +431,48 @@ def test_the_stair_rear_sensors_are_their_own_source_measured_from_the_end():
     assert core.obstacles[Source.STAIR_REAR].distance_m == pytest.approx(0.3)  # no offset
     assert core.obstacles[Source.DEPTH_CAMERA].distance_m == math.inf
     assert core.tick(0.2).stop
+
+
+def _reversed_after(forward_s):
+    """Drive forward forward_s with both ways' sensors reporting (the rear 3D camera measuring
+    ground to 1.5 m), then back up with the rear 3D camera gone and no odometry: how far it backs
+    up before the blind stop (D20)."""
+    m = dict(front_wheels_m=0.5, front_tracks_m=0.5, camera_m=0.4, depth_camera_m=0.4)
+    m.update(top_mps=0.5, reaction_s=0.2, decel_mps2=1.0, depth_required=True)
+    c = TwoWayCore(None, Mount(**m), Mount(**m))
+    t = 0.0
+
+    def feed(rear_depth=True):
+        for back in (False, True):
+            c.on_ground(GroundReport(t, 0.9, Source.CAMERA, Ground.FLAT), back)
+            if back and not rear_depth:
+                continue
+            report = GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT, seen_to_m=1.5)
+            c.on_ground(report, back)
+
+    for _ in range(round(forward_s * 10)):
+        t += 0.1
+        feed()
+        c.tick(t)
+    c.look(True)
+    start = c.travelled_m
+    for _ in range(600):
+        t += 0.1
+        feed(rear_depth=False)
+        d = c.tick(t)
+        if d.stop:
+            break
+    from mana_core.decision import BLIND_STOP
+
+    assert d.stop and d.reason == BLIND_STOP, d
+    return c.travelled_m - start
+
+
+def test_a_forward_drive_does_not_move_the_rear_camera_s_ground_back():
+    """#476: look() moved the rear way's end of measured ground back by all the travel since the
+    way was left, though the rear camera kept reporting during the forward drive, so that end was
+    already current: after 10 m forward the device backed up 10.8 m on ground measured to 1.5 m.
+    It backs up as far as it does with no forward drive first."""
+    control = _reversed_after(0.1)
+    assert control < 1.5
+    assert _reversed_after(20.0) == pytest.approx(control, abs=0.1)
