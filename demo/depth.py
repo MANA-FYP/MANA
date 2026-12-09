@@ -262,6 +262,11 @@ class Reader:
             if own is not None and reading.ground == dp.FLAT and floor_plane(depth, cam):
                 self.held += (own - self.held) * self.follow
         else:
+            if self._differs_since is not None and steps < self._differs_since:
+                # the step count went back ("start again" makes a new track, at 0 steps): counted
+                # from the old walk's count, the relearn would wait as many steps as that walk
+                # had, a false drop on every level frame till then (#490)
+                self._differs_since = steps
             if self._differs_since is None:
                 self._differs_since = steps
             elif steps - self._differs_since >= self.relearn_steps:
