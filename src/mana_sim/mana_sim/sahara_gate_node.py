@@ -42,6 +42,7 @@ The lidar's obstacle reports are the SAHARA node's; here the lidar feeds the all
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import rclpy
@@ -67,6 +68,7 @@ STEP_KEEP_S = 30.0  # a step up read this long ago still counts where it was see
 TOUCH, EDGE = "touch something", "go over an edge"  # in surround's held notes
 EDGE_SIDE_M = 3.0  # edges this near decide which way round the chair turns (edge_side)
 EDGE_LOW_M = 0.12  # the floor this far below the chair's: an edge (a flight down, a kerb)
+PIVOT_M = 0.19  # on its wheels the chair turns about a point this far ahead of its base origin
 DOWN_FRESH_S = 1.0  # the front 3D camera's stairs down this recent: the flight is ahead
 
 
@@ -135,6 +137,7 @@ class SaharaGate(RobotGate):
         self.turn_walker = -math.inf  # when a turn asked last swung the chair into a walker's way
         self.seen3d: dict[str, tuple[float, float, str]] = {}  # 3D reports: (time, m, label)
         self.drops = (-math.inf, np.zeros((0, 2)), False)  # the same for edges (sahara_view.drops)
+        self.turn_held = 0.0  # the way a turn was held (+1 left, -1 right): sv.turn_still_held
         pub = self.create_publisher
         self.mode_pub = pub(String, "sahara_mode", 10)
         self.flight_pub = pub(String, "flight", 10)
@@ -175,6 +178,7 @@ class SaharaGate(RobotGate):
         it stood with "Drop behind, stopping")."""
         self.flight = fl.Flight(self.flight.st)
         self.step = None
+        self.turn_held = 0.0
         self.get_logger().info(f"flight reset: {msg.data}")
 
     # ---- what the chair is doing
@@ -474,11 +478,30 @@ class SaharaGate(RobotGate):
 
     # ---- the gate
 
+    def turn_views(self, now: float) -> list:
+        """The all-round view's solid points and edges (None when not fresh), each with the
+        footprint and settings a turn on the spot is checked with: about the wheels' pivot on
+        the wheels (PIVOT_M ahead in the chair's frame), about the middle in stair mode."""
+        pivot = (-PIVOT_M if self.reversed else PIVOT_M) if self.arm <= 0.05 else 0.0
+        return [
+            (
+                self.kept_view(self.solid, now),
+                self.footprint(),
+                replace(self.settings(), pivot_m=pivot),
+            ),
+            (
+                self.kept_view(self.drops, now),
+                sv.contact(self.arm, self.reversed),
+                replace(self.sst, pivot_m=pivot),
+            ),
+        ]
+
     def tick(self) -> None:
         now = self.now()
         fresh = self.driver is not None and 0.0 <= now - self.driver_at <= self.lim.watchdog_s
         req = self.request
         req_fresh = req is not None and 0.0 <= now - self.request_at <= self.lim.watchdog_s
+        views = self.turn_views(now)
         plan = self.flight.step(
             fl.Sensed(
                 now=now,
@@ -495,6 +518,7 @@ class SaharaGate(RobotGate):
                 edge_side=self.edge_side(now),
                 down_ahead=0.0 <= now - self.down_at <= DOWN_FRESH_S,
                 edge_ahead_m=self.down_m if 0.0 <= now - self.down_at <= DOWN_FRESH_S else math.nan,
+                clears=sv.turn_clears(views) if self.surround else None,
             )
         )
         self.reversed = plan.reversed
@@ -507,19 +531,25 @@ class SaharaGate(RobotGate):
         # the plan, with what the all-round view holds; the core's decision is the host's
         fwd, turn = plan.forward, plan.turn
         why = ""
-        xy = self.kept_view(self.solid, now)
+        (xy, fp, st), (low, contact, sst) = views
         if xy is not None:
-            fwd, turn, why = sr.hold(xy, self.footprint(), fwd, turn, self.settings())
-        low = self.kept_view(self.drops, now)
+            fwd, turn, why = sr.hold(xy, fp, fwd, turn, st)
         if low is not None:
             # an edge beside or behind: no move that brings the wheels or the tracks nearer it
             # (going down a flight and on one, only the turn: Flight.edge_holds_forward)
             pitched = self.flight.pitched(self.pitch, stair)
-            f2, t2, why2 = sr.hold(low, sv.contact(self.arm, self.reversed), fwd, turn, self.sst)
+            f2, t2, why2 = sr.hold(low, contact, fwd, turn, sst)
             if not self.flight.edge_holds_forward(plan.phase, pitched):
                 f2 = fwd
             if (f2, t2) != (fwd, turn):
                 fwd, turn, why = f2, t2, why or why2.replace("touch something", "go over an edge")
+        # a turn held stays held that way until a fresh view clears it with room to spare
+        if self.surround and sv.turn_still_held(self.turn_held, turn, views):
+            turn, why = 0.0, why or sr.HELD_TURN
+        elif turn and math.copysign(1.0, turn) == self.turn_held:
+            self.turn_held = 0.0
+        if plan.turn and not turn and why.startswith("turn held"):
+            self.turn_held = math.copysign(1.0, plan.turn)
         self.held = why in (
             sr.HELD_TURN,
             sr.HELD_TURN.replace("touch something", "go over an edge"),
