@@ -271,3 +271,25 @@ def test_the_page_may_ask_for_the_stairs_and_mana_climbs_them():
     s = nav.update(0, 2.0, 13.9, -math.pi / 2)
     assert s["state"] == "stairs" and s["via"] == "stairs"
     assert s["next"] == "Stairs up to floor 2: MANA will climb backwards"
+
+
+def test_go_tos_plan_and_state_become_the_maps():
+    from types import SimpleNamespace as NS
+
+    legs = GRAPH.route(0, 40.0, 1.5, "room_305")
+    go = NS(state="running", goal="room_305", legs=legs, text="")
+    view = gm.GoToView(straight, PLACES, LEVELS)
+    n = view.update(go, 0, 40.0, 1.5, math.pi)
+    assert n["goal"] == "Room 305" and n["state"] == "driving" and n["auto"]
+    assert [leg["kind"] for leg in view.state_fields()["route"]] == ["drive", "lift", "drive"]
+    first = view.route
+    stop = first[1]["pts"][0]
+    assert view.update(go, 0, stop[0], stop[1], 0.0)["state"] == "lift"
+    assert view.route is first  # the same legs: not planned again
+    go.state, go.text = "asking", "The stairs go down. Shall I take them?"
+    n = view.update(go, 1, 2.0, 13.9, 0.0)
+    assert n["state"] == "asking" and n["question"].startswith("The stairs")
+    go.state = "arrived"
+    assert view.update(go, 2, 37.2, 13.4, 0.0)["next"] == "Arrived at Room 305"
+    go.state = "cancelled"
+    assert view.update(go, 2, 37.2, 13.4, 0.0)["goal"] is None and view.route == []

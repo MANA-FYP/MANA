@@ -605,6 +605,51 @@ class Navigator:
             return {"route": public(self.route), "nav": self.last}
 
 
+class GoToView:
+    """The page's `route` and `nav` from go_to (mana_sim.go_to.GoTo) on the SAHARA stack: its
+    legs drawn with each level's path (planned again only when go_to's legs change), its state
+    as the map's. update(go_to, level, x, y, heading) each tick; state_fields() for the state."""
+
+    STATES = {"asking": "asking", "arrived": "arrived", "failed": "failed"}
+
+    def __init__(self, plan, place_list: list[dict], levels: dict):
+        self.plan, self.places, self.levels = plan, place_list, levels
+        self.route: list[dict] = []
+        self.legs = None
+        self.last: dict = {"goal": None, "state": "idle", "auto": False}
+
+    def update(self, go_to, level: int, x: float, y: float, heading: float) -> dict:
+        state = go_to.state if go_to.goal else "idle"
+        if state in ("idle", "cancelled"):
+            self.route, self.legs = [], None
+            self.last = {"goal": None, "state": "idle", "auto": False}
+            return self.last
+        if go_to.legs is not self.legs:  # a new plan (or a new way round something blocked)
+            self.legs = go_to.legs
+            self.route = route_from_legs(list(go_to.legs), self.plan, (x, y), self.levels)
+        p = next((p for p in self.places if p["name"] == go_to.goal), None)
+        nav = {"goal": p["label"] if p else label(go_to.goal), "goal_name": go_to.goal,
+               "goal_at": [p["level"], p["x"], p["y"]] if p else None, "via": None,
+               "auto": state in ("running", "asking"),
+               "state": self.STATES.get(state, "driving")}  # fmt: skip
+        s = nav_status(self.route, level, x, y, heading) if self.route else {}
+        nav.update({k: s.get(k) for k in ("leg", "leg_i", "eta_s", "dist_m", "next", "turn")})
+        if state == "running" and s.get("leg_i", -1) >= 0:
+            kind = self.route[s["leg_i"]]["kind"]
+            nav["state"] = "driving" if kind == "drive" else kind
+        if state == "asking":
+            nav["question"] = go_to.text
+        if state == "arrived":
+            nav.update(next=f"Arrived at {nav['goal']}", turn="arrive", dist_m=0.0, eta_s=0)
+        if state == "failed":
+            nav["next"] = go_to.text
+        self.last = nav
+        return nav
+
+    def state_fields(self) -> dict:
+        return {"route": public(self.route), "nav": self.last}
+
+
 def page_message(m: dict):
     """The page's map messages, in either form: {"t": "goto", "goto": {...}} or the plan's bare
     {"goto": {...}}; the same for "auto" and "answer". Returns (kind, value) or None:
