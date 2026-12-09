@@ -52,6 +52,8 @@ from std_msgs.msg import String
 from mana_msgs.msg import DriveRequest, UserMessage
 from mana_sim import campus_world as cw
 from mana_sim import game as g
+from mana_sim import game_map as gm
+from mana_sim.floor_graph import FloorGraph
 
 WEB = "game.html"
 CHASE, FRONT, DEPTH = 1, 2, 3
@@ -187,6 +189,11 @@ class Game(Node):
 
         self.levels, self.dests, self.grids, self.ginfo = load_maps(self.maps)
         self.walkers = cw.build().walkers
+        # g2 map: the places, the route and the autopilot's stand-in (mana_sim.game_map)
+        self.graph = FloorGraph.load(self.maps)
+        self.places = gm.places(self.dests, self.levels)
+        self.navi = gm.Navigator(self.graph, gm.Planner(self.grids, self.ginfo), self.places,
+                                 self.levels, self.grids, self.ginfo, self.note)  # fmt: skip
         self.fp = g.Footprint()
 
         # state shared with the web side (plain values, set from the ROS and Gazebo threads)
@@ -387,7 +394,16 @@ class Game(Node):
                     self.note(f"Arrived at {self.goal[0].replace('_', ' ')}")
                     self.goal = None
                 return v, w
+        # g2 map: a key takes over from the autopilot and the route stays; else it drives
+        if quiet or fwd or turn:
+            self.navi.set_auto(False, "The page went quiet" if quiet else "Manual driving")
+        elif self.pose and (cmd := self.navi.command(*self.here())) is not None:
+            return cmd
         return g.drive_command(fwd, turn, fast)
+
+    def here(self) -> tuple:  # g2 map: (level, x, y, heading)
+        x, y, z, h, _ = self.pose
+        return g.level_of(z, self.levels), x, y, h
 
     def route(self) -> None:
         """The chair's command (game.chair_command): MANA's gate output with MANA on (zero once
@@ -399,6 +415,8 @@ class Game(Node):
         self.driver_pub.publish(Twist(linear=Vector3(x=drv[0]), angular=Vector3(z=drv[1])))
         self.route()
         self.score()
+        if self.pose:  # g2 map: where the chair is on the route, the next turn
+            self.navi.update(*self.here())
         if self.drive_log:  # every tick: what the player asked, what MANA let through, the keys
             d = self.drive_state()
             del d["text"]
@@ -412,7 +430,7 @@ class Game(Node):
         gate = self.fresh_gate()
         return {
             "keys": self.key_text,
-            "goto": bool(self.path),
+            "goto": bool(self.path) or self.navi.auto,  # g2 map: the autopilot too
             "asked": [round(v, 2) for v in self.drv],
             "gate": [round(v, 2) for v in gate] if gate else None,
             "sent": [round(v, 2) for v in self.sent],
@@ -441,7 +459,8 @@ class Game(Node):
         if self.mission and self.mission[2] is None:
             m = g.MISSIONS[self.mission[0]]
             why = req[2] if req and req[0] and self.mana_on else ""
-            if g.mission_done(m, lvl, x, y, why, self.keys[0] > 0 or bool(self.path)):
+            pushing = self.keys[0] > 0 or bool(self.path) or self.navi.auto  # g2 map: autopilot
+            if g.mission_done(m, lvl, x, y, why, pushing):
                 self.mission = (self.mission[0], self.mission[1], time.time())
                 self.note(f"Mission done: {m.title} in {time.time() - self.mission[1]:.0f} s")
 
@@ -598,10 +617,21 @@ class Game(Node):
             "goal": list(self.goal) if self.goal else None,
             "path": [[round(a, 1), round(b, 1)] for a, b in self.path[::3]],
             "mission": m,
+            # g2 map: the route per floor; nav (goal, state, leg, eta_s, dist_m, next...); the
+            # people and dropped things on every floor for the full map
+            **self.navi.state_fields(),
+            **self.map_things(),
             "fps": {str(k): round(v, 1) for k, v in self.fps.items()},
             "latency_ms": self.median(self.latency_ms),
             "key_to_motion_ms": self.median(self.key_to_cmd_ms),
         }
+
+    def map_things(self) -> dict:
+        """g2 map: people [level, x, y] and dropped things [level, kind, x, y] on every floor."""
+        people = [[w.level, *(round(v, 2) for v in w.where(self.sim_t))] for w in self.walkers]
+        drops = [[pl, k, round(px, 2), round(py, 2)] for k, px, py, pl in self.drops.values()]
+        people += [[pl, px, py] for pl, k, px, py in drops if k == "person"]
+        return {"map_people": people, "map_drops": drops}
 
     @staticmethod
     def median(v: list) -> float | None:
@@ -615,7 +645,23 @@ class Game(Node):
         self.counters, self.score_from = g.Counters(), time.time() + 1.0
         self.write_log(event="new scene: notes cleared, counters from zero")
 
+    def on_map(self, kind: str, v) -> None:
+        """g2 map: the page's map messages (game_map.page_message): go to a place or a point on
+        any floor, or cancel; the autopilot on or off; the answer to MANA's question."""
+        if kind == "goto" and v == "cancel":
+            self.navi.cancel("Cancelled")
+        elif kind == "goto" and self.pose:
+            target = v["place"] if "place" in v else (v["level"], v["x"], v["y"])
+            if why := self.navi.set_goal(self.here()[:3], target, v["auto"], v.get("via")):
+                self.note(why)
+        elif kind == "auto":
+            self.navi.set_auto(v, "Stopped")
+        elif kind == "answer":
+            self.navi.answer = v
+
     def on_page(self, m: dict) -> None:
+        if nm := gm.page_message(m):  # g2 map
+            return self.on_map(*nm)
         t = m.get("t")
         if t == "keys":
             fwd, turn = g.finite(m.get("fwd")), g.finite(m.get("turn"))
@@ -624,6 +670,7 @@ class Game(Node):
             self.keys = (fwd, turn, bool(m.get("fast")), time.time())
         elif t == "stop":
             self.cancel_goto("Stop")
+            self.navi.set_auto(False, "Stop")  # g2 map
         elif t == "mana":
             if not isinstance(m.get("on"), bool):
                 return
@@ -679,6 +726,7 @@ class Web:
             web.get("/ws", self.ws),
             web.get("/maps.json", self.maps),
             web.get("/map/{level}.png", self.map_png),
+            web.get("/static/{name}", self.static),  # g2 map: game_map.js, game_map.css
         ])  # fmt: skip
 
     def key(self) -> str | None:
@@ -715,7 +763,18 @@ class Web:
         dests = {n: [d["level"], d["x"], d["y"]] for n, d in self.g.dests.items()}
         missions = {k: m.title for k, m in g.MISSIONS.items()}
         return web.json_response({"levels": out, "dests": dests, "missions": missions,
-                                  "starts": list(g.STARTS)})  # fmt: skip
+                                  "starts": list(g.STARTS),
+                                  # g2 map: sent once, the page's places and the connectors
+                                  "places": self.g.places,
+                                  "connectors": gm.connectors(self.g.graph)})  # fmt: skip
+
+    async def static(self, request):  # g2 map: the page's own script and style, nothing else
+        name = request.match_info["name"]
+        if name not in ("game_map.js", "game_map.css"):
+            raise web.HTTPNotFound()
+        r = web.FileResponse(self.g.web / name)
+        r.headers["Cache-Control"] = "no-store"
+        return r
 
     async def map_png(self, request):
         k = int(request.match_info["level"])

@@ -99,6 +99,12 @@ def test_stairs_down_front_first_after_the_yes():
     p = run_until(c, fl.DESCEND, request=down)
     assert not p.reversed and p.forward == 0.3 and p.turn == 0.0
     c.pitch = math.radians(-14.0)
+    p = c.step(request=down)
+    assert p.phase == fl.DESCEND  # the tracks still settling where it stands: not the flight yet
+    c.pitch = ST.flat_pitch_rad
+    for _ in range(20):
+        assert c.step(request=down).phase == fl.DESCEND
+    c.pitch = math.radians(-14.0)  # on, over the top edge
     c.step(request=down)
     c.pitch = ST.flat_pitch_rad
     p = run_until(c, fl.FOOT, request=down)
@@ -155,6 +161,7 @@ def test_flat_on_the_landing_and_stopped_by_the_core_parks_there():
     on the tracks it parks there (else the flight waited for distance it could not go)."""
     c = Chair()
     c.f.phase, c.status = fl.CLIMB, "STAIR"
+    c.x = 1.0  # up the flight from where the climb began
     c.pitch = math.radians(-14.0)
     c.step(request=(fl.TRACKS, False, UP))
     c.pitch = ST.flat_pitch_rad

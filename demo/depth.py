@@ -662,16 +662,52 @@ class VdaModel:
         return np.asarray(out, dtype=np.float32)
 
 
+class MonoModel:
+    """A camera-only mode model (mana_perception.mono_depth, e.g. "da3-metric-l": Depth Anything 3
+    Metric Large, Apache-2.0) behind DepthModel's estimate(). The focal length comes from the
+    phone's lens (Mount.long_fov_deg). On Gazebo frames, in its own metres, its depth error within
+    2 m was less than half V2 Small's (AbsRel 0.168 against 0.433, docs/depth_models.md), but it
+    needs a GPU (about 0.9 GB in half precision, 51 ms a frame on the lab's), so V2 Small stays
+    the default."""
+
+    def __init__(self, est, mount: Mount | None = None):
+        self.est, self.mount = est, mount or Mount()
+
+    @classmethod
+    def load(cls, spec: str, weights: str = "") -> MonoModel | None:
+        from mana_perception import mono_depth
+
+        try:
+            return cls(mono_depth.load(spec, weights, device()))
+        except Exception as e:  # not installed, not downloaded, no room on the GPU
+            print(f"depth model not loaded ({spec}): {e}", file=sys.stderr)
+            return None
+
+    def estimate(self, jpeg: bytes) -> np.ndarray:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(jpeg)) as im:
+            rgb = np.asarray(im.convert("RGB"))
+        rows, cols = rgb.shape[:2]
+        return self.est(rgb, self.mount.camera(cols, rows, 0.0).fx)
+
+
 def load_depth(spec: str, size: int = 266, repo: str = VDA_REPO, ckpt: str | None = None,
                gpu_gb: float | None = None, loaders: dict | None = None):  # fmt: skip
-    """The depth model for --depth: "vda" is Video Depth Anything Small, anything else a Depth
+    """The depth model for --depth: "vda" is Video Depth Anything Small, a name in
+    mana_perception.mono_depth.MODELS (da3-metric-l, ...) that model, anything else a Depth
     Anything V2 name. VDA that cannot load falls back to Depth Anything V2 (same units), with a
     line saying so; None when nothing loads. `loaders` swaps the loaders (tests)."""
+    from mana_perception import mono_depth
+
     load = {
         "vda": lambda: VdaModel.load(repo, ckpt, gpu_gb),
         "dav2": lambda: DepthModel.load(size=size),
+        "mono": MonoModel.load,
         **(loaders or {}),
     }
+    if spec in mono_depth.MODELS:
+        return load["mono"](spec)
     if spec != "vda":
         return load["dav2"]() if spec == MODEL else DepthModel.load(spec, size)
     model = load["vda"]()
