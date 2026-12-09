@@ -1210,6 +1210,35 @@ def test_the_yes_holds_while_the_device_is_still_pitched_on_the_flight():
     assert d.mode == Mode.TRACKS
 
 
+def test_the_yes_holds_level_on_the_tracks_short_of_the_flight_with_the_3d_camera_blind():
+    """Gazebo, campus5 flight B, 9 Dec: after the yes SAHARA's tracks came down 1 m before the top
+    edge; leaning back 46 degrees on them its 3D camera looks 0.2 rad up and sees no ground, and
+    1.5 s on the yes lapsed and MANA asked again, the chair level at the top for good. Short of
+    where the flight began, the camera blind, the yes holds; level ground seen there ends it."""
+    c = core(*stairs_down(1.0))
+    c.on_command(Command.YES, 0.9)
+    assert fed(c, stairs_down(1.0), NOW + 0.1).mode == Mode.TRACKS
+    blind = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
+    for i in range(1, 31):  # 3 s, twice down_forget_s, nothing seen of the ground
+        d = fed(c, blind, NOW + 0.1 + i / 10)
+        assert d.reason != ASK_DOWN and d.mode == Mode.TRACKS and c.down_ok, i
+    flat = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+    for i in range(1, 31):
+        fed(c, flat, NOW + 3.1 + i / 10)
+    assert not c.down_ok  # the camera reads level ground where the stairs were: gone
+
+
+def test_with_the_3d_camera_blind_the_yes_still_lapses_past_the_flight():
+    c = core(*stairs_down(1.0))
+    c.on_command(Command.YES, 0.9)
+    fed(c, stairs_down(1.0), NOW + 0.1)
+    c.travelled_m = 5.0  # the way gone since takes the front far past where they began
+    blind = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
+    for i in range(1, 31):
+        fed(c, blind, NOW + 0.1 + i / 10)
+    assert not c.down_ok
+
+
 def test_after_the_yes_the_floor_at_the_foot_of_the_stairs_is_not_a_drop():
     # past the top edge the 3D camera sees one step down, to the floor at the stairs' foot, and
     # reads it as a drop: 0.52 m in Gazebo for three steps (#52)

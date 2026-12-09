@@ -1144,6 +1144,7 @@ class DecisionCore:
             self.down_ok
             and now - self.down_seen_at > lim.down_forget_s
             and not self._descending()  # still pitched on the flight: the yes holds (Gazebo)
+            and not self._short_of_the_flight()
         ):
             self.down_ok = False  # those stairs are behind or gone: ask at the next ones
         if not self.down_ok:
@@ -1313,6 +1314,24 @@ class DecisionCore:
         camera's stairs down alone stopped the chair on the stairs for good. A drop still stops."""
         m = self.motion if self._ok(self.motion) else None
         return self.down_ok and m is not None and m.pitch_rad > self.limits.level_rad
+
+    def _short_of_the_flight(self) -> bool:
+        """After the yes, on the tracks (decided), the front not yet a down_near_m past where those
+        stairs began (down_flight_m), along the way the device has travelled, and the 3D camera
+        blind: they are still there, though out of its sight. SAHARA leans back 46 degrees on its
+        tracks on level ground: its 3D camera, 0.6 rad down on the wheels, then looks 0.2 rad up
+        and sees no ground for the last metre to the top edge; the yes lapsed 1.5 s after the
+        tracks came down, MANA asked again, and the chair stood at the top for good (Gazebo,
+        campus5, 9 Dec). Any way gone counts, forwards or back: the yes never carries further
+        than the flight. Only while the 3D camera sees no ground at all: level ground or a drop
+        where the stairs were seen still ends the yes (#173 review)."""
+        front = self.travelled_m + self.mount.front_m(Mode.TRACKS, False)
+        return (
+            self.decision.mode == Mode.TRACKS
+            and not any(r.source == Source.DEPTH_CAMERA for r in self._grounds())
+            and math.isfinite(self.down_flight_m)
+            and front <= self.down_flight_m + self.limits.down_near_m
+        )
 
     def _still_down(self) -> bool:
         """After the yes, a sensor still sees those stairs: its own stairs down, or the camera

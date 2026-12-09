@@ -240,7 +240,8 @@ class SaharaGate(RobotGate):
     def on_detector(self, m: ObstacleReport) -> None:
         """The front camera's object detector, while the chair goes forwards: a report the 3D
         sensors do not bear out is dropped (sahara_view.detector_confirmed)."""
-        if sv.detector_passes(self.reversed, self.now(), m.label, m.distance_m, self.seen3d):
+        now = self.now()
+        if sv.detector_passes(self.reversed, now, m.label, m.distance_m, self.seen3d, self.arm):
             self.obstacle.publish(m)
 
     # ---- behind in Stair mode, atop a flight

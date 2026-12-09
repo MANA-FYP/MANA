@@ -151,13 +151,20 @@ def detector_confirmed(label: str, distance_m: float, seen: list[tuple[float, st
 
 
 DETECTOR_SEEN_S = 0.5  # a 3D report this recent bears a detector report out
+ARM_TILTED = 0.05  # this far into stair mode the front camera leans back off the wheels' posture
 
 
-def detector_passes(reversed_: bool, now: float, label: str, distance_m: float, seen: dict) -> bool:
+def detector_passes(
+    reversed_: bool, now: float, label: str, distance_m: float, seen: dict, arm: float = 0.0
+) -> bool:
     """Whether the gate passes an object detector report on to the core: only while the chair
-    goes forwards (the detector is on the front camera), and then as detector_confirmed() with the
-    3D reports (seen: name -> (time, distance, label)) of the last DETECTOR_SEEN_S."""
-    if reversed_:
+    goes forwards (the detector is on the front camera), on its wheels (arm, 0 to 1, how far into
+    stair mode: leaning back, the camera looks at the walls and ceiling, and the detector's
+    distances, from the wheels' posture, are wrong; at the top of campus5's flight B it saw
+    "glass" 1.3 m ahead and the core stopped the descent, Gazebo, 9 Dec), and then as
+    detector_confirmed() with the 3D reports (seen: name -> (time, distance, label)) of the last
+    DETECTOR_SEEN_S."""
+    if reversed_ or arm > ARM_TILTED:
         return False
     fresh = [(d, lab) for at, d, lab in seen.values() if 0.0 <= now - at <= DETECTOR_SEEN_S]
     return detector_confirmed(label, distance_m, fresh)
