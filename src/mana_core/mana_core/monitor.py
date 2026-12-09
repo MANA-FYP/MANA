@@ -185,11 +185,12 @@ class Monitor:
         seen = stairs or any(
             g.source != Source.DEPTH_CAMERA and g.ground == Ground.STAIRS_DOWN for g in grounds
         )
-        # still pitched on the flight after the yes: the yes holds, as in the core
-        m = self.motion
-        pitched = m is not None and self._fresh(m, now) and m.pitch_rad > lim.level_rad
         self.stairs_seen = now if seen else self.stairs_seen
         self.yes_seen = now if still or seen else self.yes_seen
+        # still pitched on the flight after the yes: the yes holds, as in the core
+        # (DecisionCore._down_pitched): as steep as stairs, or the flight seen within down_forget_s
+        m = self.motion
+        pitched = m is not None and self._fresh(m, now) and self._down_pitched(m.pitch_rad, now)
         self.said_yes = self.said_yes and (pitched or now - self.yes_seen <= lim.down_forget_s)
         # riser-high stairs down read after the yes (not only before it) keep the foot: in Gazebo
         # the 3D camera read the hidden risers as a drop when the yes was given, and the foot
@@ -198,6 +199,14 @@ class Monitor:
             now - self.stairs_seen <= lim.down_forget_s or (pitched and self.said_yes)
         )
         return grounds
+
+    def _down_pitched(self, pitch_rad: float, now: float) -> bool:
+        """Pitched nose down on the yes's flight, as the core has it (DecisionCore._down_pitched): a
+        ramp's pitch alone keeps no yes (review of #354)."""
+        lim = self.lim
+        return pitch_rad > lim.level_rad and (
+            pitch_rad >= lim.flight_pitch_rad or now - self.yes_seen <= lim.down_forget_s
+        )
 
     def _stop_reason(self, now: float, speed_limit: float) -> str | None:
         lim = self.lim

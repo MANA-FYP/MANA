@@ -15,6 +15,7 @@ from mana_core.decision import (
     Limits,
     Link,
     LinkReport,
+    MotionReport,
     Mount,
     ObstacleReport,
     Source,
@@ -312,6 +313,41 @@ def test_at_the_top_edge_the_yes_holds_while_the_classifier_and_the_hidden_riser
     m, t = _at_the_top_edge()
     m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, 0.17))
     assert m.said_yes and not m.check(t, False, SLOW).overridden
+
+
+@pytest.mark.parametrize("pitch", [0.08, 0.12])
+def test_the_monitor_s_yes_lapses_on_a_ramp_as_the_core_s_does(pitch):
+    """Review of #354: pitched on a ramp, 5 s from the flight with only level ground in sight,
+    the monitor's yes lapses, and stairs down one sensor sees there stop the device."""
+    m, t = Monitor(mount=CHAIR), NOW
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 1.65, 0.17))
+    m.check(t, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    assert m.said_yes
+    for k in range(1, 51):
+        t = NOW + k / 10
+        m.on_motion(MotionReport(t, 0.9, pitch_rad=pitch))
+        m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.FLAT))
+        m.check(t, False, SLOW)
+    assert not m.said_yes and not m.foot_ok
+    t += 0.1
+    m.on_motion(MotionReport(t, 0.9, pitch_rad=pitch))
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 0.8, 0.17))
+    v = m.check(t, False, SLOW)
+    assert v.stop and v.reason == "stairs down within the stop distance"
+
+
+def test_the_monitor_s_yes_holds_pitched_as_steep_as_a_flight():
+    m, t = Monitor(mount=CHAIR), NOW
+    m.on_ground(GroundReport(t, 0.9, Source.DEPTH_CAMERA, Ground.STAIRS_DOWN, 1.65, 0.17))
+    m.check(t, True, 0.0, asking=True)
+    m.on_command(Command.YES, 0.9)
+    for k in range(1, 41):
+        t = NOW + k / 10
+        m.on_motion(MotionReport(t, 0.9, pitch_rad=0.35))
+        m.on_ground(GroundReport(t, 0.0, Source.DEPTH_CAMERA, Ground.UNKNOWN))
+        m.check(t, False, SLOW)
+    assert m.said_yes
 
 
 def test_at_the_top_edge_with_nothing_keeping_the_yes_stairs_down_still_stop():
