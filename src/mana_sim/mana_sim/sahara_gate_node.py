@@ -514,7 +514,7 @@ class SaharaGate(RobotGate):
         req_fresh = req is not None and 0.0 <= now - self.request_at <= self.lim.watchdog_s
         # which way round clears: the same either way the travel frame faces (a half turn keeps
         # left on the left)
-        clears = sv.turn_clears(self.turn_views(now)) if self.surround else None
+        clears = sv.turn_way(self.turn_views(now)) if self.surround else None
         plan = self.flight.step(
             fl.Sensed(
                 now=now,

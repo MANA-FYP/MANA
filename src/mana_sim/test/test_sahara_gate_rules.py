@@ -324,3 +324,25 @@ def test_a_forward_speed_held_stays_held_on_a_stale_view_and_the_frame_counts():
     assert fwd == 0.08  # forward in the chair's frame, away from the wall: free
     fwd, _, _, _ = sv.gate_hold(0.08, 0.0, fresh, True, (0.0, 0.0), 1.0)
     assert fwd == 0.08  # the same wall, checked in the frame going away from it
+
+
+FOOT_B_POSE = (2.78, 7.86, 1.571)  # where the turn round at flight B's foot began (Gazebo, 10 Dec)
+# the half landing's east and south walls (floor_graph.yaml's stairwell box: x 0.3 to 3.925, y 6.3)
+LANDING_EAST_SOUTH = np.concatenate(
+    [
+        np.array([(3.925, y) for y in np.arange(6.3, 9.88, 0.02)]),
+        np.array([(x, 6.3) for x in np.arange(0.3, 3.925, 0.02)]),
+    ]
+)
+
+
+def test_at_flight_bs_foot_the_turn_round_takes_the_way_with_room_to_spare():
+    """Both ways clear at flight B's foot, so the gate kept the way of its last turn (left after
+    the turn at flight A's top); that one drifted to the stairwell's east wall and was held there
+    for minutes. With 0.3 m spare only the right clears, the way the climbs that got up took."""
+    v = views(FOOT_B_POSE, extra=LANDING_EAST_SOUTH)
+    assert sv.turn_clears(v) == (True, True)
+    assert sv.turn_way(v) == (False, True)
+    # where only one way clears, or neither, or nothing is known, turn_way is turn_clears
+    assert sv.turn_way(views(TOP_POSE)) == sv.turn_clears(views(TOP_POSE)) == (True, False)
+    assert sv.turn_way(views(TOP_POSE, fresh=False)) == (False, False)
