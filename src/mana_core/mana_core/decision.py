@@ -700,6 +700,7 @@ class DecisionCore:
         self.down_start_m = 0.0  # where they begin, along the way the device has travelled
         self.down_flight_m = 0.0  # where they began when the yes was given: the flight it is for
         self.down_yes_m = 0.0  # and how far the device had travelled then
+        self.down_yes_odo: float | None = None  # and its odometer then (_short_of_the_flight)
         self.down_seen_at = -math.inf
         self.asked_at = -math.inf  # when the stairs-down question was last the decision
         self._slow_last: tuple[str, float] | None = None  # the last slow-down and when
@@ -1039,6 +1040,7 @@ class DecisionCore:
             self.down_ok = True  # also just after the question, which one reading can end
             self.down_flight_m = self.down_start_m
             self.down_yes_m = self.travelled_m
+            self.down_yes_odo = self.close.odometer(self.now)
         elif command in (Command.SPEED_UP, Command.SLOW_DOWN):
             self.automatic = False
             step = SPEED_STEP if command == Command.SPEED_UP else -SPEED_STEP
@@ -1322,15 +1324,22 @@ class DecisionCore:
         tracks on level ground: its 3D camera, 0.6 rad down on the wheels, then looks 0.2 rad up
         and sees no ground for the last metre to the top edge; the yes lapsed 1.5 s after the
         tracks came down, MANA asked again, and the chair stood at the top for good (Gazebo,
-        campus5, 9 Dec). Any way gone counts, forwards or back: the yes never carries further
-        than the flight. Only while the 3D camera sees no ground at all: level ground or a drop
-        where the stairs were seen still ends the yes (#173 review)."""
-        front = self.travelled_m + self.mount.front_m(Mode.TRACKS, False)
+        campus5, 9 Dec). The way gone is by odometry where there is some (net, along the way the
+        device looks), else the speeds allowed: the yes never carries further than the flight.
+        Only while the 3D camera sees no ground at all: level ground or a drop where the stairs
+        were seen still ends the yes (#173 review)."""
+        # the way gone since the yes: by odometry where there is some (the speed allowed counts
+        # on while the chair stands with its tracks coming down: 1.4 m in Gazebo for 0.7 m gone)
+        odo = self.close.odometer(self.now)
+        gone = self.travelled_m - self.down_yes_m
+        if odo is not None and self.down_yes_odo is not None:
+            gone = abs(odo - self.down_yes_odo)
+        ahead = self.down_flight_m - self.down_yes_m  # where they began, from the yes's place
         return (
             self.decision.mode == Mode.TRACKS
             and not any(r.source == Source.DEPTH_CAMERA for r in self._grounds())
-            and math.isfinite(self.down_flight_m)
-            and front <= self.down_flight_m + self.limits.down_near_m
+            and math.isfinite(ahead)
+            and gone + self.mount.front_m(Mode.TRACKS, False) <= ahead + self.limits.down_near_m
         )
 
     def _still_down(self) -> bool:

@@ -1232,11 +1232,25 @@ def test_with_the_3d_camera_blind_the_yes_still_lapses_past_the_flight():
     c = core(*stairs_down(1.0))
     c.on_command(Command.YES, 0.9)
     fed(c, stairs_down(1.0), NOW + 0.1)
-    c.travelled_m = 5.0  # the way gone since takes the front far past where they began
+    c.travelled_m += 5.0  # the way gone since takes the front far past where they began
     blind = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
     for i in range(1, 31):
         fed(c, blind, NOW + 0.1 + i / 10)
     assert not c.down_ok
+
+
+def test_with_the_3d_camera_blind_odometry_measures_the_way_to_the_flight():
+    """By odometry where there is some: standing while the tracks come down is no way gone."""
+    c = core(*stairs_down(1.0))
+    c.on_odometry(NOW, 0.0)
+    c.on_command(Command.YES, 0.9)
+    fed(c, stairs_down(1.0), NOW + 0.1)
+    c.travelled_m += 5.0  # the speeds allowed would have it far past
+    blind = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.UNKNOWN, trust=0.0))
+    for i in range(1, 31):
+        c.on_odometry(NOW + 0.1 + i / 10, 0.0)  # it stands
+        fed(c, blind, NOW + 0.1 + i / 10)
+    assert c.down_ok
 
 
 def test_after_the_yes_the_floor_at_the_foot_of_the_stairs_is_not_a_drop():

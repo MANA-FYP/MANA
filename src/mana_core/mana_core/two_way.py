@@ -127,6 +127,7 @@ class TwoWayCore(_TwoWay, DecisionCore):
         "down_start_m",
         "down_flight_m",
         "down_yes_m",
+        "down_yes_odo",
     )
     SHARED = (
         "limits",
