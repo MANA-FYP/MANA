@@ -145,6 +145,24 @@ CAM_DOWN = Stretch(DOWN_AT, DOWN_END, Ground.STAIRS_DOWN, pitch_rad=0.55, height
 # platform's step down after the curb, the curb after the stairs down), and the core rightly stays
 # on tracks for it. The scripted scenarios have the level ground to show the change back to wheels.
 LEVEL_HOLD = sc.tells("On tracks until the ground is level", aloud=False)
+CURB_AT, CURB_END = 4.0, 4.3  # the 12 cm curb at the platform's edge, from a start at 27 m
+DEPTH_ONLY = frozenset({Source.DEPTH_CAMERA})
+# The next edge past each step, as only the 3D camera sees it (the camera stand-in reads stretches
+# the camera sees, so it is not told of them): the stairs down at 26 m after the stairs (from 18.2
+# m), the platform's step down at 34 m after the curb (from 27 m), the curb at 31 m after the
+# stairs down (from 23.5 m). They are why the core stays on tracks, and the scripted check of the
+# marks needs them as Gazebo's 3D camera has them
+NEXT_AFTER_STAIRS = Stretch(7.8, 8.46, Ground.STAIRS_DOWN, height_m=0.17, seen_by=DEPTH_ONLY)
+NEXT_AFTER_CURB = Stretch(7.0, 7.3, Ground.CURB, height_m=0.12, seen_by=DEPTH_ONLY)
+NEXT_AFTER_DOWN = Stretch(7.5, 7.8, Ground.CURB, height_m=0.12, seen_by=DEPTH_ONLY)
+
+
+def next_edge_hold(x_m: float) -> sc.Mark:
+    """LEVEL_HOLD checks only that the hold was shown once, anywhere in the run: it passed a run
+    that went back to wheels with the next edge in reach (review of #356). This checks the mode
+    itself, from the end of the step on."""
+    return sc.tracks_from(x_m, "Stays on tracks with the next edge in reach")
+
 
 RUNS = {
     r.scripted: r
@@ -171,18 +189,34 @@ RUNS = {
             "stairs",
             start_x=18.2,
             end_x=25.0,
-            camera=Route(6.8, (CAM_STAIRS,)),
+            camera=Route(6.8, (CAM_STAIRS, NEXT_AFTER_STAIRS)),
             duration_s=90.0,
-            marks=(sc.tracks_before(STAIRS_AT), LEVEL_HOLD, sc.reaches_end(6.8)),
+            marks=(
+                sc.tracks_before(STAIRS_AT),
+                LEVEL_HOLD,
+                next_edge_hold(STAIRS_TOP),
+                sc.reaches_end(6.8),
+            ),
             note="3 steps of 17 cm in 0.66 m; the run ends 1 m before the stairs down",
         ),
         GazeboRun(
             "curb",
             start_x=27.0,
             end_x=33.2,  # from the front, 0.8 m before the step down, where the core stops
-            camera=Route(6.2, (Stretch(4.0, 4.3, Ground.CURB, pitch_rad=0.3, height_m=0.12),)),
+            camera=Route(
+                6.2,
+                (
+                    Stretch(CURB_AT, CURB_END, Ground.CURB, pitch_rad=0.3, height_m=0.12),
+                    NEXT_AFTER_CURB,
+                ),
+            ),
             duration_s=60.0,
-            marks=(sc.tracks_before(4.0), LEVEL_HOLD, sc.reaches_end(6.2)),
+            marks=(
+                sc.tracks_before(CURB_AT),
+                LEVEL_HOLD,
+                next_edge_hold(CURB_END),
+                sc.reaches_end(6.2),
+            ),
             note="the 12 cm curb is the edge of a 3 m platform; the end is 0.8 m before its end",
         ),
         GazeboRun(
@@ -204,13 +238,14 @@ RUNS = {
             start_x=23.5,
             start_z=0.51,
             end_x=29.5,
-            camera=Route(6.0, (CAM_DOWN,)),
+            camera=Route(6.0, (CAM_DOWN, NEXT_AFTER_DOWN)),
             duration_s=90.0,
             says=(Say(20.0, Command.YES),),
             marks=(
                 sc.tells(sc.ASK_DOWN),
                 sc.waits_before(DOWN_AT, Command.YES, "stairs"),
                 LEVEL_HOLD,
+                next_edge_hold(DOWN_END),
                 sc.reaches_end(6.0),
             ),
             note="from the top of the stairs up (51 cm): 3 steps down of 17 cm in 0.66 m; "

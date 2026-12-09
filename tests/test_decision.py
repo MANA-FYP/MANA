@@ -1325,6 +1325,107 @@ def test_with_the_3d_camera_blind_on_a_ramp_the_short_of_the_flight_hold_ends(pi
     assert not c._short_of_the_flight()
 
 
+RAMP_ONLY = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.FLAT))
+
+
+@pytest.mark.parametrize("pitch", [0.08, 0.12], ids=["1-in-12-ramp", "1-in-8-kerb-ramp"])
+@pytest.mark.parametrize(
+    "last, reason",
+    [
+        ((ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.3, step=0.17)), None),
+        ((ground(CAM, Ground.STAIRS_DOWN), ground(DEPTH, Ground.DROP, 0.3, step=0.7)), "Drop"),
+    ],
+    ids=["one-sensors-stairs-down", "a-drop-the-camera-calls-stairs"],
+)
+def test_a_yes_lapses_on_a_ramp_away_from_its_flight(pitch, last, reason):
+    """Review of #354: pitched nose down on a ramp is not being on the flight. The yes was given
+    at a flight 1 m ahead; then 5 s down a ramp with only level ground in sight. Stairs down one
+    sensor sees there are asked about again, and a deep drop is a drop (main: neither stopped)."""
+    c = core(*stairs_down())
+    c.on_command(Command.YES, 0.9)
+    assert fed(c, stairs_down(), NOW + 0.1).mode == Mode.TRACKS
+    for i in range(1, 51):
+        d = fed(c, RAMP_ONLY, NOW + 0.1 + i / 10, motion=pitch)
+        assert not d.stop, d.reason
+    assert not c.down_ok
+    d = fed(c, last, NOW + 5.2, motion=pitch)
+    assert d.stop, d.reason
+    assert d.reason.startswith(reason or "Stairs down ahead"), d.reason
+
+
+def test_a_yes_used_on_one_flight_lapses_on_the_sloped_path_after_it():
+    """Review of #354, case C: down a flight (pitched 0.35 rad), then a sloped path that is never
+    level for level_hold_s, then a second flight that one sensor sees: asked again."""
+    c = core(*stairs_down())
+    c.on_command(Command.YES, 0.9)
+    for i in range(1, 31):
+        assert not fed(c, stairs_down(0.5), NOW + i / 10, motion=0.35).stop
+    assert c.down_went
+    for i in range(31, 81):
+        assert not fed(c, RAMP_ONLY, NOW + i / 10, motion=0.08).stop
+    assert not c.down_ok and not c.down_went
+    last = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.3, step=0.17))
+    d = fed(c, last, NOW + 8.1, motion=0.08)
+    assert (d.stop, d.reason[:17]) == (True, "Stairs down ahead")
+
+
+def test_tipping_over_onto_the_flight_keeps_the_yes_while_its_stairs_were_just_seen():
+    """The top edge: pitched less than a flight while tipping over, the stairs seen a moment ago.
+    The yes holds there as before; only a pitch with no flight in sight lets it lapse."""
+    c = core(*stairs_down())
+    c.on_command(Command.YES, 0.9)
+    assert fed(c, stairs_down(0.2), NOW + 0.1, motion=0.1).mode == Mode.TRACKS
+    assert c._descending()
+    for i in range(2, 12):  # 1 s with nothing of the flight in sight, pitched 0.1 rad
+        assert not fed(c, RAMP_ONLY, NOW + i / 10, motion=0.1).stop
+    assert c.down_ok and c._descending()
+
+
+@pytest.mark.parametrize("pitch", [0.10, 0.15, 0.19])
+def test_a_slow_tip_over_the_top_edge_keeps_the_yes_within_a_flight_s_run_of_it(pitch):
+    """Review of #418: on tracks at a crawl (0.15 m/s) the chair tips for 3 s, longer than
+    down_forget_s, with the flight out of view under the camera. Within FLIGHT_RUN_M of the
+    yes by odometry the yes holds, and the flight coming into view again is gone down."""
+    c = core(*stairs_down())
+    c.on_odometry(NOW, 0.15)
+    c.on_command(Command.YES, 0.9)
+    assert fed(c, stairs_down(0.2), NOW + 0.1, motion=0.05).mode == Mode.TRACKS
+    for i in range(2, 32):
+        c.on_odometry(NOW + i / 10, 0.15)
+        assert not fed(c, RAMP_ONLY, NOW + i / 10, motion=pitch).stop
+    assert c.down_ok
+    c.on_odometry(NOW + 3.2, 0.15)
+    d = fed(c, stairs_down(0.2), NOW + 3.2, motion=pitch)
+    assert (d.stop, d.reason) == (False, "Going down the stairs on tracks")
+
+
+def test_with_odometry_a_yes_still_lapses_on_a_ramp_a_flight_s_run_from_it():
+    """The distance holds a tip, not a ramp: 5 s at 0.3 m/s down a 1:12 ramp is 1.5 m on from
+    the yes, and stairs down one sensor sees there are asked about again."""
+    c = core(*stairs_down())
+    c.on_odometry(NOW, 0.3)
+    c.on_command(Command.YES, 0.9)
+    assert fed(c, stairs_down(), NOW + 0.1).mode == Mode.TRACKS
+    for i in range(1, 51):
+        c.on_odometry(NOW + 0.1 + i / 10, 0.3)
+        assert not fed(c, RAMP_ONLY, NOW + 0.1 + i / 10, motion=0.08).stop
+    assert not c.down_ok
+    c.on_odometry(NOW + 5.2, 0.3)
+    last = (ground(CAM, Ground.FLAT), ground(DEPTH, Ground.STAIRS_DOWN, 0.3, step=0.17))
+    d = fed(c, last, NOW + 5.2, motion=0.08)
+    assert (d.stop, d.reason[:17]) == (True, "Stairs down ahead")
+
+
+@pytest.mark.parametrize("pitch", [0.08, 0.12], ids=["1-in-12-ramp", "1-in-8-kerb-ramp"])
+def test_with_the_3d_camera_blind_on_a_ramp_the_yes_ends_past_the_flight(pitch):
+    """#417 and #418 together (review of #417): the 3D camera blind on the tracks, on a ramp, the
+    yes is kept neither by the hold short of the flight nor by the pitch once the chair is past
+    both the flight and FLIGHT_RUN_M from the yes."""
+    c = yes_on_tracks_blind()
+    blind_for(c, NOW + 0.1, 8.0, speed=0.3, motion=pitch)  # 2.4 m on
+    assert not c.down_ok
+
+
 def test_after_the_yes_the_floor_at_the_foot_of_the_stairs_is_not_a_drop():
     # past the top edge the 3D camera sees one step down, to the floor at the stairs' foot, and
     # reads it as a drop: 0.52 m in Gazebo for three steps (#52)

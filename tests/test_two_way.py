@@ -240,8 +240,8 @@ def test_a_clock_that_went_back_ends_the_kept_yes():
 
 @pytest.mark.parametrize(
     "pitch, seconds",
-    [(None, 20.0), (-0.1, 20.0), (0.0, 1.8)],
-    ids=["motion-quiet", "nose-up", "level-under-level_hold_s"],
+    [(None, 20.0), (-0.1, 20.0), (0.0, 1.8), (0.08, 20.0)],
+    ids=["motion-quiet", "nose-up", "level-under-level_hold_s", "a-ramp-not-a-flight"],
 )
 def test_a_kept_yes_lapses_off_its_flight_as_a_yes_in_use_does(pitch, seconds):
     """Kept for the way not driven, the yes lapses down_forget_s after the device was last nose
