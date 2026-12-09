@@ -187,3 +187,19 @@ def test_a_platform_edge_is_a_drop():
 def test_stairs_down_are_still_stairs_down_or_a_drop():
     r = read(syn.stairs(1.0, -0.17, run=0.28, count=4))
     assert r.ground in (dp.STAIRS_DOWN, dp.DROP)
+
+
+@pytest.mark.parametrize("deg", [5, 7, 10])
+@pytest.mark.parametrize("going", [1, -1], ids=["up", "down"])
+@pytest.mark.parametrize(
+    "height, at", [(-0.08, 1.6), (-0.15, 1.6), (-0.10, 1.2), (0.10, 1.2), (0.15, 1.6)]
+)
+def test_a_step_on_a_ramp_is_as_tall_as_it_is(deg, going, height, at):
+    """A step on a ramp the chair is on, up or down it: a curb of its own height, measured from the
+    ramp's line, not from level. From level, going up, a step down was short by the slope times
+    the ground hidden behind it (8 cm at 10 degrees read nothing), and going down, too tall (15 cm
+    read a drop)."""
+    rise = going * math.tan(math.radians(deg))
+    r = read(lambda y: rise * y + height * (y >= at), -going * math.radians(deg))
+    assert r.ground == dp.CURB and r.distance_m == pytest.approx(at, abs=0.05)
+    assert r.step_height_m == pytest.approx(abs(height), abs=0.01)
