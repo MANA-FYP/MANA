@@ -154,6 +154,60 @@ def ring_read(
     return best
 
 
+# ring_face: the side cones' echoes may say the face's angle to the ring two ways no more apart
+# than this (range noise 0.01 m moves it about 0.04 rad at 1 m), and the face is taken only
+# this near square to the ring (a chair backing square onto a wall)
+FACE_TOL_RAD = 0.1
+FACE_SQUARE_RAD = 0.2
+
+
+@dataclass(frozen=True)
+class RingFace:
+    distance_m: float  # the face from the sensor, square to it (the middle cone's echo)
+    width_m: float  # how wide it is at least: between the side cones' nearest echo points
+
+
+def ring_face(echoes: list[float], cones: tuple[Cone, ...]) -> RingFace | None:
+    """A straight face across the ring's three cones (left, middle, right, the middle one straight
+    behind), or None. A flat face d off, at angle phi to square, echoes first at d in the middle
+    cone and at d / cos(edge -+ phi) in each side cone, edge its inner edge's bearing: both side
+    echoes must give the same phi, within FACE_TOL_RAD, no more than FACE_SQUARE_RAD. Its width is
+    at least the span between the two side echoes' nearest points, (r_left + r_right) sin(edge):
+    ranges and no bearings, so a person centred within 1.2 m (0.6 m wide) fills the side cones
+    too, and only from afar does the width tell a wall from them (CloseApproach, D21)."""
+    if len(cones) != 3 or len(echoes) != 3 or not all(math.isfinite(r) for r in echoes):
+        return None
+    left, mid, right = sorted(zip(cones, echoes, strict=True), key=lambda ce: -ce[0].centre_rad)
+    d = mid[1]
+    phis, span = [], 0.0
+    for (c, r), sign in ((left, 1.0), (right, -1.0)):
+        edge = abs(c.centre_rad) - c.half_rad
+        if not (edge > 0 and r >= d):
+            return None
+        off = math.acos(min(1.0, d / r))  # how far from square the echo's bearing is
+        phis.append(sign * (edge - off))
+        span += r * math.sin(edge)
+    if abs(phis[0] - phis[1]) > FACE_TOL_RAD or max(abs(x) for x in phis) > FACE_SQUARE_RAD:
+        return None
+    return RingFace(d, span)
+
+
+def with_face(
+    path: RingReading, face: RingFace | None, face_m: float, agree_m: float = 0.1
+) -> tuple[float, float, float]:
+    """The ring's report as (distance, bearing, surface_m) when its face is read too (behind,
+    D21): the path's echo with the face's width when the face is that echo (the middle cone, as
+    near within agree_m), 0 when not; past the path's reach, a face no further than face_m alone,
+    square behind (bearing 0), so the core's close approach can see it wide from afar; else the
+    path's echo as it is, or inf."""
+    if math.isfinite(path.distance_m):
+        same = face is not None and abs(face.distance_m - path.distance_m) <= agree_m
+        return path.distance_m, path.bearing_rad, face.width_m if same else 0.0
+    if face is not None and face.distance_m <= face_m:
+        return face.distance_m, 0.0, face.width_m
+    return math.inf, path.bearing_rad, 0.0
+
+
 def cone_echoes(
     ranges: list[float],
     angle_min: float,

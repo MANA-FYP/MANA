@@ -96,7 +96,9 @@ class Monitor:
         self._keep(self.ground, report.source, report)
 
     def on_obstacle(self, report: ObstacleReport) -> None:
-        self.close.on_obstacle(report, self._from_front(report, body=True))
+        # the ring's pair (D21) from the nearer end, as the core has it on wheels
+        body = self.close.pair == Source.LIDAR
+        self.close.on_obstacle(report, self._from_front(report, body=body))
         self._keep(self.obstacles, obstacle_key(report), report)
 
     def on_detector_frame(self, report: ObstacleReport) -> None:
@@ -307,7 +309,7 @@ class Monitor:
             why = self._stop_reason(now, speed_limit)
         finally:
             self.obstacles = held
-        near = self.lim.static_clear_m + self.mount.travel_m(min(speed_limit, TOP))
+        near = self.close.clear_m() + self.mount.travel_m(min(speed_limit, TOP))
         if why is None and static and self.close.front_m(now) <= near:  # by odometry
             return "static structure within its stop distance"
         return why
@@ -323,10 +325,19 @@ class Monitor:
         g = self.ground.get(Source.DEPTH_CAMERA)  # how far it measured the ground, from the front
         ahead = min(self.mount.ahead_of_sensor(Source.DEPTH_CAMERA, m, False) for m in Mode)
         level = g is not None and self._fresh(g, now) and g.ground in (Ground.FLAT, Ground.RAMP)
+        # the ring's close approach behind only level (D21): the monitor does not know the mode,
+        # and a fresh, level motion report is as near as it gets (the core also needs wheels)
+        m, lim = self.motion, self.lim
+        flat = (
+            m is not None
+            and self._fresh(m, now)
+            and abs(m.pitch_rad) <= lim.level_rad
+            and abs(m.roll_rad) <= lim.level_rad
+        )
         if level:  # as the core
-            self.close.update(now, (g.stamp, g.seen_to_m - ahead, g.clear_m - ahead))
+            self.close.update(now, (g.stamp, g.seen_to_m - ahead, g.clear_m - ahead), flat)
         else:
-            self.close.update(now)
+            self.close.update(now, None, flat)
         if stop:  # as the core: the crawl after a face let go counts from moving
             self.close.stopped(now)
         if asking:
