@@ -609,7 +609,7 @@ def street_furniture(s: Site) -> None:
         (0, "litter_bin", 74.5, -3.5, KERB, 0.0),
         (0, "litter_bin", 14.6, -3.2, KERB, 0.0),
         (0, "hydrant", 34.0, -5.5, KERB, 0.0),
-        (0, "mailbox", 31.0, 4.4, KERB, 0.0),
+        (0, "mailbox", 35.0, 5.6, KERB, 0.0),  # by the wall, not at the ramp's foot
         (0, "cone", -20.0, 6.0, 0.0, 0.0),
         (0, "cone", -20.0, 7.4, 0.0, 0.0),
         (0, "cone", -20.0, 8.8, 0.0, 0.0),

@@ -594,8 +594,15 @@ class GoTo:
         while True:
             r.nav_start(xy[0], xy[1], yaw)
             at, since, turned = r.odom(), r.now(), False
+            held = None  # since when MANA has stopped the chair without a break
             while r.nav_state() == "active":
                 here, now = r.pose(), r.odom()
+                held = (held or r.now()) if r.mana().stop else None
+                if held is not None and r.now() - held > self.wait_s:
+                    # Nav2 keeps driving into MANA's stop (something it does not see): the goal
+                    # ends here, and the waiting and the other way below take over
+                    r.nav_cancel()
+                    break
                 moved = math.hypot(now[0] - at[0], now[1] - at[1]) > 0.03
                 if moved or abs(wrap(now[2] - at[2])) > 0.05 or here is None:
                     at, since = now, r.now()

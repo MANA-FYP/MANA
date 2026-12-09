@@ -178,7 +178,7 @@ local_costmap:
       height: 8
       resolution: 0.05
       footprint: "[[0.80, 0.38], [0.80, -0.38], [-0.50, -0.38], [-0.50, 0.38]]"
-      plugins: ["obstacle_layer", "floor_layer", "inflation_layer"]
+      plugins: ["obstacle_layer", "floor_layer", "mana_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         observation_sources: scan
@@ -203,6 +203,20 @@ local_costmap:
           min_obstacle_height: -1.0
           max_obstacle_height: 2.0
           obstacle_max_range: 4.0
+      # what MANA's 3D sensors find in the way above the floor finder and below the lidar's
+      # plane (go_to_node mana_cloud: a box, a bag): marked, never cleared by the lidar's rays,
+      # which pass over it
+      mana_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: mana
+        mana:
+          topic: /mana_cloud
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: 0.0
+          max_obstacle_height: 2.0
+          obstacle_max_range: 6.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         # MANA slows the chair for anything within 0.67 m of its centre line (its width and
@@ -223,7 +237,7 @@ global_costmap:
       resolution: 0.05
       track_unknown_space: true
       footprint: "[[0.80, 0.38], [0.80, -0.38], [-0.50, -0.38], [-0.50, 0.38]]"
-      plugins: ["static_layer", "obstacle_layer", "floor_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "floor_layer", "mana_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
@@ -250,6 +264,20 @@ global_costmap:
           min_obstacle_height: -1.0
           max_obstacle_height: 2.0
           obstacle_max_range: 4.0
+      # what MANA's 3D sensors find in the way above the floor finder and below the lidar's
+      # plane (go_to_node mana_cloud: a box, a bag): marked, never cleared by the lidar's rays,
+      # which pass over it
+      mana_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: mana
+        mana:
+          topic: /mana_cloud
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: 0.0
+          max_obstacle_height: 2.0
+          obstacle_max_range: 6.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         inflation_radius: 1.2  # as the local costmap's

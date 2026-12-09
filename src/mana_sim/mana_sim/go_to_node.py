@@ -33,6 +33,7 @@ go_to does a flight up itself, asking MANA for the tracks; true: MANA's gate tak
 
 import json
 import math
+import struct
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -49,11 +50,11 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
-from sensor_msgs.msg import Imu, LaserScan
+from sensor_msgs.msg import Imu, LaserScan, PointCloud2, PointField
 from std_msgs.msg import Int32, String
 from tf2_ros import Buffer, TransformListener
 
-from mana_msgs.msg import DriveRequest, UserCommand, UserMessage
+from mana_msgs.msg import DriveRequest, ObstacleReport, UserCommand, UserMessage
 from mana_sim import scan_checks
 from mana_sim.floor_graph import FloorGraph
 from mana_sim.go_to import TICK_S, GoTo, Mana, Profile, Robot, post_allowed
@@ -68,6 +69,8 @@ COMMANDS = {
     "faster": UserCommand.SPEED_UP,
 }
 FRESH_S = 1.0  # a scan, a drive request or an odometry older than this is not used
+CLOUD_REACH_M = 4.0  # MANA's obstacles nearer than this go to Nav2 (mana_cloud)
+CLOUD_SOURCES = (ObstacleReport.DEPTH_CAMERA, ObstacleReport.SURROUND, ObstacleReport.DETECTOR)
 MAX_BODY = 1024
 
 
@@ -139,6 +142,11 @@ class GoToNode(Node, Robot):
             String, p("flight_topic", "/sahara/flight").value, self.on_flight, 10
         )
         self.create_subscription(String, "go_to", lambda m: self.ask(m.data), 10)
+        # what MANA's 3D sensors find in the way, as points for Nav2's costmaps (mana_cloud):
+        # things between the floor finder's height and the lidar's plane (a box, a bag) that
+        # neither shows Nav2, so that it plans round them instead of standing behind MANA's stop
+        self.cloud = self.create_publisher(PointCloud2, "mana_cloud", 10)
+        self.create_subscription(ObstacleReport, "obstacle", self.on_obstacle, 20)
         self.lift_cmd = {}
         for name, c in self.graph.connectors.items():
             if c["kind"] == "lift":
@@ -176,6 +184,31 @@ class GoToNode(Node, Robot):
 
     def on_scan(self, m: LaserScan) -> None:
         self._scan = (self.now(), m)
+
+    def on_obstacle(self, m: ObstacleReport) -> None:
+        """A front obstacle of MANA's 3D sensors (or the detector) within CLOUD_REACH_M as a short
+        line of points across the way at its place, in base_footprint."""
+        d = float(m.distance_m)
+        if m.behind or m.source not in CLOUD_SOURCES or not 0.0 <= d <= CLOUD_REACH_M:
+            return
+        if m.trust < 0.3 or not math.isfinite(m.bearing_rad):
+            return
+        if any(w in m.label.lower() for w in ("person", "walk", "cycl", "rider")):
+            return  # people move: MANA waits for them, and go_to takes another way after a while
+        r = self.go.profile.front_m + d
+        c, s = math.cos(m.bearing_rad), math.sin(m.bearing_rad)
+        x, y = r * c, r * s
+        pts = [(x - k * s, y + k * c, 0.3) for k in (-0.2, -0.1, 0.0, 0.1, 0.2)]
+        out = PointCloud2(height=1, width=len(pts), is_bigendian=False, is_dense=True)
+        out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = self.base_frame
+        out.fields = [
+            PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
+            for i, n in enumerate("xyz")
+        ]
+        out.point_step, out.row_step = 12, 12 * len(pts)
+        out.data = struct.pack(f"<{3 * len(pts)}f", *(v for p in pts for v in p))
+        self.cloud.publish(out)
 
     def on_request(self, m: DriveRequest) -> None:
         self._request = (self.now(), m)
