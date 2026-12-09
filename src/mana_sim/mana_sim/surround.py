@@ -76,7 +76,7 @@ class Settings:
     horizon_s: float = 0.6  # hold(): how far ahead the command is followed
     step_s: float = 0.1
     # hold(): the point the robot turns about, this far ahead of its base origin. The SAHARA chair
-    # turns on its wheels about a point 0.19 m ahead (sahara_flight.FlightSettings park_m)
+    # turns on its wheels about a point 0.22 m ahead (sahara_mounts.yaml turn_centre_m)
     pivot_m: float = 0.0
 
 
