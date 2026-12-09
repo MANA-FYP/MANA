@@ -70,8 +70,11 @@ class Bench:
         self.node.drive.publish = self.requests.append
         self.node.message.publish = self.said.append
 
-    def ground(self, kind=GroundReport.FLAT, distance_m=float("nan"), behind=False, source=None):
+    def ground(
+        self, kind=GroundReport.FLAT, distance_m=float("nan"), behind=False, source=None, seen=0.0
+    ):
         m = GroundReport(trust=0.9, ground=kind, distance_m=distance_m, behind=behind)
+        m.seen_to_m = seen
         m.source = GroundReport.DEPTH_CAMERA if source is None else source
         m.header.stamp = self.node.get_clock().now().to_msg()
         self.node.on_ground(m)
@@ -128,8 +131,10 @@ def test_the_question_at_stairs_down_behind_still_reaches_the_monitor(ros):
 
 
 def test_a_3d_camera_that_goes_quiet_behind_is_named(ros):
-    bench = Bench(rear_sensors=True, depth_required=True)
-    bench.ground(behind=True)
+    # level ground measured 3 m on, and the host's speed to count the way from: the core slows
+    # within it (D20), and that slow-down is what is named
+    bench = Bench(rear_sensors=True, depth_required=True, top_mps=1.0)
+    bench.ground(behind=True, seen=3.0)
     bench.ask(-0.2)
     time.sleep(0.6)  # past max_age_s
     bench.ground(behind=True, source=GroundReport.CAMERA)

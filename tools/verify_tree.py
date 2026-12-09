@@ -520,13 +520,18 @@ def check(spec, mount, run_result):
         if getattr(mount, "depth_required", False) and not depth_grounds and not slow_speed:
             bad(INV_NO_DEPTH, f"speed {dec.speed_limit}")
         # I11 D20: a fresh core has measured no ground with its 3D camera (the spec's reports have
-        # no seen_to_m), so without a usable one now it does not drive forward, unless on tracks
-        # and maybe on a flight (tilted, or the tilt unknown), where a stop is the worse (D16)
+        # no seen_to_m; only a trusted ramp's distance measures it, even a stale one), so without
+        # a usable one now it does not drive forward, unless on tracks and maybe on a flight
+        # (tilted, or the tilt unknown), where a stop is the worse (D16)
         tracks = spec.control == "manual_tracks" or (spec.control == "auto" and spec.mode == 1)
         flight = tracks and spec.motion in ("tilted", "none")
-        if getattr(mount, "depth_required", False) and not depth_grounds and not flight:
-            if not dec.stop:
-                bad(INV_BLIND, f"{fired}: {dec.reason!r}")
+        measured = any(
+            S(s) == S.DEPTH_CAMERA and k == d.Ground.RAMP and math.isfinite(dist) and v != WEAK
+            for s, k, dist, _, v in spec.grounds
+        )
+        blind = getattr(mount, "depth_required", False) and not depth_grounds
+        if blind and not flight and not measured and not dec.stop:
+            bad(INV_BLIND, f"{fired}: {dec.reason!r}")
     return found
 
 
