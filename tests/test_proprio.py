@@ -57,6 +57,16 @@ def votes(reports, params=None):
     return [v for r, speed in reports if (v := det.add(r, speed)) is not None]
 
 
+FLOOR_M = 4.0  # driven on the floor first: its level is known after level_m (3 m)
+SLOPE_1_12 = math.degrees(math.atan(1 / 12))  # the steepest ramp for a wheelchair
+
+
+def after_the_floor(pitch_of_travel, speed, after_m, lead_m=FLOOR_M, **kw):
+    """A trace driven lead_m on the floor before pitch_of_travel starts, and after_m past that."""
+    shifted = lambda s: pitch_of_travel(s - lead_m)  # noqa: E731
+    return trace(shifted, speed, seconds=CONTACT_S + (lead_m + after_m) / speed, **kw)
+
+
 # ---- a riser hit gives a vote
 
 
@@ -137,6 +147,75 @@ def test_a_riser_met_going_gently_downhill_is_still_a_vote(speed):
     # nose down 3 degrees (0.05 rad) when the front meets the curb: its part above level counts
     got = votes(trace(lambda s: 0.05 + riser_pitch(s), speed))
     assert got and CONTACT_S <= got[0].stamp <= CONTACT_S + 0.15 / speed
+
+
+# ---- level is the floor's own (#500)
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.36])
+@pytest.mark.parametrize("h", [0.08, 0.10])
+@pytest.mark.parametrize("nose_down", [0.03, 0.08])
+def test_a_riser_met_with_the_imu_mounted_nose_down_is_a_vote(nose_down, h, speed):
+    """An IMU mounted a little nose down reads that on the flat floor, and the rise counted only
+    above pitch 0: with 0.03 rad an 8 cm curb gave no vote, with 0.08 rad a 10 cm one neither."""
+    got = votes(after_the_floor(lambda s: nose_down + riser_pitch(s, h), speed, 0.3, noise=0.01))
+    assert got and FLOOR_M / speed <= got[0].stamp - CONTACT_S <= (FLOOR_M + 0.15) / speed
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.36, 0.6])
+def test_a_riser_met_going_down_a_1_in_12_ramp_is_a_vote(speed):
+    """3 m down a 1:12 ramp the nose is down 0.083 rad, and a 10 cm riser met there lifts it
+    0.16 rad, of which only 0.07 above pitch 0: no vote."""
+    down, d = lambda s: -ramp_pitch(s, SLOPE_1_12), 3.0  # noqa: E731
+    got = votes(after_the_floor(lambda s: down(s) + riser_pitch(s - d, 0.10), speed, d + 0.3))
+    assert got and got[0].stamp - CONTACT_S >= (FLOOR_M + d) / speed
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.36, 0.6, 1.2])
+@pytest.mark.parametrize("nose_down", [0.0, 0.03, 0.08])
+@pytest.mark.parametrize("too_long", [1, 3])
+def test_the_rear_wheels_coming_down_a_curb_are_no_vote_once_the_floor_is_known(
+    speed, nose_down, too_long
+):
+    """The floor's level must not follow the nose down while the chair goes down a curb (#494),
+    with the IMU mounted level or nose down, and with the travel counted from the allowed speed
+    three times what the chair went."""
+    down = lambda s: nose_down + curb_down_pitch(s / too_long)  # noqa: E731
+    lead = FLOOR_M * too_long
+    assert votes(after_the_floor(down, speed, too_long * (L + 0.5), lead, noise=0.01)) == []
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.36, 0.6, 1.2])
+@pytest.mark.parametrize("after_m", [0.0, 0.25, 1.0])
+def test_a_curb_gone_down_where_a_slope_down_ends_is_no_vote(speed, after_m):
+    """The floor's level learnt on the slope (0.083 rad nose down) must be back up when the
+    rear wheels come down the curb, or their 0.19 rad would count from there."""
+    a = math.radians(SLOPE_1_12)
+    slope, end = 4.0, 4.0 + L  # the front wheels leave the slope at 4 m, the rear ones at end
+    floor = lambda s: a + ramp_pitch(s - slope, SLOPE_1_12)  # nose down until the slope ends  # noqa: E731
+    down = lambda s: floor(s) + curb_down_pitch(s - end - after_m)  # noqa: E731
+    assert votes(after_the_floor(down, speed, end + after_m + L + 0.5, lead_m=0.0)) == []
+
+
+def test_a_riser_on_the_landing_of_a_ramp_climbed_is_still_a_vote():
+    """A floor reading nose up does not raise the level: the ramp's 0.26 rad is still in it for
+    2.4 m past the top, and would hide a 10 cm riser there."""
+    c = math.radians(15.0)
+    climb = lambda s: ramp_pitch(min(s, L)) if s < 4.0 else -c - ramp_pitch(min(s - 4.0, L))  # noqa: E731
+    got = votes(
+        after_the_floor(lambda s: climb(s) + riser_pitch(s - 4.0 - L - 0.5, 0.10), 0.36, 5.5)
+    )
+    assert got and got[0].stamp - CONTACT_S >= (FLOOR_M + 4.0 + L + 0.5) / 0.36
+
+
+def test_the_floor_level_is_learnt_only_while_driven():
+    det = ProprioDetector()
+    for r, _ in trace(lambda s: 0.08, 0.36, seconds=60.0):
+        det.add(r, 0.0)  # a minute standing nose down
+    assert det.level is None
+    for r, speed in trace(lambda s: 0.08, 0.36, seconds=12.0):
+        det.add(MotionReport(r.stamp + 60.0, 0.9, pitch_rad=r.pitch_rad), speed)
+    assert det.level == pytest.approx(-0.08)
 
 
 def test_a_nose_tilted_up_while_standing_still_is_no_vote_once_driven_off():
