@@ -162,3 +162,13 @@ def test_an_obstacle_case_held_by_the_blind_stop_is_not_done():
     assert not cases.passes_on("glass_pane_night", decision.BLIND_STOP)
     r = result(case="glass_pane_night", outcome=HELD + decision.BLIND_STOP, hazard_held_gap=1.2)
     assert not report.done(r)
+
+
+def test_a_run_recorded_without_moved_m_is_not_failed_for_it():
+    """#505: a missing moved_m was read as 0 m, so every result.json written before run_case.py
+    kept it (runs/g4_sensors, runs/g5_blind_kerb) was scored as held before the chair moved."""
+    old = result(**BLIND, outcome=HELD + "Drop ahead, stopping")
+    del old["moved_m"]
+    assert report.done(old)
+    assert not report.done({**old, "held_moved_m": 0.1})  # what it had, when it had it
+    assert report.done({**old, "held_moved_m": 3.0})
