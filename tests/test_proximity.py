@@ -547,3 +547,67 @@ def test_standing_on_a_ramp_the_read_creeping_on_is_a_drop():
 def test_a_fall_read_after_a_long_gap_is_a_drop():
     """Pins gap_m (r1): level, then 7 cm read 0.5 m on (a jump of the odometry, readings missed)."""
     assert watch_along([(0.0, 0.0), (0.5, 0.07)]) == [px.FLAT, px.DROP]
+
+
+# ---- review of #415, round 2 (r1): what the anchor alone let through, all within max_m
+
+
+def _then_lip(spacing: float, gentle: float, run: float, lip: float, hold: float = 0.0):
+    """Level 0.3 m, a gentle fall for `run` m, the read held there for `hold` m, then a `lip`
+    grade (45 degrees: 1.0) to 0.10 m: (spot, depth) every `spacing` m."""
+    out, x, d = [], 0.0, 0.0
+    while d <= 0.10 + 1e-9:
+        if x < 0.3:
+            d = 0.0
+        elif x < 0.3 + run:
+            d = gentle * (x - 0.3)
+        elif x < 0.3 + run + hold:
+            d = gentle * run
+        else:
+            d = gentle * run + lip * (x - 0.3 - run - hold)
+        out.append((round(x, 6), d))
+        x += spacing
+    return out
+
+
+def _deepest_ramp(pts):
+    got = watch_along(pts)
+    ramps = [d for (_x, d), g in zip(pts, got, strict=True) if g == px.RAMP]
+    return max(ramps, default=0.0), got
+
+
+@pytest.mark.parametrize("gentle, run", [(1 / 12, 0.6), (1 / 12, 0.9), (1 / 20, 1.2)])
+def test_a_45_degree_lip_after_a_gentle_fall_is_a_drop_soon(gentle, run):
+    """R2a: the gentle part left slack under the whole fall's 1:8 and the lip used it: RAMP down to
+    8-9.5 cm. With the step measured over 5 cm, the lip is a drop within 2.5 cm of it."""
+    pts = _then_lip(0.01, gentle, run, 1.0)
+    deepest, got = _deepest_ramp(pts)
+    assert deepest <= gentle * run + 0.025 and px.DROP in got
+
+
+@pytest.mark.parametrize("hold", [0.5, 1.0])
+@pytest.mark.parametrize("lip", [1.0, 1 / 3])
+def test_a_floor_read_held_below_level_does_not_make_a_lip_a_ramp(hold, lip):
+    """R2b: level, 1:10 to 5 cm, the read held there 0.5-1 m (not level, the anchor stale), then
+    a lip: it read RAMP to 9-10 cm. Not past 7.5 cm now, and a drop."""
+    pts = _then_lip(0.01, 0.1, 0.5, lip, hold)
+    deepest, got = _deepest_ramp(pts)
+    assert deepest <= 0.075 and px.DROP in got
+
+
+def test_a_small_step_read_short_then_a_slow_fall_is_a_drop():
+    """R2c (pins #463's FLAT-branch check, unpinned once the whole-fall check came): level to
+    0.475 m, a 5 cm step read 0.5 cm short (0.045, FLAT) held 0.5 m, then 1:12 on to 7.4 cm."""
+    pts = [(k * 0.025, 0.0) for k in range(20)]
+    pts += [(0.5 + k * 0.025, 0.045) for k in range(20)]
+    pts += [(1.0 + k * 0.025, 0.045 + k * 0.025 / 12) for k in range(1, 15)]
+    got = watch_along(pts)
+    assert px.RAMP not in got and got[-1] == px.DROP
+
+
+def test_a_lip_after_a_long_read_below_level_is_a_drop():
+    """Pins run_m (R2b): 1 m of floor read 5 cm below level and no level reading, then a 1:4 lip.
+    The anchor is 1.5 m back, so its 1:8 no longer binds, and 1:4 passes the 5 cm step check:
+    only the run with no level reading makes it a drop."""
+    got = watch_along(_then_lip(0.01, 0.1, 0.5, 0.25, hold=1.0))
+    assert px.RAMP not in got[150:] and px.DROP in got

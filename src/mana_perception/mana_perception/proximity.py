@@ -129,6 +129,10 @@ class RampSettings:
     # allowance (grade x 0.3 + noise, 0.0475 m) let a 5 cm step at a ramp's crest, read 1 cm
     # short, pass for the ramp (issue #463); at 0.1 m it is 0.0225 m
     gap_m: float = 0.1
+    # a fall read for this far with no level reading since is no ramp's (the last level reading,
+    # the anchor, has gone stale: review of #415, R2b). Longer than the read stays below level
+    # coming onto a 1:12 cut (the spot 0.76 m ahead of the front, until the front wheels tip it)
+    run_m: float = 1.2
 
 
 class RampWatch:
@@ -150,7 +154,9 @@ class RampWatch:
         self.anchor: tuple | None = None  # (depth_m, spot) of the last level reading
         self.sloping = False  # the floor read has been level, or a ramp's, since it was level
 
-    STEP_M = 0.01
+    # the step check's reference moves only every STEP_M of the spot: 5 cm, so that a lip after a
+    # gentle fall cannot spend 1 cm of noise each centimetre (review of #415, R2a)
+    STEP_M = 0.05
 
     def read(self, r: CliffReading, spot: tuple[float, float] | None) -> CliffReading:
         last = self.last
@@ -189,7 +195,8 @@ class RampWatch:
         step = r.depth_m - last[0] <= self.s.grade * moved + self.s.noise_m
         a_depth, a_spot = self.anchor
         whole = r.depth_m - a_depth <= self.s.grade * math.dist(spot, a_spot) + self.s.noise_m
-        return moved <= self.s.gap_m and step and whole
+        run = math.dist(spot, a_spot) <= self.s.run_m
+        return moved <= self.s.gap_m and step and whole and run
 
 
 @dataclass(frozen=True)
